@@ -56,7 +56,7 @@ After changing the FFI API, regenerate the bindings with
 The CI artifact is ad-hoc signed, not notarized. To run it:
 
 ```sh
-tar xzf Stavro-Graphics-M0-macos-arm64.app.tar.gz
+tar xzf Stavro-Graphics-M0-macos-arm64-*.tar.gz
 xattr -dr com.apple.quarantine "Stavro Graphics M0.app"
 open "Stavro Graphics M0.app"
 ```

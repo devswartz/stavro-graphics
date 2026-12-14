@@ -4,9 +4,9 @@
 #                                workspace tests, Swift bindings drift check
 #   ./scripts/macos.sh build     XCFramework, xcodegen, unsigned macOS app
 #   ./scripts/macos.sh package   build + tar.gz of the .app + the app's own
-#                                headless PDF export, validated. This is the
-#                                macOS row of .github/workflows/m0-desktop.yml:
-#                                on macOS the AppKit app is the M0 acceptance
+#                                headless PDF export, validated. CI runs it in
+#                                .github/workflows/apple.yml (the only macOS
+#                                CI); on macOS the AppKit app is the M0 acceptance
 #                                target (docs/REVISIONS.md), the demo binary is
 #                                the headless exporter.
 #   ./scripts/macos.sh export    headless demo --export-pdf, validated

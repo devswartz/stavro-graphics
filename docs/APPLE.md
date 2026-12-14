@@ -157,9 +157,10 @@ aarch64-apple-ios aarch64-apple-ios-sim`). More apps and instructions are in
 
 ## CI
 
-`ci/apple.yml` (`macos-15`) runs on `workflow_dispatch` only while the repo is
-private. A maintainer with the `workflow` token scope moves it into
-`.github/workflows/`. It does the following, in order:
+`.github/workflows/apple.yml` (`macos-15`) runs on push, pull_request and
+workflow_dispatch; a newer push to a pull request cancels the running build.
+It is the only macOS CI: the macOS leg of `m0-desktop.yml` was dropped so the
+same thing is not built twice. It does the following, in order:
 
 1. Selects Xcode 27, falling back to 26, and fails fast if neither is present.
 2. Runs the FontMgr test.
@@ -169,7 +170,7 @@ private. A maintainer with the `workflow` token scope moves it into
 6. Runs `macos.sh package`: the macOS app, ad-hoc signed and tarred, plus its headless PDF validated with Homebrew poppler.
 7. Runs the demo PDF export.
 8. Builds the iOS Simulator and unsigned iOS device builds.
-9. Uploads `Stavro-Graphics-M0-macos-arm64.app.tar.gz` and both PDFs.
+9. Uploads the app tar.gz (`Stavro-Graphics-M0-macos-arm64-<sha>-r<attempt>.tar.gz`) and both PDFs.
 
 The `testflight` job is **disabled** (`if: false`) until signing is set up. It needs four repository secrets, of which none exist yet: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_PRIVATE_KEY` and `APPLE_TEAM_ID`. When enabled, it does the following:
 
@@ -181,11 +182,11 @@ The `testflight` job is **disabled** (`if: false`) until signing is set up. It n
 
 ### First macOS CI run
 
-1. Move `ci/apple.yml` to `.github/workflows/apple.yml` (needs the `workflow` scope) and run it from the Actions tab.
+1. Push the branch, or run "Stavro Graphics Apple" from the Actions tab. Pushing `.github/workflows/` needs a token with the `workflow` scope.
 2. Read the "FontMgr" step log first: four tests and the manager line. A failure there means CoreText cannot parse the bundled fonts, and nothing after it is meaningful.
 3. If the XCFramework step is slow (over 10 minutes per target), Skia is compiling from source because the binary key did not match. Check the `skia-bindings` build log for the key.
 4. Download the artifact on an Apple silicon Mac:
-   1. `tar xzf Stavro-Graphics-M0-macos-arm64.app.tar.gz`
+   1. `tar xzf Stavro-Graphics-M0-macos-arm64-*.tar.gz`
    2. `xattr -dr com.apple.quarantine "Stavro Graphics M0.app"`
    3. Open the app.
    4. Compare `Stavro-Graphics-M0-macos-app.pdf` with the Linux and Windows sheets.

@@ -1,13 +1,21 @@
 # Stavro Graphics M5: the engine inside native Apple views.
-# Move to .github/workflows/apple.yml when merging (the manager does this).
 #
-# Trigger: workflow_dispatch ONLY while the repository is private, because
-# GitHub-hosted macOS minutes bill on private repositories. Switch on `push`
-# and `pull_request` the day the repo goes public.
+# This is the only macOS CI: scripts/macos.sh check and package (the native
+# AppKit app, its tar.gz and its own validated PDF) plus the demo PDF and the
+# iPad builds. The macOS leg was dropped from m0-desktop.yml so the same
+# thing is not built twice. The repository is public, so hosted macOS
+# minutes are free and this runs on push and pull_request.
 name: Stavro Graphics Apple
 
 "on":
+  push:
+  pull_request:
   workflow_dispatch:
+
+# A newer push to the same pull request supersedes the running build.
+concurrency:
+  group: apple-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

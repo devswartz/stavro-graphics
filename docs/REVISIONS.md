@@ -35,7 +35,7 @@ Design hooks so the native host can expose chart text to VoiceOver. M0 needs onl
 - `#![forbid(unsafe_code)]` in the portable crates.
 
 ## Workflow
-GitHub Actions workflows live in `.github/workflows/`. `m0-desktop.yml` runs the Linux job on push, pull_request and workflow_dispatch; the Windows and macOS job runs on workflow_dispatch only until `windows.ps1` and `macos.sh` exist (hosted minutes, and push runs stay green). Pushing `.github/workflows/` needs a token with `workflow` scope; the default local gh token lacks it.
+GitHub Actions workflows live in `.github/workflows/`. `m0-desktop.yml` runs the Linux job on push, pull_request and workflow_dispatch; the Windows job runs on workflow_dispatch only until `windows.ps1` exists (push runs stay green). macOS lives in `apple.yml` alone (push, pull_request, workflow_dispatch; the repo is public, so hosted macOS minutes are free): it runs `scripts/macos.sh check` and `package` (the native app is the macOS acceptance target) plus the demo PDF and the iPad builds, so `m0-desktop.yml` no longer has a macOS leg. Pushing `.github/workflows/` needs a token with `workflow` scope; the default local gh token lacks it.
 
 ## Decisions (recorded 2026-12-14)
 - **CI** runs on GitHub-hosted runners (Apple jobs on `macos-15` with Xcode 27 when available). Devon does the live macOS checks; CI only builds, tests and uploads artifacts.

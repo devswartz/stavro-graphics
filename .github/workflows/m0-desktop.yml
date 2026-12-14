@@ -1,9 +1,11 @@
 name: Stavro Graphics M0
 
-# Linux runs on push, pull_request and workflow_dispatch. Windows and macOS run
-# only on workflow_dispatch until their scripts (windows.ps1, macos.sh) exist,
-# so push runs stay green. They are separate jobs because a job-level `if`
-# cannot read `matrix`. Keep the Linux and desktop step lists in sync.
+# Linux runs on push, pull_request and workflow_dispatch. Windows runs only on
+# workflow_dispatch until scripts/windows.ps1 exists, so push runs stay green.
+# They are separate jobs because a job-level `if` cannot read `matrix`. Keep
+# the Linux and desktop step lists in sync. macOS is not in this matrix:
+# apple.yml runs scripts/macos.sh check and package (the native app and its
+# PDF) plus the demo PDF on every push, so building it here would duplicate it.
 "on":
   push:
   pull_request:
@@ -94,11 +96,6 @@ jobs:
             runner: windows-2025
             script: windows.ps1
             extension: zip
-          - folder: macos
-            platform: macos-arm64
-            runner: macos-15
-            script: macos.sh
-            extension: tar.gz
     env:
       STAVRO_ARCHIVE: dist/${{ matrix.folder }}/stavro-graphics-demo-${{ matrix.platform }}-${{ github.sha }}-r${{ github.run_attempt }}.${{ matrix.extension }}
       STAVRO_PDF: dist/${{ matrix.folder }}/Stavro-Graphics-M0-${{ matrix.platform }}-${{ github.run_id }}-r${{ github.run_attempt }}.pdf

@@ -24,7 +24,7 @@ stavro-graphics-demo --export-pdf out.pdf   # headless, no display or GPU
 ./scripts/macos.sh check|build|package|export   # macOS: tests, XCFramework + app, .app tar.gz + PDFs
 ```
 
-CI workflows live in `ci/` (`ci/apple.yml` for macOS and iPad) until they are moved into `.github/workflows/`.
+CI: `.github/workflows/m0-desktop.yml` (Linux on every push, Windows on dispatch) and `.github/workflows/apple.yml` (the macOS app, demo PDF and iPad builds on every push).
 
 The fixture chart is `assets/fixture/chart.cho` (original ChordPro, parsed with `chordsketch-chordpro` 0.10.0, parser crate only). The print sheet puts the chart at 100% in the upper region and at 125% with the word "lamp" selected below it on US Letter; the placement is `print_placements` in `demo/src/chart.rs`.
 
