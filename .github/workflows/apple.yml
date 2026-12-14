@@ -149,7 +149,9 @@ jobs:
 
   # ------------------------------------------------------------------------
   # DISABLED: TestFlight upload of the iPad app.
-  # Enable only when Devon says so: delete `if: false`, and add the secrets
+  # Enable only when Devon says so: drop ONLY the leading `false &&` from the
+  # `if:` below once Devon confirms the App Store Connect record (the rest keeps
+  # it off fork PRs: it can run only on push to main or workflow_dispatch). Add the secrets
   # ASC_KEY_ID, ASC_ISSUER_ID, ASC_PRIVATE_KEY (the .p8 contents) and
   # APPLE_TEAM_ID to the repository. No secrets are in this file.
   # Signing is cloud-managed: xcodebuild -allowProvisioningUpdates with the
@@ -157,7 +159,7 @@ jobs:
   # ------------------------------------------------------------------------
   testflight:
     name: TestFlight (DISABLED)
-    if: false
+    if: false && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
     needs: apple
     runs-on: macos-15
     timeout-minutes: 90
