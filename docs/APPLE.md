@@ -1,0 +1,220 @@
+# Apple hosting (M5)
+
+The engine runs inside native Apple views: an AppKit `NSView` on macOS and a
+UIKit `UIView` wrapped for SwiftUI on iPad, each with native toolbars. Rust
+reaches Swift through one UniFFI crate. The `stavro-graphics-demo` binary
+stays the headless PDF exporter; the macOS app can also export headlessly.
+
+```
+stavro-graphics (portable, forbid unsafe)
+  └ stavro-graphics-skia (raster + PDF surfaces, forbid unsafe)
+     └ stavro-graphics-demo (FixtureChart view, forbid unsafe)
+        └ stavro-graphics-ffi (UniFFI edge, deny unsafe)         ffi/
+           └ StavroGraphicsRust.xcframework (staticlib slices)   scripts/apple-xcframework.sh
+              └ StavroGraphicsKit (Swift package)                apple/StavroGraphicsKit
+                 ├ StavroGraphicsCore   pure Swift: gesture maths, frame pacing
+                 ├ StavroGraphicsFFI    generated UniFFI Swift
+                 └ StavroGraphicsKit    ChartController, ChartNSView, ChartUIView,
+                                        ChartViewRepresentable, accessibility stub
+                    ├ Stavro Graphics M0 (macOS app)             apple/App/macOS
+                    └ Stavro Graphics M0 (iPad app)              apple/App/iOS
+```
+
+## The FFI API
+
+`ffi/src/lib.rs`, UniFFI **0.33.0** pinned exactly (`=0.33.0`) in both the
+crate and the `ffi/uniffi-bindgen` binary, because the generated Swift must
+match the scaffolding checksum for checksum.
+
+| Swift | Meaning |
+|---|---|
+| `ChartEngine(page:viewWidth:viewHeight:deviceScale:) throws` | Lay out the fixture chart. `PageWidth` is `.ipadPortrait`, `.macWindow`, `.fixed(width:)` or `.followView` (re-wraps on resize). |
+| `resize(viewWidth:viewHeight:deviceScale:) throws` | New view size in points and backing scale; may re-wrap. Keeps zoom, selection and ink. |
+| `render() throws -> Frame` | RGBA8 premultiplied pixels (`width`, `height`, `stride`, `rgba: Data`) at `deviceScale`. |
+| `click(x:y:time:) -> Reply` | Tap or click in view points. |
+| `key(key:time:) -> Reply` | `"z"` toggles zoom 100 % / 125 %. |
+| `zoom(samples:) -> Reply` | Ordered `ZoomSample(factor:focalX:focalY:time:)` steps (pinch, magnify, toolbar). |
+| `pan(dx:dy:time:) -> Reply` | Scroll or two-finger pan, view points. |
+| `stylus(samples:) -> Reply` | `StylusSample(x:y:pressure:phase:time:)` batches; pressure 0…1 reaches the view. |
+| `frame(time:) -> Reply` | One animation tick (the selection fade). |
+| `Reply` | `handled`, `repaint`, `wantsFrame`. The host runs a display link only while `wantsFrame` is true. |
+| `textElements() -> [TextElement]` | Accessibility hook: title, sections, chords, lyric lines and the staff in reading order, with bounds in view points and a `visible` flag. |
+| `state() throws -> EngineState` | Zoom, offset, selected word, page size (tests and UI). |
+| `exportPdf(path:) throws -> PdfExport` | The shared M0 print sheet (`stavro_graphics_demo::export`), the same view the Linux and Windows PDFs use. |
+| `bundledFonts()`, `libraryVersion()` | Diagnostics. |
+
+Errors are `EngineError` (`Fonts`, `Layout`, `Render`, `Pdf`, `InvalidInput`,
+`Stopped`) and always reach the UI: the views show a red label rather than a
+blank page.
+
+**Unsafe policy.** The ffi crate is the only first-party crate without
+`forbid(unsafe_code)`. UniFFI's macros expand to `extern "C"` functions, which
+`forbid` would reject. The crate uses `#![deny(unsafe_code)]`, so hand-written
+`unsafe` is still an error; the reasoning is in the crate docs. No
+`unsafe impl Send`: Skia objects are not `Send`, so each `ChartEngine` owns a
+worker thread that holds them and calls cross a channel.
+
+**Swift bindings are committed** (`apple/StavroGraphicsKit/Sources/StavroGraphicsFFI/stavro_graphics_ffi.swift`
+and `apple/StavroGraphicsKit/Generated/include/`). Reasons: the Swift package
+builds and reviews without Rust installed, and the API diff shows up in code
+review. They are generated in library mode on Linux or macOS
+(`scripts/gen-swift-bindings.sh`), and `scripts/gen-swift-bindings.sh --check`
+(part of `scripts/macos.sh check` and so of CI) fails when they drift from the
+Rust API. The XCFramework itself is never committed; CI and
+`scripts/apple-xcframework.sh` build it.
+
+## Skia feature pin for Apple
+
+`skia/Cargo.toml` pins `skia-safe` 0.159 with
+`default-features = false, features = ["binary-cache", "embed-icudtl", "pdf", "textlayout"]`.
+That resolves to the prebuilt-binary key
+`3efd44b091e3bab76a56-<target>-jpegd-jpege-pdf-textlayout`, and the
+skia-binaries 0.159 release publishes exactly that combination for
+`aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-apple-ios`,
+`aarch64-apple-ios-sim` and `x86_64-apple-ios` (and for Linux and Windows).
+Any other feature set (for example adding `svg` or `gl`, or the default
+features) changes the key; if that combination is not published the build
+silently falls back to compiling Skia from source, which takes about an hour
+and needs Python and Ninja. Check the release assets before changing the list.
+
+`embed-icudtl` is required: SkParagraph needs ICU data, and an iOS app has no
+`icudtl.dat` next to its executable.
+
+Apple link libraries (from `--print native-static-libs`):
+
+- macOS: `c++`, `ApplicationServices`.
+- iOS: `c++`, `CoreFoundation`, `CoreGraphics`, `CoreText`, `ImageIO`,
+  `MobileCoreServices`, `UIKit`.
+
+They are declared once in `apple/StavroGraphicsKit/Package.swift`.
+
+## FontMgr risk test
+
+On Apple platforms Skia's default font manager is CoreText, not FreeType. The
+bundled fonts (Noto Sans, Noto Sans KR subset, Bravura) are parsed from bytes,
+so a CoreText manager that cannot parse them would leave the chart without
+text. `skia/tests/fontmgr.rs` checks this first: every bundled face parses,
+the family names come back, and Hangul and SMuFL code points map to glyphs.
+CI runs it before anything else on the macOS runner, with `--nocapture`, so
+the manager line (`fontmgr: platform manager, parse-only on macos`) is in the
+log.
+
+## Hosts
+
+Shared in `StavroGraphicsKit`:
+
+- `ChartController` (main actor): owns the engine, forwards input, renders
+  only when dirty, turns `Frame` into a `CGImage` without copying, and paces
+  frames.
+- `FramePacer` (Core): start the display link when a reply wants frames, stop
+  it on the first tick that does not. Idle charts draw nothing.
+- Gesture maths (Core, unit-tested without the engine): magnify deltas
+  (`1 + m`), pinch ratios between successive cumulative scales, scroll deltas
+  (precise ×1, line ×12), Pencil force to pressure (0…1; no force reads 1).
+
+macOS (`ChartNSView`, app in `apple/App/macOS`):
+
+- A layer-backed, flipped `NSView` whose layer contents is the rendered `CGImage`.
+- `NSToolbar`: Zoom Out, Zoom (Z), Zoom In and Export PDF (`NSSavePanel`).
+- Input: click, `Z`, trackpad magnify with the cursor as focal point, and
+  scroll or pan.
+- Backing scale follows `viewDidChangeBackingProperties`.
+- Frames come from `NSView.displayLink` (macOS 14), which runs only while frames are requested.
+- Headless mode: `Stavro Graphics M0 --export-pdf <path>` prints the
+  placements JSON and exits (used by `scripts/macos.sh package` and CI).
+
+iPad (`ChartUIView`, `ChartViewRepresentable`, app in `apple/App/iOS`):
+
+- A SwiftUI `NavigationStack` with a toolbar (zoom out, Z, zoom in, export through `.fileExporter`).
+- Gestures: tap, pinch with its focal point, and two-finger or trackpad pan.
+- Apple Pencil: `touches*` with coalesced touches; `force / maximumPossibleForce` becomes the pressure. Predicted touches stay in the host and are not sent.
+- Keys: hardware `Z`.
+- Display scale is tracked with `registerForTraitChanges`.
+- Frames come from `CADisplayLink`, which runs only while needed.
+
+Bundle ids: iPad `com.stavrolabs.graphics.m0`, macOS
+`com.stavrolabs.graphics.m0.mac`. `apple/project.yml` (XcodeGen) sets
+`INFOPLIST_FILE` only. It has no `info:` block, because XcodeGen would regenerate
+the plist and drop hand-written keys. The iOS plist has `UILaunchScreen`
+(an empty dict), `CFBundleIconName` and an opaque 1024×1024 RGB `AppIcon`
+(`scripts/make-app-icon.py`).
+
+Accessibility is a stub with a plan: [apple/ACCESSIBILITY.md](../apple/ACCESSIBILITY.md).
+
+## Building
+
+```sh
+./scripts/macos.sh check     # fmt, clippy, FontMgr test first, tests, bindings drift
+./scripts/macos.sh build     # XCFramework, xcodegen, unsigned macOS app
+./scripts/macos.sh package   # + ad-hoc sign, .app tar.gz, the app's own PDF validated with poppler
+./scripts/macos.sh export    # headless demo PDF, validated with poppler
+```
+
+`STAVRO_APPLE_TARGETS` picks the Rust targets for the XCFramework (default
+for `macos.sh`: the host's darwin target; CI: `aarch64-apple-darwin
+aarch64-apple-ios aarch64-apple-ios-sim`). More apps and instructions are in
+[apple/README.md](../apple/README.md).
+
+## CI
+
+`ci/apple.yml` (`macos-15`) runs on `workflow_dispatch` only while the repo is
+private. A maintainer with the `workflow` token scope moves it into
+`.github/workflows/`. It does the following, in order:
+
+1. Selects Xcode 27, falling back to 26, and fails fast if neither is present.
+2. Runs the FontMgr test.
+3. Runs `macos.sh check`.
+4. Builds the XCFramework (arm64 macOS, iOS device and iOS simulator).
+5. Runs `swift test`.
+6. Runs `macos.sh package`: the macOS app, ad-hoc signed and tarred, plus its headless PDF validated with Homebrew poppler.
+7. Runs the demo PDF export.
+8. Builds the iOS Simulator and unsigned iOS device builds.
+9. Uploads `Stavro-Graphics-M0-macos-arm64.app.tar.gz` and both PDFs.
+
+The `testflight` job is **disabled** (`if: false`) until signing is set up. It needs four repository secrets, of which none exist yet: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_PRIVATE_KEY` and `APPLE_TEAM_ID`. When enabled, it does the following:
+
+1. Writes the key to `~/.appstoreconnect/private_keys/AuthKey_<id>.p8`.
+2. Sets version `0.1.<run>` and a literal `CFBundleVersion` with PlistBuddy.
+3. Archives with `-allowProvisioningUpdates`.
+4. Runs `altool --validate-app` and stops on any `FAILED`.
+5. Only then runs `altool --upload-app`.
+
+### First macOS CI run
+
+1. Move `ci/apple.yml` to `.github/workflows/apple.yml` (needs the `workflow` scope) and run it from the Actions tab.
+2. Read the "FontMgr" step log first: four tests and the manager line. A failure there means CoreText cannot parse the bundled fonts, and nothing after it is meaningful.
+3. If the XCFramework step is slow (over 10 minutes per target), Skia is compiling from source because the binary key did not match. Check the `skia-bindings` build log for the key.
+4. Download the artifact on an Apple silicon Mac:
+   1. `tar xzf Stavro-Graphics-M0-macos-arm64.app.tar.gz`
+   2. `xattr -dr com.apple.quarantine "Stavro Graphics M0.app"`
+   3. Open the app.
+   4. Compare `Stavro-Graphics-M0-macos-app.pdf` with the Linux and Windows sheets.
+
+## Verification status (M5)
+
+**Verified on Linux (x86_64):**
+
+- `cargo fmt`, `clippy -D warnings`, and the full workspace tests, including the ffi crate's 12 engine tests.
+- Swift binding generation and the drift check.
+- The skia-binaries key resolves for the pinned features.
+
+**Verified on a local Intel Mac** (macOS 15, Xcode 26.3, x86_64, with no iOS simulator runtime installed):
+
+- The FontMgr test, first, passes 4/4 with the CoreText manager.
+- Workspace `cargo test`: 67/67, with poppler on `PATH`.
+- An XCFramework for `x86_64-apple-darwin` and `aarch64-apple-ios`.
+- `swift test`: 12/12, of which 5 run against the real Rust engine.
+- `xcodegen generate`.
+- Unsigned Release `xcodebuild` of the macOS app.
+- The app's headless `--export-pdf`, validated with poppler (`scripts/validate-pdf.py`: every check passes).
+- The demo's headless export through `scripts/macos.sh export`.
+- The app launches in a GUI session, and its window exposes the native toolbar (Zoom Out, Zoom (Z), Zoom In, Export PDF) through the accessibility API.
+- The Swift package builds for `arm64-apple-ios17.0` against the iPhoneOS SDK (`swift build --triple arm64-apple-ios17.0`), and the iPad app sources type-check against it, with no warnings.
+
+**Not verified yet** (first CI run or a device):
+
+- The arm64 macOS slice and the iOS Simulator slice.
+- A full `xcodebuild` of the iPad app target. Xcode 26.3 with no iOS platform runtime installed has no `generic/platform=iOS` destination, and `actool` refuses to compile the iOS asset catalog. CI's runner has the runtimes.
+- TestFlight.
+- Interactive behaviour by hand: trackpad magnify feel, Pencil pressure on hardware, display-link start and stop on screen.
+- VoiceOver.

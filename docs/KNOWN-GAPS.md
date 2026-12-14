@@ -17,3 +17,17 @@ Logged, not fixed in this milestone.
   word's highlight from zero and drops the previous one at once; only
   toggling the same word fades out.
 - **Wrapped lines reserve a chord row** even when they carry no chord.
+- **Apple hosts render on the CPU and redraw the whole view.** Every
+  repaint (including each fade frame) rasterises the full view at the
+  backing scale and swaps the layer contents. Fine for the fixture, too slow
+  for long scores at 2x on large windows. A Metal `Surface` with damage
+  regions is the fix.
+- **Ink is not printed.** The PDF sheet is built from a fresh chart, so
+  Pencil ink and the current zoom/pan are not part of the export; it always
+  prints the fixed comparison sheet.
+- **Accessibility is a stub** (see `apple/ACCESSIBILITY.md`): no caching,
+  change notifications or actions, and not yet tried with VoiceOver.
+- **The iPad app target is built only in CI.** Without an iOS platform
+  runtime, Xcode 26.3 offers no iOS destination and `actool` refuses the asset
+  catalog. Locally the Swift package and the app sources are checked against
+  the iPhoneOS SDK instead (`docs/APPLE.md`).

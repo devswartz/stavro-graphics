@@ -58,7 +58,7 @@ Reuse first; write only the glue. Each dependency, its license, and what we ther
 | Skia SVG module (`svg` feature, not enabled yet) | BSD-3 | An SVG renderer, should we take Verovio's SVG output in M3. |
 | Bravura 1.482 | SIL OFL 1.1 (RFN "Bravura") | Music glyphs or their anchor metadata (`Bravura.json` gives stem anchors). |
 | Noto Sans, Noto Sans KR (subset) | SIL OFL 1.1 | Text fonts. Subsets are reproducible with `tools/subset-fonts.sh`. |
-| UniFFI (planned, M3) | MPL-2.0 | Hand-written C ABI or Swift glue. The only crate allowed to contain unsafe code. |
+| UniFFI 0.33.0 (`ffi/`, M5) | MPL-2.0 | Hand-written C ABI or Swift glue. The only crate allowed to contain (generated) unsafe code. |
 
 **Evaluated, not integrated:**
 
@@ -75,3 +75,26 @@ Reuse first; write only the glue. Each dependency, its license, and what we ther
   - Not integrated in M0.
 
 **What is ours:** the `View` / `Painter` / `Surface` traits and the small geometry, event and reply types; the `TextMeasure` facade and portable glyph runs; the recorder; the Skia `Surface`s and painter glue; native hosting (Swift with AppKit/UIKit through UniFFI; WinUI later); input translation (pinch, keys, clicks into portable events); the demo view; the tests and CI.
+
+## M5 notes (native Apple hosts)
+- **Portable input grew two events.** `Event::Pan { delta }` and
+  `Event::Stylus(StylusSample { at, pressure, phase })` cover the Revisions
+  "Input" list (pan, Apple Pencil pressure). Coalesced touches are flattened
+  by the host into ordered samples. Predicted touches stay in the host and
+  never reach the view.
+- **Accessibility hook.** The demo view returns `text_elements()` (role, text,
+  bounds), and the ffi crate passes them on. The native mapping is a stub; the
+  plan is in `apple/ACCESSIBILITY.md`.
+- **The demo re-wraps on resize** (`FixtureChart::rewrap`), keeping zoom,
+  selection, ink and a running fade.
+- **One print sheet everywhere.** `stavro_graphics_demo::export` builds the
+  PDF for the demo binary, and the ffi crate's `export_pdf` reuses it, so the
+  macOS app's PDF is the same sheet as the Linux and Windows ones.
+- **The native macOS app is the macOS acceptance target.** The demo binary
+  stays the headless exporter and test host. `scripts/macos.sh package`
+  produces the app's tar.gz and the app's own headless PDF.
+- **Software rendering.** Each frame is drawn on the CPU into RGBA, handed to
+  a `CGImage` without copying and set as layer contents. This is allowed for
+  M0; Metal is a later step.
+- **Swift bindings are committed** and CI checks them for drift
+  (see `docs/APPLE.md`).
