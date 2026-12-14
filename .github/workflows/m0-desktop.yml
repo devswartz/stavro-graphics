@@ -1,10 +1,10 @@
-# Move this template to .github/workflows/m0-desktop.yml when implementing M0.
 # Each platform script implements check and package as specified in M0.md.
 name: Stavro Graphics M0
 
+# Dispatch-only while the repo is private: GitHub-hosted Windows and macOS
+# minutes would bill on a private repo. Switch on push and pull_request the
+# day the repo goes public.
 "on":
-  push:
-  pull_request:
   workflow_dispatch:
 
 permissions:
