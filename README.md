@@ -16,6 +16,7 @@ cargo test --workspace --locked   # PDF test needs poppler-utils (pdfinfo, pdffo
 
 ```sh
 ./scripts/linux.sh check    # fmt, clippy -D warnings, locked build, tests
+./scripts/linux.sh package  # release tar.gz, runs the extracted binary and validates its PDF
 ./scripts/linux.sh export   # dist/linux/Stavro-Graphics-M0-linux.pdf, validated with poppler
 stavro-graphics-demo --export-pdf out.pdf   # headless, no display or GPU
 ```
@@ -25,3 +26,9 @@ The fixture chart is `assets/fixture/chart.cho` (original ChordPro, parsed with 
 Test images and PDFs are written to `target/test-output/`. Fonts and their licenses are in [assets/fonts](assets/fonts/README.md).
 
 See [CLAUDE.md](CLAUDE.md), [M0.md](M0.md) and [docs/REVISIONS.md](docs/REVISIONS.md) (REVISIONS wins on conflict).
+
+## Copyright
+
+Copyright Stavro. All rights reserved.
+
+The bundled fonts keep their own SIL OFL licences (see [assets/fonts](assets/fonts/README.md)).

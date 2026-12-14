@@ -1,18 +1,89 @@
-# Each platform script implements check and package as specified in M0.md.
 name: Stavro Graphics M0
 
-# Dispatch-only while the repo is private: GitHub-hosted Windows and macOS
-# minutes would bill on a private repo. Switch on push and pull_request the
-# day the repo goes public.
+# Linux runs on push, pull_request and workflow_dispatch. Windows and macOS run
+# only on workflow_dispatch until their scripts (windows.ps1, macos.sh) exist,
+# so push runs stay green. They are separate jobs because a job-level `if`
+# cannot read `matrix`. Keep the Linux and desktop step lists in sync.
 "on":
+  push:
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  linux:
+    name: Demo / linux-x86_64
+    runs-on: ubuntu-24.04
+    env:
+      STAVRO_ARCHIVE: dist/linux/stavro-graphics-demo-linux-x86_64-${{ github.sha }}-r${{ github.run_attempt }}.tar.gz
+      STAVRO_PDF: dist/linux/Stavro-Graphics-M0-linux-x86_64-${{ github.run_id }}-r${{ github.run_attempt }}.pdf
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust formatting and lint tools
+        run: rustup component add rustfmt clippy
+
+      - name: Install host packages (build and PDF validation)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang pkg-config libfontconfig1-dev libfreetype-dev \
+            python3 poppler-utils
+
+      - name: Check the workspace
+        run: ./scripts/linux.sh check
+
+      # The native package script runs the extracted demo with --export-pdf,
+      # validates the rendered sheet and returns nonzero on any failure.
+      - name: Package the demo and export its PDF on this runner
+        run: ./scripts/linux.sh package
+
+      - name: Check the staged files before uploading
+        shell: bash
+        run: |
+          test -s "$STAVRO_ARCHIVE"
+          test -s "$STAVRO_PDF"
+          test "$(head -c 5 "$STAVRO_PDF")" = '%PDF-'
+
+      # Keep the app archive and the printable PDF independently downloadable.
+      - name: Upload the verified application
+        id: demo
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.STAVRO_ARCHIVE }}
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload the printable comparison sheet
+        id: sheet
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.STAVRO_PDF }}
+          archive: false
+          if-no-files-found: error
+
+      - name: Link both downloads in the run summary
+        shell: bash
+        env:
+          DOWNLOAD_URL: ${{ steps.demo.outputs.artifact-url }}
+          PRINT_URL: ${{ steps.sheet.outputs.artifact-url }}
+          PLATFORM: linux-x86_64
+          FOLDER: linux
+        run: |
+          test -n "$DOWNLOAD_URL"
+          test -n "$PRINT_URL"
+          printf '### Stavro Graphics · %s\n\n' "$PLATFORM" >> "$GITHUB_STEP_SUMMARY"
+          printf '[Download the demo](%s) · [Print comparison PDF](%s)\n\n' "$DOWNLOAD_URL" "$PRINT_URL" >> "$GITHUB_STEP_SUMMARY"
+          printf 'US Letter · Actual size (100%%) · Upper staff 4.5 inches\n\n' >> "$GITHUB_STEP_SUMMARY"
+          printf 'Commit `%s` · M0 handoff folder `proofs/%s/`\n' "$GITHUB_SHA" "$FOLDER" >> "$GITHUB_STEP_SUMMARY"
+
   desktop:
     name: Demo / ${{ matrix.platform }}
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -27,11 +98,6 @@ jobs:
             platform: macos-arm64
             runner: macos-15
             script: macos.sh
-            extension: tar.gz
-          - folder: linux
-            platform: linux-x86_64
-            runner: ubuntu-24.04
-            script: linux.sh
             extension: tar.gz
     env:
       STAVRO_ARCHIVE: dist/${{ matrix.folder }}/stavro-graphics-demo-${{ matrix.platform }}-${{ github.sha }}-r${{ github.run_attempt }}.${{ matrix.extension }}
