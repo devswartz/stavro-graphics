@@ -6,5 +6,5 @@ publish = false
 
 [workspace]
 resolver = "2"
-members = ["demo"]
-default-members = [".", "demo"]
+members = ["demo", "skia"]
+default-members = [".", "demo", "skia"]

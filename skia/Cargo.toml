@@ -1,0 +1,14 @@
+[package]
+name = "stavro-graphics-skia"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Skia backend for Stavro Graphics: raster and PDF surfaces, HarfBuzz shaping."
+
+[dependencies]
+stavro-graphics = { path = ".." }
+skia-safe = { version = "0.159", features = ["textlayout"] }
+
+[dev-dependencies]
+stavro-graphics-demo = { path = "../demo" }
+sha2 = "0.10"
