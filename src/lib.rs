@@ -126,7 +126,36 @@ pub enum Event<'a> {
         anchor: Point,
         factor: f64,
     },
+    /// A drag or two-finger scroll by `delta` view units. Positive x moves
+    /// the content right, positive y moves it down.
+    Pan {
+        delta: Point,
+    },
+    /// One stylus sample. Hosts with no stylus never send it.
+    Stylus(StylusSample),
     Frame,
+}
+
+/// Where a stylus sample falls in its stroke.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StylusPhase {
+    Began,
+    Moved,
+    Ended,
+    /// The OS took the touch back (palm rejection, a system gesture). Drop
+    /// the stroke rather than ending it.
+    Cancelled,
+}
+
+/// One committed stylus sample in view coordinates. `pressure` is normalized
+/// to 0 through 1 (1 is the device's maximum force); a host whose device
+/// reports no force sends 1. Coalesced samples are sent in order as separate
+/// samples with their own timestamps. Predicted samples stay in the host.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StylusSample {
+    pub at: Point,
+    pub pressure: f64,
+    pub phase: StylusPhase,
 }
 
 /// A view borrows a [Painter] for the duration of each render call.
@@ -143,6 +172,12 @@ pub trait View {
     fn on_zoom(&mut self, _anchor: Point, _factor: f64, _now: Duration) -> Reply {
         Reply::default()
     }
+    fn on_pan(&mut self, _delta: Point, _now: Duration) -> Reply {
+        Reply::default()
+    }
+    fn on_stylus(&mut self, _sample: StylusSample, _now: Duration) -> Reply {
+        Reply::default()
+    }
     fn on_frame(&mut self, _now: Duration) -> Reply {
         Reply::default()
     }
@@ -156,6 +191,72 @@ pub fn dispatch(view: &mut dyn View, event: Event<'_>, now: Duration) -> Reply {
         Event::Click(p) => view.on_click(p, now),
         Event::Key(k) => view.on_key(k, now),
         Event::Zoom { anchor, factor } => view.on_zoom(anchor, factor, now),
+        Event::Pan { delta } => view.on_pan(delta, now),
+        Event::Stylus(sample) => view.on_stylus(sample, now),
         Event::Frame => view.on_frame(now),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Static;
+    impl View for Static {
+        fn render(&self, _: &mut dyn Painter) {}
+    }
+
+    #[derive(Default)]
+    struct Log(Vec<String>);
+    impl View for Log {
+        fn render(&self, _: &mut dyn Painter) {}
+        fn on_pan(&mut self, d: Point, now: Duration) -> Reply {
+            self.0
+                .push(format!("pan {} {} @{}", d.0, d.1, now.as_micros()));
+            Reply::default()
+        }
+        fn on_stylus(&mut self, s: StylusSample, now: Duration) -> Reply {
+            self.0.push(format!(
+                "stylus {:?} {} @{}",
+                s.phase,
+                s.pressure,
+                now.as_micros()
+            ));
+            Reply::default()
+        }
+    }
+
+    #[test]
+    fn pan_and_stylus_default_to_unhandled_and_dispatch_in_order() {
+        let sample = StylusSample {
+            at: Point(1., 2.),
+            pressure: 0.25,
+            phase: StylusPhase::Began,
+        };
+        let t = Duration::from_micros(7);
+        assert_eq!(
+            dispatch(
+                &mut Static,
+                Event::Pan {
+                    delta: Point(1., 1.)
+                },
+                t
+            ),
+            Reply::default()
+        );
+        assert_eq!(
+            dispatch(&mut Static, Event::Stylus(sample), t),
+            Reply::default()
+        );
+        let mut log = Log::default();
+        dispatch(&mut log, Event::Stylus(sample), t);
+        dispatch(
+            &mut log,
+            Event::Pan {
+                delta: Point(-3., 0.5),
+            },
+            t,
+        );
+        assert_eq!(log.0, ["stylus Began 0.25 @7", "pan -3 0.5 @7"]);
     }
 }

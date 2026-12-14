@@ -10,6 +10,7 @@ use graphics::{
 use std::time::Duration;
 
 pub mod chart;
+pub mod export;
 mod interact;
 use interact::Interaction;
 

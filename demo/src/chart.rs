@@ -6,7 +6,8 @@
 use crate::interact::Interaction;
 use chordsketch_chordpro::ast::{DirectiveKind, Line};
 use stavro_graphics::{
-    FontId, Painter, PlacedRun, Point, Rect, Reply, TextError, TextMeasure, TextStyle, View,
+    FontId, LaidOutLine, Painter, PlacedRun, Point, Rect, Reply, StylusPhase, StylusSample,
+    TextError, TextMeasure, TextStyle, View,
 };
 use std::time::Duration;
 
@@ -36,6 +37,9 @@ const MUTED: [u8; 4] = [120, 104, 80, 255];
 const CHORD: [u8; 4] = [24, 84, 160, 255];
 const RULE: [u8; 4] = [147, 124, 92, 255];
 const HIGHLIGHT: [u8; 3] = [228, 161, 47];
+const PEN: [u8; 4] = [178, 34, 52, 255];
+/// Stroke width in page units at zero and at full pressure.
+const PEN_WIDTH: (f64, f64) = (0.5, 3.5);
 
 #[derive(Debug)]
 pub enum ChartError {
@@ -108,6 +112,36 @@ pub struct LyricLine {
     pub baselines: Vec<f64>,
 }
 
+/// What a piece of chart text is, for accessibility.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextRole {
+    Title,
+    Section,
+    Chord,
+    Lyric,
+    /// The staff and its notes, described in words.
+    Staff,
+}
+
+/// One piece of chart text and its page-unit bounds, in reading order. A
+/// native host maps the bounds through [FixtureChart::transform] to build
+/// VoiceOver (or UI Automation) elements. Each visual lyric line is one
+/// element, preceded by the chords that sit over it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextElement {
+    pub role: TextRole,
+    pub text: String,
+    pub bounds: Rect,
+}
+
+/// One committed stylus sample in page units.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct InkPoint {
+    pub at: Point,
+    /// 0 through 1, as delivered by the host.
+    pub pressure: f64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Staff {
     pub left: f64,
@@ -142,8 +176,21 @@ pub struct FixtureChart {
     lyric_lines: Vec<LyricLine>,
     words: Vec<Word>,
     staff: Staff,
+    text_elements: Vec<TextElement>,
     selected_word: Option<usize>,
+    /// Finished strokes, then the open one while `inking`.
+    ink: Vec<Vec<InkPoint>>,
+    inking: bool,
     state: Interaction,
+}
+
+fn line_bounds(origin: Point, line: &LaidOutLine) -> Rect {
+    Rect(
+        origin.0,
+        origin.1 - line.ascent,
+        line.width,
+        line.ascent + line.descent,
+    )
 }
 
 struct Smufl {
@@ -237,7 +284,10 @@ impl FixtureChart {
                     stem: Rect(0., 0., 0., 0.),
                 },
             },
+            text_elements: Vec::new(),
             selected_word: None,
+            ink: Vec::new(),
+            inking: false,
             state: Interaction::new(),
         };
 
@@ -245,7 +295,13 @@ impl FixtureChart {
         if let Some(title) = &song.metadata.title {
             let l = measure.layout(title, style(TITLE_SIZE), content)?;
             for line in &l.lines {
-                line.place_into(Point(margin, y + line.baseline), &mut chart.title);
+                let at = Point(margin, y + line.baseline);
+                line.place_into(at, &mut chart.title);
+                chart.text_elements.push(TextElement {
+                    role: TextRole::Title,
+                    text: title[line.range.clone()].trim_end().to_owned(),
+                    bounds: line_bounds(at, line),
+                });
             }
             y += l.height + 6. * k;
             chart.rule = (Point(margin, y), Point(margin + content, y));
@@ -260,7 +316,13 @@ impl FixtureChart {
                         let l = measure.layout(&text, style(LABEL_SIZE), content)?;
                         y += 6. * k;
                         for line in &l.lines {
-                            line.place_into(Point(margin, y + line.baseline), &mut chart.labels);
+                            let at = Point(margin, y + line.baseline);
+                            line.place_into(at, &mut chart.labels);
+                            chart.text_elements.push(TextElement {
+                                role: TextRole::Section,
+                                text: text[line.range.clone()].trim_end().to_owned(),
+                                bounds: line_bounds(at, line),
+                            });
                         }
                         y += l.height + 2. * k;
                     }
@@ -325,6 +387,7 @@ impl FixtureChart {
             vl.place_into(Point(self.margin(), b), &mut self.lyrics);
         }
         let li = self.lyric_lines.len();
+        let mut chord_elements: Vec<Vec<TextElement>> = vec![Vec::new(); layout.lines.len()];
         for (name, byte) in anchors {
             let vl = layout.line_at(byte).ok_or(TextError::InvalidStyle)?;
             let j = layout
@@ -339,12 +402,26 @@ impl FixtureChart {
             let shaped = measure.layout(&name, *chord, f64::INFINITY)?;
             for l in &shaped.lines {
                 l.place_into(origin, &mut self.chords);
+                chord_elements[j].push(TextElement {
+                    role: TextRole::Chord,
+                    text: name.clone(),
+                    bounds: line_bounds(origin, l),
+                });
             }
             self.placed_chords.push(PlacedChord {
                 name,
                 line: li,
                 byte,
                 at: origin,
+            });
+        }
+
+        for (j, (vl, chords)) in layout.lines.iter().zip(chord_elements).enumerate() {
+            self.text_elements.extend(chords);
+            self.text_elements.push(TextElement {
+                role: TextRole::Lyric,
+                text: text[vl.range.clone()].trim_end().to_owned(),
+                bounds: line_bounds(Point(self.margin(), baselines[j]), vl),
             });
         }
 
@@ -435,6 +512,11 @@ impl FixtureChart {
                 stem: down,
             },
         };
+        self.text_elements.push(TextElement {
+            role: TextRole::Staff,
+            text: "Staff: a quarter note, then a half note".to_owned(),
+            bounds: Rect(left, top - 2. * s, content, 8. * s),
+        });
         Ok(())
     }
 
@@ -446,6 +528,45 @@ impl FixtureChart {
             (u.0, u.1, self.width * us, self.height * us),
             (l.0, l.1, self.width * ls, self.height * ls),
         ])
+    }
+
+    /// Lay the chart out again for a new page width (or lyric size),
+    /// keeping zoom, pan, selection and ink. Word indices do not depend on
+    /// wrapping, so the selected word stays selected.
+    pub fn rewrap(
+        &mut self,
+        config: &ChartConfig<'_>,
+        measure: &dyn TextMeasure,
+    ) -> Result<(), ChartError> {
+        self.rewrap_source(FIXTURE, config, measure)
+    }
+
+    pub fn rewrap_source(
+        &mut self,
+        source: &str,
+        config: &ChartConfig<'_>,
+        measure: &dyn TextMeasure,
+    ) -> Result<(), ChartError> {
+        let mut next = Self::from_source(source, config, measure)?;
+        if next.words.len() != self.words.len() {
+            self.selected_word = None;
+        }
+        next.selected_word = self.selected_word;
+        next.ink = std::mem::take(&mut self.ink);
+        next.inking = self.inking;
+        next.state = std::mem::replace(&mut self.state, Interaction::new());
+        *self = next;
+        Ok(())
+    }
+
+    /// Chart text in reading order with page-unit bounds (see [TextElement]).
+    pub fn text_elements(&self) -> &[TextElement] {
+        &self.text_elements
+    }
+
+    /// Stylus strokes received so far, in page units.
+    pub fn ink(&self) -> &[Vec<InkPoint>] {
+        &self.ink
     }
 
     /// Left page margin; text and staff start here.
@@ -599,6 +720,13 @@ impl View for FixtureChart {
         }
         p.fill(s.quarter.stem, INK);
         p.fill(s.half.stem, INK);
+        for stroke in &self.ink {
+            for pair in stroke.windows(2) {
+                let pressure = (pair[0].pressure + pair[1].pressure) / 2.;
+                let width = PEN_WIDTH.0 + (PEN_WIDTH.1 - PEN_WIDTH.0) * pressure;
+                p.line(pair[0].at, pair[1].at, width, PEN);
+            }
+        }
         p.restore();
     }
 
@@ -620,6 +748,43 @@ impl View for FixtureChart {
 
     fn on_zoom(&mut self, anchor: Point, factor: f64, now: Duration) -> Reply {
         self.state.zoom(anchor, factor, now)
+    }
+
+    fn on_pan(&mut self, delta: Point, now: Duration) -> Reply {
+        self.state.pan(delta, now)
+    }
+
+    /// Ink in page units with the stroke width following pressure, so a
+    /// tester sees that pressure reached the view.
+    fn on_stylus(&mut self, sample: StylusSample, _now: Duration) -> Reply {
+        let at = self.state.transform.to_page(sample.at);
+        if !(at.0.is_finite() && at.1.is_finite() && sample.pressure.is_finite()) {
+            return Reply::default();
+        }
+        let point = InkPoint {
+            at,
+            pressure: sample.pressure.clamp(0., 1.),
+        };
+        match sample.phase {
+            StylusPhase::Began => {
+                self.ink.push(vec![point]);
+                self.inking = true;
+            }
+            StylusPhase::Moved | StylusPhase::Ended if self.inking => {
+                self.ink.last_mut().expect("open stroke").push(point);
+                self.inking = sample.phase == StylusPhase::Moved;
+            }
+            StylusPhase::Cancelled if self.inking => {
+                self.ink.pop();
+                self.inking = false;
+            }
+            _ => return Reply::default(),
+        }
+        Reply {
+            handled: true,
+            redraw: true,
+            next_frame: false,
+        }
     }
 
     fn on_frame(&mut self, now: Duration) -> Reply {

@@ -93,6 +93,20 @@ impl Interaction {
         }
     }
 
+    /// Move the page by `delta` view units. Rejects non-finite deltas.
+    pub fn pan(&mut self, delta: Point, _now: Duration) -> Reply {
+        if !(delta.0.is_finite() && delta.1.is_finite()) {
+            return Reply::default();
+        }
+        let old = self.transform;
+        self.transform.offset = Point(old.offset.0 + delta.0, old.offset.1 + delta.1);
+        Reply {
+            handled: true,
+            redraw: old != self.transform,
+            next_frame: false,
+        }
+    }
+
     pub fn frame(&mut self, now: Duration) -> Reply {
         let redraw = self.fade.is_some();
         self.sample(now);
