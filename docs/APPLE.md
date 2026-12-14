@@ -208,6 +208,7 @@ The `testflight` job is **disabled** (`if: false`) until signing is set up. It n
 - Unsigned Release `xcodebuild` of the macOS app.
 - The app's headless `--export-pdf`, validated with poppler (`scripts/validate-pdf.py`: every check passes).
 - The demo's headless export through `scripts/macos.sh export`.
+- Cross-platform comparison: the app's PDF, the demo's macOS PDF and the Linux PDF rasterise to identical pixels (`pdftoppm -r 100`, an empty difference image).
 - `scripts/macos.sh package`: the ad-hoc signed `.app` tar.gz, and the app's own PDF validated with poppler, all 21 checks.
 - The app, unpacked from that tar.gz, launches in a GUI session. Checked through the accessibility API (System Events), because the remote session cannot take screenshots:
   - The window "Stavro Graphics M0" has the native toolbar: Zoom Out, Zoom (Z), Zoom In, Export PDF.
