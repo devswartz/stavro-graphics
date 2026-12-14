@@ -32,6 +32,9 @@ arch="$(uname -m)"
 case "$arch" in arm64) rust_arch=aarch64 ;; *) rust_arch="$arch" ;; esac
 pdf="${STAVRO_PDF:-$root/dist/macos/Stavro-Graphics-M0-macos-$arch.pdf}"
 archive="${STAVRO_ARCHIVE:-$root/dist/macos/Stavro-Graphics-M0-macos-$arch.tar.gz}"
+# Overrides may be relative; the export runs from a temp dir, so anchor them.
+case "$pdf" in /*) ;; *) pdf="$root/$pdf" ;; esac
+case "$archive" in /*) ;; *) archive="$root/$archive" ;; esac
 dd="${STAVRO_DERIVED_DATA:-$root/target/xcode}"
 app="$dd/Build/Products/Release/Stavro Graphics M0.app"
 export STAVRO_APPLE_TARGETS="${STAVRO_APPLE_TARGETS:-$rust_arch-apple-darwin}"
