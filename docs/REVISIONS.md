@@ -36,3 +36,42 @@ Design hooks so the native host can expose chart text to VoiceOver. M0 needs onl
 
 ## Workflow
 GitHub Actions workflows live in `ci/` until someone with the `workflow` token scope moves them into `.github/workflows/`. The local gh token lacks that scope, so do not push `.github/workflows/`.
+
+## Decisions (recorded 2026-12-14)
+- **CI** runs on GitHub-hosted runners (Apple jobs on `macos-15` with Xcode 27 when available). Devon does the live macOS checks; CI only builds, tests and uploads artifacts.
+- **The repo will go public.** It is not public yet. Everything committed must be fit to publish: bundled fonts carry their OFL texts, and there are no secrets.
+- **iPad** ships through TestFlight with bundle id `com.stavrolabs.graphics.m0` and app name "Stavro Graphics M0" (fallback "Stavro Graphics Lab").
+- **Unsafe code** is allowed only in the UniFFI edge crate (generated bindings). All other first-party crates keep `#![forbid(unsafe_code)]`. Third-party unsafe code (Skia, skia-safe) is accepted.
+- **Windows in M0** gets CI plus PDF only. WinUI hosting moves to M1.
+- **The fixture** uses original lyrics written for this project.
+- **Flutter** is not being pursued.
+
+## Build vs reuse
+Reuse first; write only the glue. Each dependency, its license, and what we therefore do not write:
+
+| Dependency | License | We do not write |
+|---|---|---|
+| `skia-safe` 0.159 (Skia) | MIT (bindings), BSD-3 (Skia) | A rasterizer, path/clip engine, GPU backend or image encoders. Prebuilt Skia binaries cover Linux, Windows, macOS and iOS (device and simulator). |
+| Skia `textlayout` (SkParagraph) + ICU | BSD-3, Unicode | A shaper, line breaker, bidi or font fallback logic. `TextMeasure` is a thin facade over SkParagraph's `visit()` output. |
+| HarfBuzz (inside Skia) | MIT ("Old MIT") | Kerning, ligatures or complex-script shaping. Hangul and Latin accents come out of HarfBuzz unchanged. |
+| SkPDF (inside Skia) | BSD-3 | A PDF writer, font subsetting or embedding. The PDF `Surface` is SkPDF's canvas; the same painter draws to it. |
+| Skia SVG module (`svg` feature, not enabled yet) | BSD-3 | An SVG renderer, should we take Verovio's SVG output in M3. |
+| Bravura 1.482 | SIL OFL 1.1 (RFN "Bravura") | Music glyphs or their anchor metadata (`Bravura.json` gives stem anchors). |
+| Noto Sans, Noto Sans KR (subset) | SIL OFL 1.1 | Text fonts. Subsets are reproducible with `tools/subset-fonts.sh`. |
+| UniFFI (planned, M3) | MPL-2.0 | Hand-written C ABI or Swift glue. The only crate allowed to contain unsafe code. |
+
+**Evaluated, not integrated:**
+
+- **Verovio** (LGPL-3.0, C++; renders MEI/MusicXML/ABC to SMuFL SVG). This is the M3 candidate for real notation, drawn through Skia's SVG module. Quick check (2026-12-14):
+  - Rust bindings exist: `verovio` / `verovio-sys` 0.3.6 (LGPL-3.0-or-later; `cxx` bridge; vendored Verovio 6.2.1 built from source by `build.rs`; needs a C++20 toolchain; active, last release 2026-07). Older alternatives are `verovioxide` 0.3.0 and the unmaintained `rustovio`.
+  - Listed platforms are Linux, macOS and Windows. **iOS is not listed**, so an iOS build would be our own cross-compile of the C++ through `cc`/cxx.
+  - **The LGPL is a real concern for iOS.** An App Store/TestFlight app links statically, so LGPL §4 relinking obligations mean shipping object files (or the whole app source) so users can relink. That is doable, especially since the repo goes public, but it needs a deliberate decision. Otherwise Verovio has to run outside the app (pre-rendered SVG assets).
+  - M3 rule: if Verovio integration costs more than hand-placing the two M0 noteheads, M0 stays hand-placed. **For M0 they are hand-placed** from Bravura anchors in the demo.
+- **ChordPro parser** (crates.io survey, 2026-12-14). Best candidate: **`chordsketch-chordpro` 0.10.0** (MIT, zero dependencies, actively maintained with 9 releases since 2026-04 and the latest on 2026-12-11; parses ChordPro R6.101 directives except six obsolete ones; the wider project also has Swift/Kotlin bindings).
+  - Its sibling renderer crates are partly AGPL. Depend on the parser crate only.
+  - Rejected:
+    - `chordpro` 0.3.1 (MIT/Apache, unmaintained since 2021).
+    - `chordlib` (AGPL-3.0-only, which is incompatible with a permissive app).
+  - Not integrated in M0.
+
+**What is ours:** the `View` / `Painter` / `Surface` traits and the small geometry, event and reply types; the `TextMeasure` facade and portable glyph runs; the recorder; the Skia `Surface`s and painter glue; native hosting (Swift with AppKit/UIKit through UniFFI; WinUI later); input translation (pinch, keys, clicks into portable events); the demo view; the tests and CI.
