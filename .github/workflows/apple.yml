@@ -1,0 +1,273 @@
+# Stavro Graphics M5: the engine inside native Apple views.
+# Move to .github/workflows/apple.yml when merging (the manager does this).
+#
+# Trigger: workflow_dispatch ONLY while the repository is private, because
+# GitHub-hosted macOS minutes bill on private repositories. Switch on `push`
+# and `pull_request` the day the repo goes public.
+name: Stavro Graphics Apple
+
+"on":
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # All three Apple slices of the XCFramework. The skia-binaries key
+  # jpegd-jpege-pdf-textlayout is published for each (skia/Cargo.toml).
+  STAVRO_APPLE_TARGETS: aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim
+  CARGO_TERM_COLOR: always
+
+jobs:
+  apple:
+    name: macOS app + iPad build (macos-15)
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      STAVRO_ARCHIVE: dist/macos/Stavro-Graphics-M0-macos-arm64-${{ github.sha }}-r${{ github.run_attempt }}.tar.gz
+      STAVRO_PDF: dist/macos/Stavro-Graphics-M0-macos-app-arm64-${{ github.run_id }}-r${{ github.run_attempt }}.pdf
+      DEMO_PDF: dist/macos/Stavro-Graphics-M0-macos-demo-arm64-${{ github.run_id }}-r${{ github.run_attempt }}.pdf
+      DERIVED: ${{ github.workspace }}/target/xcode
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Xcode 27 when the image has it, else the newest 26.x; anything older
+      # fails here rather than in a confusing compile error later.
+      - name: Select Xcode 27 (or 26+), fail fast if absent
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app || true
+          pick=""
+          for v in 27 26; do
+            pick="$(ls -d /Applications/Xcode_${v}*.app 2>/dev/null | sort -V | tail -1 || true)"
+            [ -n "$pick" ] && break
+          done
+          if [ -z "$pick" ]; then
+            echo "::error::No Xcode 27 or 26.x on this runner image"; exit 1
+          fi
+          sudo xcode-select -s "$pick/Contents/Developer"
+          xcodebuild -version
+          major="$(xcodebuild -version | awk 'NR==1{split($2,a,"."); print a[1]}')"
+          [ "$major" -ge 26 ] || { echo "::error::Xcode $major < 26"; exit 1; }
+
+      - name: Rust targets, tools and validators
+        run: |
+          set -euo pipefail
+          rustup component add rustfmt clippy
+          rustup target add $STAVRO_APPLE_TARGETS
+          brew install xcodegen poppler
+          xcodegen --version
+          pdfinfo -v
+
+      # The top risk on Apple: FontBook uses the CoreText FontMgr only to
+      # parse the bundled fonts. Run it alone and first, with its output.
+      - name: FontMgr test FIRST (CoreText parses the bundled fonts)
+        run: cargo test --locked -p stavro-graphics-skia --test fontmgr -- --nocapture
+
+      - name: Check the workspace (fmt, clippy, tests, Swift bindings drift)
+        run: ./scripts/macos.sh check
+
+      - name: Build the XCFramework (macOS arm64, iOS device, iOS simulator)
+        run: ./scripts/apple-xcframework.sh
+
+      - name: Swift package tests (pure Swift core + real engine via the XCFramework)
+        working-directory: apple/StavroGraphicsKit
+        run: swift test
+
+      # Builds the unsigned AppKit app, ad-hoc signs it, archives it, runs the
+      # app headless with --export-pdf and validates that PDF with poppler.
+      - name: Package the macOS app and validate its PDF
+        run: ./scripts/macos.sh package
+
+      - name: Headless demo --export-pdf on macOS, validated
+        run: STAVRO_PDF="$DEMO_PDF" ./scripts/macos.sh export
+
+      - name: iPad app, iOS Simulator build (unsigned)
+        run: |
+          set -euo pipefail
+          xcodebuild -project apple/StavroGraphicsM0.xcodeproj -scheme StavroGraphicsM0iPad \
+            -configuration Debug -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath "$DERIVED" CODE_SIGNING_ALLOWED=NO build
+
+      - name: iPad app, iOS device build (unsigned)
+        run: |
+          set -euo pipefail
+          xcodebuild -project apple/StavroGraphicsM0.xcodeproj -scheme StavroGraphicsM0iPad \
+            -configuration Release -destination "generic/platform=iOS" \
+            -derivedDataPath "$DERIVED" CODE_SIGNING_ALLOWED=NO build
+
+      - name: Check the staged files before uploading
+        run: |
+          set -euo pipefail
+          for f in "$STAVRO_ARCHIVE" "$STAVRO_PDF" "$DEMO_PDF"; do
+            test -s "$f"
+          done
+          test "$(head -c 5 "$STAVRO_PDF")" = '%PDF-'
+          test "$(head -c 5 "$DEMO_PDF")" = '%PDF-'
+
+      - name: Upload the macOS app
+        id: app
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.STAVRO_ARCHIVE }}
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload the app's PDF
+        id: sheet
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.STAVRO_PDF }}
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload the headless demo PDF
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.DEMO_PDF }}
+          archive: false
+          if-no-files-found: error
+
+      - name: Link the downloads in the run summary
+        env:
+          APP_URL: ${{ steps.app.outputs.artifact-url }}
+          PRINT_URL: ${{ steps.sheet.outputs.artifact-url }}
+        run: |
+          printf '### Stavro Graphics M0 · macOS arm64\n\n' >> "$GITHUB_STEP_SUMMARY"
+          printf '[Download the app](%s) · [Print comparison PDF](%s)\n\n' "$APP_URL" "$PRINT_URL" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Unsigned prototype: after extracting, run `xattr -dr com.apple.quarantine "Stavro Graphics M0.app"`.\n' >> "$GITHUB_STEP_SUMMARY"
+
+  # ------------------------------------------------------------------------
+  # DISABLED: TestFlight upload of the iPad app.
+  # Enable only when Devon says so: delete `if: false`, and add the secrets
+  # ASC_KEY_ID, ASC_ISSUER_ID, ASC_PRIVATE_KEY (the .p8 contents) and
+  # APPLE_TEAM_ID to the repository. No secrets are in this file.
+  # Signing is cloud-managed: xcodebuild -allowProvisioningUpdates with the
+  # App Store Connect API key; no certificates or profiles on the runner.
+  # ------------------------------------------------------------------------
+  testflight:
+    name: TestFlight (DISABLED)
+    if: false
+    needs: apple
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      STAVRO_APPLE_TARGETS: aarch64-apple-ios
+      # Prototype version line 0.1.x; the build number is the run number.
+      MARKETING_VERSION: 0.1.${{ github.run_number }}
+      BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode 27 (or 26+), fail fast if absent
+        run: |
+          set -euo pipefail
+          pick=""
+          for v in 27 26; do
+            pick="$(ls -d /Applications/Xcode_${v}*.app 2>/dev/null | sort -V | tail -1 || true)"
+            [ -n "$pick" ] && break
+          done
+          [ -n "$pick" ] || { echo "::error::No Xcode 27 or 26.x on this runner image"; exit 1; }
+          sudo xcode-select -s "$pick/Contents/Developer"
+          xcodebuild -version
+
+      - name: Write the App Store Connect API key
+        run: |
+          set -euo pipefail
+          for v in ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY APPLE_TEAM_ID; do
+            [ -n "${!v}" ] || { echo "::error::secret $v is not set"; exit 1; }
+          done
+          mkdir -p ~/.appstoreconnect/private_keys
+          printf '%s\n' "$ASC_PRIVATE_KEY" > ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
+          chmod 600 ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
+
+      - name: Build the iOS XCFramework slice and the Xcode project
+        run: |
+          set -euo pipefail
+          rustup target add aarch64-apple-ios
+          brew install xcodegen
+          ./scripts/apple-xcframework.sh
+          (cd apple && xcodegen generate)
+
+      # Literal values, not $(CURRENT_PROJECT_VERSION): what is in the plist
+      # is what App Store Connect sees, and a literal cannot be overridden by
+      # a stray build setting.
+      - name: Stamp the version and build number with PlistBuddy
+        run: |
+          set -euo pipefail
+          plist=apple/App/iOS/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $MARKETING_VERSION" "$plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$plist"
+
+      - name: Archive with cloud signing
+        run: |
+          set -euo pipefail
+          key=~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
+          xcodebuild -project apple/StavroGraphicsM0.xcodeproj -scheme StavroGraphicsM0iPad \
+            -configuration Release -destination "generic/platform=iOS" \
+            -archivePath build/StavroGraphicsM0.xcarchive \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic archive
+
+      - name: Export the IPA
+        run: |
+          set -euo pipefail
+          key=~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
+          cat > build/ExportOptions.plist <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>export</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>${APPLE_TEAM_ID}</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath build/StavroGraphicsM0.xcarchive \
+            -exportPath build/export -exportOptionsPlist build/ExportOptions.plist \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          ls -l build/export
+
+      # ALWAYS validate before uploading. altool exits 0 even when validation
+      # FAILED, so the output is checked, not just the exit status.
+      - name: Validate the IPA (altool --validate-app)
+        run: |
+          set -euo pipefail
+          ipa="$(ls build/export/*.ipa)"
+          xcrun altool --validate-app -f "$ipa" -t ios \
+            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" 2>&1 | tee build/validate.log
+          if /usr/bin/grep -q "FAILED" build/validate.log; then
+            echo "::error::altool validation FAILED"; exit 1
+          fi
+          /usr/bin/grep -q "No errors validating" build/validate.log \
+            || { echo "::error::altool did not report a clean validation"; exit 1; }
+
+      - name: Upload to TestFlight (altool --upload-app)
+        run: |
+          set -euo pipefail
+          ipa="$(ls build/export/*.ipa)"
+          xcrun altool --upload-app -f "$ipa" -t ios \
+            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" 2>&1 | tee build/upload.log
+          if /usr/bin/grep -q "FAILED" build/upload.log; then
+            echo "::error::altool upload FAILED"; exit 1
+          fi
+          /usr/bin/grep -q "No errors uploading" build/upload.log \
+            || { echo "::error::altool did not report a clean upload"; exit 1; }
+
+      - name: Remove the API key
+        if: always()
+        run: rm -rf ~/.appstoreconnect/private_keys

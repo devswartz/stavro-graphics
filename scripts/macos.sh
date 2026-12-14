@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# macOS workflow for Stavro Graphics (M0 demo + M5 native AppKit app).
+#   ./scripts/macos.sh check     fmt, clippy -D warnings, FontMgr test FIRST,
+#                                workspace tests, Swift bindings drift check
+#   ./scripts/macos.sh build     XCFramework, xcodegen, unsigned macOS app
+#   ./scripts/macos.sh package   build + tar.gz of the .app + the app's own
+#                                headless PDF export, validated. This is the
+#                                macOS row of .github/workflows/m0-desktop.yml:
+#                                on macOS the AppKit app is the M0 acceptance
+#                                target (docs/REVISIONS.md), the demo binary is
+#                                the headless exporter.
+#   ./scripts/macos.sh export    headless demo --export-pdf, validated
+#
+# Environment:
+#   STAVRO_APPLE_TARGETS  Rust targets for the XCFramework
+#                         (default: this Mac's darwin target only; CI passes
+#                         the darwin + iOS device + iOS simulator set)
+#   STAVRO_PDF            PDF path   (default dist/macos/Stavro-Graphics-M0-macos-<arch>.pdf)
+#   STAVRO_ARCHIVE        app tar.gz (default dist/macos/Stavro-Graphics-M0-macos-<arch>.tar.gz)
+#   STAVRO_DERIVED_DATA   xcodebuild derived data (default target/xcode)
+#
+# Prerequisites: Xcode 26+, rustup with the Apple targets, xcodegen on PATH,
+# python3, and poppler (pdfinfo, pdffonts, pdftotext, pdftoppm) for
+# validation: `brew install poppler`, or prebuilt conda-forge binaries via
+# micromamba on Macs where Homebrew builds from source.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$root"
+
+arch="$(uname -m)"
+case "$arch" in arm64) rust_arch=aarch64 ;; *) rust_arch="$arch" ;; esac
+pdf="${STAVRO_PDF:-$root/dist/macos/Stavro-Graphics-M0-macos-$arch.pdf}"
+archive="${STAVRO_ARCHIVE:-$root/dist/macos/Stavro-Graphics-M0-macos-$arch.tar.gz}"
+dd="${STAVRO_DERIVED_DATA:-$root/target/xcode}"
+app="$dd/Build/Products/Release/Stavro Graphics M0.app"
+export STAVRO_APPLE_TARGETS="${STAVRO_APPLE_TARGETS:-$rust_arch-apple-darwin}"
+
+# need <command> <hint> [brew formula]: on CI runners (CI=true) a missing
+# tool with a formula is brew-installed (bottled on GitHub's arm64 images);
+# locally it is an error with the hint, never a silent install.
+need() {
+  command -v "$1" >/dev/null && return 0
+  if [ "${CI:-}" = true ] && [ -n "${3:-}" ] && command -v brew >/dev/null; then
+    echo "== installing $3 with Homebrew (CI)"
+    brew install "$3"
+    command -v "$1" >/dev/null && return 0
+  fi
+  echo "error: $1 not found on PATH. $2" >&2
+  exit 1
+}
+
+check() {
+  cargo fmt --all -- --check
+  cargo clippy --workspace --all-targets --locked -- -D warnings
+  # FontMgr first: on Apple, FontBook parses the bundled fonts with the
+  # CoreText FontMgr (FontMgr::custom_empty is Linux/Android only). If this
+  # fails, nothing else about text can be trusted.
+  cargo test --locked -p stavro-graphics-skia --test fontmgr -- --nocapture
+  cargo test --workspace --locked
+  ./scripts/gen-swift-bindings.sh --check
+}
+
+validate() { # pdf placements.json
+  need pdfinfo "Install poppler (brew install poppler)." poppler
+  python3 -I "$root/scripts/validate-pdf.py" "$1" "$2"
+}
+
+build() {
+  need xcodebuild "Install Xcode 26 or later."
+  need xcodegen "Install XcodeGen (release binary or brew install xcodegen)." xcodegen
+  ./scripts/apple-xcframework.sh
+  (cd apple && xcodegen generate)
+  xcodebuild -project apple/StavroGraphicsM0.xcodeproj -scheme StavroGraphicsM0Mac \
+    -configuration Release -destination "generic/platform=macOS" -derivedDataPath "$dd" \
+    ARCHS="$arch" ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build
+  [ -x "$app/Contents/MacOS/Stavro Graphics M0" ] || { echo "error: $app not built" >&2; exit 1; }
+  echo "App: $app"
+}
+
+package() {
+  build
+  mkdir -p "$(dirname "$archive")" "$(dirname "$pdf")"
+  rm -f "$archive" "$pdf"
+  # Unsigned prototype: ad-hoc sign so it launches on Apple silicon after
+  # the tester removes the quarantine flag (see apple/README.md).
+  codesign --force --deep --sign - "$app"
+  tar -C "$(dirname "$app")" -czf "$archive" "$(basename "$app")"
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  (cd "$tmp" && "$app/Contents/MacOS/Stavro Graphics M0" --export-pdf "$pdf" >"$tmp/placements.json")
+  validate "$pdf" "$tmp/placements.json"
+  echo "Archive: $archive"
+  echo "PDF: $pdf"
+}
+
+export_pdf() {
+  cargo build --release --locked -p stavro-graphics-demo
+  mkdir -p "$(dirname "$pdf")"
+  rm -f "$pdf"
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  # Run from an unrelated directory: fonts are embedded, nothing is read from cwd.
+  target_dir="${CARGO_TARGET_DIR:-$root/target}"
+  (cd "$tmp" && "$target_dir/release/stavro-graphics-demo" --export-pdf "$pdf" >"$tmp/placements.json")
+  validate "$pdf" "$tmp/placements.json"
+  echo "PDF: $pdf"
+}
+
+case "${1:-}" in
+  check) check ;;
+  build) build ;;
+  package) package ;;
+  export) export_pdf ;;
+  *) echo "usage: $0 {check|build|package|export}" >&2; exit 2 ;;
+esac
