@@ -2,76 +2,23 @@
 #![forbid(unsafe_code)]
 use stavro_graphics as graphics;
 
-use graphics::{dispatch, Event, FontId, Glyph, Point, Rect, Reply, Rgba, Transform};
+use graphics::recording::{self, MonospaceMeasure, Op};
+use graphics::{dispatch, Event, FontId, Point, Rect, Reply, Rgba, TextError, Transform};
 use stavro_graphics_demo::ChartView;
 use std::time::Duration;
 
-fn fixture_id(c: char) -> Option<u32> {
+fn fixture_id(c: char) -> Option<u16> {
     // Fake IDs deliberately differ from character codes. Only the test recorder uses them.
-    Some(1000 + c as u32)
+    Some(MonospaceMeasure::glyph_id(c))
 }
 
+/// The monospace `48 + 12 * i` fixture: a synthetic 12-unit advance per character.
 fn view() -> ChartView {
-    ChartView::new(FontId(7), fixture_id).unwrap()
+    ChartView::new(&[FontId(7)], &MonospaceMeasure::new(12.)).unwrap()
 }
 
 fn send(v: &mut ChartView, e: Event<'_>, ms: u64) -> Reply {
     dispatch(v, e, Duration::from_millis(ms))
-}
-
-#[derive(Debug, Clone, PartialEq)]
-enum Op {
-    Save,
-    Restore,
-    Map(Transform),
-    Fill(Rect, Rgba),
-    Clip(Rect),
-    Line(Point, Point, f64),
-    Text(FontId, f64, Vec<Glyph>),
-}
-
-// The test backend owns the recorded operations. The view only sees a painter.
-mod recording {
-    use super::*;
-
-    #[derive(Default)]
-    pub(super) struct Surface {
-        pub(super) ops: Vec<Op>,
-    }
-
-    impl Surface {
-        // Each borrow starts a new recording on this particular surface.
-        pub(super) fn painter(&mut self) -> impl graphics::Painter + '_ {
-            self.ops.clear();
-            RecordingPainter(&mut self.ops)
-        }
-    }
-
-    struct RecordingPainter<'a>(&'a mut Vec<Op>);
-
-    impl graphics::Painter for RecordingPainter<'_> {
-        fn save(&mut self) {
-            self.0.push(Op::Save)
-        }
-        fn restore(&mut self) {
-            self.0.push(Op::Restore)
-        }
-        fn transform(&mut self, t: Transform) {
-            self.0.push(Op::Map(t))
-        }
-        fn clip(&mut self, r: Rect) {
-            self.0.push(Op::Clip(r))
-        }
-        fn fill(&mut self, r: Rect, color: Rgba) {
-            self.0.push(Op::Fill(r, color))
-        }
-        fn line(&mut self, a: Point, b: Point, w: f64, _: Rgba) {
-            self.0.push(Op::Line(a, b, w))
-        }
-        fn glyphs(&mut self, f: FontId, size: f64, g: &[Glyph], _: Rgba) {
-            self.0.push(Op::Text(f, size, g.to_vec()))
-        }
-    }
 }
 
 fn draw(view: &dyn graphics::View, surface: &mut recording::Surface) {
@@ -107,7 +54,7 @@ fn alpha(v: &ChartView) -> u8 {
 #[test]
 fn painter_records_page_scoped_clip_and_positioned_glyphs() {
     let ops = paint(&view());
-    let [Op::Save, Op::Map(t), Op::Fill(page, _), Op::Save, Op::Clip(clip), Op::Line(a, b, w), Op::Restore, Op::Text(font, _, run), Op::Restore] =
+    let [Op::Save, Op::Map(t), Op::Fill(page, _), Op::Save, Op::Clip(clip), Op::Line(a, b, w, _), Op::Restore, Op::Text(font, size, run, _), Op::Restore] =
         ops.as_slice()
     else {
         panic!("Unexpected operation sequence {ops:?}")
@@ -123,6 +70,7 @@ fn painter_records_page_scoped_clip_and_positioned_glyphs() {
     assert_eq!(*clip, Rect(48., 44., 324., 8.));
     assert_eq!((*a, *b, *w), (Point(24., 48.), Point(396., 48.), 1.));
     assert_eq!(*font, FontId(7));
+    assert_eq!(*size, stavro_graphics_demo::TEXT_SIZE);
     let text = "GCWe lift our voices together";
     assert_eq!(run.len(), text.len());
     for (g, c) in run.iter().zip(text.chars()) {
@@ -136,8 +84,15 @@ fn painter_records_page_scoped_clip_and_positioned_glyphs() {
 
 #[test]
 fn missing_glyph_identifies_the_character() {
-    let missing = ChartView::new(FontId(7), |c| if c == 'v' { None } else { fixture_id(c) });
-    assert!(matches!(missing, Err('v')));
+    let measure = MonospaceMeasure {
+        advance: 12.,
+        missing: vec!['v'],
+    };
+    let missing = ChartView::new(&[FontId(7)], &measure);
+    assert_eq!(
+        missing.err(),
+        Some(TextError::MissingGlyph { ch: 'v', byte: 12 })
+    );
 }
 
 #[test]
@@ -365,7 +320,7 @@ fn nested_chart_composes_transforms_intersects_clips_and_maps_clicks() {
                 Op::Restore => (local, visible) = stack.pop().unwrap(),
                 Op::Map(t) => local = t.to_page(local),
                 Op::Clip(r) => visible &= r.contains(local),
-                Op::Line(Point(x, 48.), Point(end, 48.), _) => {
+                Op::Line(Point(x, 48.), Point(end, 48.), _, _) => {
                     rule = visible && local.1 == 48. && (x..end).contains(&local.0);
                 }
                 Op::Fill(r, MARK) => marker = visible && r.contains(local),

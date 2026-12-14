@@ -1,10 +1,21 @@
-//! Stavro Graphics provides two portable traits, [View] and [Painter].
+//! Stavro Graphics provides two portable traits, [View] and [Painter], and a
+//! portable text measurement trait, [TextMeasure].
+//!
 //! The host handles input and timing and owns a backend-specific Surface.
-//! The view borrows a painter for one render call.
+//! The view borrows a painter for one render call. A backend implements
+//! [Painter] for its surfaces and [TextMeasure] over the same font bytes, so a
+//! view can shape, measure and anchor text without depending on the renderer.
 //! The portable traits work without a native window or GPU.
 #![forbid(unsafe_code)]
 
 use std::time::Duration;
+
+pub mod recording;
+mod text;
+
+pub use text::{
+    LaidOutLine, PlacedRun, ShapedGlyph, ShapedRun, TextError, TextLayout, TextMeasure, TextStyle,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Point(pub f64, pub f64);
@@ -27,6 +38,11 @@ pub struct Transform {
 }
 
 impl Transform {
+    pub const IDENTITY: Transform = Transform {
+        offset: Point(0., 0.),
+        scale: 1.,
+    };
+
     pub fn to_view(self, Point(x, y): Point) -> Point {
         Point(
             self.offset.0 + x * self.scale,
@@ -42,21 +58,32 @@ impl Transform {
 }
 
 /// Red, green, blue and alpha in that order, each from 0 through 255.
+/// Colors are unpremultiplied sRGB.
 pub type Rgba = [u8; 4];
 
-/// Key into the renderer's font resources. Both sides use the same font bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Key into the backend's font resources. The backend assigns it when it
+/// loads a face from bundled bytes; [TextMeasure] and [Painter] use the same
+/// key for the same face. One `FontId` names exactly one face, never a
+/// system lookup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FontId(pub u32);
 
+/// An OpenType glyph index in a particular face. `0` is `.notdef` and is
+/// never a valid glyph to draw.
+pub type GlyphId = u16;
+
+/// One glyph positioned at its baseline origin, in the painter's current
+/// logical coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Glyph {
-    pub id: u32,
+    pub id: GlyphId,
     pub baseline: Point,
 }
 
 /// Draw into the current target. A backend can supply this through its
 /// concrete Surface without exposing that type to a [View].
-/// All coordinates are logical. Save and restore cover both transform and clip.
+/// All coordinates are logical, top-left origin, x right and y down.
+/// Save and restore cover both transform and clip.
 pub trait Painter {
     fn save(&mut self);
     fn restore(&mut self);
@@ -66,7 +93,12 @@ pub trait Painter {
     /// Intersect the existing clip with this rectangle under the current transform.
     fn clip(&mut self, rect: Rect);
     fn fill(&mut self, rect: Rect, color: Rgba);
+    /// A stroked segment with butt caps.
     fn line(&mut self, from: Point, to: Point, width: f64, color: Rgba);
+    /// One positioned glyph run in one face at one size (in logical units per
+    /// em). Glyph IDs belong to `font`, usually obtained from [TextMeasure].
+    /// A backend reports an unknown font or an invalid glyph through its
+    /// Surface rather than substituting another face.
     fn glyphs(&mut self, font: FontId, size: f64, glyphs: &[Glyph], color: Rgba);
 }
 

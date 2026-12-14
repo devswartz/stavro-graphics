@@ -4,10 +4,23 @@
 
 use stavro_graphics as graphics;
 
-use graphics::{FontId, Glyph, Point, Rect, Reply, Transform};
+use graphics::{
+    FontId, PlacedRun, Point, Rect, Reply, TextError, TextMeasure, TextStyle, Transform,
+};
 use std::time::Duration;
 
-const WORD: Rect = Rect(192., 108., 72., 32.);
+const LYRIC: &str = "We lift our voices together";
+/// Byte range of the selectable word "voices".
+const WORD_BYTES: std::ops::Range<usize> = 12..18;
+/// Chords and the byte of the lyric each one sits over: G over "W", C over "v".
+const CHORDS: [(&str, usize); 2] = [("G", 0), ("C", 12)];
+const TEXT_LEFT: f64 = 48.;
+const LYRIC_BASELINE: f64 = 128.;
+const CHORD_BASELINE: f64 = 88.;
+/// Vertical extent of the word highlight and hit region.
+const WORD_TOP: f64 = 108.;
+const WORD_HEIGHT: f64 = 32.;
+pub const TEXT_SIZE: f64 = 19.;
 const ORIGIN: Point = Point(24., 24.);
 const DURATION: Duration = Duration::from_millis(200);
 
@@ -15,8 +28,8 @@ const DURATION: Duration = Duration::from_millis(200);
 pub const PRINT_SHEET_POINTS: (u32, u32) = (612, 792);
 
 pub struct ChartView {
-    font: FontId,
-    run: Vec<Glyph>,
+    runs: Vec<PlacedRun>,
+    word: Rect,
     transform: Transform,
     selected: bool,
     opacity: f64,
@@ -24,24 +37,30 @@ pub struct ChartView {
 }
 
 impl ChartView {
-    /// Resolve this fixed ASCII fixture once. The native host supplies actual
-    /// font glyph IDs. Failure identifies the first unsupported character.
-    pub fn new(font: FontId, mut lookup: impl FnMut(char) -> Option<u32>) -> Result<Self, char> {
-        let lyric = "We lift our voices together"
-            .chars()
-            .enumerate()
-            .map(|(i, c)| (c, Point(48. + 12. * i as f64, 128.)));
-        let mut run = Vec::new();
-        for (c, baseline) in [('G', Point(48., 88.)), ('C', Point(192., 88.))]
-            .into_iter()
-            .chain(lyric)
-        {
-            let id = lookup(c).filter(|id| *id != 0).ok_or(c)?;
-            run.push(Glyph { id, baseline });
+    /// Shape the lyric and chords once with the backend's measure. Chords
+    /// anchor to the start of their syllable's cluster, so proportional fonts
+    /// and kerning move them with the text. `fonts` is the bundled fallback
+    /// list. Failure names the first character no bundled face covers.
+    pub fn new(fonts: &[FontId], measure: &dyn TextMeasure) -> Result<Self, TextError> {
+        let style = TextStyle {
+            fonts,
+            size: TEXT_SIZE,
+        };
+        let lyric = measure.layout(LYRIC, style, f64::INFINITY)?;
+        let line = lyric.lines.first().ok_or(TextError::InvalidStyle)?;
+        let mut runs = Vec::new();
+        for (chord, byte) in CHORDS {
+            let x = TEXT_LEFT + line.x_at(byte);
+            let shaped = measure.layout(chord, style, f64::INFINITY)?;
+            for l in &shaped.lines {
+                l.place_into(Point(x, CHORD_BASELINE), &mut runs);
+            }
         }
+        line.place_into(Point(TEXT_LEFT, LYRIC_BASELINE), &mut runs);
+        let (start, end) = (line.x_at(WORD_BYTES.start), line.x_at(WORD_BYTES.end));
         Ok(Self {
-            font,
-            run,
+            runs,
+            word: Rect(TEXT_LEFT + start, WORD_TOP, end - start, WORD_HEIGHT),
             transform: Transform {
                 offset: ORIGIN,
                 scale: 1.,
@@ -50,6 +69,16 @@ impl ChartView {
             opacity: 0.,
             fade: None,
         })
+    }
+
+    /// The highlight and hit region of "voices" in page units.
+    pub fn word_bounds(&self) -> Rect {
+        self.word
+    }
+
+    /// The current page-to-view transform.
+    pub fn transform(&self) -> Transform {
+        self.transform
     }
 
     /// Draw both reference states through the normal View implementation.
@@ -89,15 +118,20 @@ impl graphics::View for ChartView {
         painter.clip(Rect(48., 44., 324., 8.));
         painter.line(Point(24., 48.), Point(396., 48.), 1., [147, 124, 92, 255]);
         painter.restore();
-        painter.glyphs(self.font, 19., &self.run, [32, 39, 47, 255]);
+        for run in &self.runs {
+            run.draw(painter, [32, 39, 47, 255]);
+        }
         if self.opacity > 0. {
-            painter.fill(WORD, [228, 161, 47, (96. * self.opacity).round() as u8]);
+            painter.fill(
+                self.word,
+                [228, 161, 47, (96. * self.opacity).round() as u8],
+            );
         }
         painter.restore();
     }
 
     fn on_click(&mut self, at: Point, now: Duration) -> Reply {
-        if !WORD.contains(self.transform.to_page(at)) {
+        if !self.word.contains(self.transform.to_page(at)) {
             return Reply::default();
         }
         self.sample(now);
