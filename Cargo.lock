@@ -82,6 +82,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "chordsketch-chordpro"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f852a473ec641baa78d3c2c549166f573e578a449dcf79aebf2ca098860ec789"
+
+[[package]]
 name = "clang-sys"
 version = "1.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -512,7 +518,10 @@ version = "0.1.0"
 name = "stavro-graphics-demo"
 version = "0.1.0"
 dependencies = [
+ "chordsketch-chordpro",
+ "serde_json",
  "stavro-graphics",
+ "stavro-graphics-skia",
 ]
 
 [[package]]

@@ -5,4 +5,11 @@ edition = "2021"
 publish = false
 
 [dependencies]
+chordsketch-chordpro = "=0.10.0"
+serde_json = "1.0.157"
 stavro-graphics = { path = ".." }
+stavro-graphics-skia = { path = "../skia" }
+
+[[bin]]
+name = "stavro-graphics-demo"
+path = "src/main.rs"

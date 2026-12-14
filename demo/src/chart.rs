@@ -1,0 +1,628 @@
+//! The fixture chart: a ChordPro song parsed by `chordsketch-chordpro`,
+//! shaped and wrapped through the portable [TextMeasure], with chords
+//! anchored to exact bytes of the lyric and one hand-placed two-note staff.
+//! All geometry is in page units (logical points at 100%).
+
+use crate::interact::Interaction;
+use chordsketch_chordpro::ast::{DirectiveKind, Line};
+use stavro_graphics::{
+    FontId, Painter, PlacedRun, Point, Rect, Reply, TextError, TextMeasure, TextStyle, View,
+};
+use std::time::Duration;
+
+/// The bundled fixture, an original chart written for this project.
+pub const FIXTURE: &str = include_str!("../../assets/fixture/chart.cho");
+
+/// Named page widths in logical points.
+pub const IPAD_PORTRAIT: (&str, f64) = ("ipad-portrait", 768.);
+pub const MAC_WINDOW: (&str, f64) = ("mac-window", 1000.);
+/// The width used on the Letter print sheet (so 125% still fits the sheet).
+pub const PRINT: (&str, f64) = ("print", 440.);
+
+const MARGIN: f64 = 20.;
+const REFERENCE_SIZE: f64 = 16.;
+const TITLE_SIZE: f64 = 24.;
+const LABEL_SIZE: f64 = 12.;
+const CHORD_SIZE: f64 = 12.;
+/// Room above each visual lyric line for its chords.
+const CHORD_ROW: f64 = 12.;
+/// SMuFL: the em is four staff spaces.
+const STAFF_SPACE: f64 = 7.;
+const STEM_LENGTH: f64 = 3.5;
+
+const PAPER: [u8; 4] = [255, 253, 248, 255];
+const INK: [u8; 4] = [32, 39, 47, 255];
+const MUTED: [u8; 4] = [120, 104, 80, 255];
+const CHORD: [u8; 4] = [24, 84, 160, 255];
+const RULE: [u8; 4] = [147, 124, 92, 255];
+const HIGHLIGHT: [u8; 3] = [228, 161, 47];
+
+#[derive(Debug)]
+pub enum ChartError {
+    Text(TextError),
+    /// The ChordPro source did not parse.
+    Parse(String),
+    /// The SMuFL metadata lacked a value the staff needs.
+    Metadata(String),
+}
+
+impl std::fmt::Display for ChartError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ChartError::Text(e) => write!(f, "text layout failed: {e}"),
+            ChartError::Parse(e) => write!(f, "chart source does not parse: {e}"),
+            ChartError::Metadata(e) => write!(f, "SMuFL metadata: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for ChartError {}
+
+impl From<TextError> for ChartError {
+    fn from(e: TextError) -> Self {
+        ChartError::Text(e)
+    }
+}
+
+/// Everything the chart needs from the host, besides a [TextMeasure].
+#[derive(Clone, Copy)]
+pub struct ChartConfig<'a> {
+    /// Text faces in fallback order (Latin first, then Hangul).
+    pub text_fonts: &'a [FontId],
+    /// The SMuFL face used for noteheads.
+    pub music_font: FontId,
+    /// The face's SMuFL metadata JSON (anchors and engraving defaults).
+    pub smufl_metadata: &'a str,
+    /// Page width in logical points; content wraps to this minus margins.
+    pub width: f64,
+    /// Lyric size in logical points per em; chords, title, label, staff and
+    /// spacing scale with it (16 is the reference size).
+    pub lyric_size: f64,
+}
+
+/// A selectable word. A word that wraps has one rect per visual line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Word {
+    pub text: String,
+    /// Page-unit hit and highlight rectangles.
+    pub rects: Vec<Rect>,
+}
+
+/// One chord and where it was placed, for tests and accessibility.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlacedChord {
+    pub name: String,
+    /// Index into [FixtureChart::lyric_lines].
+    pub line: usize,
+    /// Byte of the lyric text the chord precedes.
+    pub byte: usize,
+    /// Page position of the chord's origin.
+    pub at: Point,
+}
+
+/// A lyric line as laid out: its text, its visual lines and their baselines.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LyricLine {
+    pub text: String,
+    /// Baseline y in page units of each visual line.
+    pub baselines: Vec<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Staff {
+    pub left: f64,
+    pub right: f64,
+    pub top: f64,
+    pub space: f64,
+    pub line_thickness: f64,
+    pub quarter: Note,
+    pub half: Note,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Note {
+    pub codepoint: char,
+    /// Glyph origin on the page.
+    pub origin: Point,
+    pub stem: Rect,
+}
+
+pub struct FixtureChart {
+    width: f64,
+    height: f64,
+    /// Scale relative to the 16-unit reference size.
+    k: f64,
+    title: Vec<PlacedRun>,
+    labels: Vec<PlacedRun>,
+    rule: (Point, Point),
+    chords: Vec<PlacedRun>,
+    lyrics: Vec<PlacedRun>,
+    music: Vec<PlacedRun>,
+    placed_chords: Vec<PlacedChord>,
+    lyric_lines: Vec<LyricLine>,
+    words: Vec<Word>,
+    staff: Staff,
+    selected_word: Option<usize>,
+    state: Interaction,
+}
+
+struct Smufl {
+    stem_thickness: f64,
+    staff_line_thickness: f64,
+    black_up_se: (f64, f64),
+    half_down_nw: (f64, f64),
+}
+
+fn smufl(json: &str) -> Result<Smufl, ChartError> {
+    let v: serde_json::Value =
+        serde_json::from_str(json).map_err(|e| ChartError::Metadata(e.to_string()))?;
+    let num = |p: &serde_json::Value, what: &str| {
+        p.as_f64()
+            .ok_or_else(|| ChartError::Metadata(format!("missing {what}")))
+    };
+    let anchor = |glyph: &str, name: &str| -> Result<(f64, f64), ChartError> {
+        let a = &v["glyphsWithAnchors"][glyph][name];
+        Ok((
+            num(&a[0], &format!("{glyph}.{name}"))?,
+            num(&a[1], &format!("{glyph}.{name}"))?,
+        ))
+    };
+    Ok(Smufl {
+        stem_thickness: num(&v["engravingDefaults"]["stemThickness"], "stemThickness")?,
+        staff_line_thickness: num(
+            &v["engravingDefaults"]["staffLineThickness"],
+            "staffLineThickness",
+        )?,
+        black_up_se: anchor("noteheadBlack", "stemUpSE")?,
+        half_down_nw: anchor("noteheadHalf", "stemDownNW")?,
+    })
+}
+
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '\'' || c == '’'
+}
+
+impl FixtureChart {
+    /// Lay out the bundled fixture.
+    pub fn new(config: &ChartConfig<'_>, measure: &dyn TextMeasure) -> Result<Self, ChartError> {
+        Self::from_source(FIXTURE, config, measure)
+    }
+
+    pub fn from_source(
+        source: &str,
+        config: &ChartConfig<'_>,
+        measure: &dyn TextMeasure,
+    ) -> Result<Self, ChartError> {
+        let song =
+            chordsketch_chordpro::parse(source).map_err(|e| ChartError::Parse(e.to_string()))?;
+        let metrics = smufl(config.smufl_metadata)?;
+        if !(config.lyric_size.is_finite() && config.lyric_size > 0.) {
+            return Err(TextError::InvalidStyle.into());
+        }
+        let k = config.lyric_size / REFERENCE_SIZE;
+        let margin = MARGIN * k;
+        let content = config.width - 2. * margin;
+        let style = |size| TextStyle {
+            fonts: config.text_fonts,
+            size: size * k,
+        };
+
+        let mut chart = Self {
+            width: config.width,
+            height: 0.,
+            k,
+            title: Vec::new(),
+            labels: Vec::new(),
+            rule: (Point(0., 0.), Point(0., 0.)),
+            chords: Vec::new(),
+            lyrics: Vec::new(),
+            music: Vec::new(),
+            placed_chords: Vec::new(),
+            lyric_lines: Vec::new(),
+            words: Vec::new(),
+            staff: Staff {
+                left: 0.,
+                right: 0.,
+                top: 0.,
+                space: STAFF_SPACE * k,
+                line_thickness: 0.,
+                quarter: Note {
+                    codepoint: '\u{E0A4}',
+                    origin: Point(0., 0.),
+                    stem: Rect(0., 0., 0., 0.),
+                },
+                half: Note {
+                    codepoint: '\u{E0A3}',
+                    origin: Point(0., 0.),
+                    stem: Rect(0., 0., 0., 0.),
+                },
+            },
+            selected_word: None,
+            state: Interaction::new(),
+        };
+
+        let mut y = margin;
+        if let Some(title) = &song.metadata.title {
+            let l = measure.layout(title, style(TITLE_SIZE), content)?;
+            for line in &l.lines {
+                line.place_into(Point(margin, y + line.baseline), &mut chart.title);
+            }
+            y += l.height + 6. * k;
+            chart.rule = (Point(margin, y), Point(margin + content, y));
+            y += 8. * k;
+        }
+
+        for line in &song.lines {
+            match line {
+                Line::Directive(d) if d.kind.section_label().is_some() => {
+                    if let Some(h) = d.section_heading() {
+                        let text = h.value.unwrap_or_else(|| h.label.to_string());
+                        let l = measure.layout(&text, style(LABEL_SIZE), content)?;
+                        y += 6. * k;
+                        for line in &l.lines {
+                            line.place_into(Point(margin, y + line.baseline), &mut chart.labels);
+                        }
+                        y += l.height + 2. * k;
+                    }
+                }
+                Line::Lyrics(ll) => {
+                    y = chart.lay_lyrics(
+                        ll,
+                        measure,
+                        &style(REFERENCE_SIZE),
+                        &style(CHORD_SIZE),
+                        content,
+                        y,
+                    )?;
+                }
+                Line::Directive(d)
+                    if d.kind == DirectiveKind::EndOfVerse
+                        || d.kind == DirectiveKind::EndOfChorus =>
+                {
+                    y += 6. * k;
+                }
+                _ => {}
+            }
+        }
+
+        y += 16. * k;
+        chart.lay_staff(&metrics, config, measure, margin, content, y + 2. * k)?;
+        chart.height = chart.staff.top + 4. * chart.staff.space + margin;
+        Ok(chart)
+    }
+
+    fn lay_lyrics(
+        &mut self,
+        line: &chordsketch_chordpro::ast::LyricsLine,
+        measure: &dyn TextMeasure,
+        lyric: &TextStyle<'_>,
+        chord: &TextStyle<'_>,
+        content: f64,
+        y: f64,
+    ) -> Result<f64, ChartError> {
+        let text = line.text();
+        // Byte offset of each chord within the joined lyric text.
+        let mut anchors = Vec::new();
+        let mut at = 0;
+        for seg in &line.segments {
+            if let Some(c) = &seg.chord {
+                anchors.push((c.display.clone().unwrap_or_else(|| c.name.clone()), at));
+            }
+            at += seg.text.len();
+        }
+        let layout = measure.layout(&text, *lyric, content)?;
+        if layout.lines.is_empty() {
+            return Err(TextError::InvalidStyle.into());
+        }
+        let top = y;
+        // Visual line j sits j chord rows lower; its chord row is above it.
+        let baseline =
+            |j: usize| top + CHORD_ROW * self.k * (j as f64 + 1.) + layout.lines[j].baseline;
+        let mut baselines = Vec::new();
+        for (j, vl) in layout.lines.iter().enumerate() {
+            let b = baseline(j);
+            baselines.push(b);
+            vl.place_into(Point(self.margin(), b), &mut self.lyrics);
+        }
+        let li = self.lyric_lines.len();
+        for (name, byte) in anchors {
+            let vl = layout.line_at(byte).ok_or(TextError::InvalidStyle)?;
+            let j = layout
+                .lines
+                .iter()
+                .position(|l| std::ptr::eq(l, vl))
+                .ok_or(TextError::InvalidStyle)?;
+            let origin = Point(
+                self.margin() + vl.x_at(byte),
+                baselines[j] - vl.ascent + self.k,
+            );
+            let shaped = measure.layout(&name, *chord, f64::INFINITY)?;
+            for l in &shaped.lines {
+                l.place_into(origin, &mut self.chords);
+            }
+            self.placed_chords.push(PlacedChord {
+                name,
+                line: li,
+                byte,
+                at: origin,
+            });
+        }
+
+        // Words: runs of letters and digits, one rect per visual line.
+        let mut start = None;
+        for (i, c) in text.char_indices().chain([(text.len(), ' ')]) {
+            match (is_word_char(c), start) {
+                (true, None) => start = Some(i),
+                (false, Some(s)) => {
+                    start = None;
+                    let mut rects = Vec::new();
+                    for (j, vl) in layout.lines.iter().enumerate() {
+                        let (a, b) = (s.max(vl.range.start), i.min(vl.range.end));
+                        if a < b {
+                            let x0 = vl.x_at(a);
+                            let x1 = vl.x_at(b).max(x0);
+                            rects.push(Rect(
+                                self.margin() + x0,
+                                baselines[j] - vl.ascent,
+                                x1 - x0,
+                                vl.ascent + vl.descent,
+                            ));
+                        }
+                    }
+                    self.words.push(Word {
+                        text: text[s..i].to_owned(),
+                        rects,
+                    });
+                }
+                _ => {}
+            }
+        }
+        let end = *baselines.last().unwrap() + layout.lines.last().unwrap().descent;
+        self.lyric_lines.push(LyricLine { text, baselines });
+        Ok(end + 3. * self.k)
+    }
+
+    fn lay_staff(
+        &mut self,
+        m: &Smufl,
+        config: &ChartConfig<'_>,
+        measure: &dyn TextMeasure,
+        left: f64,
+        content: f64,
+        top: f64,
+    ) -> Result<(), ChartError> {
+        let s = STAFF_SPACE * self.k;
+        let music = TextStyle {
+            fonts: &[config.music_font],
+            size: 4. * s,
+        };
+        let thickness = m.stem_thickness * s;
+        // Heads sit on the bottom space and the top space (M0.md step 2).
+        let q = Point(left + 96., top + 3.5 * s);
+        let h = Point(left + 216., top + 0.5 * s);
+        let up = Rect(
+            q.0 + m.black_up_se.0 * s - thickness,
+            q.1 - m.black_up_se.1 * s - STEM_LENGTH * s,
+            thickness,
+            STEM_LENGTH * s,
+        );
+        let down = Rect(
+            h.0 + m.half_down_nw.0 * s,
+            h.1 - m.half_down_nw.1 * s,
+            thickness,
+            STEM_LENGTH * s,
+        );
+        for (ch, at) in [('\u{E0A4}', q), ('\u{E0A3}', h)] {
+            let l = measure.layout(&ch.to_string(), music, f64::INFINITY)?;
+            for line in &l.lines {
+                line.place_into(at, &mut self.music);
+            }
+        }
+        self.staff = Staff {
+            left,
+            right: left + content,
+            top,
+            space: s,
+            line_thickness: m.staff_line_thickness * s,
+            quarter: Note {
+                codepoint: '\u{E0A4}',
+                origin: q,
+                stem: up,
+            },
+            half: Note {
+                codepoint: '\u{E0A3}',
+                origin: h,
+                stem: down,
+            },
+        };
+        Ok(())
+    }
+
+    /// The printed bounds `(x, y, w, h)` in sheet points of the upper (100%)
+    /// and lower (125%) samples.
+    pub fn print_regions(&self) -> Result<[(f64, f64, f64, f64); 2], String> {
+        let [(u, us), (l, ls)] = print_placements(self.width, self.height)?;
+        Ok([
+            (u.0, u.1, self.width * us, self.height * us),
+            (l.0, l.1, self.width * ls, self.height * ls),
+        ])
+    }
+
+    /// Left page margin; text and staff start here.
+    pub fn margin(&self) -> f64 {
+        MARGIN * self.k
+    }
+
+    pub fn page_size(&self) -> (f64, f64) {
+        (self.width, self.height)
+    }
+    pub fn words(&self) -> &[Word] {
+        &self.words
+    }
+    pub fn chords(&self) -> &[PlacedChord] {
+        &self.placed_chords
+    }
+    pub fn lyric_lines(&self) -> &[LyricLine] {
+        &self.lyric_lines
+    }
+    pub fn staff(&self) -> &Staff {
+        &self.staff
+    }
+    pub fn transform(&self) -> stavro_graphics::Transform {
+        self.state.transform
+    }
+    pub fn selected_word(&self) -> Option<&Word> {
+        self.selected_word
+            .filter(|_| self.state.selected)
+            .map(|i| &self.words[i])
+    }
+    /// True while the fade runs and the host should keep asking for frames.
+    pub fn animating(&self) -> bool {
+        self.state.animating()
+    }
+
+    fn word_at(&self, page: Point) -> Option<usize> {
+        self.words
+            .iter()
+            .position(|w| w.rects.iter().any(|r| r.contains(page)))
+    }
+
+    /// Draw the two Letter-sheet samples through the normal View path:
+    /// 100% with nothing selected, then 125% with `word` selected through a
+    /// real click and a frame after the fade has finished.
+    pub fn render_print_sheet(
+        mut self,
+        word: &str,
+        painter: &mut dyn Painter,
+    ) -> Result<(), String> {
+        let target = self
+            .words
+            .iter()
+            .find(|w| w.text == word)
+            .and_then(|w| w.rects.first().copied())
+            .ok_or_else(|| format!("print word {word:?} is not in the chart"))?;
+        let [(upper, _), (lower, scale)] = print_placements(self.width, self.height)?;
+        self.state.transform = stavro_graphics::Transform {
+            offset: Point(upper.0, upper.1),
+            scale: 1.,
+        };
+        View::render(&self, painter);
+        self.state.transform = stavro_graphics::Transform {
+            offset: Point(lower.0, lower.1),
+            scale,
+        };
+        let click = self
+            .state
+            .transform
+            .to_view(Point(target.0 + target.2 / 2., target.1 + target.3 / 2.));
+        let t0 = Duration::from_secs(1);
+        let reply = self.on_click(click, t0);
+        if !reply.handled {
+            return Err("click on the print word was not handled".into());
+        }
+        self.on_frame(t0 + Duration::from_millis(200));
+        if self.animating() {
+            return Err("fade did not finish".into());
+        }
+        View::render(&self, painter);
+        Ok(())
+    }
+}
+
+/// Lyric size used on the Letter print sheet.
+pub const PRINT_LYRIC_SIZE: f64 = 12.;
+/// Letter portrait in points.
+pub const SHEET: (f64, f64) = (612., 792.);
+const SHEET_MARGIN: f64 = 24.;
+const SAMPLE_GAP: f64 = 18.;
+
+/// Page origin on the sheet, and scale.
+pub type Placement = ((f64, f64), f64);
+
+/// Where the two print samples go on the Letter sheet: `(origin, scale)` of
+/// the upper (100%) and lower (125%) sample for a page `width` x `height`.
+/// Each is centred horizontally; the upper sits 30 pt from the top and the
+/// lower follows it after an 18 pt gap. Fails if the lower would cross the
+/// bottom margin.
+pub fn print_placements(width: f64, height: f64) -> Result<[Placement; 2], String> {
+    let upper = ((((SHEET.0 - width) / 2.).max(0.), 30.), 1.);
+    let lower_y = 30. + height + SAMPLE_GAP;
+    let lower = ((((SHEET.0 - 1.25 * width) / 2.), lower_y), 1.25);
+    if lower.0 .0 < SHEET_MARGIN * 0.5 || lower_y + 1.25 * height > SHEET.1 - SHEET_MARGIN {
+        return Err(format!(
+            "a {width} x {height} chart does not fit twice on a Letter sheet"
+        ));
+    }
+    Ok([upper, lower])
+}
+
+impl View for FixtureChart {
+    fn render(&self, p: &mut dyn Painter) {
+        p.save();
+        p.transform(self.state.transform);
+        p.fill(Rect(0., 0., self.width, self.height), PAPER);
+        p.save();
+        p.clip(Rect(
+            self.margin(),
+            self.rule.0 .1 - 4.,
+            self.width - 2. * self.margin(),
+            8.,
+        ));
+        p.line(self.rule.0, self.rule.1, 1., RULE);
+        p.restore();
+        if let (Some(i), true) = (self.selected_word, self.state.opacity > 0.) {
+            let [r, g, b] = HIGHLIGHT;
+            let a = (96. * self.state.opacity).round() as u8;
+            for rect in &self.words[i].rects {
+                p.fill(*rect, [r, g, b, a]);
+            }
+        }
+        for run in &self.title {
+            run.draw(p, INK);
+        }
+        for run in &self.labels {
+            run.draw(p, MUTED);
+        }
+        for run in &self.chords {
+            run.draw(p, CHORD);
+        }
+        for run in &self.lyrics {
+            run.draw(p, INK);
+        }
+        let s = &self.staff;
+        for i in 0..5u8 {
+            let y = s.top + s.space * f64::from(i);
+            p.line(Point(s.left, y), Point(s.right, y), s.line_thickness, INK);
+        }
+        for run in &self.music {
+            run.draw(p, INK);
+        }
+        p.fill(s.quarter.stem, INK);
+        p.fill(s.half.stem, INK);
+        p.restore();
+    }
+
+    fn on_click(&mut self, at: Point, now: Duration) -> Reply {
+        let Some(hit) = self.word_at(self.state.transform.to_page(at)) else {
+            return Reply::default();
+        };
+        if self.selected_word == Some(hit) {
+            self.state.toggle(now)
+        } else {
+            self.selected_word = Some(hit);
+            self.state.reselect(now)
+        }
+    }
+
+    fn on_key(&mut self, key: &str, now: Duration) -> Reply {
+        self.state.key(key, now)
+    }
+
+    fn on_zoom(&mut self, anchor: Point, factor: f64, now: Duration) -> Reply {
+        self.state.zoom(anchor, factor, now)
+    }
+
+    fn on_frame(&mut self, now: Duration) -> Reply {
+        self.state.frame(now)
+    }
+}
