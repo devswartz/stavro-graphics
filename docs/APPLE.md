@@ -208,7 +208,11 @@ The `testflight` job is **disabled** (`if: false`) until signing is set up. It n
 - Unsigned Release `xcodebuild` of the macOS app.
 - The app's headless `--export-pdf`, validated with poppler (`scripts/validate-pdf.py`: every check passes).
 - The demo's headless export through `scripts/macos.sh export`.
-- The app launches in a GUI session, and its window exposes the native toolbar (Zoom Out, Zoom (Z), Zoom In, Export PDF) through the accessibility API.
+- `scripts/macos.sh package`: the ad-hoc signed `.app` tar.gz, and the app's own PDF validated with poppler, all 21 checks.
+- The app, unpacked from that tar.gz, launches in a GUI session. Checked through the accessibility API (System Events), because the remote session cannot take screenshots:
+  - The window "Stavro Graphics M0" has the native toolbar: Zoom Out, Zoom (Z), Zoom In, Export PDF.
+  - The "Chart" group exposes 29 text elements in reading order with top-down screen frames.
+  - Pressing the toolbar buttons rescales and moves those elements, so the toolbar, engine, re-render and accessibility path is live.
 - The Swift package builds for `arm64-apple-ios17.0` against the iPhoneOS SDK (`swift build --triple arm64-apple-ios17.0`), and the iPad app sources type-check against it, with no warnings.
 
 **Not verified yet** (first CI run or a device):
@@ -216,5 +220,6 @@ The `testflight` job is **disabled** (`if: false`) until signing is set up. It n
 - The arm64 macOS slice and the iOS Simulator slice.
 - A full `xcodebuild` of the iPad app target. Xcode 26.3 with no iOS platform runtime installed has no `generic/platform=iOS` destination, and `actool` refuses to compile the iOS asset catalog. CI's runner has the runtimes.
 - TestFlight.
-- Interactive behaviour by hand: trackpad magnify feel, Pencil pressure on hardware, display-link start and stop on screen.
+- What the window looks like (no screenshot was possible remotely).
+- Interactive behaviour by hand: click selection and fade, trackpad magnify, scrolling, Pencil pressure on hardware, display-link start and stop on screen.
 - VoiceOver.

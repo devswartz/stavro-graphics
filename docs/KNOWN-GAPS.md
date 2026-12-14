@@ -25,8 +25,8 @@ Logged, not fixed in this milestone.
 - **Ink is not printed.** The PDF sheet is built from a fresh chart, so
   Pencil ink and the current zoom/pan are not part of the export; it always
   prints the fixed comparison sheet.
-- **Accessibility is a stub** (see `apple/ACCESSIBILITY.md`): no caching,
-  change notifications or actions, and not yet tried with VoiceOver.
+- **Accessibility is a stub** (see `apple/ACCESSIBILITY.md`): no change
+  notifications or actions, and not yet tried with VoiceOver.
 - **The iPad app target is built only in CI.** Without an iOS platform
   runtime, Xcode 26.3 offers no iOS destination and `actool` refuses the asset
   catalog. Locally the Swift package and the app sources are checked against

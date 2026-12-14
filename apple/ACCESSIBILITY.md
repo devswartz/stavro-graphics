@@ -20,12 +20,17 @@ drawn image, so without help VoiceOver sees an empty view.
   - iPad: `ChartUIView` is an accessibility container whose
     `accessibilityElements` are `UIAccessibilityElement`s with frames in
     container space. Title and sections carry the `.header` trait.
-  - Elements are rebuilt on every query. Not yet tried with VoiceOver.
+  - Elements are kept (AppKit does not retain returned children) and
+    rebuilt only when the visible engine elements change. The macOS frames
+    are given in parent space, flipped by hand, because parent space is
+    bottom-up even for a flipped view.
+  - On macOS, the accessibility API (System Events) lists the "Chart" group
+    with 29 static texts in reading order, top-down on screen, and they
+    move when the toolbar zooms. Not yet tried with VoiceOver.
 
 ## Plan
 
-1. **Cache and notify.** Rebuild elements only when a `Reply` says
-   `repaint` after layout, zoom, pan or re-wrap. Then post
+1. **Notify.** After layout, zoom, pan or re-wrap changes the elements, post
    `NSAccessibility.post(element:notification: .layoutChanged)` on macOS and
    `UIAccessibility.post(notification: .layoutChanged, argument:)` on iPad.
    The selection fade must not trigger these posts.
