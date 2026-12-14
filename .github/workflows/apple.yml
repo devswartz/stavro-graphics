@@ -148,18 +148,17 @@ jobs:
           printf 'Unsigned prototype: after extracting, run `xattr -dr com.apple.quarantine "Stavro Graphics M0.app"`.\n' >> "$GITHUB_STEP_SUMMARY"
 
   # ------------------------------------------------------------------------
-  # DISABLED: TestFlight upload of the iPad app.
-  # Enable only when Devon says so: drop ONLY the leading `false &&` from the
-  # `if:` below once Devon confirms the App Store Connect record (the rest keeps
-  # it off fork PRs: it can run only on push to main or workflow_dispatch). Add the secrets
-  # ASC_KEY_ID, ASC_ISSUER_ID, ASC_PRIVATE_KEY (the .p8 contents) and
+  # TestFlight upload of the iPad app (enabled; App Store Connect record
+  # com.stavrolabs.graphics.m0 exists). Runs ONLY on push to main or
+  # workflow_dispatch, never on pull_request (fork PRs get no secrets here).
+  # Repository secrets used: ASC_KEY_ID, ASC_ISSUER_ID, ASC_PRIVATE_KEY (the .p8 contents) and
   # APPLE_TEAM_ID to the repository. No secrets are in this file.
   # Signing is cloud-managed: xcodebuild -allowProvisioningUpdates with the
   # App Store Connect API key; no certificates or profiles on the runner.
   # ------------------------------------------------------------------------
   testflight:
-    name: TestFlight (DISABLED)
-    if: false && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    name: TestFlight (iPad)
+    if: (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
     needs: apple
     runs-on: macos-15
     timeout-minutes: 90
@@ -260,8 +259,8 @@ jobs:
           ipa="$(ls build/export/*.ipa)"
           xcrun altool --validate-app -f "$ipa" -t ios \
             --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" 2>&1 | tee build/validate.log
-          if /usr/bin/grep -q "FAILED" build/validate.log; then
-            echo "::error::altool validation FAILED"; exit 1
+          if /usr/bin/grep -qE "FAILED|ERROR" build/validate.log; then
+            echo "::error::altool validation reported FAILED or ERROR"; exit 1
           fi
           /usr/bin/grep -q "No errors validating" build/validate.log \
             || { echo "::error::altool did not report a clean validation"; exit 1; }
@@ -272,8 +271,8 @@ jobs:
           ipa="$(ls build/export/*.ipa)"
           xcrun altool --upload-app -f "$ipa" -t ios \
             --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" 2>&1 | tee build/upload.log
-          if /usr/bin/grep -q "FAILED" build/upload.log; then
-            echo "::error::altool upload FAILED"; exit 1
+          if /usr/bin/grep -qE "FAILED|ERROR" build/upload.log; then
+            echo "::error::altool upload reported FAILED or ERROR"; exit 1
           fi
           /usr/bin/grep -q "No errors uploading" build/upload.log \
             || { echo "::error::altool did not report a clean upload"; exit 1; }

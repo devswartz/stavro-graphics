@@ -172,7 +172,7 @@ same thing is not built twice. It does the following, in order:
 8. Builds the iOS Simulator and unsigned iOS device builds.
 9. Uploads the app tar.gz (`Stavro-Graphics-M0-macos-arm64-<sha>-r<attempt>.tar.gz`) and both PDFs.
 
-The `testflight` job is **disabled** (`if: false`) until signing is set up. It needs four repository secrets, of which none exist yet: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_PRIVATE_KEY` and `APPLE_TEAM_ID`. When enabled, it does the following:
+The `testflight` job is **enabled**: it runs only on push to `main` or `workflow_dispatch`, never on pull requests. It needs four repository secrets (set): `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_PRIVATE_KEY` and `APPLE_TEAM_ID`. It does the following:
 
 1. Writes the key to `~/.appstoreconnect/private_keys/AuthKey_<id>.p8`.
 2. Sets version `0.1.<run>` and a literal `CFBundleVersion` with PlistBuddy.
