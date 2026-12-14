@@ -1,0 +1,22 @@
+[package]
+name = "stavro-graphics-ffi"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "UniFFI edge crate: the demo chart view for native Swift hosts (AppKit, UIKit/SwiftUI)."
+
+[lib]
+name = "stavro_graphics_ffi"
+# `lib` for the Rust tests, `cdylib` so uniffi-bindgen can read the metadata
+# in library mode on Linux. Apple staticlibs are built with
+# `cargo rustc --crate-type staticlib` (scripts/apple-xcframework.sh), so the
+# workspace build never links a staticlib it does not need.
+crate-type = ["lib", "cdylib"]
+
+[dependencies]
+# Pinned: generated Swift bindings must match the scaffolding exactly, and
+# ffi/uniffi-bindgen pins the same version.
+uniffi = "=0.33.0"
+stavro-graphics = { path = ".." }
+stavro-graphics-skia = { path = "../skia" }
+stavro-graphics-demo = { path = "../demo" }

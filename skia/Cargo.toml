@@ -7,7 +7,18 @@ description = "Skia backend for Stavro Graphics: raster and PDF surfaces, HarfBu
 
 [dependencies]
 stavro-graphics = { path = ".." }
-skia-safe = { version = "0.159", features = ["textlayout"] }
+# Feature pin (docs/APPLE.md "Skia feature pin"). These features give the
+# skia-binaries key `jpegd-jpege-pdf-textlayout`, which the 0.159.0 release
+# publishes for x86_64-unknown-linux-gnu, aarch64-apple-darwin,
+# aarch64-apple-ios and aarch64-apple-ios-sim, so no target builds Skia from
+# source. Adding any feature changes the key: check the release assets first
+# (`gh release view 0.159.0 -R rust-skia/skia-binaries`).
+skia-safe = { version = "=0.159.0", default-features = false, features = [
+    "binary-cache",
+    "embed-icudtl",
+    "pdf",
+    "textlayout",
+] }
 
 [dev-dependencies]
 stavro-graphics-demo = { path = "../demo" }

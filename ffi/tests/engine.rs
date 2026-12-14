@@ -1,0 +1,391 @@
+//! The FFI object API exactly as Swift calls it, minus the C ABI: create,
+//! resize, render to RGBA, input, frames, accessibility text and PDF export.
+//! Runs on Linux with the same Skia raster backend the Apple apps use.
+#![forbid(unsafe_code)]
+
+use stavro_graphics_ffi::*;
+use std::sync::Arc;
+
+const PAPER: [u8; 3] = [255, 253, 248];
+const BACKGROUND: [u8; 3] = [226, 224, 220];
+
+fn engine(page: PageWidth, w: f64, h: f64, scale: f64) -> Arc<ChartEngine> {
+    ChartEngine::new(page, w, h, scale).expect("engine starts")
+}
+
+fn px(f: &Frame, x: u32, y: u32) -> [u8; 4] {
+    let i = (y * f.bytes_per_row + x * 4) as usize;
+    [f.rgba[i], f.rgba[i + 1], f.rgba[i + 2], f.rgba[i + 3]]
+}
+
+fn rgb(p: [u8; 4]) -> [u8; 3] {
+    [p[0], p[1], p[2]]
+}
+
+fn state(e: &ChartEngine) -> EngineState {
+    e.state().unwrap()
+}
+
+/// Centre of `word`'s first rect in view points at the initial transform
+/// (100%, page origin at (24, 24)), from the same layout the engine uses.
+fn word_point(e: &ChartEngine, word: &str) -> (f64, f64) {
+    use stavro_graphics_demo::chart::{ChartConfig, FixtureChart};
+    use stavro_graphics_skia::fonts::bundled;
+    let s = state(e);
+    let book = bundled::book().unwrap();
+    let chart = FixtureChart::new(
+        &ChartConfig {
+            text_fonts: &bundled::TEXT_FALLBACK,
+            music_font: bundled::MUSIC,
+            smufl_metadata: bundled::BRAVURA_METADATA,
+            width: s.page_width,
+            lyric_size: 16.,
+        },
+        &book,
+    )
+    .unwrap();
+    let r = chart.words().iter().find(|w| w.text == word).unwrap().rects[0];
+    (
+        s.offset_x + s.zoom * (r.0 + r.2 / 2.),
+        s.offset_y + s.zoom * (r.1 + r.3 / 2.),
+    )
+}
+
+fn settle(e: &ChartEngine, mut t: f64) -> (f64, u32) {
+    let mut frames = 0;
+    loop {
+        t += 1. / 60.;
+        frames += 1;
+        let r = e.frame(t);
+        assert!(frames < 100, "fade never settled");
+        if !r.wants_frame {
+            return (t, frames);
+        }
+    }
+}
+
+#[test]
+fn renders_rgba_at_the_device_scale_with_paper_on_a_neutral_background() {
+    for scale in [1., 2.] {
+        let e = engine(PageWidth::IpadPortrait, 820., 1100., scale);
+        let f = e.render().unwrap();
+        assert_eq!(
+            (f.width, f.height),
+            ((820. * scale) as u32, (1100. * scale) as u32)
+        );
+        assert_eq!(f.bytes_per_row, f.width * 4);
+        assert_eq!(f.rgba.len() as u32, f.bytes_per_row * f.height);
+        assert_eq!(f.device_scale, scale);
+        // Every pixel is opaque.
+        assert!(f.rgba.chunks(4).all(|p| p[3] == 255));
+        // Page origin is at (24, 24) points.
+        let s = scale as u32;
+        assert_eq!(rgb(px(&f, 10 * s, 10 * s)), BACKGROUND);
+        assert_eq!(rgb(px(&f, 30 * s, 30 * s)), PAPER);
+        // Some ink: dark text pixels exist.
+        assert!(f
+            .rgba
+            .chunks(4)
+            .any(|p| p[0] < 80 && p[1] < 80 && p[2] < 80));
+        assert_eq!(state(&e).renders, 1);
+    }
+}
+
+#[test]
+fn a_click_on_a_word_fades_in_over_200_ms_then_the_engine_goes_idle() {
+    let e = engine(PageWidth::MacWindow, 1100., 900., 2.);
+    let (x, y) = word_point(&e, "lamp");
+    let r = e.click(x, y, 10.0);
+    assert_eq!(
+        r,
+        Reply {
+            handled: true,
+            repaint: true,
+            wants_frame: true
+        }
+    );
+    assert_eq!(state(&e).selected_word.as_deref(), Some("lamp"));
+    assert!(state(&e).animating);
+    let (t, frames) = settle(&e, 10.0);
+    // 200 ms at 60 Hz: 12 frames, the 12th lands at 200 ms and finishes.
+    assert!((12..=13).contains(&frames), "{frames} frames");
+    assert!(!state(&e).animating);
+    // Idle: two seconds of frames request nothing and repaint nothing.
+    for i in 1..=120 {
+        let r = e.frame(t + f64::from(i) / 60.);
+        assert_eq!(r, Reply::default(), "idle frame {i}");
+    }
+    // Rendering is host-driven only.
+    assert_eq!(state(&e).renders, 0);
+    assert_eq!(state(&e).layouts, 1, "no re-layout during the fade");
+    // A click outside any word leaves the selection alone.
+    assert!(!e.click(5., 5., t + 3.).handled);
+    assert_eq!(state(&e).selected_word.as_deref(), Some("lamp"));
+}
+
+#[test]
+fn z_toggles_100_and_125_percent_keeping_the_page_origin() {
+    let e = engine(PageWidth::IpadPortrait, 820., 1100., 2.);
+    let before = state(&e);
+    let r = e.key("z".into(), 1.);
+    assert!(r.handled && r.repaint && !r.wants_frame);
+    let s = state(&e);
+    assert_eq!(s.zoom, 1.25);
+    assert_eq!((s.offset_x, s.offset_y), (before.offset_x, before.offset_y));
+    assert_eq!(state(&e).zoom, 1.25);
+    e.key("Z".into(), 2.);
+    assert_eq!(state(&e).zoom, 1.);
+    assert!(!e.key("x".into(), 3.).handled);
+}
+
+#[test]
+fn pinch_samples_apply_in_order_with_fractional_factors_and_a_fixed_focal_point() {
+    let e = engine(PageWidth::IpadPortrait, 820., 1100., 2.);
+    let anchor = (252.5, 148.25);
+    let page = |s: &EngineState| {
+        (
+            (anchor.0 - s.offset_x) / s.zoom,
+            (anchor.1 - s.offset_y) / s.zoom,
+        )
+    };
+    let p0 = page(&state(&e));
+    let samples: Vec<ZoomSample> = [
+        (250e-6, 0.5),
+        (1500e-6, 1.5),
+        (4125e-6, -0.25),
+        (4125e-6, 1.25),
+        (13375e-6, 2.),
+    ]
+    .into_iter()
+    .map(|(t, steps)| ZoomSample {
+        factor: 1.1_f64.powf(steps),
+        focal_x: anchor.0,
+        focal_y: anchor.1,
+        time: 100. + t,
+    })
+    .collect();
+    let r = e.zoom(samples);
+    assert!(r.handled && r.repaint);
+    let s = state(&e);
+    assert!((s.zoom - 1.61051).abs() < 1e-9, "{}", s.zoom);
+    let p1 = page(&s);
+    assert!((p1.0 - p0.0).abs() < 1e-9 && (p1.1 - p0.1).abs() < 1e-9);
+    // Order matters when focal points differ: two orders, two results.
+    let a = engine(PageWidth::IpadPortrait, 820., 1100., 1.);
+    let b = engine(PageWidth::IpadPortrait, 820., 1100., 1.);
+    let s1 = ZoomSample {
+        factor: 2.,
+        focal_x: 100.,
+        focal_y: 100.,
+        time: 1.,
+    };
+    let s2 = ZoomSample {
+        factor: 0.75,
+        focal_x: 400.,
+        focal_y: 300.,
+        time: 1.,
+    };
+    a.zoom(vec![s1, s2]);
+    b.zoom(vec![s2, s1]);
+    assert_ne!(
+        (state(&a).offset_x, state(&a).offset_y),
+        (state(&b).offset_x, state(&b).offset_y)
+    );
+    // Invalid factors are rejected without changing the view.
+    let before = state(&e);
+    for factor in [0., -1., f64::NAN, f64::INFINITY] {
+        assert!(
+            !e.zoom(vec![ZoomSample {
+                factor,
+                focal_x: 1.,
+                focal_y: 1.,
+                time: 200.
+            }])
+            .handled
+        );
+    }
+    assert_eq!(state(&e).zoom, before.zoom);
+}
+
+#[test]
+fn pan_moves_the_page_and_clicks_follow_it() {
+    let e = engine(PageWidth::MacWindow, 1100., 900., 2.);
+    let (x, y) = word_point(&e, "lamp");
+    let r = e.pan(-40., 25., 1.);
+    assert!(r.handled && r.repaint);
+    let s = state(&e);
+    assert_eq!((s.offset_x, s.offset_y), (24. - 40., 24. + 25.));
+    assert!(e.click(x - 40., y + 25., 2.).handled);
+    assert_eq!(state(&e).selected_word.as_deref(), Some("lamp"));
+}
+
+#[test]
+fn pencil_pressure_reaches_the_view_and_shows_in_the_rendered_stroke() {
+    let e = engine(PageWidth::IpadPortrait, 820., 1100., 2.);
+    let y = 1000.;
+    let mut samples = vec![];
+    for i in 0..=20 {
+        let phase = match i {
+            0 => StylusPhase::Began,
+            20 => StylusPhase::Ended,
+            _ => StylusPhase::Moved,
+        };
+        samples.push(StylusSample {
+            x: 100. + 20. * f64::from(i),
+            y,
+            pressure: f64::from(i) / 20.,
+            phase,
+            time: 5. + f64::from(i) * 0.004,
+        });
+    }
+    let r = e.stylus(samples);
+    assert!(r.handled && r.repaint && !r.wants_frame);
+    assert_eq!(state(&e).ink_strokes, 1);
+    let f = e.render().unwrap();
+    // Count pen-red pixels across the stroke at the light and heavy ends.
+    let thickness = |x_pt: f64| {
+        let x = (x_pt * 2.) as u32;
+        (((y - 10.) * 2.) as u32..((y + 10.) * 2.) as u32)
+            .filter(|&yy| {
+                let p = px(&f, x, yy);
+                p[0] > 140 && p[1] < 120 && p[2] < 120
+            })
+            .count()
+    };
+    let (light, heavy) = (thickness(130.), thickness(470.));
+    assert!(
+        heavy > light && heavy >= 5,
+        "light {light} px, heavy {heavy} px"
+    );
+}
+
+#[test]
+fn backing_scale_changes_keep_document_zoom_and_follow_view_rewraps() {
+    let e = engine(PageWidth::FollowView, 900., 700., 1.);
+    e.key("z".into(), 1.);
+    let r = e.resize(900., 700., 2.).unwrap();
+    assert!(r.repaint);
+    let s = state(&e);
+    assert_eq!(
+        (s.zoom, s.device_scale, s.pixel_width, s.pixel_height),
+        (1.25, 2., 1800, 1400)
+    );
+    assert_eq!(s.layouts, 1, "same width: no re-wrap");
+    assert_eq!(e.render().unwrap().width, 1800);
+    let r = e.resize(500., 700., 2.).unwrap();
+    assert!(r.repaint);
+    let s = state(&e);
+    assert_eq!((s.page_width, s.layouts, s.zoom), (452., 2, 1.25));
+    // A same-size resize asks for no repaint.
+    assert!(!e.resize(500., 700., 2.).unwrap().repaint);
+    // A fixed page never re-wraps.
+    let f = engine(PageWidth::IpadPortrait, 820., 1100., 2.);
+    f.resize(400., 600., 3.).unwrap();
+    assert_eq!((state(&f).page_width, state(&f).layouts), (768., 1));
+}
+
+#[test]
+fn text_elements_follow_zoom_and_pan_for_voiceover() {
+    let e = engine(PageWidth::MacWindow, 1100., 200., 2.);
+    let before = e.text_elements();
+    assert_eq!(before[0].role, TextRole::Title);
+    assert_eq!(before.last().unwrap().role, TextRole::Staff);
+    assert!(before.iter().any(|t| t.role == TextRole::Chord));
+    assert!(before[0].visible);
+    // The staff sits below a 200 pt tall view.
+    assert!(!before.last().unwrap().visible);
+    e.key("z".into(), 1.);
+    let after = e.text_elements();
+    for (a, b) in before.iter().zip(&after) {
+        assert_eq!(a.text, b.text);
+        assert!((b.bounds.width - a.bounds.width * 1.25).abs() < 1e-9);
+        assert!((b.bounds.x - (24. + (a.bounds.x - 24.) * 1.25)).abs() < 1e-9);
+    }
+    e.pan(0., -10_000., 2.);
+    assert!(e.text_elements().iter().all(|t| !t.visible));
+}
+
+#[test]
+fn export_pdf_writes_the_validated_print_sheet() {
+    let dir = std::env::temp_dir().join(format!("stavro-ffi-{}", std::process::id()));
+    let path = dir.join("nested/sheet.pdf");
+    let e = engine(PageWidth::IpadPortrait, 820., 1100., 2.);
+    // The live view's state does not leak into the sheet.
+    e.key("z".into(), 1.);
+    let out = e.export_pdf(path.to_string_lossy().into_owned()).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(bytes.starts_with(b"%PDF-"));
+    assert_eq!(out.bytes, bytes.len() as u64);
+    assert_eq!((out.page_width, out.page_height), (612., 792.));
+    assert_eq!(out.word, "lamp");
+    assert!(out.lower.width > out.upper.width);
+    assert!(out.summary_json.contains("\"upper\""));
+    // Two exports of the same sheet produce the same drawing (same size).
+    let again = e
+        .export_pdf(dir.join("again.pdf").to_string_lossy().into_owned())
+        .unwrap();
+    assert_eq!(again.upper, out.upper);
+    // A path that cannot be written (its parent is a file) is an Export
+    // error, not a success, on every OS.
+    let blocker = dir.join("a-file");
+    std::fs::write(&blocker, b"x").unwrap();
+    let bad = e.export_pdf(blocker.join("sheet.pdf").to_string_lossy().into_owned());
+    assert!(matches!(bad, Err(EngineError::Export { .. })), "{bad:?}");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn invalid_sizes_and_times_fail_visibly() {
+    for (w, h, s) in [
+        (0., 100., 1.),
+        (100., -1., 1.),
+        (100., 100., 0.),
+        (f64::NAN, 1., 1.),
+        (20000., 10., 1.),
+    ] {
+        assert!(
+            matches!(
+                ChartEngine::new(PageWidth::MacWindow, w, h, s),
+                Err(EngineError::InvalidSize { .. })
+            ),
+            "{w} {h} {s}"
+        );
+    }
+    assert!(matches!(
+        ChartEngine::new(PageWidth::Fixed { width: 10. }, 100., 100., 1.),
+        Err(EngineError::InvalidSize { .. })
+    ));
+    let e = engine(PageWidth::MacWindow, 1100., 900., 1.);
+    assert!(matches!(
+        e.resize(0., 1., 1.),
+        Err(EngineError::InvalidSize { .. })
+    ));
+    // The failed resize left the engine usable at its old size.
+    assert_eq!(e.render().unwrap().width, 1100);
+    let (x, y) = word_point(&e, "lamp");
+    assert_eq!(e.click(x, y, -1.), Reply::default());
+    assert_eq!(e.click(x, y, f64::NAN), Reply::default());
+    assert!(e.click(x, y, 0.).handled);
+}
+
+#[test]
+fn the_engine_is_send_and_sync_and_callable_from_other_threads() {
+    let e = engine(PageWidth::MacWindow, 1100., 900., 1.);
+    let handles: Vec<_> = (0..4)
+        .map(|i| {
+            let e = Arc::clone(&e);
+            std::thread::spawn(move || e.pan(1., 0., f64::from(i)).handled)
+        })
+        .collect();
+    assert!(handles.into_iter().all(|h| h.join().unwrap()));
+    assert_eq!(state(&e).offset_x, 28.);
+}
+
+#[test]
+fn bundled_fonts_load_through_the_platform_font_manager() {
+    let fonts = bundled_fonts().unwrap();
+    let families: Vec<&str> = fonts.iter().map(|f| f.family.as_str()).collect();
+    assert_eq!(families, ["Noto Sans", "Noto Sans KR", "Bravura"]);
+    assert!(fonts.iter().all(|f| f.glyphs > 10));
+    assert!(library_version().starts_with("stavro-graphics-ffi 0."));
+}

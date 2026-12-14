@@ -1,0 +1,669 @@
+//! UniFFI edge crate: the demo [FixtureChart] view as one small object API
+//! for native Swift hosts (an AppKit `NSView` on macOS, a UIKit `UIView`
+//! wrapped for SwiftUI on iPad).
+//!
+//! # Why this crate is not `forbid(unsafe_code)`
+//!
+//! UniFFI's proc macros (`setup_scaffolding!`, `#[uniffi::export]`,
+//! `derive(uniffi::Record)` …) expand to `extern "C"` functions and pointer
+//! handling, which are `unsafe` code. `forbid` would reject that expansion,
+//! and `forbid` cannot be relaxed by the generated `#[allow]`s. This is the
+//! one crate where `docs/REVISIONS.md` allows unsafe code, and only the
+//! generated kind: the hand-written code below is checked with
+//! `#![deny(unsafe_code)]`, which still rejects any `unsafe` written here.
+//! All portable crates keep `forbid(unsafe_code)` and know nothing about
+//! UniFFI.
+//!
+//! # Threading
+//!
+//! Skia's surfaces and font collections are not `Send`, but a UniFFI object
+//! must be `Send + Sync`. Rather than assert thread safety with `unsafe impl`,
+//! each [ChartEngine] owns a worker thread that holds every Skia object; a
+//! call sends a job over a channel and waits for its answer. The engine can
+//! be called from any thread (the apps use the main thread), and dropping it
+//! stops the worker. If the worker dies (a panic), input calls return an
+//! empty [Reply] and fallible calls return [EngineError::Stopped], so the
+//! failure is visible instead of silently ignored.
+//!
+//! # Coordinates and time
+//!
+//! Input points are logical view points (AppKit/UIKit points, top-left
+//! origin, y down); the host never converts them to pixels. `device_scale`
+//! maps points to the pixels of the rendered frame. Times are seconds on the
+//! host's monotonic clock (`ProcessInfo.systemUptime`, `CACurrentMediaTime`,
+//! `NSEvent.timestamp`, `UITouch.timestamp`); input and frames must use the
+//! same clock.
+#![deny(unsafe_code)]
+
+use stavro_graphics::{self as graphics, dispatch, Event, Point};
+use stavro_graphics_demo::chart::{
+    self as chart, ChartConfig, FixtureChart, IPAD_PORTRAIT, MAC_WINDOW,
+};
+use stavro_graphics_demo::export;
+use stavro_graphics_skia::{fonts::bundled, FontBook, RasterSurface};
+use std::sync::mpsc;
+use std::time::Duration;
+
+uniffi::setup_scaffolding!();
+
+/// Lyric size in the interactive hosts (points per em).
+const LYRIC_SIZE: f64 = 16.;
+/// Space left of and right of the page when the page follows the view.
+const FOLLOW_MARGIN: f64 = 48.;
+/// The narrowest page the chart will wrap to.
+const MIN_PAGE_WIDTH: f64 = 240.;
+/// Largest frame edge in pixels.
+const MAX_PIXELS: f64 = 16384.;
+/// Neutral background around the page.
+const BACKGROUND: graphics::Rgba = [226, 224, 220, 255];
+
+/// How wide the chart page is laid out.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum PageWidth {
+    /// 768 points, the iPad portrait fixture width.
+    IpadPortrait,
+    /// 1000 points, the Mac window fixture width.
+    MacWindow,
+    /// A fixed width in points.
+    Fixed { width: f64 },
+    /// The view width minus 48 points; the chart re-wraps on resize.
+    FollowView,
+}
+
+/// What the host should do after an input or frame. Each true flag is a
+/// request; false never cancels an earlier one. A host can coalesce
+/// repaints. While `wants_frame` is true the host drives display-link frames
+/// and calls [ChartEngine::frame]; when a frame reply says false it stops.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, uniffi::Record)]
+pub struct Reply {
+    pub handled: bool,
+    pub repaint: bool,
+    pub wants_frame: bool,
+}
+
+impl Reply {
+    fn merge(self, other: Reply) -> Reply {
+        Reply {
+            handled: self.handled || other.handled,
+            repaint: self.repaint || other.repaint,
+            wants_frame: self.wants_frame || other.wants_frame,
+        }
+    }
+}
+
+impl From<graphics::Reply> for Reply {
+    fn from(r: graphics::Reply) -> Self {
+        Reply {
+            handled: r.handled,
+            repaint: r.redraw,
+            wants_frame: r.next_frame,
+        }
+    }
+}
+
+/// One rendered frame: tightly packed RGBA8 rows, top row first, sRGB.
+/// Every pixel is opaque, so premultiplied and straight alpha agree (use
+/// `CGImageAlphaInfo.premultipliedLast` or `.noneSkipLast`).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Frame {
+    pub width: u32,
+    pub height: u32,
+    pub bytes_per_row: u32,
+    pub device_scale: f64,
+    pub rgba: Vec<u8>,
+}
+
+/// One pinch or magnify sample: a relative factor about a focal point.
+/// Hosts send every OS sample in order, with its own time, even when many
+/// arrive between two repaints.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct ZoomSample {
+    /// Relative scale since the previous sample (1.0 = no change).
+    pub factor: f64,
+    pub focal_x: f64,
+    pub focal_y: f64,
+    pub time: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum StylusPhase {
+    Began,
+    Moved,
+    Ended,
+    Cancelled,
+}
+
+/// One committed Apple Pencil sample. `pressure` is `UITouch.force /
+/// maximumPossibleForce` (0 through 1). Coalesced touches are sent as
+/// ordered samples; predicted touches stay in Swift.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct StylusSample {
+    pub x: f64,
+    pub y: f64,
+    pub pressure: f64,
+    pub phase: StylusPhase,
+    pub time: f64,
+}
+
+/// A rectangle in logical points.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct Bounds {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TextRole {
+    Title,
+    Section,
+    Chord,
+    Lyric,
+    Staff,
+}
+
+/// One piece of chart text for VoiceOver, in reading order, with its bounds
+/// in logical view points at the current zoom and pan. `visible` is false
+/// when the element lies wholly outside the view.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct TextElement {
+    pub role: TextRole,
+    pub text: String,
+    pub bounds: Bounds,
+    pub visible: bool,
+}
+
+/// A snapshot for toolbars, tests and diagnostics.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct EngineState {
+    pub zoom: f64,
+    pub offset_x: f64,
+    pub offset_y: f64,
+    pub page_width: f64,
+    pub page_height: f64,
+    pub view_width: f64,
+    pub view_height: f64,
+    pub device_scale: f64,
+    pub pixel_width: u32,
+    pub pixel_height: u32,
+    /// True while the highlight fade runs (the host should be driving frames).
+    pub animating: bool,
+    pub selected_word: Option<String>,
+    pub ink_strokes: u32,
+    /// Chart layouts so far (1 after creation; +1 per re-wrap).
+    pub layouts: u64,
+    /// Frames rendered so far.
+    pub renders: u64,
+}
+
+/// A saved print sheet.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PdfExport {
+    pub path: String,
+    pub bytes: u64,
+    pub page_width: f64,
+    pub page_height: f64,
+    pub word: String,
+    pub upper: Bounds,
+    pub lower: Bounds,
+    /// The same JSON line `stavro-graphics-demo --export-pdf` prints, which
+    /// `scripts/validate-pdf.py` reads.
+    pub summary_json: String,
+}
+
+/// A bundled face as loaded by the backend.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FontInfo {
+    pub label: String,
+    pub family: String,
+    pub glyphs: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Error)]
+pub enum EngineError {
+    /// A bundled font did not load.
+    Fonts { message: String },
+    /// The chart did not lay out.
+    Layout { message: String },
+    /// A size or scale was zero, negative, non-finite or too large.
+    InvalidSize { message: String },
+    /// The renderer reported errors (for example a missing glyph).
+    Render { message: String },
+    /// Writing or validating the PDF failed.
+    Export { message: String },
+    /// The engine's worker thread is gone.
+    Stopped,
+}
+
+impl std::fmt::Display for EngineError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            EngineError::Fonts { message } => write!(f, "fonts: {message}"),
+            EngineError::Layout { message } => write!(f, "layout: {message}"),
+            EngineError::InvalidSize { message } => write!(f, "invalid size: {message}"),
+            EngineError::Render { message } => write!(f, "render: {message}"),
+            EngineError::Export { message } => write!(f, "export: {message}"),
+            EngineError::Stopped => write!(f, "the engine worker has stopped"),
+        }
+    }
+}
+
+impl std::error::Error for EngineError {}
+
+/// Monotonic seconds to the view's time base. Negative or non-finite times
+/// are rejected (the input is reported unhandled).
+fn time(seconds: f64) -> Option<Duration> {
+    Duration::try_from_secs_f64(seconds).ok()
+}
+
+fn bounds(r: graphics::Rect) -> Bounds {
+    Bounds {
+        x: r.0,
+        y: r.1,
+        width: r.2,
+        height: r.3,
+    }
+}
+
+fn region((x, y, width, height): (f64, f64, f64, f64)) -> Bounds {
+    Bounds {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+/// The state the worker thread owns. Everything Skia lives here.
+struct Inner {
+    book: FontBook,
+    chart: FixtureChart,
+    page: PageWidth,
+    view: (f64, f64),
+    scale: f64,
+    surface: Option<RasterSurface>,
+    layouts: u64,
+    renders: u64,
+}
+
+fn check_view(width: f64, height: f64, scale: f64) -> Result<(u32, u32), EngineError> {
+    let ok = |v: f64| v.is_finite() && v > 0.;
+    if !(ok(width) && ok(height) && ok(scale)) {
+        return Err(EngineError::InvalidSize {
+            message: format!("view {width} x {height} pt at scale {scale}"),
+        });
+    }
+    let (pw, ph) = ((width * scale).ceil(), (height * scale).ceil());
+    if pw > MAX_PIXELS || ph > MAX_PIXELS {
+        return Err(EngineError::InvalidSize {
+            message: format!("{pw} x {ph} px exceeds {MAX_PIXELS} px"),
+        });
+    }
+    Ok((pw as u32, ph as u32))
+}
+
+fn page_width(page: PageWidth, view_width: f64) -> Result<f64, EngineError> {
+    let w = match page {
+        PageWidth::IpadPortrait => IPAD_PORTRAIT.1,
+        PageWidth::MacWindow => MAC_WINDOW.1,
+        PageWidth::Fixed { width } => width,
+        PageWidth::FollowView => (view_width - FOLLOW_MARGIN).max(MIN_PAGE_WIDTH),
+    };
+    if !(w.is_finite() && w >= MIN_PAGE_WIDTH) {
+        return Err(EngineError::InvalidSize {
+            message: format!("page width {w} pt (minimum {MIN_PAGE_WIDTH})"),
+        });
+    }
+    Ok(w)
+}
+
+fn config(width: f64) -> ChartConfig<'static> {
+    ChartConfig {
+        text_fonts: &bundled::TEXT_FALLBACK,
+        music_font: bundled::MUSIC,
+        smufl_metadata: bundled::BRAVURA_METADATA,
+        width,
+        lyric_size: LYRIC_SIZE,
+    }
+}
+
+impl Inner {
+    fn new(page: PageWidth, width: f64, height: f64, scale: f64) -> Result<Self, EngineError> {
+        check_view(width, height, scale)?;
+        let book = bundled::book().map_err(|e| EngineError::Fonts {
+            message: e.to_string(),
+        })?;
+        let chart = FixtureChart::new(&config(page_width(page, width)?), &book).map_err(|e| {
+            EngineError::Layout {
+                message: e.to_string(),
+            }
+        })?;
+        Ok(Self {
+            book,
+            chart,
+            page,
+            view: (width, height),
+            scale,
+            surface: None,
+            layouts: 1,
+            renders: 0,
+        })
+    }
+
+    fn resize(&mut self, width: f64, height: f64, scale: f64) -> Result<Reply, EngineError> {
+        check_view(width, height, scale)?;
+        let changed = (width, height, scale) != (self.view.0, self.view.1, self.scale);
+        let target = page_width(self.page, width)?;
+        if (target - self.chart.page_size().0).abs() >= 0.5 {
+            self.chart
+                .rewrap(&config(target), &self.book)
+                .map_err(|e| EngineError::Layout {
+                    message: e.to_string(),
+                })?;
+            self.layouts += 1;
+        }
+        self.view = (width, height);
+        self.scale = scale;
+        Ok(Reply {
+            handled: true,
+            repaint: changed,
+            wants_frame: false,
+        })
+    }
+
+    fn render(&mut self) -> Result<Frame, EngineError> {
+        let (pw, ph) = check_view(self.view.0, self.view.1, self.scale)?;
+        let reuse = matches!(&self.surface, Some(s) if s.width() == pw && s.height() == ph);
+        if !reuse {
+            self.surface = None;
+            self.surface = Some(RasterSurface::new(pw, ph, self.scale).ok_or_else(|| {
+                EngineError::InvalidSize {
+                    message: format!("could not allocate a {pw} x {ph} raster surface"),
+                }
+            })?);
+        }
+        let surface = self.surface.as_mut().expect("surface was just created");
+        surface.clear(BACKGROUND);
+        {
+            let mut painter = surface.painter(&self.book);
+            graphics::View::render(&self.chart, &mut painter);
+        }
+        let errors = surface.take_errors();
+        if !errors.is_empty() {
+            return Err(EngineError::Render {
+                message: errors
+                    .iter()
+                    .map(|e| e.to_string())
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            });
+        }
+        let pixels = surface.pixels();
+        self.renders += 1;
+        Ok(Frame {
+            width: pixels.width,
+            height: pixels.height,
+            bytes_per_row: pixels.width * 4,
+            device_scale: self.scale,
+            rgba: pixels.data,
+        })
+    }
+
+    fn dispatch(&mut self, event: Event<'_>, at: f64) -> Reply {
+        match time(at) {
+            Some(now) => dispatch(&mut self.chart, event, now).into(),
+            None => Reply::default(),
+        }
+    }
+
+    fn text_elements(&self) -> Vec<TextElement> {
+        let t = self.chart.transform();
+        let view = graphics::Rect(0., 0., self.view.0, self.view.1);
+        self.chart
+            .text_elements()
+            .iter()
+            .map(|e| {
+                let o = t.to_view(Point(e.bounds.0, e.bounds.1));
+                let r = graphics::Rect(o.0, o.1, e.bounds.2 * t.scale, e.bounds.3 * t.scale);
+                let visible = r.0 < view.2 && r.1 < view.3 && r.0 + r.2 > 0. && r.1 + r.3 > 0.;
+                TextElement {
+                    role: match e.role {
+                        chart::TextRole::Title => TextRole::Title,
+                        chart::TextRole::Section => TextRole::Section,
+                        chart::TextRole::Chord => TextRole::Chord,
+                        chart::TextRole::Lyric => TextRole::Lyric,
+                        chart::TextRole::Staff => TextRole::Staff,
+                    },
+                    text: e.text.clone(),
+                    bounds: bounds(r),
+                    visible,
+                }
+            })
+            .collect()
+    }
+
+    fn state(&self) -> EngineState {
+        let t = self.chart.transform();
+        let (page_width, page_height) = self.chart.page_size();
+        let (pixel_width, pixel_height) =
+            check_view(self.view.0, self.view.1, self.scale).unwrap_or((0, 0));
+        EngineState {
+            zoom: t.scale,
+            offset_x: t.offset.0,
+            offset_y: t.offset.1,
+            page_width,
+            page_height,
+            view_width: self.view.0,
+            view_height: self.view.1,
+            device_scale: self.scale,
+            pixel_width,
+            pixel_height,
+            animating: self.chart.animating(),
+            selected_word: self.chart.selected_word().map(|w| w.text.clone()),
+            ink_strokes: self.chart.ink().len() as u32,
+            layouts: self.layouts,
+            renders: self.renders,
+        }
+    }
+
+    fn export_pdf(&self, path: &str) -> Result<PdfExport, EngineError> {
+        let fail = |message: String| EngineError::Export { message };
+        let sheet = export::print_sheet(&self.book).map_err(fail)?;
+        export::write_file(std::path::Path::new(path), &sheet.pdf).map_err(fail)?;
+        Ok(PdfExport {
+            path: path.to_owned(),
+            bytes: sheet.pdf.len() as u64,
+            page_width: sheet.page.0,
+            page_height: sheet.page.1,
+            word: sheet.word.to_owned(),
+            upper: region(sheet.upper),
+            lower: region(sheet.lower),
+            summary_json: sheet.summary_json(path),
+        })
+    }
+}
+
+type Job = Box<dyn FnOnce(&mut Inner) + Send>;
+
+/// The demo chart view, hosted by a native view. Create one per native view.
+#[derive(uniffi::Object)]
+pub struct ChartEngine {
+    jobs: mpsc::Sender<Job>,
+}
+
+impl ChartEngine {
+    fn call<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Inner) -> R + Send + 'static,
+    ) -> Result<R, EngineError> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.jobs
+            .send(Box::new(move |inner| {
+                let _ = tx.send(f(inner));
+            }))
+            .map_err(|_| EngineError::Stopped)?;
+        rx.recv().map_err(|_| EngineError::Stopped)
+    }
+
+    fn input(&self, f: impl FnOnce(&mut Inner) -> Reply + Send + 'static) -> Reply {
+        self.call(f).unwrap_or_default()
+    }
+}
+
+#[uniffi::export]
+impl ChartEngine {
+    /// Lay out the fixture chart for a view of `view_width` x `view_height`
+    /// points at `device_scale` pixels per point.
+    #[uniffi::constructor]
+    pub fn new(
+        page: PageWidth,
+        view_width: f64,
+        view_height: f64,
+        device_scale: f64,
+    ) -> Result<std::sync::Arc<Self>, EngineError> {
+        let (jobs, rx) = mpsc::channel::<Job>();
+        let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("stavro-chart-engine".into())
+            .spawn(move || {
+                let mut inner = match Inner::new(page, view_width, view_height, device_scale) {
+                    Ok(inner) => {
+                        let _ = ready_tx.send(Ok(()));
+                        inner
+                    }
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(e));
+                        return;
+                    }
+                };
+                // Runs until every Sender (the engine) is dropped.
+                for job in rx {
+                    job(&mut inner);
+                }
+            })
+            .map_err(|e| EngineError::Layout {
+                message: format!("could not start the engine thread: {e}"),
+            })?;
+        ready_rx.recv().map_err(|_| EngineError::Stopped)??;
+        Ok(std::sync::Arc::new(Self { jobs }))
+    }
+
+    /// The view's size or backing scale changed. Document zoom and pan are
+    /// kept; a `FollowView` page re-wraps.
+    pub fn resize(
+        &self,
+        view_width: f64,
+        view_height: f64,
+        device_scale: f64,
+    ) -> Result<Reply, EngineError> {
+        self.call(move |i| i.resize(view_width, view_height, device_scale))?
+    }
+
+    /// Render the current state to an RGBA frame at the view's pixel size.
+    pub fn render(&self) -> Result<Frame, EngineError> {
+        self.call(Inner::render)?
+    }
+
+    /// One completed primary click or tap at a view point.
+    pub fn click(&self, x: f64, y: f64, time: f64) -> Reply {
+        self.input(move |i| i.dispatch(Event::Click(Point(x, y)), time))
+    }
+
+    /// One unmodified key press (not auto-repeat). The demo uses "z".
+    pub fn key(&self, key: String, time: f64) -> Reply {
+        self.input(move |i| i.dispatch(Event::Key(&key), time))
+    }
+
+    /// Pinch or magnify samples, dispatched in the given order.
+    pub fn zoom(&self, samples: Vec<ZoomSample>) -> Reply {
+        self.input(move |i| {
+            samples.iter().fold(Reply::default(), |r, s| {
+                r.merge(i.dispatch(
+                    Event::Zoom {
+                        anchor: Point(s.focal_x, s.focal_y),
+                        factor: s.factor,
+                    },
+                    s.time,
+                ))
+            })
+        })
+    }
+
+    /// Move the page by a view-point delta (drag, pan gesture, scroll).
+    pub fn pan(&self, dx: f64, dy: f64, time: f64) -> Reply {
+        self.input(move |i| {
+            i.dispatch(
+                Event::Pan {
+                    delta: Point(dx, dy),
+                },
+                time,
+            )
+        })
+    }
+
+    /// Committed stylus samples, dispatched in the given order.
+    pub fn stylus(&self, samples: Vec<StylusSample>) -> Reply {
+        self.input(move |i| {
+            samples.iter().fold(Reply::default(), |r, s| {
+                r.merge(i.dispatch(
+                    Event::Stylus(graphics::StylusSample {
+                        at: Point(s.x, s.y),
+                        pressure: s.pressure,
+                        phase: match s.phase {
+                            StylusPhase::Began => graphics::StylusPhase::Began,
+                            StylusPhase::Moved => graphics::StylusPhase::Moved,
+                            StylusPhase::Ended => graphics::StylusPhase::Ended,
+                            StylusPhase::Cancelled => graphics::StylusPhase::Cancelled,
+                        },
+                    }),
+                    s.time,
+                ))
+            })
+        })
+    }
+
+    /// A display-link frame at `time`.
+    pub fn frame(&self, time: f64) -> Reply {
+        self.input(move |i| i.dispatch(Event::Frame, time))
+    }
+
+    /// Chart text with view-point bounds, in reading order (accessibility).
+    pub fn text_elements(&self) -> Vec<TextElement> {
+        self.call(|i| i.text_elements()).unwrap_or_default()
+    }
+
+    pub fn state(&self) -> Result<EngineState, EngineError> {
+        self.call(|i| i.state())
+    }
+
+    /// Write the Letter print sheet (100% above, 125% with a selected word
+    /// below) to `path`, flushed before returning. Independent of the live
+    /// view's zoom, pan, selection and ink.
+    pub fn export_pdf(&self, path: String) -> Result<PdfExport, EngineError> {
+        self.call(move |i| i.export_pdf(&path))?
+    }
+}
+
+/// The bundled faces, loaded through the platform's font manager (on Apple
+/// that is CoreText parsing the bundled bytes; see docs/APPLE.md).
+#[uniffi::export]
+pub fn bundled_fonts() -> Result<Vec<FontInfo>, EngineError> {
+    let book = bundled::book().map_err(|e| EngineError::Fonts {
+        message: e.to_string(),
+    })?;
+    Ok([bundled::TEXT, bundled::KOREAN, bundled::MUSIC]
+        .into_iter()
+        .map(|id| FontInfo {
+            label: book.label(id).unwrap_or_default().to_owned(),
+            family: book.family_name(id).unwrap_or_default(),
+            glyphs: book.glyph_count(id).unwrap_or(0) as u32,
+        })
+        .collect())
+}
+
+/// `stavro-graphics-ffi <version>`, for About boxes and smoke tests.
+#[uniffi::export]
+pub fn library_version() -> String {
+    format!("stavro-graphics-ffi {}", env!("CARGO_PKG_VERSION"))
+}

@@ -1,0 +1,13 @@
+[package]
+name = "stavro-graphics-uniffi-bindgen"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "The uniffi-bindgen CLI at the exact UniFFI version of stavro-graphics-ffi."
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/main.rs"
+
+[dependencies]
+uniffi = { version = "=0.33.0", features = ["cli"] }
