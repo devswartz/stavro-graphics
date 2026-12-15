@@ -1,0 +1,6 @@
+# Checked-out bytes must equal the committed bytes on every OS: tests hash the bundled
+# fonts and metadata, and fixtures are embedded with include_bytes.
+* text=auto eol=lf
+assets/fonts/** -text
+*.pdf binary
+*.png binary
