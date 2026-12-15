@@ -1,9 +1,8 @@
 name: Stavro Graphics M0
 
-# Linux runs on push, pull_request and workflow_dispatch. Windows runs only on
-# workflow_dispatch until scripts/windows.ps1 exists, so push runs stay green.
-# They are separate jobs because a job-level `if` cannot read `matrix`. Keep
-# the Linux and desktop step lists in sync. macOS is not in this matrix:
+# Linux and Windows run on push, pull_request and workflow_dispatch. Windows in
+# M0 is CI plus PDF only (docs/REVISIONS.md). They are separate jobs because a
+# job-level `if` cannot read `matrix`. Keep the Linux and desktop step lists in sync. macOS is not in this matrix:
 # apple.yml runs scripts/macos.sh check and package (the native app and its
 # PDF) plus the demo PDF on every push, so building it here would duplicate it.
 "on":
@@ -20,7 +19,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       STAVRO_ARCHIVE: dist/linux/stavro-graphics-demo-linux-x86_64-${{ github.sha }}-r${{ github.run_attempt }}.tar.gz
-      STAVRO_PDF: dist/linux/Stavro-Graphics-M0-linux-x86_64-${{ github.run_id }}-r${{ github.run_attempt }}.pdf
+      STAVRO_PDF: dist/linux/Stavro-Graphics-M0-linux-x86_64-${{ github.sha }}-r${{ github.run_attempt }}.pdf
     steps:
       - uses: actions/checkout@v7
         with:
@@ -85,7 +84,6 @@ jobs:
 
   desktop:
     name: Demo / ${{ matrix.platform }}
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -98,7 +96,7 @@ jobs:
             extension: zip
     env:
       STAVRO_ARCHIVE: dist/${{ matrix.folder }}/stavro-graphics-demo-${{ matrix.platform }}-${{ github.sha }}-r${{ github.run_attempt }}.${{ matrix.extension }}
-      STAVRO_PDF: dist/${{ matrix.folder }}/Stavro-Graphics-M0-${{ matrix.platform }}-${{ github.run_id }}-r${{ github.run_attempt }}.pdf
+      STAVRO_PDF: dist/${{ matrix.folder }}/Stavro-Graphics-M0-${{ matrix.platform }}-${{ github.sha }}-r${{ github.run_attempt }}.pdf
     steps:
       - uses: actions/checkout@v7
         with:
@@ -107,7 +105,7 @@ jobs:
       - name: Install Rust formatting and lint tools
         run: rustup component add rustfmt clippy
 
-      # Add any host packages required by the chosen renderer here.
+      # windows.ps1 installs poppler (Chocolatey) itself when CI=true.
       # Use the native default shell (PowerShell on Windows, Bash on Unix).
       - name: Check the workspace
         run: ./scripts/${{ matrix.script }} check

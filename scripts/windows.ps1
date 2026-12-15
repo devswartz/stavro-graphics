@@ -1,0 +1,135 @@
+# Windows workflow for Stavro Graphics M0 (PowerShell 5.1 or 7+).
+#   ./scripts/windows.ps1 check    fmt check, clippy -D warnings, locked build, tests
+#   ./scripts/windows.ps1 export   write dist/windows/Stavro-Graphics-M0-windows.pdf and validate it
+#   ./scripts/windows.ps1 package  release build, .zip ($env:STAVRO_ARCHIVE), run the extracted
+#                                  exe from an unrelated cwd, export + validate the PDF ($env:STAVRO_PDF)
+# Prerequisites: Rust (rustup, MSVC toolchain), Visual Studio Build Tools (C++), python,
+# and poppler (pdfinfo, pdffonts, pdftotext, pdftoppm) on PATH for validation:
+#   choco install poppler -y        (on CI this script does it when $env:CI is "true")
+# Skia is downloaded as a prebuilt binary by skia-bindings on first build
+# (key jpegd-jpege-pdf-textlayout exists for x86_64-pc-windows-msvc).
+# Windows in M0 is CI plus PDF only: there is no WinUI host yet (docs/REVISIONS.md).
+param([Parameter(Position = 0)][string]$Command = '')
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+Set-Location $root
+# poppler output and the PDF text contain Korean and accents; keep Python off the ANSI code page.
+$env:PYTHONUTF8 = '1'
+$env:PYTHONIOENCODING = 'utf-8'
+
+function Resolve-Anchored([string]$p) {
+  if ([IO.Path]::IsPathRooted($p)) { return $p }
+  return [IO.Path]::GetFullPath((Join-Path $root $p))
+}
+
+$pdf = Resolve-Anchored $(if ($env:STAVRO_PDF) { $env:STAVRO_PDF } else { 'dist/windows/Stavro-Graphics-M0-windows.pdf' })
+$archive = Resolve-Anchored $(if ($env:STAVRO_ARCHIVE) { $env:STAVRO_ARCHIVE } else { 'dist/windows/stavro-graphics-demo-windows-x86_64.zip' })
+$targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
+
+# Run a native command and fail visibly on a non-zero exit status.
+function Invoke-Native([string]$exe, [string[]]$arguments) {
+  & $exe @arguments
+  if ($LASTEXITCODE -ne 0) { throw "$exe $($arguments -join ' ') failed with exit code $LASTEXITCODE" }
+}
+
+function Get-Python {
+  foreach ($n in 'python', 'python3', 'py') {
+    if (Get-Command $n -ErrorAction SilentlyContinue) { return $n }
+  }
+  throw 'python not found on PATH.'
+}
+
+function Install-Poppler {
+  if (Get-Command pdfinfo -ErrorAction SilentlyContinue) { return }
+  if ($env:CI -eq 'true' -and (Get-Command choco -ErrorAction SilentlyContinue)) {
+    Write-Host '== installing poppler with Chocolatey (CI)'
+    Invoke-Native 'choco' @('install', 'poppler', '-y', '--no-progress')
+    # Pick up the shims chocolatey just wrote without a new shell.
+    $env:PATH = "$env:ChocolateyInstall\bin;$env:PATH"
+    if ($env:GITHUB_PATH) { Add-Content -Path $env:GITHUB_PATH -Value "$env:ChocolateyInstall\bin" }
+  }
+  if (-not (Get-Command pdfinfo -ErrorAction SilentlyContinue)) {
+    throw 'pdfinfo not found on PATH. Install poppler (choco install poppler -y).'
+  }
+}
+
+# Run the exe from an unrelated cwd (fonts are embedded), write placements JSON
+# (UTF-8, no BOM) and the PDF, then validate with poppler.
+function Export-AndValidate([string]$exe, [string]$pdfPath) {
+  Install-Poppler
+  $cwd = Join-Path ([IO.Path]::GetTempPath()) ("stavro-cwd-" + [guid]::NewGuid())
+  New-Item -ItemType Directory -Path $cwd | Out-Null
+  try {
+    New-Item -ItemType Directory -Force -Path (Split-Path $pdfPath) | Out-Null
+    if (Test-Path $pdfPath) { Remove-Item -Force $pdfPath }
+    $placements = Join-Path $cwd 'placements.json'
+    Push-Location $cwd
+    try {
+      $out = & $exe '--export-pdf' $pdfPath
+      if ($LASTEXITCODE -ne 0) { throw "$exe --export-pdf failed with exit code $LASTEXITCODE" }
+    } finally { Pop-Location }
+    [IO.File]::WriteAllText($placements, (($out | Out-String).Trim() + "`n"), (New-Object Text.UTF8Encoding($false)))
+    if (-not (Test-Path $pdfPath) -or (Get-Item $pdfPath).Length -eq 0) { throw "no PDF written to $pdfPath" }
+    Invoke-Native (Get-Python) @('-I', (Join-Path $root 'scripts/validate-pdf.py'), $pdfPath, $placements)
+  } finally {
+    Remove-Item -Recurse -Force $cwd -ErrorAction SilentlyContinue
+  }
+}
+
+function Invoke-Check {
+  Install-Poppler   # the PDF test shells out to poppler
+  Invoke-Native 'cargo' @('fmt', '--all', '--', '--check')
+  Invoke-Native 'cargo' @('clippy', '--workspace', '--all-targets', '--locked', '--', '-D', 'warnings')
+  Invoke-Native 'cargo' @('build', '--workspace', '--locked')
+  Invoke-Native 'cargo' @('test', '--workspace', '--locked')
+}
+
+function Invoke-Export {
+  Invoke-Native 'cargo' @('build', '--release', '--locked', '-p', 'stavro-graphics-demo')
+  Export-AndValidate (Join-Path $targetDir 'release/stavro-graphics-demo.exe') $pdf
+  Write-Host "PDF: $pdf"
+}
+
+function Invoke-Package {
+  Invoke-Native 'cargo' @('build', '--release', '--locked', '-p', 'stavro-graphics-demo')
+  $name = 'stavro-graphics-demo'
+  $work = Join-Path ([IO.Path]::GetTempPath()) ("stavro-pkg-" + [guid]::NewGuid())
+  try {
+    $stage = Join-Path $work "stage/$name"
+    New-Item -ItemType Directory -Force -Path $stage, (Split-Path $archive), (Split-Path $pdf) | Out-Null
+    $rel = Join-Path $targetDir 'release'
+    Copy-Item (Join-Path $rel "$name.exe") $stage
+    # Any DLLs the build left beside the exe (Skia is linked statically, so usually none).
+    Get-ChildItem -Path $rel -Filter '*.dll' -File -ErrorAction SilentlyContinue | Copy-Item -Destination $stage
+    # Fonts are embedded in the exe; ship them and their licences alongside for redistribution.
+    Copy-Item -Recurse (Join-Path $root 'assets/fonts') (Join-Path $stage 'fonts')
+    if (Test-Path (Join-Path $root 'LICENSE')) { Copy-Item (Join-Path $root 'LICENSE') $stage }
+    foreach ($f in $archive, $pdf) { if (Test-Path $f) { Remove-Item -Force $f } }
+    Compress-Archive -Path $stage -DestinationPath $archive -CompressionLevel Optimal
+    # Extract outside the checkout and run the extracted exe from an unrelated cwd.
+    $extract = Join-Path $work 'extract'
+    Expand-Archive -Path $archive -DestinationPath $extract
+    $exe = Join-Path $extract "$name/$name.exe"
+    if (-not (Test-Path $exe)) { throw "extracted archive has no $name.exe" }
+    Export-AndValidate $exe $pdf
+    if (-not ((Get-Item $archive).Length -gt 0 -and (Get-Item $pdf).Length -gt 0)) { throw 'empty archive or PDF' }
+    Write-Host "Archive: $archive"
+    Write-Host "PDF: $pdf"
+  } finally {
+    Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+  }
+}
+
+try {
+  switch ($Command) {
+    'check' { Invoke-Check }
+    'export' { Invoke-Export }
+    'package' { Invoke-Package }
+    default { [Console]::Error.WriteLine("usage: windows.ps1 {check|export|package}"); exit 2 }
+  }
+} catch {
+  [Console]::Error.WriteLine("error: $($_.Exception.Message)")
+  exit 1
+}

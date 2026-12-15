@@ -2,6 +2,26 @@
 
 Logged, not fixed in this milestone.
 
+## Decide before M3 or a release
+
+- **Verovio is LGPL-3.0.** It is the M3 candidate for real notation
+  (`verovio` / `verovio-sys` 0.3.6, vendored C++). A static link into the
+  iPad app (TestFlight / App Store) brings LGPL section 4 relinking
+  obligations: ship object files or the app source so users can relink. The
+  repository is public, so this is doable, but it needs a deliberate
+  decision. The alternative is to keep Verovio outside the app and ship
+  pre-rendered SVG assets. iOS is not a listed target of the bindings, so it
+  would also be our own cross-compile. Until decided, the M0 noteheads stay
+  hand-placed from Bravura anchors.
+- **Ligature ToUnicode gap.** The PDF is drawn from glyph IDs, so a ligature
+  glyph (`fl`, `ff`) carries no text of its own and extraction drops it (see
+  "Ligatures in PDF text extraction" below). It breaks search, copy and
+  VoiceOver on exported PDFs; fix it before anyone relies on the PDFs as
+  text, either by passing source text and clusters to SkPDF or by disabling
+  these ligatures for PDF output.
+
+## Other gaps
+
 - **Korean line breaking.** SkParagraph breaks Hangul between syllables
   (ICU default). Korean typography usually wants word-keeping (`keep-all`)
   so a break falls only at spaces. The fixture's Korean line is short and

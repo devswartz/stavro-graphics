@@ -22,7 +22,9 @@ fn scratch(name: &str) -> PathBuf {
 
 fn validate(pdf: &Path, placements: &Path) -> Output {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/validate-pdf.py");
-    Command::new("python3")
+    // The python launcher is `python` on Windows, `python3` elsewhere.
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    Command::new(python)
         .arg("-I")
         .arg(script)
         .arg(pdf)
