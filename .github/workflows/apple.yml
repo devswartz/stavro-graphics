@@ -149,8 +149,9 @@ jobs:
 
   # ------------------------------------------------------------------------
   # TestFlight upload of the iPad app (enabled; App Store Connect record
-  # com.stavrolabs.graphics.m0 exists). Runs ONLY on push to main or
-  # workflow_dispatch, never on pull_request (fork PRs get no secrets here).
+  # com.stavrolabs.graphics.m0 exists). Runs ONLY on workflow_dispatch, started
+  # by hand: gh workflow run apple.yml -R devswartz/stavro-graphics --ref main
+  # Never on push or pull_request (fork PRs get no secrets here).
   # Repository secrets used: ASC_KEY_ID, ASC_ISSUER_ID, ASC_PRIVATE_KEY (the .p8 contents) and
   # APPLE_TEAM_ID to the repository. No secrets are in this file.
   # Signing is cloud-managed: xcodebuild -allowProvisioningUpdates with the
@@ -158,7 +159,7 @@ jobs:
   # ------------------------------------------------------------------------
   testflight:
     name: TestFlight (iPad)
-    if: (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    if: github.event_name == 'workflow_dispatch'
     needs: apple
     runs-on: macos-15
     timeout-minutes: 90

@@ -172,7 +172,7 @@ same thing is not built twice. It does the following, in order:
 8. Builds the iOS Simulator and unsigned iOS device builds.
 9. Uploads the app tar.gz (`Stavro-Graphics-M0-macos-arm64-<sha>-r<attempt>.tar.gz`) and both PDFs.
 
-The `testflight` job is **enabled**: it runs only on push to `main` or `workflow_dispatch`, never on pull requests. It needs four repository secrets (set): `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_PRIVATE_KEY` and `APPLE_TEAM_ID`. It does the following:
+The `testflight` job is **enabled** and **dispatch-only**: it runs only on `workflow_dispatch`, never on push or pull requests. Start a build by hand with `gh workflow run apple.yml -R devswartz/stavro-graphics --ref main`. It needs four repository secrets (set): `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_PRIVATE_KEY` and `APPLE_TEAM_ID`. It does the following:
 
 1. Writes the key to `~/.appstoreconnect/private_keys/AuthKey_<id>.p8`.
 2. Sets version `0.1.<run>` and a literal `CFBundleVersion` with PlistBuddy.
