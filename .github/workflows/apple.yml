@@ -262,7 +262,7 @@ jobs:
           if /usr/bin/grep -qE "FAILED|ERROR" build/validate.log; then
             echo "::error::altool validation reported FAILED or ERROR"; exit 1
           fi
-          /usr/bin/grep -q "No errors validating" build/validate.log \
+          /usr/bin/grep -q "VERIFY SUCCEEDED" build/validate.log \
             || { echo "::error::altool did not report a clean validation"; exit 1; }
 
       - name: Upload to TestFlight (altool --upload-app)
@@ -274,7 +274,7 @@ jobs:
           if /usr/bin/grep -qE "FAILED|ERROR" build/upload.log; then
             echo "::error::altool upload reported FAILED or ERROR"; exit 1
           fi
-          /usr/bin/grep -q "No errors uploading" build/upload.log \
+          /usr/bin/grep -q "UPLOAD SUCCEEDED" build/upload.log \
             || { echo "::error::altool did not report a clean upload"; exit 1; }
 
       - name: Remove the API key
