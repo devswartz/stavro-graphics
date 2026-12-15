@@ -13,6 +13,10 @@ import subprocess
 import sys
 import unicodedata
 
+# Check lines quote Korean and accented text; Windows pipes default to a legacy code page.
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 CREAM = (255, 253, 248)
 # Text the chart must contain, once per sample (so exactly twice per sheet).
 # Words with fl/ff ligatures are avoided: poppler cannot map ligature glyphs
@@ -75,7 +79,7 @@ def count(img, region, pred):
 
 
 def main(pdf, placements):
-    plan = json.load(open(placements))
+    plan = json.load(open(placements, encoding="utf-8"))
     info = run("pdfinfo", pdf).decode()
     check("Pages:           1" in info, "one page")
     check("612 x 792 pts (letter)" in info, "page is US Letter, 612 x 792 pt")
