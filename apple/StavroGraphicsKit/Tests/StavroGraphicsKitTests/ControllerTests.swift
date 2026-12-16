@@ -410,7 +410,10 @@ final class ControllerTests: XCTestCase {
 
     /// The M10 suite through the FFI with frames presented on a layer. Its
     /// checks must hold; the budgets are judged in the app's own
-    /// `--perf-check` run (a test bundle under XCTest is not the app).
+    /// `--perf-check` run (a test bundle under XCTest is not the app). That
+    /// includes the growth check's process RSS figure, which here measures
+    /// the test runner and every earlier test in it: the plateau of the
+    /// caches and surfaces is asserted instead.
     func testPerfCheckRunsThroughTheEngine() throws {
         let layer = CALayer()
         let presenter = LayerPerfPresenter(layer: layer)
@@ -422,6 +425,15 @@ final class ControllerTests: XCTestCase {
             "latency_steady_median", "peak_rss",
         ]
         for c in checks where !budgeted.contains(c["check"] as? String ?? "") {
+            if c["check"] as? String == "growth" {
+                let m = try XCTUnwrap(c["measured"] as? [String: Any])
+                XCTAssertGreaterThanOrEqual(m["runs"] as? Int ?? 0, 3, "\(c)")
+                for key in ["cache_entries", "cache_bytes", "live_surfaces"] {
+                    let values = try XCTUnwrap(m[key] as? [NSNumber], "\(key) in \(c)")
+                    XCTAssertEqual(Set(values).count, 1, "\(key) must plateau: \(c)")
+                }
+                continue
+            }
             XCTAssertEqual(c["pass"] as? Bool, true, "\(c)")
         }
         XCTAssertGreaterThan(presenter.frames, 1000)
