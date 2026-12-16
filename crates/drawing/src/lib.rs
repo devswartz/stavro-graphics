@@ -103,6 +103,19 @@ impl View for [Command] {
                         p.clip = r;
                     }
                 }
+                4 if (1..=8192).contains(&extra)
+                    && (w as i32).unsigned_abs() <= 524288
+                    && (h as i32).unsigned_abs() <= 524288 =>
+                {
+                    p.segment(
+                        x,
+                        y,
+                        w as i32 as f32 / 64.,
+                        h as i32 as f32 / 64.,
+                        extra as f32 / 128.,
+                        color,
+                    )?;
+                }
                 3 if (1..=32768).contains(&w) => p.glyph(x, y, w as f32 / 64., h, extra, color)?,
                 _ => return Err(Error::Invalid),
             }
@@ -179,6 +192,42 @@ impl OutlineBuilder for Path {
     }
 }
 impl Painter<'_> {
+    // One closed contour avoids a darker cap where a translucent line ends.
+    fn segment(&mut self, x: f32, y: f32, u: f32, v: f32, r: f32, color: u32) -> Result<()> {
+        let (dx, dy) = (u - x, v - y);
+        if dx.abs().max(dy.abs()) > 2048. {
+            return Err(Error::Invalid);
+        }
+        let len = (dx * dx + dy * dy).sqrt();
+        let (a, b) = if len == 0. {
+            (r, 0.)
+        } else {
+            (dx * r / len, dy * r / len)
+        };
+        let mut path = Path::default();
+        let start = point(x - b, y + a);
+        let mut last = start;
+        path.segments.push(Segment::M(start));
+        for (cx, cy, i, j) in [(u, v, a, b), (x, y, -a, -b)] {
+            let q = |l: f32, t: f32| point(cx + l * i - t * j, cy + l * j + t * i);
+            let k = 0.5522848;
+            path.segments.push(Segment::L(last, q(0., 1.)));
+            path.segments
+                .push(Segment::C(q(0., 1.), q(k, 1.), q(1., k), q(1., 0.)));
+            last = q(0., -1.);
+            path.segments
+                .push(Segment::C(q(1., 0.), q(1., -k), q(k, -1.), last));
+        }
+        path.segments.push(Segment::Close(last, start));
+        let bounds = [
+            (x.min(u) - r).floor() - 1.,
+            (y.min(v) - r).floor() - 1.,
+            (x.max(u) + r).ceil() + 1.,
+            (y.max(v) + r).ceil() + 1.,
+        ];
+        self.fill(bounds, color, Some(path));
+        Ok(())
+    }
     fn glyph(&mut self, x: f32, y: f32, size: f32, id: u32, scalar: u32, color: u32) -> Result<()> {
         let font = self.fonts.face(id)?;
         let ch = char::from_u32(scalar).ok_or(Error::Invalid)?;
