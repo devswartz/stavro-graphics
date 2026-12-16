@@ -14,10 +14,10 @@
 | M0.10 | 08 | macOS embedded view, XCFramework and app archive | done |
 | M0.11 | 08 | Linux embedded view and tarball | done |
 | M0.12 | 08 | Browser modules, interaction and static ZIP under a subpath | done |
-| M0.13 | 09–12 | Bundled fonts, complete page and both zoom states | open |
-| M0.14 | 13 | Fade, hit testing, density, cancellation and idle traces | open |
-| M0.15 | 13 | Three one-page vector PDF comparison sheets | open |
-| M0.16 | 14–15 | Cross-target comparison and negative dependency tests | open |
+| M0.13 | 09–12 | Bundled fonts, complete page and both zoom states | done |
+| M0.14 | 13 | Fade, hit testing, density, cancellation and idle traces | done |
+| M0.15 | 13 | Three one-page vector PDF comparison sheets | done |
+| M0.16 | 14–15 | Cross-target comparison and negative dependency tests | done |
 | M0.17 | 16 | Actual desktop launches, device checks and acceptance evidence | open |
 
 M1 through M11 remain queued in specification order. No later milestone starts until the current evidence is accepted.

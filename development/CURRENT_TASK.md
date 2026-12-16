@@ -1,5 +1,5 @@
-# M0.13 · Verify the public typography contract
+# M0.17 · Verify the tested preview on devices
 
-Branch `m0/architecture`. Directory `/Users/scottschampers/Documents/Codex/2026-12-16/i-am/work/stavro-graphics`. Working from `2a2d7359a6b586c3a87100ff09a5e1e652f21faa` after the first consumer run.
+Branch `m0/architecture`. Tested Lab `3ee462ab57d9af812ce4a01f53e7c7c94883db88`. SDK `3eedeab25801e9944e2df482b6cf62672fabb29f`. Later documentation commits do not change this pair.
 
-The renderer, bindings, SDK packages and matching four-host preview passed the initial comparison. No pending SDK change. Next run `git status --short --branch && cat docs/API.md docs/M0.md` and review the pinned Lab reference. Reproduce any missing public capability with a failing contract case before changing SDK code. Bump the prerelease for the next candidate. Do not promote or advance to M1.
+Check both private branches and outstanding runs. Use [preview 14](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m0-preview-14) and the [manual checklist](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M0/MANUAL.md). Collect IDE launch, display, input and desktop PDF observations. Record any gaps or failures. Reproduce a missing public capability with a failing contract test before editing the SDK. Any changed candidate needs a fresh four-target run. Retain the previous reference pending explicit acceptance.
