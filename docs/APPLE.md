@@ -181,13 +181,46 @@ same thing is not built twice. It does the following, in order:
 8. Builds the iOS Simulator and unsigned iOS device builds.
 9. Uploads the app tar.gz (`Stavro-Graphics-M0-macos-arm64-<sha>-r<attempt>.tar.gz`) and both PDFs.
 
-The `testflight` job is **enabled** and **dispatch-only**: it runs only on `workflow_dispatch`, never on push or pull requests. Start a build by hand with `gh workflow run apple.yml -R devswartz/stavro-graphics --ref main`. It needs four repository secrets (set): `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_PRIVATE_KEY` and `APPLE_TEAM_ID`. It does the following:
+The `testflight` job is **enabled** and **dispatch-only**: it runs only on `workflow_dispatch`, never on push or pull requests (so never with a fork's code). Start a build by hand with `gh workflow run apple.yml -R devswartz/stavro-graphics --ref main`. It does the following:
 
-1. Writes the key to `~/.appstoreconnect/private_keys/AuthKey_<id>.p8`.
-2. Sets version `0.1.<run>` and a literal `CFBundleVersion` with PlistBuddy.
-3. Archives with `-allowProvisioningUpdates`.
-4. Runs `altool --validate-app` and stops on any `FAILED`.
-5. Only then runs `altool --upload-app`.
+1. Installs the distribution certificate and App Store profile from secrets into a keychain that exists only for the job, after checking that the profile is for `com.stavrolabs.graphics.m0`, is a distribution profile, contains that certificate and has not expired (a warning when under 30 days are left).
+2. Switches only the iPad app target to manual signing in the XcodeGen spec on the runner (`scripts/ci-manual-signing.py`, with a self-test), then generates the project. The Swift package targets take no profile, so these settings are not passed on the command line.
+3. Sets version `0.1.<run>` and a literal `CFBundleVersion` with PlistBuddy.
+4. Archives and exports with manual signing, **without** `-allowProvisioningUpdates` and without an API key, and checks that the exported IPA is signed by the stored identity.
+5. Runs `altool --validate-app` and stops on any `FAILED`.
+6. Only then runs `altool --upload-app`.
+7. Deletes the keychain, the profile and the key file, even on failure.
+
+### TestFlight signing
+
+**One long-lived identity, no certificate per run.** The job used to sign in the cloud (`xcodebuild -allowProvisioningUpdates` with the App Store Connect key). Every fresh runner then minted a new *Apple Development* certificate, and the Apple team, which other projects share, reached its certificate limit ("Choose a certificate to revoke", exit 65). Now the job only uses what the secrets hold: xcodebuild never talks to the developer portal, so a run cannot create, renew or revoke a certificate or a profile.
+
+Repository secrets:
+
+| Secret | Contents |
+|---|---|
+| `APPLE_DIST_P12_BASE64` | Base64 of a `.p12` holding the **Apple Distribution** certificate and its private key. The private key exists only here: it was generated locally, sent to Apple as a CSR, and the local copy was shredded. |
+| `APPLE_DIST_P12_PASSWORD` | The `.p12` password. |
+| `APPLE_APPSTORE_PROFILE_BASE64` | Base64 of the **App Store** provisioning profile for `com.stavrolabs.graphics.m0`, issued for that certificate. Its name is read from the profile, so a renewed profile may have any name. |
+| `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_PRIVATE_KEY` | App Store Connect API key, now used only by `altool` to validate and upload. |
+
+`APPLE_TEAM_ID` is no longer read; the team comes from the profile.
+
+The iPad app is the only target that is uploaded. It has no app extensions and no entitlements file, so one profile covers it. Adding an extension or a capability needs a profile for each bundle id (and an updated profile after a capability change) plus an entry in the job's `provisioningProfiles`.
+
+**Renewal (expires 2027-12-16).** The certificate and the profile both expire on **2027-12-16**. From 30 days before, the job prints a warning; after that date it fails at the first signing step with a message pointing here. To renew:
+
+1. Generate a new RSA 2048 key and CSR locally, in a private temporary directory.
+2. Create an Apple Distribution certificate from the CSR (App Store Connect API `POST /v1/certificates`, type `DISTRIBUTION`, or the developer portal).
+3. Create an `IOS_APP_STORE` profile for `com.stavrolabs.graphics.m0` with that certificate (`POST /v1/profiles`).
+4. Pack key and certificate into a `.p12` (`openssl pkcs12 -export -legacy`, because macOS `security import` rejects the newer default encryption) with a fresh random password.
+5. Pipe each value straight into `gh secret set` (`base64 < dist.p12 | gh secret set APPLE_DIST_P12_BASE64`, and so on). Then shred the local files.
+6. Dispatch the workflow once and check the run validates and uploads.
+7. Revoke the old distribution certificate only after the new one has shipped a build. The team is shared, so revoke that certificate **by id**, never by name.
+
+A profile also becomes invalid early if its certificate is revoked or if the App ID's capabilities change. Either way the signing step fails visibly; create a new profile as in step 3.
+
+The team allows only a few Apple Distribution certificates, and other projects share them. Reuse this one; do not create one per branch or per run.
 
 ### First macOS CI run
 
@@ -230,7 +263,6 @@ The `testflight` job is **enabled** and **dispatch-only**: it runs only on `work
 
 - The arm64 macOS slice and the iOS Simulator slice.
 - A full `xcodebuild` of the iPad app target. Xcode 26.3 with no iOS platform runtime installed has no `generic/platform=iOS` destination, and `actool` refuses to compile the iOS asset catalog. CI's runner has the runtimes.
-- TestFlight.
 - What the window looks like (no screenshot was possible remotely).
 - Interactive behaviour by hand: click selection and fade, trackpad magnify, scrolling, Pencil pressure on hardware, display-link start and stop on screen.
 - VoiceOver.
