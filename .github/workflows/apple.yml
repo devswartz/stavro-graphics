@@ -197,6 +197,29 @@ jobs:
           printf '[Download the app](%s) · [Print comparison PDF](%s)\n\n' "$APP_URL" "$PRINT_URL" >> "$GITHUB_STEP_SUMMARY"
           printf 'Unsigned prototype: after extracting, run `xattr -dr com.apple.quarantine "Stavro Graphics M0.app"`.\n' >> "$GITHUB_STEP_SUMMARY"
 
+      # M10 (docs/M10-BUDGETS.md): the shared performance suite in the winit
+      # demo window and in the AppKit app through the FFI (every frame
+      # presented on the window's layer), last so a budget miss still leaves
+      # every download above. Both reports are uploaded whether or not they
+      # pass.
+      - name: M10 performance suite (demo window and app through the FFI)
+        run: |
+          set -euo pipefail
+          mkdir -p dist/macos/m10/app
+          rc=0
+          ./target/release/stavro-graphics-demo --perf-check dist/macos/m10 >/dev/null || rc=$?
+          "target/xcode/Build/Products/Release/Stavro Graphics M0.app/Contents/MacOS/Stavro Graphics M0" --perf-check dist/macos/m10/app >/dev/null || rc=$?
+          python3 -I scripts/perf-summary.py dist/macos/m10/m10-perf-macos.json dist/macos/m10/app/m10-perf-macos-app.json | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $rc
+
+      - name: Upload the M10 comparison files (performance reports with growth per run)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: m10-comparison-macos-arm64-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/macos/m10/
+          if-no-files-found: error
+
 
   # ------------------------------------------------------------------------
   # TestFlight upload of the iPad app (App Store Connect record

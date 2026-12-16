@@ -136,6 +136,27 @@ jobs:
           printf 'US Letter · Actual size (100%%) · Upper staff 4.5 inches\n\n' >> "$GITHUB_STEP_SUMMARY"
           printf 'Commit `%s` · M0 handoff folder `proofs/%s/`\n' "$GITHUB_SHA" "$FOLDER" >> "$GITHUB_STEP_SUMMARY"
 
+      # M10 (docs/M10-BUDGETS.md): the shared performance suite in the real
+      # window, last so a budget miss still leaves every download above.
+      # The report is uploaded whether or not it passes.
+      - name: M10 performance suite in the window (budgets, cache, growth, recovery, idle)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/linux/m10
+          rc=0
+          xvfb-run -a -s "-screen 0 1600x1200x24" ./target/release/stavro-graphics-demo --perf-check dist/linux/m10 >/dev/null || rc=$?
+          python3 -I scripts/perf-summary.py dist/linux/m10/m10-perf-linux.json | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $rc
+
+      - name: Upload the M10 comparison files (performance report with growth per run)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: m10-comparison-linux-x86_64-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/linux/m10/
+          if-no-files-found: error
+
   desktop:
     name: Demo / ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
@@ -257,3 +278,24 @@ jobs:
           printf '[Download the demo](%s) · [Print comparison PDF](%s)\n\n' "$DOWNLOAD_URL" "$PRINT_URL" >> "$GITHUB_STEP_SUMMARY"
           printf 'US Letter · Actual size (100%%) · Upper staff 4.5 inches\n\n' >> "$GITHUB_STEP_SUMMARY"
           printf 'Commit `%s` · M0 handoff folder `proofs/%s/`\n' "$GITHUB_SHA" "$FOLDER" >> "$GITHUB_STEP_SUMMARY"
+
+      # M10 (docs/M10-BUDGETS.md): the shared performance suite in the real
+      # window, last so a budget miss still leaves every download above.
+      # The report is uploaded whether or not it passes.
+      - name: M10 performance suite in the window (budgets, cache, growth, recovery, idle)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/${{ matrix.folder }}/m10
+          rc=0
+          ./target/release/stavro-graphics-demo.exe --perf-check dist/${{ matrix.folder }}/m10 >/dev/null || rc=$?
+          python -I scripts/perf-summary.py dist/${{ matrix.folder }}/m10/m10-perf-${{ matrix.folder }}.json | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $rc
+
+      - name: Upload the M10 comparison files (performance report with growth per run)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: m10-comparison-${{ matrix.platform }}-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/${{ matrix.folder }}/m10/
+          if-no-files-found: error

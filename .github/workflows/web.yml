@@ -134,6 +134,21 @@ jobs:
             dist/web/parity/web-*-print-preview.png
           if-no-files-found: warn
 
+      - name: Upload the M10 comparison files (performance reports per renderer with growth per run)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: m10-comparison-web-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/web/parity/m10-perf-web-*.json
+          if-no-files-found: warn
+
+      - name: M10 performance summary
+        if: always()
+        run: |
+          shopt -s nullglob
+          files=(dist/web/parity/m10-perf-web-*.json)
+          if [ ${#files[@]} -gt 0 ]; then python3 -I scripts/perf-summary.py "${files[@]}" >> "$GITHUB_STEP_SUMMARY" || true; fi
+
       - name: Summarise
         if: always()
         env:
