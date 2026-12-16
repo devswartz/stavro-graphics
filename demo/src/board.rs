@@ -334,7 +334,7 @@ pub struct Annotation {
 /// correctly rounded, so `sin` and `cos` may differ in the last bit between
 /// the native and wasm builds; snapping keeps the recorded ops (and the web
 /// parity dump) identical on every target. 1/1024 unit is far below a pixel.
-pub(crate) fn snap(v: f64) -> f64 {
+pub fn snap(v: f64) -> f64 {
     (v * 1024.).round() / 1024.
 }
 

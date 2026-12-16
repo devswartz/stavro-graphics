@@ -4,6 +4,7 @@
 //! All geometry is in page units (logical points at 100%).
 
 use crate::board::{Board, BOARD};
+use crate::book::{BookCard, BOOK};
 use crate::desk::{Desk, DESK};
 use crate::gallery::{Gallery, GALLERY};
 use crate::ink::{Control, Ink};
@@ -284,6 +285,9 @@ pub struct FixtureChart {
     /// The M6 desk of nested views, a card below the board (see
     /// [FixtureChart::desk_placement]). Shown and hidden with the gallery.
     desk: Option<Desk>,
+    /// The M7 book, a card below the desk (see
+    /// [FixtureChart::book_placement]). Shown and hidden with the gallery.
+    book: Option<BookCard>,
 }
 
 /// Gap between the page and the gallery card, in reference units.
@@ -402,6 +406,7 @@ impl FixtureChart {
             show_gallery: true,
             board: None,
             desk: None,
+            book: None,
         };
 
         let mut y = margin;
@@ -510,6 +515,12 @@ impl FixtureChart {
             mask,
         )?);
         chart.desk = Some(Desk::new(
+            config.text_fonts,
+            measure,
+            &chart.staff,
+            &chart.music,
+        )?);
+        chart.book = Some(BookCard::new(
             config.text_fonts,
             measure,
             &chart.staff,
@@ -762,6 +773,9 @@ impl FixtureChart {
         if self.desk.is_some() {
             next.desk = self.desk.take();
         }
+        if self.book.is_some() {
+            next.book = self.book.take();
+        }
         *self = next;
         Ok(())
     }
@@ -890,6 +904,11 @@ impl FixtureChart {
         if let Some(d) = self.desk.as_mut().filter(|_| desk_shown) {
             d.refresh(offscreen, desk_scale, settled)?;
         }
+        let book_scale = self.book_pixel_scale(device_scale);
+        let book_shown = self.show_gallery && self.book_shown();
+        if let Some(b) = self.book.as_mut().filter(|_| book_shown) {
+            b.refresh(offscreen, book_scale, settled)?;
+        }
         match &mut self.board {
             Some(b) if self.show_gallery && shown => b.refresh(offscreen, scale, settled),
             _ => Ok(Default::default()),
@@ -947,10 +966,77 @@ impl FixtureChart {
         device_scale * self.state.viewport.target().scale * self.desk_placement().1
     }
 
+    /// The M7 book card.
+    pub fn book(&self) -> Option<&BookCard> {
+        self.book.as_ref()
+    }
+    pub fn book_mut(&mut self) -> Option<&mut BookCard> {
+        self.book.as_mut()
+    }
+
+    /// Where the book card sits in page units, below the desk at the same
+    /// scale: `(origin, page units per card unit)`.
+    pub fn book_placement(&self) -> (Point, f64) {
+        let b = self.desk_bounds();
+        (
+            Point(0., b.1 + b.3 + GALLERY_GAP * self.k),
+            self.width / BOOK.0,
+        )
+    }
+
+    /// The book card's bounds in page units.
+    pub fn book_bounds(&self) -> Rect {
+        let (o, s) = self.book_placement();
+        Rect(o.0, o.1, BOOK.0 * s, BOOK.1 * s)
+    }
+
+    /// True when the book meets the visible page region (or the view size
+    /// is unknown).
+    pub fn book_shown(&self) -> bool {
+        self.visible_page().is_none_or(|r| {
+            let b = self.book_bounds();
+            b.0 <= r.0 + r.2 && r.0 <= b.0 + b.2 && b.1 <= r.1 + r.3 && r.1 <= b.1 + b.3
+        })
+    }
+
+    /// The book placement as a matrix from card to page units.
+    pub fn book_matrix(&self) -> Affine {
+        let (o, s) = self.book_placement();
+        Affine::scale(s, s).then(Affine::translate(o.0, o.1))
+    }
+
+    /// Card units to view units under the displayed transform.
+    pub fn book_to_view(&self) -> Affine {
+        self.book_matrix()
+            .then(Affine::from(self.state.transform()))
+    }
+
+    /// Pixels per card unit for a host drawing at `device_scale` (target
+    /// zoom while a step runs).
+    pub fn book_pixel_scale(&self, device_scale: f64) -> f64 {
+        device_scale * self.state.viewport.target().scale * self.book_placement().1
+    }
+
+    /// Route one event into the book (in view units). Returns the book's
+    /// reply; unhandled input is the chart's.
+    fn book_input(&mut self, event: stavro_graphics::Event<'_>, now: Duration) -> Reply {
+        if !self.show_gallery {
+            return Reply::default();
+        }
+        let Some(inv) = self.book_to_view().invert() else {
+            return Reply::default();
+        };
+        let mut pts = Vec::new();
+        let mapped = map_event(inv, event, &mut pts);
+        match &mut self.book {
+            Some(b) => b.input(mapped, now),
+            None => Reply::default(),
+        }
+    }
+
     /// Route one event into the desk (in view units). Returns the desk's
     /// reply; unhandled input is the chart's.
     fn desk_input(&mut self, event: stavro_graphics::Event<'_>, now: Duration) -> Reply {
-        use stavro_graphics::Event;
         if !self.show_gallery {
             return Reply::default();
         }
@@ -958,31 +1044,7 @@ impl FixtureChart {
             return Reply::default();
         };
         let mut pts = Vec::new();
-        let mapped = match event {
-            Event::Pointer(s) => Event::Pointer(PointerSample {
-                at: inv.apply(s.at),
-                ..s
-            }),
-            Event::Click(at) => Event::Click(inv.apply(at)),
-            Event::Zoom { anchor, factor } => Event::Zoom {
-                anchor: inv.apply(anchor),
-                factor,
-            },
-            Event::Predicted { id, points } => {
-                pts.extend(points.iter().map(|p| inv.apply(*p)));
-                Event::Predicted { id, points: &pts }
-            }
-            Event::Scroll { delta } => Event::Scroll {
-                delta: inv.apply_vector(delta),
-            },
-            Event::Pan { delta } => Event::Pan {
-                delta: inv.apply_vector(delta),
-            },
-            Event::PanEnd { velocity } => Event::PanEnd {
-                velocity: inv.apply_vector(velocity),
-            },
-            other => other,
-        };
+        let mapped = map_event(inv, event, &mut pts);
         match &mut self.desk {
             Some(d) => d.input(mapped, now),
             None => Reply::default(),
@@ -1085,6 +1147,7 @@ impl FixtureChart {
             || self.motion.animating()
             || self.board.as_ref().is_some_and(Board::animating)
             || self.desk.as_ref().is_some_and(Desk::animating)
+            || self.book.as_ref().is_some_and(BookCard::animating)
     }
 
     /// Clear the desk's focus; a redraw if it had one (the ring goes).
@@ -1235,6 +1298,16 @@ impl View for FixtureChart {
                 p.restore();
             }
         }
+        // M7: the book below the desk, its own block.
+        if let (Some(b), true) = (&self.book, self.show_gallery) {
+            if self.book_shown() {
+                p.save();
+                p.transform(self.state.transform());
+                p.concat(self.book_matrix());
+                b.render(p);
+                p.restore();
+            }
+        }
         p.save();
         p.transform(self.state.transform());
         p.fill(Rect(0., 0., self.width, self.height), PAPER);
@@ -1378,6 +1451,17 @@ impl View for FixtureChart {
                     _ => {}
                 }
             }
+            if self.book.is_some() {
+                match key.to_ascii_lowercase().as_str() {
+                    // Ease to the book card at 100%.
+                    "k" => {
+                        let top = self.book_placement().0 .1;
+                        return self.state.go_to(Point(0., top), now);
+                    }
+                    "q" | "a" => return self.book_input(stavro_graphics::Event::Key(key), now),
+                    _ => {}
+                }
+            }
             if let Some(d) = &mut self.desk {
                 match key.to_ascii_lowercase().as_str() {
                     // Ease to the desk card at 100%.
@@ -1444,6 +1528,11 @@ impl View for FixtureChart {
         if sample.phase == stavro_graphics::PointerPhase::Down {
             self.desk_unfocus();
         }
+        // M7: a contact on the book (or holding its page) is the book's.
+        let r = self.book_input(stavro_graphics::Event::Pointer(sample), now);
+        if r.handled {
+            return r;
+        }
         // The tile takes mouse and touch contacts that land on it while
         // the Select tool is active (a pen always writes).
         if self.ink.tool == crate::ink::Tool::Select || self.motion.dragging() {
@@ -1472,6 +1561,44 @@ impl View for FixtureChart {
         if let Some(d) = &mut self.desk {
             r = r.merge(d.frame(now));
         }
+        if let Some(b) = &mut self.book {
+            r = r.merge(b.input(stavro_graphics::Event::Frame, now));
+        }
         r
+    }
+}
+
+/// An event in view units mapped into a card's units through `inv` (view
+/// to card). `pts` holds mapped predicted points.
+fn map_event<'a>(
+    inv: Affine,
+    event: stavro_graphics::Event<'a>,
+    pts: &'a mut Vec<Point>,
+) -> stavro_graphics::Event<'a> {
+    use stavro_graphics::Event;
+    match event {
+            Event::Pointer(s) => Event::Pointer(PointerSample {
+                at: inv.apply(s.at),
+                ..s
+            }),
+            Event::Click(at) => Event::Click(inv.apply(at)),
+            Event::Zoom { anchor, factor } => Event::Zoom {
+                anchor: inv.apply(anchor),
+                factor,
+            },
+            Event::Predicted { id, points } => {
+                pts.extend(points.iter().map(|p| inv.apply(*p)));
+                Event::Predicted { id, points: pts }
+            }
+            Event::Scroll { delta } => Event::Scroll {
+                delta: inv.apply_vector(delta),
+            },
+            Event::Pan { delta } => Event::Pan {
+                delta: inv.apply_vector(delta),
+            },
+            Event::PanEnd { velocity } => Event::PanEnd {
+                velocity: inv.apply_vector(velocity),
+            },
+            other => other,
     }
 }

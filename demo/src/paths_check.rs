@@ -325,13 +325,13 @@ fn nested(book: &FontBook) -> Result<Value, String> {
     )
 }
 
-/// The gallery's ops: the first top-level block (the M5 board's block and
-/// the chart's own block follow it).
+/// The gallery's ops: the first top-level block (the M5 board's, the M6
+/// desk's, the M7 book's and the chart's own blocks follow it).
 fn gallery_ops(ops: &[Op]) -> Result<&[Op], String> {
     match top_level_blocks(ops).as_slice() {
-        [gallery, _board, _desk, _chart] => Ok(&ops[gallery.clone()]),
+        [gallery, _board, _desk, _book, _chart] => Ok(&ops[gallery.clone()]),
         other => Err(format!(
-            "expected gallery, board, desk and chart blocks, got {}",
+            "expected gallery, board, desk, book and chart blocks, got {}",
             other.len()
         )),
     }
