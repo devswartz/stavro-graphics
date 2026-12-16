@@ -17,6 +17,40 @@ def short(v):
     return s if len(s) <= 160 else s[:157] + "..."
 
 
+def vm_table(growth):
+    """macOS: RSS next to the physical footprint and the regions and malloc
+    zones that moved, at the end of each run (vmmap -summary; reported, not
+    judged)."""
+    vms = [(g.get("run"), g.get("process_mb"), g.get("vm")) for g in growth if g.get("vm")]
+    if not vms:
+        return
+    names = set()
+    for _, _, vm in vms:
+        names |= set((vm.get("regions") or {}).keys())
+    first, last = vms[0][2], vms[-1][2]
+
+    def res(vm, n):
+        return ((vm.get("regions") or {}).get(n) or {}).get("resident_mb") or 0
+
+    def dirty(vm, n):
+        return ((vm.get("regions") or {}).get(n) or {}).get("dirty_mb") or 0
+
+    moved = sorted(
+        (n for n in names if max(abs(res(last, n) - res(first, n)), abs(dirty(last, n) - dirty(first, n))) >= 0.5 or n == "TOTAL"),
+        key=lambda n: -abs(res(last, n) - res(first, n)),
+    )[:12]
+    print("\n| Run | RSS MB | Footprint MB | " + " | ".join(f"{n} res/dirty" for n in moved) + " |")
+    print("| --- | --- | --- | " + " | ".join("---" for _ in moved) + " |")
+    for run, rss, vm in vms:
+        cells = [f"{res(vm, n)}/{dirty(vm, n)}" for n in moved]
+        print(f"| {run} | {rss} | {vm.get('phys_footprint_mb')} | " + " | ".join(cells) + " |")
+    print("\n| Run | Malloc zone | Resident MB | Dirty MB | Allocated MB | Frag MB | Allocations |\n| --- | --- | --- | --- | --- | --- | --- |")
+    for run, _, vm in vms:
+        for z, v in sorted((vm.get("malloc_zones") or {}).items()):
+            print(f"| {run} | {z} | {v.get('resident_mb')} | {v.get('dirty_mb')} | {v.get('allocated_mb')} | {v.get('frag_mb')} | {v.get('allocations')} |")
+    print()
+
+
 def main(paths):
     ok = True
     for p in paths:
@@ -47,8 +81,9 @@ def main(paths):
             print(f"- **page cache**: `{short(cache.get('page'))}` peak {cache.get('peak_bytes')} bytes")
             print(f"- **offscreen**: `{short(cache.get('offscreen'))}`")
         for g in r.get("growth") or []:
-            keep = {k: g.get(k) for k in ("run", "process_mb", "gpu_bytes", "gpu_count", "cache_entries", "cache_bytes", "live_surfaces", "strokes", "annotations")}
+            keep = {k: g.get(k) for k in ("run", "process_mb", "phys_footprint_mb", "gpu_bytes", "gpu_count", "cache_entries", "cache_bytes", "live_surfaces", "strokes", "annotations")}
             print(f"- growth: `{short(keep)}`")
+        vm_table(r.get("growth") or [])
         for f in r.get("failures") or []:
             print(f"- **failure**: {f}")
         print()

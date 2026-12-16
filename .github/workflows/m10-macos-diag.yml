@@ -1,0 +1,89 @@
+# M10 macOS memory diagnosis (temporary; docs/M10-ACCEPTANCE.md, growth).
+# Runs the perf suite for more repetitions with vmmap figures per run, with
+# and without presenting, and under `leaks`, for the demo window and the
+# AppKit app. Nothing here is judged: the budgeted runs are in apple.yml.
+name: M10 macOS memory diagnosis
+
+"on":
+  push:
+    branches: ["casa/052ce9ee-**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  diag:
+    name: macOS memory diagnosis (macos-15)
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      DERIVED: ${{ github.workspace }}/target/xcode
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode 27 (or 26+)
+        run: |
+          set -euo pipefail
+          pick=""
+          for v in 27 26; do
+            pick="$(ls -d /Applications/Xcode_${v}*.app 2>/dev/null | sort -V | tail -1 || true)"
+            [ -n "$pick" ] && break
+          done
+          [ -n "$pick" ] || { echo "::error::No Xcode 27 or 26.x"; exit 1; }
+          sudo xcode-select -s "$pick/Contents/Developer"
+          brew install xcodegen
+
+      - name: Build the demo (release)
+        run: cargo build --release --locked -p stavro-graphics-demo
+
+      - name: Demo window, 8 runs, presenting (default path)
+        run: |
+          mkdir -p diag/demo
+          STAVRO_PERF_RUNS=8 ./target/release/stavro-graphics-demo --perf-check diag/demo >/dev/null || true
+          python3 -I scripts/perf-summary.py diag/demo/m10-perf-macos.json | tee -a "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Demo window, 8 runs, present skipped
+        run: |
+          mkdir -p diag/demo-skip
+          STAVRO_PERF_RUNS=8 STAVRO_PERF_PRESENT=skip ./target/release/stavro-graphics-demo --perf-check diag/demo-skip >/dev/null || true
+          python3 -I scripts/perf-summary.py diag/demo-skip/m10-perf-macos.json | tee -a "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Demo window under leaks (3 runs, malloc stack logging)
+        run: |
+          mkdir -p diag/leaks
+          MallocStackLogging=1 leaks --atExit -- ./target/release/stavro-graphics-demo --perf-check diag/leaks > diag/leaks/leaks.txt 2>&1 || true
+          { echo '```'; command grep -E "^Process|leaks for|total leaked|Physical footprint" diag/leaks/leaks.txt | head -20; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -I scripts/perf-summary.py diag/leaks/m10-perf-macos.json | tee -a "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Build the macOS app
+        run: |
+          set -euo pipefail
+          ./scripts/macos.sh build
+
+      - name: App, 8 runs, presenting (default path)
+        run: |
+          app="target/xcode/Build/Products/Release/Stavro Graphics M0.app/Contents/MacOS/Stavro Graphics M0"
+          for mode in default image skip; do
+            mkdir -p "diag/app-$mode"
+            if [ "$mode" = default ]; then
+              STAVRO_PERF_RUNS=8 "$app" --perf-check "diag/app-$mode" >/dev/null || true
+            else
+              STAVRO_PERF_RUNS=8 STAVRO_PERF_PRESENT=$mode "$app" --perf-check "diag/app-$mode" >/dev/null || true
+            fi
+            echo "#### app, present $mode" | tee -a "$GITHUB_STEP_SUMMARY"
+            python3 -I scripts/perf-summary.py "diag/app-$mode/m10-perf-macos-app.json" | tee -a "$GITHUB_STEP_SUMMARY" || true
+          done
+
+      - name: Upload the diagnosis
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: m10-macos-diag-${{ github.sha }}-r${{ github.run_attempt }}
+          path: diag/
+          if-no-files-found: warn

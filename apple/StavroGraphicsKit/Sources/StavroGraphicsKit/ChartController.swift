@@ -459,6 +459,7 @@ public final class LayerPerfPresenter: PerfPresenter, @unchecked Sendable {
     public var onSize: (CGSize) -> Void
     public private(set) var frames = 0
     private var size = CGSize.zero
+    private let imageOnly = ProcessInfo.processInfo.environment["STAVRO_PERF_PRESENT"] == "image"
 
     public init(layer: CALayer, onSize: @escaping (CGSize) -> Void = { _ in }) {
         self.layer = layer
@@ -479,6 +480,13 @@ public final class LayerPerfPresenter: PerfPresenter, @unchecked Sendable {
             if points != size {
                 size = points
                 onSize(points)
+            }
+            // Diagnostic only (an unbudgeted run, see `present_override`
+            // in demo/src/perf_check.rs): make the image but keep it off
+            // the layer.
+            if imageOnly {
+                frames += 1
+                return true
             }
             CATransaction.begin()
             CATransaction.setDisableActions(true)

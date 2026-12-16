@@ -1340,30 +1340,37 @@ pub fn perf_check(
 ) -> Result<String, EngineError> {
     use stavro_graphics_demo::perf_check::{self, CpuHost, Target};
     let book = fonts()?;
-    let target = cfg!(target_os = "macos").then_some(Target::MacosApp);
+    let skip = perf_check::skip_present();
+    let budgeted = perf_check::present_override().is_none();
+    let target = (cfg!(target_os = "macos") && budgeted).then_some(Target::MacosApp);
     let memory = || memory_stats::memory_stats().map(|m| m.physical_mem as f64 / 1_048_576.);
     let mut host = CpuHost::new(
         &book,
         device_scale,
         target,
-        "Stavro Graphics M0.app (StavroGraphicsKit through the FFI, Skia CPU raster, CALayer present)",
+        &match perf_check::present_override() {
+            None => "Stavro Graphics M0.app (StavroGraphicsKit through the FFI, Skia CPU raster, CALayer present)".to_owned(),
+            Some(mode) => format!("Stavro Graphics M0.app (StavroGraphicsKit through the FFI, Skia CPU raster, present override {mode:?}: diagnostic, unbudgeted)"),
+        },
         Box::new(memory),
-    )
-    .with_presenter(Box::new(move |px, scale| {
-        let frame = Frame {
-            width: px.width,
-            height: px.height,
-            bytes_per_row: px.width * 4,
-            device_scale: scale,
-            rgba: px.data,
-        };
-        if presenter.present(frame) {
-            Ok(())
-        } else {
-            Err("the app could not present a frame".into())
-        }
-    }));
-    let report = perf_check::run(&mut host, &book, perf_check::RUNS)
+    );
+    if !skip {
+        host = host.with_presenter(Box::new(move |px, scale| {
+            let frame = Frame {
+                width: px.width,
+                height: px.height,
+                bytes_per_row: px.width * 4,
+                device_scale: scale,
+                rgba: px.data,
+            };
+            if presenter.present(frame) {
+                Ok(())
+            } else {
+                Err("the app could not present a frame".into())
+            }
+        }));
+    }
+    let report = perf_check::run(&mut host, &book, perf_check::runs_from_env())
         .map_err(|message| EngineError::Layout { message })?;
     let text = serde_json::to_string_pretty(&report).unwrap_or_default();
     if let Some(dir) = dir {

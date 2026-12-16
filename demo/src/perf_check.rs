@@ -27,8 +27,8 @@
 //!    recreated); the frame after recovery must record the same draw ops and
 //!    the same pixels, with every annotation.
 //!
-//! The suite runs [RUNS] times in one process; annotations accumulate. The
-//! figures and the budgets they are judged against are in
+//! The suite runs [RUNS] times in one process ([runs_from_env] for more);
+//! annotations accumulate. The figures and the budgets they are judged against are in
 //! `docs/M10-BUDGETS.md` (committed before this file).
 
 use crate::chart::{ChartConfig, FixtureChart};
@@ -811,6 +811,7 @@ impl PerfRun {
         let m = self.sample_memory(host);
         let d = self.doc()?.stats();
         let o = host.offscreen_stats();
+        let vm = vm_summary();
         self.growth.push(json!({
             "run": run + 1,
             "frames": self.frames[run].len(),
@@ -820,6 +821,8 @@ impl PerfRun {
             "live_surfaces": o.live_surfaces,
             "layout_entries": d.layout_cache.entries,
             "process_mb": m.process_mb.map(round2),
+            "phys_footprint_mb": vm.as_ref().map(|v| v["phys_footprint_mb"].clone()),
+            "vm": vm,
             "gpu_bytes": m.gpu_bytes,
             "gpu_count": m.gpu_count,
             "strokes": d.strokes,
@@ -1030,6 +1033,14 @@ impl PerfRun {
             (Some(a), Some(b)) => Some(b - a),
             _ => None,
         };
+        let footprint = |v: &Value| v["phys_footprint_mb"].as_f64();
+        let footprint_grew = match (
+            plateau.first().and_then(footprint),
+            plateau.last().and_then(footprint),
+        ) {
+            (Some(a), Some(b)) => Some(b - a),
+            _ => None,
+        };
         check(
             "growth",
             self.runs >= 3
@@ -1039,6 +1050,8 @@ impl PerfRun {
                 && gpu_flat
                 && grew.is_none_or(|g| g <= GROWTH_MB),
             json!({"runs": self.runs, "process_growth_mb": grew.map(round2),
+                   "process_mb": plateau.iter().map(|v| v["process_mb"].clone()).collect::<Vec<_>>(),
+                   "phys_footprint_growth_mb (reported, not judged)": footprint_grew.map(round2),
                    "cache_entries": plateau.iter().map(|v| v["cache_entries"].clone()).collect::<Vec<_>>(),
                    "cache_bytes": plateau.iter().map(|v| v["cache_bytes"].clone()).collect::<Vec<_>>(),
                    "live_surfaces": plateau.iter().map(|v| v["live_surfaces"].clone()).collect::<Vec<_>>(),
@@ -1198,6 +1211,153 @@ fn cpu_and_ram() -> (Option<String>, Option<f64>) {
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 fn cpu_and_ram() -> (Option<String>, Option<f64>) {
     (None, None)
+}
+
+/// Runs for this process: `STAVRO_PERF_RUNS` when set (a diagnostic, to see
+/// whether memory plateaus over more repetitions; clamped to 3..=12), else
+/// [RUNS]. The growth budget is judged the same way at any count: from the
+/// end of run 2 to the end of the last run.
+pub fn runs_from_env() -> usize {
+    std::env::var("STAVRO_PERF_RUNS")
+        .ok()
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        .map_or(RUNS, |n| n.clamp(RUNS, 12))
+}
+
+/// Diagnostic only: `STAVRO_PERF_PRESENT` changes how frames are handed to
+/// the OS, to separate the memory of presenting from everything else. With
+/// `skip`, every frame is rasterised and read out but never presented; other
+/// values are read by the host (the macOS app's `image` makes each frame's
+/// `CGImage` but does not set it on the layer). Any such run is unbudgeted
+/// (its target is `None`).
+pub fn present_override() -> Option<String> {
+    std::env::var("STAVRO_PERF_PRESENT")
+        .ok()
+        .filter(|v| !v.is_empty())
+}
+
+/// `STAVRO_PERF_PRESENT=skip` (see [present_override]).
+pub fn skip_present() -> bool {
+    present_override().is_some_and(|v| v == "skip")
+}
+
+/// macOS: this process's memory as the kernel and malloc account it, read
+/// at the end of each run with `vmmap -summary` on our own pid (another
+/// process, outside every timed frame): the physical footprint (what
+/// Activity Monitor and jetsam use), resident and dirty size per region
+/// type, and per malloc zone the bytes allocated against the bytes it holds
+/// resident. Reported next to RSS; never judged. `None` elsewhere, when
+/// `STAVRO_PERF_VMMAP=0`, or when vmmap cannot run.
+pub fn vm_summary() -> Option<Value> {
+    if std::env::var("STAVRO_PERF_VMMAP").is_ok_and(|v| v == "0") {
+        return None;
+    }
+    vm_summary_os()
+}
+
+#[cfg(target_os = "macos")]
+fn vm_summary_os() -> Option<Value> {
+    let pid = std::process::id().to_string();
+    let out = std::process::Command::new("/usr/bin/vmmap")
+        .args(["-summary", &pid])
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| parse_vmmap(&String::from_utf8_lossy(&out.stdout)))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn vm_summary_os() -> Option<Value> {
+    None
+}
+
+/// A vmmap size (`12.5M`, `640K`, `0K`, `1.2G`, `512B`, `0`) in MB.
+fn vmmap_mb(s: &str) -> Option<f64> {
+    let (num, unit) = match s.char_indices().last()? {
+        (i, c) if c.is_ascii_alphabetic() => (&s[..i], c),
+        _ => (s, 'B'),
+    };
+    let v: f64 = num.parse().ok()?;
+    let scale = match unit {
+        'B' => 1. / 1_048_576.,
+        'K' => 1. / 1024.,
+        'M' => 1.,
+        'G' => 1024.,
+        'T' => 1_048_576.,
+        _ => return None,
+    };
+    Some(v * scale)
+}
+
+/// The parts of `vmmap -summary` the growth diagnosis needs.
+pub fn parse_vmmap(text: &str) -> Value {
+    #[derive(PartialEq)]
+    enum Table {
+        None,
+        Regions,
+        Zones,
+    }
+    let mut table = Table::None;
+    let mut footprint = None;
+    let mut footprint_peak = None;
+    let mut regions = serde_json::Map::new();
+    let mut zones = serde_json::Map::new();
+    // The first column always carries a unit (`0K`), so a number in a
+    // region's name (`Memory Tag 253`) is not taken for one.
+    let first_value = |t: &[&str]| {
+        t.iter()
+            .position(|w| w.ends_with(|c: char| c.is_ascii_alphabetic()) && vmmap_mb(w).is_some())
+    };
+    for line in text.lines() {
+        let t = line.trim();
+        if let Some(v) = t.strip_prefix("Physical footprint (peak):") {
+            footprint_peak = vmmap_mb(v.trim());
+        } else if let Some(v) = t.strip_prefix("Physical footprint:") {
+            footprint = vmmap_mb(v.trim());
+        } else if t.starts_with("REGION TYPE") {
+            table = Table::Regions;
+        } else if t.starts_with("MALLOC ZONE") {
+            table = Table::Zones;
+        } else if t.is_empty() {
+            table = Table::None;
+        } else if table != Table::None && !t.starts_with('=') {
+            let words: Vec<&str> = t.split_whitespace().collect();
+            let Some(i) = first_value(&words).filter(|&i| i > 0) else {
+                continue;
+            };
+            let name = words[..i].join(" ");
+            let v = &words[i..];
+            let col = |k: usize| v.get(k).and_then(|w| vmmap_mb(w)).map(round2);
+            match table {
+                // VIRTUAL RESIDENT DIRTY SWAPPED VOLATILE NONVOL EMPTY COUNT
+                Table::Regions => {
+                    regions.insert(
+                        name,
+                        json!({"virtual_mb": col(0), "resident_mb": col(1),
+                               "dirty_mb": col(2), "swapped_mb": col(3)}),
+                    );
+                }
+                // VIRTUAL RESIDENT DIRTY SWAPPED COUNT ALLOCATED FRAG %FRAG REGIONS
+                Table::Zones => {
+                    zones.insert(
+                        name,
+                        json!({"virtual_mb": col(0), "resident_mb": col(1),
+                               "dirty_mb": col(2), "swapped_mb": col(3),
+                               "allocations": v.get(4).and_then(|w| w.parse::<u64>().ok()),
+                               "allocated_mb": col(5), "frag_mb": col(6)}),
+                    );
+                }
+                Table::None => {}
+            }
+        }
+    }
+    json!({
+        "phys_footprint_mb": footprint.map(round2),
+        "phys_footprint_peak_mb": footprint_peak.map(round2),
+        "regions": regions,
+        "malloc_zones": zones,
+    })
 }
 
 /// A headless CPU host: Skia raster into a surface it keeps between frames
@@ -1369,5 +1529,40 @@ mod tests {
             host.surfaces >= 5,
             "resizes and losses recreate the surface"
         );
+    }
+
+    #[test]
+    fn vmmap_summaries_are_read() {
+        let text = "Process:         stavro-graphics-demo [4242]
+Physical footprint:         212.4M
+Physical footprint (peak):  250.1M
+----
+
+                                VIRTUAL RESIDENT    DIRTY  SWAPPED VOLATILE   NONVOL    EMPTY   REGION
+REGION TYPE                        SIZE     SIZE     SIZE     SIZE     SIZE     SIZE     SIZE    COUNT (non-coalesced)
+===========                     ======= ========    =====  ======= ========   ======   =====  =======
+CG image                            96K      96K      96K       0K       0K       0K       0K        3
+MALLOC_LARGE                      3200K    3200K    3200K       0K       0K       0K       0K        2         see MALLOC ZONE table below
+Memory Tag 253                     1.5G     12M      12M       0K       0K       0K       0K        1
+TOTAL                              1.6G   300.0M   250.0M      0K       0K       0K       0K      900
+
+                                 VIRTUAL   RESIDENT      DIRTY    SWAPPED ALLOCATION      BYTES DIRTY+SWAP          REGION
+MALLOC ZONE                         SIZE       SIZE       SIZE       SIZE      COUNT  ALLOCATED  FRAG SIZE  % FRAG   COUNT
+===========                      =======  =========  =========  =========  =========  =========  =========  ======  ======
+DefaultMallocZone_0x100a30000        15.2M       512K       512K         0K       3166       211K       301K     59%       6
+";
+        let v = parse_vmmap(text);
+        assert_eq!(v["phys_footprint_mb"], json!(212.4));
+        assert_eq!(v["phys_footprint_peak_mb"], json!(250.1));
+        assert_eq!(v["regions"]["CG image"]["resident_mb"], json!(0.09));
+        assert_eq!(v["regions"]["MALLOC_LARGE"]["dirty_mb"], json!(3.13));
+        assert_eq!(v["regions"]["Memory Tag 253"]["virtual_mb"], json!(1536.0));
+        assert_eq!(v["regions"]["TOTAL"]["resident_mb"], json!(300.0));
+        let z = &v["malloc_zones"]["DefaultMallocZone_0x100a30000"];
+        assert_eq!(z["allocations"], json!(3166));
+        assert_eq!(z["allocated_mb"], json!(0.21));
+        assert_eq!(z["frag_mb"], json!(0.29));
+        assert_eq!(vmmap_mb("0"), Some(0.));
+        assert_eq!(vmmap_mb("59%"), None);
     }
 }

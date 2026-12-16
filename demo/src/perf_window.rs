@@ -76,6 +76,10 @@ impl WindowHost {
             return Err(format!("paint errors: {errors:?}"));
         }
         let pixels = raster.pixels();
+        if perf_check::skip_present() {
+            std::hint::black_box(&pixels.data);
+            return Ok(());
+        }
         let (Some(nw), Some(nh)) = (NonZeroU32::new(w), NonZeroU32::new(h)) else {
             return Err("empty window".into());
         };
@@ -97,12 +101,17 @@ impl WindowHost {
 
 impl PerfHost for WindowHost {
     fn target(&self) -> Option<Target> {
-        Target::native_demo()
+        Target::native_demo().filter(|_| perf_check::present_override().is_none())
     }
     fn description(&self) -> String {
         format!(
-            "stavro-graphics-demo window (winit + softbuffer, Skia CPU raster, {})",
-            std::env::consts::OS
+            "stavro-graphics-demo window (winit + softbuffer, Skia CPU raster, {}){}",
+            std::env::consts::OS,
+            if perf_check::skip_present() {
+                ", present skipped (diagnostic, unbudgeted)"
+            } else {
+                ""
+            }
         )
     }
     fn device_scale(&self) -> f64 {
@@ -200,7 +209,7 @@ impl ApplicationHandler for App {
                 scale,
                 surfaces: 0,
             };
-            let mut v = perf_check::run(&mut host, &book, perf_check::RUNS)?;
+            let mut v = perf_check::run(&mut host, &book, perf_check::runs_from_env())?;
             v["window_surfaces_created"] = host.surfaces.into();
             Ok(v)
         };
