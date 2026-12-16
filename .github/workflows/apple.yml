@@ -206,7 +206,6 @@ jobs:
       ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
       STAVRO_APPLE_TARGETS: aarch64-apple-ios
       BUNDLE_ID: com.stavrolabs.graphics.m0
-      KEYCHAIN: ${{ runner.temp }}/stavro-signing.keychain-db
       # Prototype version line 0.1.x; the build number is the run number.
       MARKETING_VERSION: 0.1.${{ github.run_number }}
       BUILD_NUMBER: ${{ github.run_number }}
@@ -257,6 +256,10 @@ jobs:
           [ "$left" -gt 0 ] || { echo "::error::the App Store profile expired on $expiry; renew it (docs/APPLE.md)"; exit 1; }
           [ "$left" -gt 30 ] || echo "::warning::the distribution certificate/profile expire in $left days ($expiry); renew them (docs/APPLE.md)"
 
+          # Job-wide path of the throwaway keychain (runner.temp is not
+          # available in job-level env).
+          KEYCHAIN="$RUNNER_TEMP/stavro-signing.keychain-db"
+          echo "KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
           kcpass="$(uuidgen)"
           security create-keychain -p "$kcpass" "$KEYCHAIN"
           security set-keychain-settings -lut 21600 "$KEYCHAIN"
@@ -392,7 +395,7 @@ jobs:
       - name: Remove the keychain, profiles and API key
         if: always()
         run: |
-          security delete-keychain "$KEYCHAIN" 2>/dev/null || true
+          [ -n "${KEYCHAIN:-}" ] && security delete-keychain "$KEYCHAIN" 2>/dev/null || true
           rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/"*.mobileprovision \
                 "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/"*.mobileprovision
           rm -rf ~/.appstoreconnect/private_keys "$RUNNER_TEMP/signing"
