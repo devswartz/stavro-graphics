@@ -85,6 +85,9 @@ const FLING_RATE: f64 = 4.;
 const FLING_REST: f64 = 30.;
 /// Keyboard and wheel easing.
 const EASE: Duration = Duration::from_millis(160);
+/// A pinch is at rest this long after its last zoom sample: until then the
+/// cache is drawn scaled, then re-rendered once at the final scale.
+pub const PINCH_REST: Duration = Duration::from_millis(120);
 /// Number of concurrent M2 sparks P starts.
 pub const SPARKS: usize = 24;
 
@@ -672,6 +675,12 @@ pub struct DocView {
     mesh_draws: Cell<u64>,
     painted_last: Cell<usize>,
     painted_max: Cell<usize>,
+    /// Pages the last render painted, and pages laid out since the last
+    /// [DocView::take_laid_out] (the culling evidence).
+    painted: RefCell<Vec<usize>>,
+    laid_out: RefCell<Vec<usize>>,
+    /// The last pinch sample's time plus [PINCH_REST].
+    pinch_until: Option<Duration>,
     annotations: u64,
     turns_completed: u64,
     turns_cancelled: u64,
@@ -741,6 +750,9 @@ impl DocView {
             mesh_draws: Cell::new(0),
             painted_last: Cell::new(0),
             painted_max: Cell::new(0),
+            painted: RefCell::new(Vec::new()),
+            laid_out: RefCell::new(Vec::new()),
+            pinch_until: None,
             annotations: 0,
             turns_completed: 0,
             turns_cancelled: 0,
@@ -867,6 +879,22 @@ impl DocView {
         (lo, hi)
     }
 
+    /// Pages laid out since the last call (drains the log).
+    pub fn take_laid_out(&self) -> Vec<usize> {
+        std::mem::take(&mut self.laid_out.borrow_mut())
+    }
+
+    /// Pages the last render painted, in paint order.
+    pub fn painted_pages(&self) -> Vec<usize> {
+        self.painted.borrow().clone()
+    }
+
+    /// True when the view is at rest for caching: no viewport animation
+    /// and no pinch in progress.
+    pub fn at_rest(&self) -> bool {
+        self.viewport.is_settled() && self.pinch_until.is_none()
+    }
+
     /// The page nearest the top of the view (the scroll's position).
     pub fn top_page(&self) -> usize {
         let r = self.viewport.visible(self.view);
@@ -878,6 +906,7 @@ impl DocView {
             return Some(l.clone());
         }
         self.layout_runs.set(self.layout_runs.get() + 1);
+        self.laid_out.borrow_mut().push(i);
         match lay_out(&self.pages[i], self.measure.as_ref()) {
             Ok(l) => {
                 let l = Rc::new(l);
@@ -933,7 +962,7 @@ impl DocView {
         if page_bytes(scale) > PAGE_CAP {
             return Ok(());
         }
-        let settled = self.viewport.is_settled();
+        let settled = self.at_rest();
         let visible = self.visible_pages();
         let mut missed = false;
         for i in visible.clone() {
@@ -1103,7 +1132,8 @@ impl DocView {
         } else {
             self.viewport.zoom_by(f, anchor, now);
             self.clamp(now, false);
-            handled()
+            self.pinch_until = Some(now + PINCH_REST);
+            moving()
         }
     }
 
@@ -1237,6 +1267,7 @@ impl DocView {
     /// True while anything animates and the view wants frames.
     pub fn animating(&self) -> bool {
         !self.viewport.is_settled()
+            || self.pinch_until.is_some()
             || self.turn.as_ref().is_some_and(|t| t.contact.is_none())
             || !self.sparks.is_empty()
     }
@@ -1246,6 +1277,10 @@ impl DocView {
         let was = self.animating();
         self.viewport.advance(now);
         self.clamp(now, false);
+        if self.pinch_until.is_some_and(|t| now >= t) {
+            // The pinch came to rest: the next refresh renders the final scale.
+            self.pinch_until = None;
+        }
         if let Some(t) = self.turn.as_mut().filter(|t| t.contact.is_none()) {
             t.pointer.advance(now);
             if t.pointer.is_settled() {
@@ -1485,7 +1520,7 @@ impl DocView {
     }
 
     fn cached(&self, i: usize) -> Option<&Cached> {
-        let settled = self.spread || self.viewport.is_settled();
+        let settled = self.spread || self.at_rest();
         let want = self.wanted_scale(self.device_scale);
         self.cache
             .peek(&i)
@@ -1525,7 +1560,9 @@ impl DocView {
         p.save();
         p.transform(t);
         let mut painted = 0;
+        self.painted.borrow_mut().clear();
         for i in self.visible_pages() {
+            self.painted.borrow_mut().push(i);
             let y = page_top(i);
             p.fill(Rect(3., y + 4., PAGE.0, PAGE.1), SHADOW);
             p.save();
@@ -1572,12 +1609,16 @@ impl DocView {
             None => (c.checked_sub(1), Some(c)),
         };
         let mut painted = 0;
+        let mut list = self.painted.borrow_mut();
+        list.clear();
         if let Some(l) = left {
             self.draw_turned(p, l);
+            list.push(l);
             painted += 1;
         }
         if let Some(r) = right {
             self.draw_page(p, r);
+            list.push(r);
             painted += 1;
         }
         if let Some(t) = &self.turn {
@@ -1588,8 +1629,10 @@ impl DocView {
             } else {
                 self.draw_page(p, t.page);
             }
+            list.push(t.page);
             painted += 1;
         }
+        drop(list);
         p.fill(Rect(-1., 0., 2., PAGE.1), [0, 0, 0, 38]);
         p.restore();
         self.count_painted(painted);

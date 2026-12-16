@@ -125,6 +125,23 @@ deep zoom cannot blow the budget.
 - **Earlier milestones**: M0 parity max 0, M8 geometry byte-identical, M9
   print ops identical; every earlier `--*-check` still passes.
 
+### Aggregation (added before the first measurement)
+
+This clarifies how the figures above are reduced; it changes no number.
+
+- A **frame** is one tick of the workload's controlled 60 Hz clock that
+  presents pixels (input delivered, `frame(t)` if the view asked for one,
+  cache refresh, render, present). Ticks that draw nothing are not frames.
+- **First input latency** is measured once per gesture (each scroll, zoom,
+  stroke, resize, key turn and drag turn of every run, about 30 per run).
+  The budget applies to the **p95 over gestures**; the max is reported.
+- **Steady input latency** is the **median over every other input** of every
+  gesture of every run; p95 is reported.
+- **Peak memory** is the largest sample taken every 10 frames and at the end
+  of each run.
+- **Idle** runs the controlled clock for 2 s after the final run has come to
+  rest and counts the frames the view asks for.
+
 ## Hands-on (pending, Devon's devices)
 
 Feel rows cannot be measured on a runner: 100-page scroll and page-turn feel
