@@ -46,7 +46,7 @@ use std::time::Duration;
 /// Card size in card units.
 pub const DESK: (f64, f64) = (576., 560.);
 /// The frame the page shows through (card units); it clips the page.
-pub const FRAME: Rect = Rect(12., 40., 552., 508.);
+pub const FRAME: Rect = Rect(12., 42., 552., 504.);
 /// How far `F` slides the page to the right (card units).
 pub const SLIDE: f64 = 48.;
 pub const SLIDE_TIME: Duration = Duration::from_millis(400);
@@ -58,7 +58,7 @@ pub const CHART_SIZE: (f64, f64) = (300., 300.);
 pub const PAD_AT: Point = Point(324., 30.);
 pub const PAD_SIZE: (f64, f64) = (216., 300.);
 /// The second-page preview: its origin on the page and its scale.
-pub const PREVIEW_AT: Point = Point(12., 362.);
+pub const PREVIEW_AT: Point = Point(12., 363.);
 pub const PREVIEW_SCALE: f64 = 0.5;
 /// The note's initial origin on the page, and its size.
 pub const NOTE_AT: Point = Point(236., 236.);
@@ -543,7 +543,10 @@ impl Desk {
         )?;
         let mut labels = Vec::new();
         for (text, at) in [
-            ("Chart: wheel or pinch zooms, drag pans", Point(CHART_AT.0, 22.)),
+            (
+                "Chart: wheel or pinch zooms, drag pans",
+                Point(CHART_AT.0, 22.),
+            ),
             ("Drawing: drag draws (captured)", Point(PAD_AT.0, 22.)),
             ("Page 2 preview", Point(PREVIEW_AT.0, PREVIEW_AT.1 - 8.)),
         ] {
@@ -642,7 +645,10 @@ impl Desk {
 
     /// The page in card units: moved by the slide, clipped to its size.
     pub fn page_placement(&self) -> Placement {
-        Placement::at(Point(FRAME.0 + self.slide.value(), FRAME.1), (FRAME.2, FRAME.3))
+        Placement::at(
+            Point(FRAME.0 + self.slide.value(), FRAME.1),
+            (FRAME.2, FRAME.3),
+        )
     }
 
     /// Each child and its placement on the page, back to front.
@@ -900,7 +906,12 @@ impl Desk {
         let cached = Kid::CACHED
             .get(i)
             .filter(|_| self.caching)
-            .and_then(|_| self.caches[i].image.as_ref().map(|im| (im, self.caches[i].version)))
+            .and_then(|_| {
+                self.caches[i]
+                    .image
+                    .as_ref()
+                    .map(|im| (im, self.caches[i].version))
+            })
             .filter(|(_, v)| *v == self.versions[i]);
         match cached {
             Some((image, _)) => {

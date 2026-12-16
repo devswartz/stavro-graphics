@@ -20,6 +20,7 @@ pub mod ink;
 pub mod interact;
 pub mod motion;
 pub mod motion_check;
+pub mod nested_check;
 pub mod paths_check;
 pub mod pointers;
 pub mod replay;

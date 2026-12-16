@@ -49,6 +49,18 @@ usage: stavro-graphics-demo                  open the window
        stavro-graphics-demo --images-png <path>
                                              write the board reference capture
                                              (developer tool)
+       stavro-graphics-demo --nested-check [dir]
+                                             run the M6 nested view checks headless
+                                             (parent move and clip, routing at
+                                             overlaps, focus, captured drags and
+                                             Cancel, per-child cache reuse, cached
+                                             equals direct, idle, reference
+                                             capture), print the report (exit 1 on
+                                             any failure); with a dir, also save
+                                             m6-desk.png and nested-check.json
+       stavro-graphics-demo --nested-png <path>
+                                             write the desk reference capture
+                                             (developer tool)
        stavro-graphics-demo --replay <file>  replay a file headless, print ink
        stavro-graphics-demo --replay-bless <dir>
                                              rewrite <dir>/*.ink.json from
@@ -61,7 +73,9 @@ usage: stavro-graphics-demo                  open the window
 The window is a winit + softbuffer host with software rendering. Click a word
 to select it (200 ms fade), press Z to toggle 100% / 125%, G to ease to the
 M4 path gallery below the page, J to the M5 image board below it (Y slides
-the cached page, W edits its annotation, U turns the page cache off and on).
+the cached page, W edits its annotation, U turns the page cache off and on)
+and D to the M6 desk of nested views below that (F moves its page; a press
+gives a pane focus and keys go there, Escape clears it).
 M3 viewport:
 Ctrl + wheel or a pinch zooms about the pointer, a wheel notch or an arrow key
 scrolls, a trackpad or a drag pans and a released drag flings (a touch catches
@@ -94,6 +108,9 @@ fn main() -> ExitCode {
         [flag] if flag == "--images-check" => images_check(None),
         [flag, dir] if flag == "--images-check" => images_check(Some(dir)),
         [flag, path] if flag == "--images-png" => images_png(path),
+        [flag] if flag == "--nested-check" => nested_check(None),
+        [flag, dir] if flag == "--nested-check" => nested_check(Some(dir)),
+        [flag, path] if flag == "--nested-png" => nested_png(path),
         [flag, path] if flag == "--replay" => replay_file(path),
         [flag, dir] if flag == "--replay-bless" => replay_bless(dir),
         #[cfg(feature = "window")]
@@ -212,6 +229,50 @@ fn images_check(dir: Option<&str>) -> ExitCode {
         }
         Err(e) => {
             eprintln!("stavro-graphics-demo: images check failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn nested_check(dir: Option<&str>) -> ExitCode {
+    use stavro_graphics_demo::{export::write_file, nested_check};
+    let run = || -> Result<String, String> {
+        let book = book()?;
+        let dir = dir.map(std::path::Path::new);
+        // The capture is saved first so a failing check still leaves it.
+        if let Some(dir) = dir {
+            write_file(&dir.join("m6-desk.png"), &nested_check::desk_png(&book)?)?;
+        }
+        let report = nested_check::run(&book)?.to_string();
+        if let Some(dir) = dir {
+            write_file(
+                &dir.join("nested-check.json"),
+                format!("{report}\n").as_bytes(),
+            )?;
+        }
+        Ok(report)
+    };
+    match run() {
+        Ok(report) => {
+            println!("{report}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("stavro-graphics-demo: nested check failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn nested_png(path: &str) -> ExitCode {
+    let run = || -> Result<(), String> {
+        let png = stavro_graphics_demo::nested_check::desk_png(&book()?)?;
+        stavro_graphics_demo::export::write_file(std::path::Path::new(path), &png)
+    };
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("stavro-graphics-demo: {e}");
             ExitCode::FAILURE
         }
     }

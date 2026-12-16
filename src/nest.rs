@@ -189,7 +189,10 @@ impl<K: Copy + PartialEq> Router<K> {
 
     /// The child holding contact `id`, if captured.
     pub fn captured(&self, id: PointerId) -> Option<K> {
-        self.captures.iter().find(|(i, _)| *i == id).map(|(_, k)| *k)
+        self.captures
+            .iter()
+            .find(|(i, _)| *i == id)
+            .map(|(_, k)| *k)
     }
 
     /// Contacts currently captured, with their children.
@@ -268,7 +271,9 @@ impl<K: Copy + PartialEq> Router<K> {
                     // Hover, or the tail of a contact no child claimed:
                     // the child under it sees it, uncaptured.
                     return match Self::hit(children, sample.at) {
-                        Some((k, at)) => send(self, k, Event::Pointer(PointerSample { at, ..sample })),
+                        Some((k, at)) => {
+                            send(self, k, Event::Pointer(PointerSample { at, ..sample }))
+                        }
                         None => Routed::none(),
                     };
                 }
@@ -293,7 +298,14 @@ impl<K: Copy + PartialEq> Router<K> {
                     return Routed::none();
                 };
                 let mapped: Vec<Point> = points.iter().map(|p| m.apply(*p)).collect();
-                send(self, k, Event::Predicted { id, points: &mapped })
+                send(
+                    self,
+                    k,
+                    Event::Predicted {
+                        id,
+                        points: &mapped,
+                    },
+                )
             }
             Event::Click(at) => match Self::hit(children, at) {
                 Some((k, c)) => {
@@ -428,7 +440,8 @@ mod tests {
             Reply::default()
         }
         fn on_pointer(&mut self, s: PointerSample, _: Duration) -> Reply {
-            self.log.push(format!("{:?} {} {}", s.phase, s.at.0, s.at.1));
+            self.log
+                .push(format!("{:?} {} {}", s.phase, s.at.0, s.at.1));
             Reply {
                 handled: true,
                 capture: self.capture && s.phase == PointerPhase::Down,
@@ -480,7 +493,11 @@ mod tests {
             p.restore();
         }
         let st = states(&s.ops);
-        let fill = s.ops.iter().position(|o| matches!(o, Op::Fill(..))).unwrap();
+        let fill = s
+            .ops
+            .iter()
+            .position(|o| matches!(o, Op::Fill(..)))
+            .unwrap();
         let at = &st[fill];
         // Child point (1, 1) -> scale 2, + 80, + 5.
         assert_eq!(at.matrix.apply(Point(1., 1.)), Point(87., 82.));
@@ -499,16 +516,22 @@ mod tests {
             front: Probe::default(),
         };
         // Overlap (90, 90): front is topmost.
-        let o = r.route(Event::Click(Point(90., 90.)), &kids, Duration::ZERO, |k, e, t| {
-            dispatch(pair.get(k), e, t)
-        });
+        let o = r.route(
+            Event::Click(Point(90., 90.)),
+            &kids,
+            Duration::ZERO,
+            |k, e, t| dispatch(pair.get(k), e, t),
+        );
         assert_eq!(o.child, Some(Kid::Front));
         assert_eq!(pair.front.log, ["click 5 5"]);
         assert_eq!(r.focus(), Some(Kid::Front));
         // Back only.
-        r.route(Event::Click(Point(20., 30.)), &kids, Duration::ZERO, |k, e, t| {
-            dispatch(pair.get(k), e, t)
-        });
+        r.route(
+            Event::Click(Point(20., 30.)),
+            &kids,
+            Duration::ZERO,
+            |k, e, t| dispatch(pair.get(k), e, t),
+        );
         assert_eq!(pair.back.log, ["click 10 20"]);
         assert_eq!(r.focus(), Some(Kid::Back));
         r.route(Event::Key("+"), &kids, Duration::ZERO, |k, e, t| {
@@ -516,9 +539,12 @@ mod tests {
         });
         assert_eq!(pair.back.log.last().unwrap(), "key +");
         // Outside everything: nobody.
-        let o = r.route(Event::Click(Point(500., 5.)), &kids, Duration::ZERO, |k, e, t| {
-            dispatch(pair.get(k), e, t)
-        });
+        let o = r.route(
+            Event::Click(Point(500., 5.)),
+            &kids,
+            Duration::ZERO,
+            |k, e, t| dispatch(pair.get(k), e, t),
+        );
         assert_eq!(o.child, None);
         let mut dirty = r.take_dirty();
         dirty.sort_by_key(|k| *k as u8);
@@ -538,15 +564,29 @@ mod tests {
             front: Probe::default(),
         };
         let mut go = |r: &mut Router<Kid>, e: Event<'_>| {
-            r.route(e, &kids, Duration::ZERO, |k, e, t| dispatch(pair.get(k), e, t))
+            r.route(e, &kids, Duration::ZERO, |k, e, t| {
+                dispatch(pair.get(k), e, t)
+            })
         };
-        let d = go(&mut r, Event::Pointer(sample(PointerPhase::Down, Point(20., 20.))));
+        let d = go(
+            &mut r,
+            Event::Pointer(sample(PointerPhase::Down, Point(20., 20.))),
+        );
         assert!(d.reply.capture);
         assert_eq!(r.captured(PointerId(7)), Some(Kid::Back));
         // Over the front child, then outside the parent entirely.
-        go(&mut r, Event::Pointer(sample(PointerPhase::Move, Point(90., 90.))));
-        go(&mut r, Event::Pointer(sample(PointerPhase::Move, Point(-50., 400.))));
-        go(&mut r, Event::Pointer(sample(PointerPhase::Cancel, Point(-50., 400.))));
+        go(
+            &mut r,
+            Event::Pointer(sample(PointerPhase::Move, Point(90., 90.))),
+        );
+        go(
+            &mut r,
+            Event::Pointer(sample(PointerPhase::Move, Point(-50., 400.))),
+        );
+        go(
+            &mut r,
+            Event::Pointer(sample(PointerPhase::Cancel, Point(-50., 400.))),
+        );
         assert!(r.captures().is_empty());
         assert_eq!(
             pair.back.log,

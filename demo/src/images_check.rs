@@ -141,7 +141,7 @@ fn diff_over(a: &Pixels, b: &Pixels, r: Rect, over: u8) -> (u8, usize, usize, us
 }
 
 /// Cached and direct agree in `r` (see [AGREE_MAX], [AGREE_OUTLIERS]).
-fn agrees(a: &Pixels, b: &Pixels, r: Rect) -> (bool, Value) {
+pub(crate) fn agrees(a: &Pixels, b: &Pixels, r: Rect) -> (bool, Value) {
     let (max, n, big, total) = diff_over(a, b, r, AGREE_MAX);
     let share = big as f64 / total.max(1) as f64;
     (
@@ -151,7 +151,7 @@ fn agrees(a: &Pixels, b: &Pixels, r: Rect) -> (bool, Value) {
     )
 }
 
-fn scale_rect(r: Rect, k: f64) -> Rect {
+pub(crate) fn scale_rect(r: Rect, k: f64) -> Rect {
     Rect(r.0 * k, r.1 * k, r.2 * k, r.3 * k)
 }
 
