@@ -91,6 +91,23 @@ usage: stavro-graphics-demo                  open the window
        stavro-graphics-demo --text-png <path>
                                              write the text reference capture
                                              (developer tool)
+       stavro-graphics-demo --print-check [dir]
+                                             run the M9 printing checks headless
+                                             (the annotated page to PDF, PNG at
+                                             72/144/300 dpi and the screen
+                                             preview: same drawing, PDF reopen,
+                                             page size, fonts, raster regions,
+                                             100 mm rule, preview vs PNG pixels,
+                                             Ctrl/Cmd+P preview flow, idle,
+                                             reference capture), print the
+                                             report (exit 1 on any failure);
+                                             with a dir, also save the m9-*.pdf,
+                                             m9-*.png, ops texts and
+                                             print-check.json
+       stavro-graphics-demo --print-png <path> <letter|a4> <dpi>
+                                             write the page as a PNG at <dpi>
+                                             (developer tool; the reference
+                                             capture is letter 72)
        stavro-graphics-demo --replay <file>  replay a file headless, print ink
        stavro-graphics-demo --replay-bless <dir>
                                              rewrite <dir>/*.ink.json from
@@ -147,6 +164,8 @@ fn main() -> ExitCode {
         [flag] if flag == "--text-check" => text_check(None),
         [flag, dir] if flag == "--text-check" => text_check(Some(dir)),
         [flag, path] if flag == "--text-png" => text_png(path),
+        [flag] if flag == "--print-check" => print_check(None),
+        [flag, dir] if flag == "--print-check" => print_check(Some(dir)),
         [flag, path, paper, dpi] if flag == "--print-png" => print_png(path, paper, dpi),
         [flag, path] if flag == "--replay" => replay_file(path),
         [flag, dir] if flag == "--replay-bless" => replay_bless(dir),
@@ -159,6 +178,39 @@ fn main() -> ExitCode {
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
+        }
+    }
+}
+
+fn print_check(dir: Option<&str>) -> ExitCode {
+    use stavro_graphics_demo::{export::write_file, print_check};
+    let run = || -> Result<String, String> {
+        let book = book()?;
+        let dir = dir.map(std::path::Path::new);
+        let ex = print_check::exports(&book)?;
+        // The exports are saved first so a failing check still leaves them.
+        if let Some(dir) = dir {
+            for (name, bytes) in &ex.files {
+                write_file(&dir.join(name), bytes)?;
+            }
+        }
+        let report = print_check::run(&book, &ex)?.to_string();
+        if let Some(dir) = dir {
+            write_file(
+                &dir.join("print-check.json"),
+                format!("{report}\n").as_bytes(),
+            )?;
+        }
+        Ok(report)
+    };
+    match run() {
+        Ok(report) => {
+            println!("{report}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("stavro-graphics-demo: print check failed: {e}");
+            ExitCode::FAILURE
         }
     }
 }

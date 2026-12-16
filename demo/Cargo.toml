@@ -18,6 +18,7 @@ chordsketch-chordpro = "=0.10.0"
 serde_json = "1.0.157"
 stavro-graphics = { path = ".." }
 stavro-graphics-skia = { path = "../skia" }
+lopdf = { version = "0.48", default-features = false }
 
 [[bin]]
 name = "stavro-graphics-demo"
