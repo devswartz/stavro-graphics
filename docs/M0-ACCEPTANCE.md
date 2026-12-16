@@ -2,8 +2,8 @@
 
 Roadmap M0, "Visual and typographic parity" ([ROADMAP.md](ROADMAP.md)). A milestone is complete only when **all four targets pass**; a green build alone covers only the checks it ran. This file lists every roadmap item against every target and says what evidence backs each cell.
 
-**Revision under test:** `2e97b0e481efcf997df487601c915f14884b3082`
-**CI runs (all green; the Apple run passed on its second attempt after the first was cancelled by the runner after 15 minutes with no step started):** [Stavro Graphics M0 (Linux, Windows) 49701384067](https://github.com/devswartz/stavro-graphics/actions/runs/49701384067) · [Stavro Graphics Apple (macOS, iPad) 49701384089](https://github.com/devswartz/stavro-graphics/actions/runs/49701384089)
+**Revision under test:** `5019ef9` (code; later commits change only documentation)
+**CI runs (all green on this revision; the Apple run on main 11a42fe passed on its second attempt after the first was cancelled by the runner after 15 minutes with no step started):** [Stavro Graphics M0 (Linux, Windows) 49711184836](https://github.com/devswartz/stavro-graphics/actions/runs/49711184836) · [Stavro Graphics Apple (macOS, iPad) 49711184837](https://github.com/devswartz/stavro-graphics/actions/runs/49711184837) · [web 49711184854](https://github.com/devswartz/stavro-graphics/actions/runs/49711184854). The per-platform figures quoted below are from the first smoke runs of this change (M0 49709197690, Apple 49709197789), same code.
 
 Cell values:
 
@@ -12,12 +12,12 @@ Cell values:
 - **pending**: needs hands-on verification on real hardware; nobody has done it yet.
 - **missing**: no check exists yet.
 
-**W** is the web CI run ([Stavro Graphics M0 · web](https://github.com/devswartz/stavro-graphics/actions/runs/49701384018), [docs/WEB.md](WEB.md)): the same Rust chart compiled to WebAssembly runs in headless Chromium and its recorded layout (line breaks, baselines, chord anchors, glyph, notehead, stem and clip operations) is compared with the native build at 100% and 125% and at device pixel ratios 1, 1.25 and 2; the largest difference of every measure is 0. A smoke test renders, clicks a word, waits for the fade and ctrl-wheel zooms. Hands-on browser and touch checks are pending; frame time, memory, idle frames and input latency are not measured on the web. M0 is therefore **not complete** until the missing and pending cells are resolved.
+**W** is the web CI run ([Stavro Graphics M0 · web](https://github.com/devswartz/stavro-graphics/actions/runs/49711184854), [docs/WEB.md](WEB.md)): the same Rust chart compiled to WebAssembly runs in headless Chromium and its recorded layout (line breaks, baselines, chord anchors, glyph, notehead, stem and clip operations) is compared with the native build at 100% and 125% and at device pixel ratios 1, 1.25 and 2; the largest difference of every measure is 0. A smoke test renders, clicks a word, waits for the fade, ctrl-wheel zooms and resizes. Frame time, memory, idle frames in 2 s and input latency are measured in the same run (see the verification rules). Hands-on browser and touch checks are pending. M0 is therefore **not complete** until the missing and pending cells are resolved.
 
 ## Evidence names
 
 - **T:name** is a Rust test run by `cargo test --workspace --locked` on every Rust CI job (Linux and Windows in `m0-desktop.yml`, macOS in `apple.yml` through `scripts/macos.sh check`). The tests are in `demo/tests/` and `skia/tests/`.
-- **S** is the scripted window run `stavro-graphics-demo --smoke` (Linux under a virtual display, Windows on its desktop session): it replays recorded input through the window host's own handlers, waits two idle seconds and prints frame times, memory and the idle-frame count.
+- **S** is the scripted window run `stavro-graphics-demo --smoke` (Linux under a virtual display, Windows and macOS on the runner's desktop session): it replays recorded input through the window host's own handlers, waits two idle seconds and prints frame times, memory and the idle-frame count.
 - **P** is the PDF validation by poppler (`scripts/validate-pdf.py`) that every `package` step runs on the extracted app.
 - **A** is the native macOS AppKit app and its own headless `--export-pdf` (`scripts/macos.sh package`).
 
@@ -53,18 +53,18 @@ Cell values:
 | Line breaks, baselines, chord anchors, notehead positions, stem joins and clip rectangles identical at 100% and 125% | pass | pass | pass | pass (W) | T:layout_at_125_percent_matches_100_percent_apart_from_the_transform: the recorded painter operations at 125% equal those at 100% except the one page transform (exact equality, widths 440, 768 and 1000); T:print_sheet_matches_both_screen_states_in_points; T:z_toggles_zoom_with_the_origin_fixed_and_hits_follow |
 | Display density 1, 1.5 and 2 preserves the logical layout | pass | pass | pass | pass (W, DPR 1, 1.25, 2) | T:display_density_preserves_the_logical_layout: staff-line centroids and notehead centroids from the raster, scaled back to logical units, agree with density 1 within 0.3 and 0.25 logical units; ink area within 20%. T:device_scale_multiplies_logical_geometry (skia). Real displays at 125% and 150% are pending. |
 | Screen sample against PDF sample at the same scale | pass | pass | pass | n/a (no PDF on the web) | T:the_screen_sample_matches_the_pdf_sample_at_the_same_scale: the Letter sheet through the CPU raster surface at 2x and through poppler at 144 dpi, compared on a 6-pixel grid; mean darkness difference of inked cells below 16 of 255 and 99th percentile below 45 (antialiasing differs between rasterisers, geometry must not). The measured values are printed by the test. |
-| Selection fade as baseline interaction | pass | pass | pass | pass (W smoke: click, fade settles) | T:clicking_a_real_word_selects_it_with_a_200_ms_fade, T:fade_preserves_page_operations_and_requests_one_last_paint; S replays a click and waits for the fade on Windows and Linux |
+| Selection fade as baseline interaction | pass | pass | pass | pass (W smoke: click, fade settles) | T:clicking_a_real_word_selects_it_with_a_200_ms_fade, T:fade_preserves_page_operations_and_requests_one_last_paint; S replays a click and waits for the fade on Windows, Linux and macOS |
 
 ## Verification rules
 
 | Rule | Windows | macOS | Linux | Web | Evidence |
 |---|---|---|---|---|---|
-| Same revision, fonts, content, logical dimensions, recorded input | pass | pass | pass | pass | One commit; bundled font hashes checked by T:bundled_font_hashes_match_readme (skia); one fixture file; S replays the same scripted input (click on a word, Z, second click, fractional zoom with an anchor) on Windows and Linux. The macOS app does not replay the script yet (missing). |
+| Same revision, fonts, content, logical dimensions, recorded input | pass | pass | pass | pass | One commit; bundled font hashes checked by T:bundled_font_hashes_match_readme (skia); one fixture file; S replays the same scripted input (click on a word, Z, second click, fractional zoom with an anchor) on Windows, Linux and macOS (winit host); the native AppKit app is covered by its headless export and the shared tests. |
 | Compare geometry, line breaks, glyph positions, interaction | pass | pass | pass | pass | The tests above |
 | Document tolerances | pass | pass | pass | pass (W: max abs diff 0) | This file; every tolerance sits next to its check |
-| Frame times and memory measured and printed in CI | pass | missing | pass | missing | S prints min, median and max draw time and resident memory in the run summary ("Window smoke run"). On this revision: Linux median 2.16 ms (max 4.30), 35.5 MB resident; Windows median 4.46 ms (max 8.97), 33.8 MB; software rendering, 1000×700 window. The macOS CI has no equivalent step. |
-| No frames requested in 2 idle seconds after the final repaint | pass | missing | pass | missing | S counts frames the app requested after the script; the run fails if any. T:no_frames_are_requested_during_two_idle_seconds_after_the_final_repaint (simulated 60 Hz ticks); T:a_chart_with_no_interaction_requests_no_frames |
-| Input latency | missing | missing | missing | missing | Not measured: the host handles one event per call and draws on the same thread, but event-to-present time needs a real display and is not recorded |
+| Frame times and memory measured and printed in CI | pass | pass | pass | pass | S prints min, median and max draw time and resident memory in the run summary ("Window smoke run"); macOS runs the same winit host (`scripts/macos.sh smoke`) in `apple.yml`. Software rendering, 1000×700 window: Linux median 2.28 ms (max 4.06), 35.5 MB; Windows 2.29 ms (max 5.61), 33.7 MB; macOS arm64 runner 4.16 ms (max 42.87, first frames), 100.3 MB. Web (headless Chromium, CPU Skia in wasm, run summary "Browser smoke run"): frame median 17.0 ms at ratio 1 and 26.5 ms at 1.25 (max 28 and 41), wasm heap 23.9 MB, JS heap 22 and 38 MB. |
+| No frames requested in 2 idle seconds after the final repaint | pass | pass | pass | pass | S counts frames the app requested after the script; the run fails if any (macOS idle_frames_requested 0). Web: the smoke test counts `requestAnimationFrame` requests and drawn frames over 2 s after settling; both 0, and the run fails otherwise. T:no_frames_are_requested_during_two_idle_seconds_after_the_final_repaint (simulated 60 Hz ticks); T:a_chart_with_no_interaction_requests_no_frames |
+| Input latency | pass (CI-measurable part; hands-on pending) | pass (CI-measurable part; hands-on pending) | pass (CI-measurable part; hands-on pending) | pass (CI-measurable part; hands-on pending) | Measured in the scripted runs from the injected input event to the frame being presented: desktop `--smoke` times the portable event handler, redraw decision, CPU raster and the softbuffer `present()` call for 4 events (Linux median 3.37 ms, max 4.51; Windows 5.18, max 5.79; macOS 5.38, max 10.90). Web: Playwright mouse and wheel events, DOM handler to `putImageData` complete, 6 events (median 17.3 ms at ratio 1, 26.6 ms at 1.25). These exclude OS event delivery, compositor and display scan-out. **Hands-on latency on real displays and pointing devices is pending.** The native AppKit app is not separately timed (it uses the same engine; the macOS figure is the winit host). |
 | Hands-on checks on real hardware (real 125% and 150% displays, trackpad pinch, Pencil, VoiceOver) | pending | pending | pending | pending | Recorded as pending until a person runs them |
 | GitHub Actions builds, tests and publishes downloadable desktop apps | pass | pass | pass | pass | Run links above; proofs/README.md has the commit and checksums |
 
@@ -72,4 +72,4 @@ Cell values:
 
 - GPU rendering: software rendering is enough for M0 (M10).
 - Native Windows and GTK shells: M11.
-- Input latency measurement and hands-on checks: listed as missing and pending above, not claimed.
+- Hands-on checks and end-to-end (scan-out) input latency: pending above, not claimed.

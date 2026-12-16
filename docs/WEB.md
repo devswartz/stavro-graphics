@@ -105,7 +105,14 @@ The same script also smoke-tests `index.html` at devicePixelRatio 1 and 1.25:
 - the word's box turns amber;
 - ctrl-wheel redraws;
 - a resize to 488 CSS px re-wraps and redraws;
+- after the last repaint, two idle seconds make **no `requestAnimationFrame` request and draw no frame** (the page wraps `requestAnimationFrame` with a counter);
 - the page logs no errors.
+
+It also measures and prints, per ratio (and writes `web-metrics.json` into the parity report artifact and the run summary):
+
+- **frame time**: `app.js` records the time from draining the input queue to the finished frame copied to the canvas (input handling, layout, CPU raster in wasm, copy);
+- **memory**: the size of the wasm heap and, in Chromium, `performance.memory.usedJSHeapSize`;
+- **input latency**: `performance.now()` at the DOM event handler to the moment `putImageData` has copied the resulting frame (six real Playwright inputs: one click and five ctrl-wheel zooms). It excludes the browser's own compositing and the display scan-out, which headless Chromium cannot show. Hands-on latency on a real display is **pending**.
 
 The screenshots and both dumps are uploaded with the parity report.
 
