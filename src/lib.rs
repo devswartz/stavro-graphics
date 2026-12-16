@@ -2,7 +2,8 @@
 //! portable text measurement trait, [TextMeasure]. [anim] animates values,
 //! [viewport] is an optional zoomable, scrollable page transform and [path]
 //! holds the vector types (paths, strokes, gradients, affine maps) the
-//! painter fills, strokes and clips with.
+//! painter fills, strokes and clips with, and [image] holds images, layers
+//! and offscreen rendering.
 //!
 //! The host handles input and timing and owns a backend-specific Surface.
 //! The view borrows a painter for one render call. A backend implements
@@ -14,12 +15,17 @@
 use std::time::Duration;
 
 pub mod anim;
+pub mod image;
 pub mod path;
 pub mod pointer;
 pub mod recording;
 mod text;
 pub mod viewport;
 
+pub use image::{
+    Blend, CountingPainter, Image, ImageId, Layer, Mask, Offscreen, OffscreenError, PaintCounts,
+    Shadow,
+};
 pub use path::{
     Affine, Cap, Contour, Dash, FillRule, GradientStop, Join, Paint, Path, Stroke, Verb,
 };
@@ -130,6 +136,16 @@ pub trait Painter {
     /// Outline the path with `stroke` (width, joins, caps, dashes), drawn
     /// as one shape: overlaps and joins cover each pixel once.
     fn stroke_path(&mut self, path: &Path, stroke: &Stroke, paint: &Paint);
+    /// Draw the `src` region of `image` (in the image's logical units, see
+    /// [Image::size]) scaled into `dst`, with `opacity` from 0 through 1,
+    /// sampled bilinearly. `src` is clamped to the image; an empty `src` or
+    /// `dst` draws nothing. An image the backend did not make (another
+    /// backend's handle) is reported by the backend and not drawn.
+    fn draw_image(&mut self, image: &Image, src: Rect, dst: Rect, opacity: f64);
+    /// Start a group that the matching [Painter::restore] composites once
+    /// with the layer's opacity, blend mode, mask and shadow. It also saves
+    /// the transform and clip like [Painter::save].
+    fn save_layer(&mut self, layer: &Layer);
 }
 
 /// Each true flag requests work. False never cancels a pending request.

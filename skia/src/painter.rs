@@ -1,13 +1,19 @@
 //! [Painter] over a Skia canvas, shared by every Skia Surface.
 
+use crate::offscreen::SkiaImage;
 use crate::FontBook;
 use skia_safe::{
-    dash_path_effect, font::Edging as FontEdging, gradient, paint, Canvas, ClipOp, Color4f, Font,
-    FontHinting, Matrix, Paint, PathBuilder, PathFillType, TextBlobBuilder, TileMode,
+    canvas::{SaveLayerRec, SrcRectConstraint},
+    dash_path_effect,
+    font::Edging as FontEdging,
+    gradient, image_filters, paint, BlendMode, Canvas, ClipOp, Color, Color4f, FilterMode, Font,
+    FontHinting, Matrix, MipmapMode, Paint, PathBuilder, PathFillType, SamplingOptions,
+    TextBlobBuilder, TileMode,
 };
 use stavro_graphics::path::{Cap, FillRule, Join, Verb};
 use stavro_graphics::{
-    Affine, FontId, Glyph, Paint as PathPaint, Painter, Path, Point, Rect, Rgba, Stroke, Transform,
+    Affine, Blend, FontId, Glyph, Image, Layer, Mask, Paint as PathPaint, Painter, Path, Point,
+    Rect, Rgba, Stroke, Transform,
 };
 
 /// A drawing problem detected during a pass. Surfaces collect these; the
@@ -33,6 +39,13 @@ pub enum PaintError {
     /// A negative width or miter limit, or an empty, negative or zero-length
     /// dash pattern; the shape is not drawn.
     InvalidStroke(&'static str),
+    /// `draw_image` or an image mask with an image this backend did not
+    /// make (a recorder picture, or a GPU texture on a CPU surface); not drawn.
+    ForeignImage,
+    /// A `save_layer` with an opacity outside 0..=1, a non-finite or
+    /// negative shadow, or an invalid mask paint. The layer is still opened
+    /// (so the matching restore balances) but composites plainly.
+    InvalidLayer(&'static str),
 }
 
 impl std::fmt::Display for PaintError {
@@ -50,7 +63,15 @@ pub struct SkiaPainter<'a> {
     fonts: &'a FontBook,
     errors: &'a mut Vec<PaintError>,
     base: usize,
-    depth: usize,
+    /// One entry per open `save` / `save_layer`.
+    stack: Vec<Entry>,
+}
+
+/// What the matching `restore` must undo.
+enum Entry {
+    Save,
+    /// A layer; with a mask, an inner save sits on top of it.
+    Layer(Option<Mask>),
 }
 
 impl<'a> SkiaPainter<'a> {
@@ -69,7 +90,114 @@ impl<'a> SkiaPainter<'a> {
             fonts,
             errors,
             base,
-            depth: 0,
+            stack: Vec::new(),
+        }
+    }
+
+    /// Undo the innermost save or layer (the caller checked there is one).
+    fn pop(&mut self) {
+        match self.stack.pop() {
+            Some(Entry::Layer(Some(mask))) => {
+                // Back to the layer's own transform and clip, then keep
+                // only the parts of the layer the mask covers.
+                self.canvas.restore();
+                self.apply_mask(&mask);
+                self.canvas.restore();
+            }
+            Some(_) => {
+                self.canvas.restore();
+            }
+            None => {}
+        }
+    }
+
+    fn apply_mask(&mut self, mask: &Mask) {
+        match mask {
+            Mask::Paint(p) => match sk_paint(p) {
+                Ok(mut p) => {
+                    p.set_blend_mode(BlendMode::DstIn);
+                    self.canvas.draw_paint(&p);
+                }
+                Err(e) => self.errors.push(PaintError::InvalidPaint(e)),
+            },
+            Mask::Image { image, src, dst } => {
+                let Some((sk, src_px, dst)) = self.image_rects(image, *src, *dst) else {
+                    // Nothing of the mask is visible: hide the whole layer.
+                    self.canvas.draw_color(Color::TRANSPARENT, BlendMode::Clear);
+                    return;
+                };
+                self.canvas.save();
+                self.canvas.clip_rect(dst, ClipOp::Difference, true);
+                self.canvas.draw_color(Color::TRANSPARENT, BlendMode::Clear);
+                self.canvas.restore();
+                let mut p = Paint::default();
+                p.set_anti_alias(true);
+                p.set_blend_mode(BlendMode::DstIn);
+                let sampling = self.sampling(&src_px, &dst);
+                self.canvas.draw_image_rect_with_sampling_options(
+                    sk,
+                    Some((&src_px, SrcRectConstraint::Strict)),
+                    dst,
+                    sampling,
+                    &p,
+                );
+            }
+        }
+    }
+
+    /// The Skia image behind `image` with `src` (logical units) clamped to
+    /// the image and turned into pixels, and `dst` shrunk to match. `None`
+    /// when nothing is left (or an error was recorded).
+    fn image_rects(
+        &mut self,
+        image: &Image,
+        src: Rect,
+        dst: Rect,
+    ) -> Option<(skia_safe::Image, skia_safe::Rect, skia_safe::Rect)> {
+        let Some(sk) = image.backend::<SkiaImage>() else {
+            self.errors.push(PaintError::ForeignImage);
+            return None;
+        };
+        let sk = sk.image().clone();
+        if src.2 <= 0. || src.3 <= 0. || dst.2 <= 0. || dst.3 <= 0. {
+            return None;
+        }
+        // Clamp src to the image, shrinking dst by the same proportion.
+        let (w, h) = image.size();
+        let x0 = src.0.max(0.);
+        let y0 = src.1.max(0.);
+        let x1 = (src.0 + src.2).min(w);
+        let y1 = (src.1 + src.3).min(h);
+        if x1 <= x0 || y1 <= y0 {
+            return None;
+        }
+        let (kx, ky) = (dst.2 / src.2, dst.3 / src.3);
+        let d = Rect(
+            dst.0 + (x0 - src.0) * kx,
+            dst.1 + (y0 - src.1) * ky,
+            (x1 - x0) * kx,
+            (y1 - y0) * ky,
+        );
+        let s = image.scale();
+        let src_px = skia_safe::Rect::from_ltrb(
+            (x0 * s) as f32,
+            (y0 * s) as f32,
+            (x1 * s) as f32,
+            (y1 * s) as f32,
+        );
+        Some((sk, src_px, rect(d)))
+    }
+
+    /// Linear filtering; mipmaps only when the image is drawn smaller than
+    /// its pixels (a thumbnail), so 1:1 draws stay exact.
+    fn sampling(&self, src_px: &skia_safe::Rect, dst: &skia_safe::Rect) -> SamplingOptions {
+        let m = self.canvas.local_to_device_as_3x3();
+        let sx = (m.scale_x().abs() + m.skew_x().abs()) * dst.width() / src_px.width();
+        let sy = (m.scale_y().abs() + m.skew_y().abs()) * dst.height() / src_px.height();
+        if sx < 0.999 || sy < 0.999 {
+            SamplingOptions::new(FilterMode::Linear, MipmapMode::Linear)
+        } else {
+            SamplingOptions::new(FilterMode::Linear, MipmapMode::None)
         }
     }
 
@@ -84,8 +212,13 @@ impl<'a> SkiaPainter<'a> {
 
 impl Drop for SkiaPainter<'_> {
     fn drop(&mut self) {
-        if self.depth > 0 {
-            self.errors.push(PaintError::UnbalancedSave(self.depth));
+        if !self.stack.is_empty() {
+            self.errors
+                .push(PaintError::UnbalancedSave(self.stack.len()));
+            // Close the layers in order so their masks still apply.
+            while !self.stack.is_empty() {
+                self.pop();
+            }
         }
         self.canvas.restore_to_count(self.base);
     }
@@ -241,16 +374,94 @@ fn rect(Rect(x, y, w, h): Rect) -> skia_safe::Rect {
 impl Painter for SkiaPainter<'_> {
     fn save(&mut self) {
         self.canvas.save();
-        self.depth += 1;
+        self.stack.push(Entry::Save);
     }
 
     fn restore(&mut self) {
-        if self.depth == 0 {
+        if self.stack.is_empty() {
             self.errors.push(PaintError::UnbalancedRestore);
             return;
         }
-        self.canvas.restore();
-        self.depth -= 1;
+        self.pop();
+    }
+
+    fn save_layer(&mut self, layer: &Layer) {
+        let mut p = Paint::default();
+        let mut problem = None;
+        if layer.opacity.is_finite() && (0. ..=1.).contains(&layer.opacity) {
+            p.set_alpha_f(layer.opacity as f32);
+        } else {
+            problem = Some("layer opacity must be within 0..=1");
+        }
+        p.set_blend_mode(match layer.blend {
+            Blend::Normal => BlendMode::SrcOver,
+            Blend::Multiply => BlendMode::Multiply,
+            Blend::Screen => BlendMode::Screen,
+        });
+        if let Some(s) = &layer.shadow {
+            if [s.offset.0, s.offset.1, s.blur]
+                .iter()
+                .all(|v| v.is_finite())
+                && s.blur >= 0.
+            {
+                let sigma = s.blur as f32;
+                p.set_image_filter(image_filters::drop_shadow(
+                    (s.offset.0 as f32, s.offset.1 as f32),
+                    (sigma, sigma),
+                    color4f(s.color),
+                    None,
+                    None,
+                    None,
+                ));
+            } else {
+                problem = Some("shadow offset and blur must be finite, blur >= 0");
+            }
+        }
+        let bounds = layer
+            .bounds
+            .filter(|b| [b.0, b.1, b.2, b.3].iter().all(|v| v.is_finite()))
+            .map(rect);
+        let mut rec = SaveLayerRec::default();
+        if let Some(b) = &bounds {
+            rec = rec.bounds(b);
+        }
+        if problem.is_some() {
+            self.canvas.save_layer(&rec);
+        } else {
+            self.canvas.save_layer(&rec.paint(&p));
+        }
+        if let Some(e) = problem {
+            self.errors.push(PaintError::InvalidLayer(e));
+        }
+        if layer.mask.is_some() {
+            self.canvas.save();
+        }
+        self.stack.push(Entry::Layer(layer.mask.clone()));
+    }
+
+    fn draw_image(&mut self, image: &Image, src: Rect, dst: Rect, opacity: f64) {
+        if !self.finite(
+            "image",
+            &[
+                src.0, src.1, src.2, src.3, dst.0, dst.1, dst.2, dst.3, opacity,
+            ],
+        ) {
+            return;
+        }
+        let Some((sk, src_px, dst)) = self.image_rects(image, src, dst) else {
+            return;
+        };
+        let mut p = Paint::default();
+        p.set_anti_alias(true);
+        p.set_alpha_f(opacity.clamp(0., 1.) as f32);
+        let sampling = self.sampling(&src_px, &dst);
+        self.canvas.draw_image_rect_with_sampling_options(
+            sk,
+            Some((&src_px, SrcRectConstraint::Strict)),
+            dst,
+            sampling,
+            &p,
+        );
     }
 
     fn transform(&mut self, t: Transform) {

@@ -7,7 +7,10 @@
 //! here reads pixels back except [GlSurface::pixels], which exists for tests
 //! and parity checks and must not be called on the interactive path.
 
-use crate::{FontBook, PaintError, Pixels, SkiaPainter};
+use crate::{
+    FontBook, OffscreenPool, OffscreenStats, PaintError, Pixels, SkiaImage, SkiaOffscreen,
+    SkiaPainter,
+};
 use skia_safe::gpu::{
     self, backend_render_targets, direct_contexts, gl::FramebufferInfo, gl::Interface,
     DirectContext, SurfaceOrigin,
@@ -52,6 +55,10 @@ pub struct GlSurface {
     stencil_bits: usize,
     device_scale: f64,
     errors: Vec<PaintError>,
+    pool: OffscreenPool,
+    /// GPU-to-CPU copies made through this surface ([GlSurface::pixels],
+    /// [GlSurface::image_pixels]). Must stay 0 on the interactive path.
+    readbacks: u64,
 }
 
 impl GlSurface {
@@ -74,6 +81,8 @@ impl GlSurface {
             stencil_bits,
             device_scale: checked_scale(device_scale)?,
             errors: Vec::new(),
+            pool: OffscreenPool::new(),
+            readbacks: 0,
         })
     }
 
@@ -132,11 +141,60 @@ impl GlSurface {
         self.context.resource_cache_usage().resource_bytes
     }
 
+    /// Lend an offscreen renderer whose surfaces are GPU render targets of
+    /// this context: the content stays in GPU memory and draws back through
+    /// [GlSurface::painter] as a texture. Images it makes must be dropped
+    /// before this surface (the host's chart goes first).
+    pub fn offscreen<'a>(&'a mut self, fonts: &'a FontBook) -> SkiaOffscreen<'a> {
+        SkiaOffscreen::gl(&mut self.pool, fonts, &mut self.context)
+    }
+
+    pub fn offscreen_stats(&self) -> OffscreenStats {
+        self.pool.stats()
+    }
+
+    /// GPU-to-CPU copies made so far (tests and parity captures only).
+    pub fn readbacks(&self) -> u64 {
+        self.readbacks
+    }
+
+    /// Skia's count of GPU resources (textures, render targets, buffers).
+    pub fn gpu_resource_count(&self) -> usize {
+        self.context.resource_cache_usage().resource_count
+    }
+
+    /// **Test only:** read a GPU image back (counted in
+    /// [GlSurface::readbacks]); a CPU image is read without counting.
+    pub fn image_pixels(&mut self, image: &stavro_graphics::Image) -> Option<Pixels> {
+        let sk = image.backend::<SkiaImage>()?.image();
+        if !sk.is_texture_backed() {
+            return crate::image_pixels(image);
+        }
+        self.readbacks += 1;
+        let (w, h) = (sk.width(), sk.height());
+        let info = ImageInfo::new((w, h), ColorType::RGBA8888, AlphaType::Unpremul, None);
+        let mut data = vec![0u8; (w * h * 4) as usize];
+        sk.read_pixels_with_context(
+            &mut self.context,
+            &info,
+            &mut data,
+            (w * 4) as usize,
+            (0, 0),
+            skia_safe::image::CachingHint::Disallow,
+        )
+        .then_some(Pixels {
+            width: w as u32,
+            height: h as u32,
+            data,
+        })
+    }
+
     /// **Test and parity only:** read the framebuffer back as unpremultiplied
     /// RGBA, top row first. This stalls on the GPU. Call it after drawing
     /// and before the host presents (WebGL clears the drawing buffer once
     /// the frame is composited unless `preserveDrawingBuffer` is set).
     pub fn pixels(&mut self) -> Option<Pixels> {
+        self.readbacks += 1;
         let (w, h) = (self.surface.width(), self.surface.height());
         let info = ImageInfo::new((w, h), ColorType::RGBA8888, AlphaType::Unpremul, None);
         let mut data = vec![0u8; (w * h * 4) as usize];

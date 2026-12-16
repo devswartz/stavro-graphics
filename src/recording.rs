@@ -1,7 +1,9 @@
-//! The test backend: a recording [Surface] and a fixed-advance [MonospaceMeasure].
+//! The test backend: a recording [Surface], a recording [Offscreen] whose
+//! images are [Picture]s, and a fixed-advance [MonospaceMeasure].
 //! Both use synthetic data and exist for headless tests of views. Real
 //! glyph IDs and real rendering come from a renderer backend.
 
+use crate::image::{pixel_size, Image, Layer, OffscreenError};
 use crate::{
     Affine, FontId, Glyph, LaidOutLine, Paint, Painter, Path, Point, Rect, Rgba, ShapedGlyph,
     ShapedRun, Stroke, TextError, TextLayout, TextMeasure, TextStyle, Transform,
@@ -22,6 +24,10 @@ pub enum Op {
     ClipPath(Path),
     FillPath(Path, Paint),
     StrokePath(Path, Stroke, Paint),
+    /// `draw_image(image, src, dst, opacity)`.
+    Image(Image, Rect, Rect, f64),
+    /// `save_layer`; the matching `Restore` ends it.
+    SaveLayer(Layer),
 }
 
 /// One clip in effect: the region and the map from its coordinates to the
@@ -48,7 +54,7 @@ pub fn top_level_blocks(ops: &[Op]) -> Vec<std::ops::Range<usize>> {
     let (mut depth, mut start) = (0usize, 0);
     for (i, op) in ops.iter().enumerate() {
         match op {
-            Op::Save => {
+            Op::Save | Op::SaveLayer(_) => {
                 if depth == 0 {
                     start = i;
                 }
@@ -76,7 +82,7 @@ pub fn states(ops: &[Op]) -> Vec<State> {
     ops.iter()
         .map(|op| {
             match op {
-                Op::Save => stack.push(cur.clone()),
+                Op::Save | Op::SaveLayer(_) => stack.push(cur.clone()),
                 Op::Restore => {
                     if let Some(s) = stack.pop() {
                         cur = s;
@@ -147,6 +153,97 @@ impl Painter for RecordingPainter<'_> {
         self.0
             .push(Op::StrokePath(path.clone(), stroke.clone(), paint.clone()))
     }
+    fn draw_image(&mut self, image: &Image, src: Rect, dst: Rect, opacity: f64) {
+        self.0.push(Op::Image(image.clone(), src, dst, opacity))
+    }
+    fn save_layer(&mut self, layer: &Layer) {
+        self.0.push(Op::SaveLayer(layer.clone()))
+    }
+}
+
+/// The content of a recorded offscreen image: the ops its view drew, in
+/// the image's logical units.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picture {
+    pub ops: Vec<Op>,
+}
+
+/// The ops behind an image made by [Offscreen], if it is one.
+pub fn picture(image: &Image) -> Option<&Picture> {
+    image.backend::<Picture>()
+}
+
+/// The recording backend's [crate::Offscreen]: each render records the
+/// view's ops into a [Picture] image. Counters show how often views were
+/// rendered and whether surfaces were recycled.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Offscreen {
+    pub renders: u64,
+    pub surfaces_created: u64,
+    pub surfaces_reused: u64,
+}
+
+impl crate::Offscreen for Offscreen {
+    fn render(
+        &mut self,
+        view: &dyn crate::View,
+        width: f64,
+        height: f64,
+        scale: f64,
+        recycle: Option<Image>,
+    ) -> Result<Image, OffscreenError> {
+        let (w, h) = pixel_size(width, height, scale)?;
+        let reused = recycle
+            .filter(|i| i.pixel_size() == (w, h))
+            .map(|i| i.into_backend::<Picture>());
+        let mut ops = match reused {
+            Some(Ok(p)) => {
+                self.surfaces_reused += 1;
+                p.ops
+            }
+            _ => {
+                self.surfaces_created += 1;
+                Vec::new()
+            }
+        };
+        ops.clear();
+        view.render(&mut RecordingPainter(&mut ops));
+        self.renders += 1;
+        Ok(Image::new(w, h, scale, Picture { ops }))
+    }
+}
+
+/// `ops` with every recorded offscreen image replaced by the ops it holds,
+/// placed as the image draw places them: `src` mapped onto `dst`, clipped to
+/// `dst` and to the picture's extent, in a layer when `opacity` < 1.
+/// Images from other backends stay as they are. A test compares a cached
+/// pass with a direct one through [states] of the flattened ops.
+pub fn flatten(ops: &[Op]) -> Vec<Op> {
+    let mut out = Vec::with_capacity(ops.len());
+    for op in ops {
+        match op {
+            Op::Image(image, src, dst, opacity) if picture(image).is_some() => {
+                let pic = picture(image).expect("checked");
+                if *opacity < 1. {
+                    out.push(Op::SaveLayer(Layer::opacity(*opacity)));
+                } else {
+                    out.push(Op::Save);
+                }
+                out.push(Op::Clip(*dst));
+                let (sx, sy) = (dst.2 / src.2, dst.3 / src.3);
+                out.push(Op::Concat(
+                    Affine::translate(-src.0, -src.1)
+                        .then(Affine::scale(sx, sy))
+                        .then(Affine::translate(dst.0, dst.1)),
+                ));
+                out.push(Op::Clip(image.bounds()));
+                out.extend(flatten(&pic.ops));
+                out.push(Op::Restore);
+            }
+            other => out.push(other.clone()),
+        }
+    }
+    out
 }
 
 /// A synthetic measure for recorder tests: every character advances by

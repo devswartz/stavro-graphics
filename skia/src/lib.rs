@@ -13,12 +13,18 @@
 //!   current OpenGL / WebGL 2 context (Skia Ganesh). Only the web host enables
 //!   it; the desktop and Apple builds keep the prebuilt CPU-only Skia.
 //!
+//! - [load_image] makes a portable [Image](stavro_graphics::Image) from PNG
+//!   or JPEG bytes; [OffscreenPool] lends a [SkiaOffscreen] that renders a
+//!   View into a raster surface (or, with `gl`, a GPU render target) and
+//!   returns its content as an image the painter can draw again.
+//!
 //! No first-party unsafe code: all FFI is inside `skia-safe`.
 #![forbid(unsafe_code)]
 
 pub mod fonts;
 #[cfg(feature = "gl")]
 mod gl;
+mod offscreen;
 mod painter;
 mod pdf;
 mod raster;
@@ -27,6 +33,9 @@ mod shaper;
 pub use fonts::{FontBook, FontError};
 #[cfg(feature = "gl")]
 pub use gl::{GlError, GlSurface};
+pub use offscreen::{
+    image_pixels, load_image, OffscreenPool, OffscreenStats, SkiaImage, SkiaOffscreen,
+};
 pub use painter::{PaintError, SkiaPainter};
 pub use pdf::{PdfDocument, PdfPage};
 pub use raster::{decode_image, Pixels, RasterSurface};

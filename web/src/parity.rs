@@ -13,7 +13,7 @@ use crate::host::{config, Host, LYRIC_SIZE};
 use serde_json::{json, Value};
 use stavro_graphics::recording::{Op, Surface};
 use stavro_graphics::{
-    dispatch, Event, GradientStop, Paint, Path, Point, Rect, Stroke, Verb, View,
+    dispatch, Event, GradientStop, Layer, Mask, Paint, Path, Point, Rect, Stroke, Verb, View,
 };
 use stavro_graphics_demo::chart::{
     FixtureChart, IPAD_PORTRAIT, MAC_WINDOW, PRINT, PRINT_LYRIC_SIZE,
@@ -65,6 +65,20 @@ fn op(o: &Op) -> Value {
             "stroke_path",
             {"path": path_json(path), "stroke": stroke_json(stroke), "paint": paint_json(paint)}
         ]),
+        // Image ids differ between processes: compare size and placement.
+        Op::Image(image, src, dst, opacity) => {
+            let (w, h) = image.pixel_size();
+            json!([
+                "image",
+                w,
+                h,
+                image.scale(),
+                rect(*src),
+                rect(*dst),
+                opacity
+            ])
+        }
+        Op::SaveLayer(l) => json!(["save_layer", layer_json(l)]),
         Op::Text(f, size, glyphs, c) => json!([
             "text",
             f.0,
@@ -76,6 +90,26 @@ fn op(o: &Op) -> Value {
             c
         ]),
     }
+}
+
+fn layer_json(l: &Layer) -> Value {
+    let mask = l.mask.as_ref().map(|m| match m {
+        Mask::Paint(p) => json!({"paint": paint_json(p)}),
+        Mask::Image { image, src, dst } => {
+            let (w, h) = image.pixel_size();
+            json!({"image": [w, h, image.scale()], "src": rect(*src), "dst": rect(*dst)})
+        }
+    });
+    let shadow = l
+        .shadow
+        .map(|s| json!([s.offset.0, s.offset.1, s.blur, s.color]));
+    json!({
+        "opacity": l.opacity,
+        "blend": format!("{:?}", l.blend),
+        "mask": mask,
+        "shadow": shadow,
+        "bounds": l.bounds.map(rect),
+    })
 }
 
 /// A path as its fill rule and verbs (`M`, `L`, `Q`, `C`, `Z` with points).
