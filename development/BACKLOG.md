@@ -31,10 +31,10 @@
 
 ## M2 · Authorized alongside M0.17 and M1.05
 
-- [ ] M2.01 Public animation timeline, compiled SDK and four-target release
-- [ ] M2.02 Concurrent motion, drag handoff and completion in the shared Lab
-- [ ] M2.03 Controlled schedules, overlap, burst and cleanup
-- [ ] M2.04 Host scheduling, idle, M0/M1 regressions and private packages
+- [x] M2.01 Public animation timeline, compiled SDK and four-target release
+- [x] M2.02 Concurrent motion, drag handoff and completion in the shared Lab
+- [x] M2.03 Controlled schedules, overlap, burst and cleanup
+- [x] M2.04 Host scheduling, idle, M0/M1 regressions and private packages
 - [ ] M2.05 Live display and input observations
 
 Keep M3 through M11 queued.

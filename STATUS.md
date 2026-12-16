@@ -1,4 +1,10 @@
-# M1 · Automated checks passed, physical review pending
+# M2 · Automated checks passed, device review pending
+
+[Lab run 49898699755](https://github.com/scott1717/stavro-graphics-lab/actions/runs/49898699755) passed all eleven jobs. Lab [`c66f3838dca90af45951ba63fa2b29160d219eb7`](https://github.com/scott1717/stavro-graphics-lab/commit/c66f3838dca90af45951ba63fa2b29160d219eb7) consumed SDK 0.1.0-dev.1.0, ABI 1, `5c466eac44a035596e7b425164c3f918fea9c466`. [Private preview 29](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m2-preview-29) · [M2 results](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M2/REPORT.md)
+
+[SDK run](https://github.com/scott1717/stavro-graphics/actions/runs/49896903603) · [M2 checklist](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M2/MANUAL.md) · [Current task](development/CURRENT_TASK.md)
+
+## M1 · Manual checkpoint
 
 [Lab run 49894113487](https://github.com/scott1717/stavro-graphics-lab/actions/runs/49894113487) passed all eleven jobs. Lab [`8f9956c50bd50c6edaa251ea161ce1ea02e5bd4c`](https://github.com/scott1717/stavro-graphics-lab/commit/8f9956c50bd50c6edaa251ea161ce1ea02e5bd4c) used SDK 0.1.0-dev.0.3, ABI 1, `4a47659a9aac6a0fe6854df155a1382466b952b3`. [Private preview 23](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m1-preview-23) · [M1 results](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M1/REPORT.md)
 

@@ -14,3 +14,5 @@ M1. Keep round segments in the portable SDK using the existing batch and an addi
 M1 marker fix. Use additive operation 5 for an explicitly connected segment in a single paint. The SDK combines coverage, and the Lab chooses gesture boundaries. A fresh operation 4 retains independent alpha even when the pointer ID and color are reused. No host-specific rendering or ABI change.
 
 Scott authorized M2 engineering on top of the tested M1 preview 23. No milestone was accepted. Keep M0.17 and M1.05 open, require both earlier suites in Actions and retain the package boundary.
+
+M2. Context-owned SDK tracks accept a caller clock and expose completion counts without callbacks. The Lab selects the four animated properties and maps pointer input. Hosts own repaint scheduling. Keep the chart and ink in memory while Motion is selected. PDF continues to use the sheet.

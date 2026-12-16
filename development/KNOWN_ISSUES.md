@@ -8,3 +8,7 @@
 ## M1 preview
 
 M0.17 and M1.05 require device access. Ink is transient, limited to 3,800 samples per sheet, with whole-stroke erasure. Preview 20 darkened highlighter joins. The continuous-coverage fix passed in Actions. Verify the original gesture on hardware. The host reports capacity. Timing probes exclude hardware and compositor latency.
+
+## M2 preview
+
+M2.05 awaits real displays and physical input. The motion demonstrator uses horizontal constrained dragging with an eased release. Timing probes exclude OS compositing and hardware latency. M0.17 and M1.05 are still open.

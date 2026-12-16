@@ -1,6 +1,8 @@
-# M2.01 · Animation timelines
+# M2.05 · Verify physical playback and drag handoff
 
-Start with a public contract for overlapping contributions and one-time completion. SDK owns reusable sampling, Lab owns scene and gestures, hosts own repaint scheduling. Repeat the four-target suite and preserve both earlier device checklists.
+[Lab run 49898699755](https://github.com/scott1717/stavro-graphics-lab/actions/runs/49898699755) passed all eleven jobs. Lab [`c66f3838dca90af45951ba63fa2b29160d219eb7`](https://github.com/scott1717/stavro-graphics-lab/commit/c66f3838dca90af45951ba63fa2b29160d219eb7) consumed SDK 0.1.0-dev.1.0, ABI 1, `5c466eac44a035596e7b425164c3f918fea9c466`. [Private preview 29](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m2-preview-29) · [M2 results](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M2/REPORT.md)
+
+Start by verifying both private origins, the working trees and pending runs. Collect [device observations](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M2/MANUAL.md). Resolve any discrepancies through public tests and rerun all three suites across all four targets. Keep M0.17, M1.05 and M2.05 pending. No milestone has been accepted. M3 remains queued.
 
 ## M1.05 · Physical pen and touch review
 
