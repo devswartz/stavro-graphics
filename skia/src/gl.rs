@@ -131,6 +131,13 @@ impl GlSurface {
         self.context.flush_and_submit().is_ok()
     }
 
+    /// Flush, submit and wait until the GPU has finished the pass (M10
+    /// frame timing counts GPU work instead of deferring it). Returns false
+    /// if Skia reported a failed flush or submit.
+    pub fn finish(&mut self) -> bool {
+        self.context.flush_submit_and_sync_cpu().is_ok()
+    }
+
     /// The context was lost: drop GPU resources without touching GL.
     pub fn abandon(&mut self) {
         self.context.abandon();

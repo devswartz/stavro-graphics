@@ -26,8 +26,10 @@ use emscripten_functions::emscripten::{
     get_now, pause_main_loop, run_script, run_script_string, set_main_loop,
 };
 use stavro_graphics::View;
+use stavro_graphics_demo::chart::FixtureChart;
+use stavro_graphics_demo::perf_check::{self, Loss, Memory, PerfHost, PerfRun, Progress, Target};
 use stavro_graphics_skia::{
-    GlSurface, OffscreenPool, OffscreenStats, PaintError, Pixels, RasterSurface,
+    FontBook, GlSurface, OffscreenPool, OffscreenStats, PaintError, Pixels, RasterSurface,
 };
 use stavro_graphics_web::host::Host;
 
@@ -74,6 +76,164 @@ struct Loop {
     capture: bool,
     /// Last ink state sent to the page's toolbar.
     ink_state: String,
+    /// The M10 suite, while it waits for the WebGL context to come back.
+    perf: Option<Perf>,
+}
+
+/// The M10 suite between ticks and the size it has set the canvas to.
+struct Perf {
+    run: PerfRun,
+    size: (f64, f64),
+}
+
+/// The M10 suite's host on this page: the page's own renderer (WebGL 2 or
+/// CPU) drawing the suite's chart into the canvas. The canvas backing
+/// store follows the suite's sizes; its CSS box stays where the page put it.
+struct WebPerfHost<'a> {
+    renderer: &'a mut Renderer,
+    book: &'a FontBook,
+    dpr: f64,
+    size: &'a mut (f64, f64),
+}
+
+impl WebPerfHost<'_> {
+    fn px(&self) -> (u32, u32) {
+        (
+            ((self.size.0 * self.dpr).round() as u32).max(1),
+            ((self.size.1 * self.dpr).round() as u32).max(1),
+        )
+    }
+
+    fn draw(&mut self, chart: &mut FixtureChart) -> Result<(), String> {
+        let (w, h) = self.px();
+        let dpr = self.dpr;
+        match &mut *self.renderer {
+            Renderer::Gl(surface) => {
+                if (w, h) != (surface.width(), surface.height()) {
+                    run_script(format!("stavro.sizeCanvas({w}, {h})"));
+                }
+                surface.resize(w, h, dpr).map_err(|e| e.to_string())?;
+                chart
+                    .refresh_caches(&mut surface.offscreen(self.book), dpr)
+                    .map_err(|e| format!("offscreen: {e}"))?;
+                surface.clear(BACKGROUND);
+                chart.render(&mut surface.painter(self.book));
+                check(surface.take_errors())?;
+                // Flush and wait for the GPU, so its work is in the frame.
+                if !surface.finish() {
+                    return Err("Skia could not finish the frame on WebGL".into());
+                }
+            }
+            Renderer::Cpu(slot, pool) => {
+                chart
+                    .refresh_caches(&mut pool.raster(self.book), dpr)
+                    .map_err(|e| format!("offscreen: {e}"))?;
+                if !matches!(slot, Some(s) if s.width() == w && s.height() == h) {
+                    *slot = None;
+                    *slot = Some(
+                        RasterSurface::new(w, h, dpr)
+                            .ok_or_else(|| format!("cannot allocate a {w} x {h} surface"))?,
+                    );
+                }
+                let surface = slot.as_mut().ok_or("no surface")?;
+                surface.clear(BACKGROUND);
+                chart.render(&mut surface.painter(self.book));
+                check(surface.take_errors())?;
+                let pixels = surface.pixels();
+                let address = pixels.data.as_ptr() as usize;
+                run_script(format!(
+                    "stavro.perfBlit(HEAPU8, {address}, {}, {})",
+                    pixels.width, pixels.height
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl PerfHost for WebPerfHost<'_> {
+    fn target(&self) -> Option<Target> {
+        Some(match self.renderer {
+            Renderer::Gl(_) => Target::WebGl,
+            Renderer::Cpu(..) => Target::WebCpu,
+        })
+    }
+    fn description(&self) -> String {
+        match self.renderer {
+            Renderer::Gl(_) => "web (wasm32-emscripten), Skia Ganesh on WebGL 2".into(),
+            Renderer::Cpu(..) => "web (wasm32-emscripten), Skia CPU raster, putImageData".into(),
+        }
+    }
+    fn device_scale(&self) -> f64 {
+        self.dpr
+    }
+    fn resize(&mut self, w: f64, h: f64) -> Result<(), String> {
+        *self.size = (w, h);
+        Ok(())
+    }
+    fn present(&mut self, chart: &mut FixtureChart) -> Result<(), String> {
+        self.draw(chart)
+    }
+    fn capture(&mut self, chart: &mut FixtureChart) -> Result<Pixels, String> {
+        self.draw(chart)?;
+        match &mut *self.renderer {
+            Renderer::Gl(surface) => surface
+                .pixels()
+                .ok_or_else(|| "cannot read the WebGL framebuffer back".into()),
+            Renderer::Cpu(slot, _) => Ok(slot.as_mut().ok_or("no surface")?.pixels()),
+        }
+    }
+    fn lose(&mut self) -> Result<Loss, String> {
+        match &mut *self.renderer {
+            Renderer::Gl(_) => {
+                // WEBGL_lose_context: the page restores the context and
+                // queues `perf-resume` when the browser says it is back.
+                match run_script_string("stavro.loseContext()").as_deref() {
+                    Some("ok") => Ok(Loss::Pending),
+                    other => Err(format!("cannot lose the WebGL context: {other:?}")),
+                }
+            }
+            Renderer::Cpu(slot, pool) => {
+                *slot = None;
+                *pool = OffscreenPool::new();
+                Ok(Loss::Recovered)
+            }
+        }
+    }
+    fn recover(&mut self) -> Result<(), String> {
+        let (w, h) = self.px();
+        if let Renderer::Gl(surface) = &mut *self.renderer {
+            // Every GPU object of the old context is gone: drop them without
+            // GL calls and build Skia's context again on the restored one.
+            surface.abandon();
+            run_script(format!("stavro.sizeCanvas({w}, {h})"));
+            *surface = GlSurface::new_current(w, h, STENCIL_BITS, self.dpr)
+                .map_err(|e| format!("WebGL after the restore: {e}"))?;
+        }
+        Ok(())
+    }
+    fn memory(&mut self) -> Memory {
+        let heap = run_script_string("String(HEAPU8.buffer.byteLength)")
+            .and_then(|s| s.parse::<f64>().ok())
+            .map(|b| b / 1_048_576.);
+        let (gpu_bytes, gpu_count) = match self.renderer {
+            Renderer::Gl(s) => (Some(s.gpu_resource_bytes()), Some(s.gpu_resource_count())),
+            Renderer::Cpu(..) => (None, None),
+        };
+        Memory {
+            process_mb: heap,
+            gpu_bytes,
+            gpu_count,
+        }
+    }
+    fn offscreen_stats(&self) -> OffscreenStats {
+        self.renderer.offscreen_stats()
+    }
+    fn machine(&self) -> serde_json::Value {
+        run_script_string("stavro.machine()")
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or(serde_json::Value::Null)
+    }
 }
 
 impl Loop {
@@ -267,6 +427,14 @@ impl Loop {
                 run_script(format!("stavro.summary({v})"));
                 continue;
             }
+            if line == "perf-check" || line == "perf-resume" {
+                // Test hook (M10): the shared performance suite on this
+                // page's renderer. Under WebGL 2 each run loses the context
+                // (WEBGL_lose_context) and the suite resumes when the page
+                // reports it restored.
+                self.perf_step(line == "perf-check");
+                continue;
+            }
             if line == "curl-check" {
                 // Test hook (M7): the shared page curl suite (follow, pause,
                 // reversal, release, re-grab, orientation, order, shadows,
@@ -446,7 +614,9 @@ impl Loop {
         if self.host.chart.animating() {
             self.dirty |= self.host.frame(get_now()).redraw;
         }
-        if self.dirty {
+        if self.dirty && self.perf.is_none() {
+            // (While the suite waits for a restored WebGL context the page
+            // draws nothing: the old context is gone.)
             self.dirty = false;
             if let Err(e) = self.draw() {
                 fail(&e);
@@ -462,6 +632,53 @@ impl Loop {
             pause_main_loop();
             run_script("stavro.paused(() => MainLoop.resume())");
         }
+    }
+
+    fn perf_step(&mut self, start: bool) {
+        let reply = |v: serde_json::Value| run_script(format!("stavro.summary({v})"));
+        if start {
+            if self.perf.is_some() {
+                return reply(
+                    serde_json::json!({"pass": false, "error": "a perf check is running"}),
+                );
+            }
+            match PerfRun::new(&self.host.book, perf_check::RUNS) {
+                Ok(run) => {
+                    self.perf = Some(Perf {
+                        run,
+                        size: perf_check::VIEW,
+                    })
+                }
+                Err(e) => return reply(serde_json::json!({"pass": false, "error": e})),
+            }
+        }
+        let Some(mut perf) = self.perf.take() else {
+            return; // a stray restore
+        };
+        let mut host = WebPerfHost {
+            renderer: &mut self.renderer,
+            book: &self.host.book,
+            dpr: self.host.dpr,
+            size: &mut perf.size,
+        };
+        let done = match perf.run.advance(&mut host) {
+            Ok(Progress::Pending) => {
+                self.perf = Some(perf);
+                return;
+            }
+            Ok(Progress::Done(v)) => v,
+            Err(e) => serde_json::json!({"pass": false, "error": e}),
+        };
+        // The page's own chart may hold images of a lost context: start it
+        // again, and draw it at the canvas's own size.
+        if matches!(self.renderer, Renderer::Gl(_)) {
+            match new_host() {
+                Ok(h) => self.host = h,
+                Err(e) => fail(&e),
+            }
+        }
+        self.dirty = true;
+        reply(done);
     }
 
     fn draw(&mut self) -> Result<(), String> {
@@ -580,17 +797,21 @@ fn send_capture(pixels: &Pixels) {
     ));
 }
 
-pub fn run() {
+/// The page's host at the canvas's current CSS size and density.
+fn new_host() -> Result<Host, String> {
     let size = run_script_string("stavro.size()").unwrap_or_default();
     let v: Vec<f64> = size
         .split_whitespace()
         .filter_map(|s| s.parse().ok())
         .collect();
-    let host = match v.as_slice() {
+    match v.as_slice() {
         [w, h, dpr] => Host::new(*w, *h, *dpr),
         _ => Err(format!("bad canvas size {size:?}")),
-    };
-    let host = match host {
+    }
+}
+
+pub fn run() {
+    let host = match new_host() {
         Ok(host) => host,
         Err(e) => return fail(&e),
     };
@@ -620,6 +841,7 @@ pub fn run() {
         dirty: true,
         capture: false,
         ink_state: String::new(),
+        perf: None,
     };
     set_main_loop(move || state.tick(), 0, true);
 }

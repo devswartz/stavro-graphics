@@ -64,6 +64,9 @@
 //    the text; frame times, input latency and no animation frame in 2 idle
 //    seconds. The card at rest and with the drag selection are also states
 //    of the renderer parity comparison (4).
+// 12. Performance (M10) on each renderer: the shared --perf-check suite on
+//    the page's renderer, including WebGL context loss and restore, with
+//    its report saved as m10-perf-web-<renderer>.json.
 //
 // STAVRO_RENDERERS (default "gl cpu") picks the renderers; "gl" fails if the
 // page fell back to the CPU. Chromium gets SwiftShader for WebGL 2 unless
@@ -72,6 +75,7 @@ import { chromium } from "playwright";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 
 const [site, outFile, shots] = process.argv.slice(2);
 if (!site || !outFile) {
@@ -1500,6 +1504,66 @@ try {
     };
     console.log("  print metrics " + JSON.stringify(metrics[`print-${renderer}`]));
     check(i1.raf === i0.raf && i1.frames === i0.frames, `idle on the preview flow: ${i1.raf - i0.raf} requestAnimationFrame requests and ${i1.frames - i0.frames} frames in ${IDLE_MS / 1000} s`);
+    check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
+    await context.close();
+  }
+  // 12. Performance (M10) on each renderer: the shared --perf-check suite
+  // in wasm on the page's own renderer (the 100-page document scrolled,
+  // zoomed, annotated, resized and turned three times; under WebGL 2 each
+  // run loses the context through WEBGL_lose_context and recovers), its
+  // budgets (docs/M10-BUDGETS.md), then no animation frame in 2 idle
+  // seconds on the page.
+  for (const renderer of RENDERERS) {
+    console.log(`performance (${renderer})`);
+    const context = await browser.newContext({ viewport: { width: 1100, height: 900 }, deviceScaleFactor: 1 });
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      window.__raf = 0;
+      const orig = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (cb) => { window.__raf += 1; return orig(cb); };
+    });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    await page.goto(`${base}/index.html?renderer=${renderer}`);
+    await ready(page);
+    await checkRenderer(page, renderer);
+    const settle = () => page.waitForFunction(() => document.body.dataset.idle || document.body.dataset.error, null, { timeout: 60000 });
+    const counters = () => page.evaluate(() => ({ raf: window.__raf, frames: Number(document.body.dataset.frames) }));
+
+    const t0 = Date.now();
+    const report = await page.evaluate(() => window.stavro.requestPerfCheck());
+    const wallMs = Date.now() - t0;
+    // A browser does not expose the CPU model: the runner's, read here.
+    const cpus = os.cpus();
+    report.machine = Object.assign({}, report.machine || {}, {
+      cpu: cpus.length ? cpus[0].model : null,
+      runner_logical_cores: cpus.length,
+      runner_ram_mb: Math.round(os.totalmem() / 1048576),
+      runner_os: `${os.type()} ${os.release()}`,
+    });
+    report.wall_ms = wallMs;
+    if (shots) fs.writeFileSync(path.join(shots, `m10-perf-web-${renderer}.json`), JSON.stringify(report, null, 2) + "\n");
+    const failing = (report.checks || []).filter((c) => c.pass !== true).map((c) => `${c.check} ${JSON.stringify(c.measured)} vs ${JSON.stringify(c.budget)}`).concat(report.failures || []);
+    console.log(`  perf ${renderer}: frames ${JSON.stringify(report.frame_ms)} latency ${JSON.stringify(report.latency_ms)} memory ${JSON.stringify(report.memory)} wall ${wallMs} ms`);
+    check(report.pass === true, `the M10 suite passes on ${renderer} (${report.error || (failing.length ? "failing: " + failing.join(", ") : "pass")})`);
+    if (renderer === "gl") check(report.recovery && report.recovery.length >= 3 && report.recovery.every((r) => r.pass === true), `WebGL context loss and restore preserves the document and annotations (${JSON.stringify(report.recovery)})`);
+
+    await settle();
+    const i0 = await counters();
+    await page.waitForTimeout(IDLE_MS);
+    const i1 = await counters();
+    metrics[`perf-${renderer}`] = {
+      renderer,
+      wall_ms: wallMs,
+      frame_ms: report.frame_ms,
+      latency_ms: report.latency_ms,
+      memory: report.memory,
+      cache: report.cache && { peak_bytes: report.cache.peak_bytes, page: report.cache.page },
+      idle_raf_requests: i1.raf - i0.raf,
+      idle_frames_drawn: i1.frames - i0.frames,
+    };
+    check(i1.raf === i0.raf && i1.frames === i0.frames, `idle after the suite: ${i1.raf - i0.raf} requestAnimationFrame requests and ${i1.frames - i0.frames} frames in ${IDLE_MS / 1000} s`);
     check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
     await context.close();
   }

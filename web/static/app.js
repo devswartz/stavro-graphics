@@ -35,12 +35,13 @@
   const frameMs = []; // input drained -> frame copied (handle + raster + copy)
   let tickAt = 0;
   let wasmHeapBytes = 0;
+  let perfLoss = null; // the WEBGL_lose_context extension during an M10 loss
 
   function cssSize() {
     const r = canvas.getBoundingClientRect();
     return [Math.max(1, r.width), Math.max(1, r.height)];
   }
-  const HOOKS = new Set(["capture", "ink-summary", "motion-summary", "viewport-summary", "viewport-check", "curl-check", "curl-summary", "text-check", "text-geometry", "text-summary", "print-check"]);
+  const HOOKS = new Set(["capture", "ink-summary", "motion-summary", "viewport-summary", "viewport-check", "curl-check", "curl-summary", "text-check", "text-geometry", "text-summary", "print-check", "perf-check", "perf-resume"]);
   function push(line) {
     if (line.startsWith("resize ") && queue.length && queue[queue.length - 1].startsWith("resize ")) {
       queue[queue.length - 1] = line; // consecutive resizes collapse to the last
@@ -177,7 +178,18 @@
       GL.makeContextCurrent(handle);
       canvas.addEventListener("webglcontextlost", (e) => {
         e.preventDefault();
+        if (perfLoss) {
+          // M10's simulated loss: ask for the context back; the suite
+          // resumes on webglcontextrestored.
+          setTimeout(() => perfLoss.restoreContext(), 0);
+          return;
+        }
         window.stavro.fail("the WebGL context was lost; reload the page (or open it with ?renderer=cpu)");
+      });
+      canvas.addEventListener("webglcontextrestored", () => {
+        if (!perfLoss) return;
+        perfLoss = null;
+        push("perf-resume");
       });
       return use("gl", "");
     },
@@ -209,6 +221,38 @@
       const bytes = new Uint8ClampedArray(heap.buffer, address, w * h * 4).slice();
       ctx.putImageData(new ImageData(bytes, w, h), 0, 0);
       frameDone(pageWidth);
+    },
+    // M10: a suite frame on the CPU renderer (not a page frame, so not in
+    // the smoke metrics).
+    perfBlit(heap, address, w, h) {
+      window.stavro.sizeCanvas(w, h);
+      if (!ctx) ctx = canvas.getContext("2d");
+      const bytes = new Uint8ClampedArray(heap.buffer, address, w * h * 4).slice();
+      ctx.putImageData(new ImageData(bytes, w, h), 0, 0);
+    },
+    // M10: lose the WebGL context on purpose (WEBGL_lose_context).
+    loseContext() {
+      const gl = canvas.getContext("webgl2");
+      const ext = gl && gl.getExtension("WEBGL_lose_context");
+      if (!ext) return "no WEBGL_lose_context";
+      perfLoss = ext;
+      ext.loseContext();
+      return "ok";
+    },
+    // M10: what the page can see of the machine (the test runner adds the
+    // CPU model, which a browser does not expose).
+    machine() {
+      const m = { user_agent: navigator.userAgent, logical_cores: navigator.hardwareConcurrency || null, device_memory_gb: navigator.deviceMemory || null };
+      if (renderer === "gl") {
+        const gl = canvas.getContext("webgl2");
+        const info = gl && gl.getExtension("WEBGL_debug_renderer_info");
+        m.gl_renderer = gl ? gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) : null;
+      }
+      return JSON.stringify(m);
+    },
+    // Test hook (M10): the shared performance suite on this renderer.
+    requestPerfCheck() {
+      return new Promise((resolve) => { summaryWaiters.push(resolve); push("perf-check"); });
     },
     // The Rust loop consumed input this tick and drew nothing for it.
     noFrame() {
