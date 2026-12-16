@@ -319,13 +319,7 @@ fn page_width(page: PageWidth, view_width: f64) -> Result<f64, EngineError> {
 }
 
 fn config(width: f64) -> ChartConfig<'static> {
-    ChartConfig {
-        text_fonts: &bundled::TEXT_FALLBACK,
-        music_font: bundled::MUSIC,
-        smufl_metadata: bundled::BRAVURA_METADATA,
-        width,
-        lyric_size: LYRIC_SIZE,
-    }
+    ChartConfig::bundled(width, LYRIC_SIZE)
 }
 
 impl Inner {
@@ -429,7 +423,9 @@ impl Inner {
                 let visible = r.0 < view.2 && r.1 < view.3 && r.0 + r.2 > 0. && r.1 + r.3 > 0.;
                 TextElement {
                     role: match e.role {
-                        chart::TextRole::Title => TextRole::Title,
+                        chart::TextRole::Title | chart::TextRole::Subtitle => TextRole::Title,
+                        // Paragraphs read as lyrics until the Swift enum grows a role.
+                        chart::TextRole::Paragraph => TextRole::Lyric,
                         chart::TextRole::Section => TextRole::Section,
                         chart::TextRole::Chord => TextRole::Chord,
                         chart::TextRole::Lyric => TextRole::Lyric,

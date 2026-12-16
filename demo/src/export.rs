@@ -41,17 +41,8 @@ impl PrintSheet {
 /// Lay out the fixture at print width and draw both samples into one Letter
 /// page through a PDF Surface. Fails on any paint error or an empty PDF.
 pub fn print_sheet(book: &FontBook) -> Result<PrintSheet, String> {
-    let chart = FixtureChart::new(
-        &ChartConfig {
-            text_fonts: &bundled::TEXT_FALLBACK,
-            music_font: bundled::MUSIC,
-            smufl_metadata: bundled::BRAVURA_METADATA,
-            width: PRINT.1,
-            lyric_size: PRINT_LYRIC_SIZE,
-        },
-        book,
-    )
-    .map_err(|e| e.to_string())?;
+    let chart = FixtureChart::new(&ChartConfig::bundled(PRINT.1, PRINT_LYRIC_SIZE), book)
+        .map_err(|e| e.to_string())?;
     let [upper, lower] = chart.print_regions()?;
 
     let mut bytes = Vec::new();

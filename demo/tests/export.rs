@@ -106,8 +106,8 @@ fn export_fails_visibly_when_the_file_cannot_be_written() {
 }
 
 #[test]
-fn without_the_flag_it_prints_usage_and_exits_non_zero() {
-    let out = demo().output().unwrap();
+fn an_unknown_flag_prints_usage_and_exits_non_zero() {
+    let out = demo().arg("--bogus").output().unwrap();
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("--export-pdf"));
 }

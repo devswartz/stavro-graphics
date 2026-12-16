@@ -23,6 +23,9 @@ CREAM = (255, 253, 248)
 # back to text (see docs/KNOWN-GAPS.md).
 EXPECTED = [
     "Lamp at the Window",
+    "An original chart written for Stavro Graphics",
+    "Sing it slowly at the start, as if the house were still asleep, and let the room grow on the second verse.",
+    "Everyone joins on the chorus.",
     "Verse",
     "Chorus",
     "Morning light on the kitchen",
@@ -31,7 +34,7 @@ EXPECTED = [
     "주님의 사랑 노래해",
     "Every road we walk comes back to the table, where the lamp is lit for all",
 ]
-FONTS = ["NotoSans-Regular", "NotoSansKR-Regular", "Bravura"]
+FONTS = ["NotoSans-Regular", "NotoSans-Bold", "NotoSansItalic-Italic", "NotoSansKR-Regular", "Bravura"]
 SCALE = 2  # render at 144 dpi: two pixels per point
 
 failures = []

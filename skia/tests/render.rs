@@ -22,13 +22,21 @@ const TEXT: TextStyle<'static> = TextStyle {
 fn bundled_font_hashes_match_readme() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/fonts");
     let readme = std::fs::read_to_string(root.join("README.md")).unwrap();
-    let embedded: [(&str, &[u8]); 4] = [
+    let embedded: [(&str, &[u8]); 6] = [
         ("bravura/Bravura.otf", bundled::BRAVURA),
         ("bravura/Bravura.json", bundled::BRAVURA_METADATA.as_bytes()),
         ("noto-sans/NotoSans-Regular-subset.ttf", bundled::NOTO_SANS),
         (
             "noto-sans-kr/NotoSansKR-Regular-subset.ttf",
             bundled::NOTO_SANS_KR,
+        ),
+        (
+            "noto-sans/NotoSans-Bold-subset.ttf",
+            bundled::NOTO_SANS_BOLD,
+        ),
+        (
+            "noto-sans/NotoSans-Italic-subset.ttf",
+            bundled::NOTO_SANS_ITALIC,
         ),
     ];
     for ((path, bytes), (hpath, hash)) in embedded.iter().zip(bundled::HASHES) {
@@ -62,7 +70,7 @@ fn bundled_faces_are_the_expected_families() {
         Some("Noto Sans KR")
     );
     assert_eq!(b.family_name(bundled::MUSIC).as_deref(), Some("Bravura"));
-    assert_eq!(b.family_name(FontId(3)), None);
+    assert_eq!(b.family_name(FontId(5)), None);
 }
 
 #[test]

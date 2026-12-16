@@ -9,13 +9,7 @@ use stavro_graphics_skia::{fonts::bundled, FontBook};
 use std::time::Duration;
 
 fn config(width: f64) -> ChartConfig<'static> {
-    ChartConfig {
-        text_fonts: &bundled::TEXT_FALLBACK,
-        music_font: bundled::MUSIC,
-        smufl_metadata: bundled::BRAVURA_METADATA,
-        width,
-        lyric_size: 16.,
-    }
+    ChartConfig::bundled(width, 16.)
 }
 
 fn chart(book: &FontBook, width: f64) -> FixtureChart {

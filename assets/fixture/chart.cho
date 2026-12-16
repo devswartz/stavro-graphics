@@ -1,5 +1,7 @@
 # Original fixture chart written for Stavro Graphics. Not a published song.
 {title: Lamp at the Window}
+{subtitle: An original chart written for Stavro Graphics}
+{comment_italic: Sing it slowly at the start, as if the house were still asleep, and let the room grow on the second verse.}
 
 {start_of_verse: Verse}
 [G]Morning light on the [C]kitchen floor,
@@ -7,6 +9,7 @@
 [G]Cantaré con [C]júbilo, ¡qué ale[D]gría, Se[G]ñor!
 {end_of_verse}
 
+{highlight: Everyone joins on the chorus.}
 {start_of_chorus: Chorus}
 [C]Sing it [G]out, sing it [Am]loud and [F]long,
 [G]주님의 [C]사랑 노[D]래해

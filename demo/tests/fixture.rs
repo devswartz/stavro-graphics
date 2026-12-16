@@ -14,13 +14,7 @@ use std::time::Duration;
 const REFERENCE: f64 = 16.;
 
 fn config(width: f64, lyric_size: f64) -> ChartConfig<'static> {
-    ChartConfig {
-        text_fonts: &bundled::TEXT_FALLBACK,
-        music_font: bundled::MUSIC,
-        smufl_metadata: bundled::BRAVURA_METADATA,
-        width,
-        lyric_size,
-    }
+    ChartConfig::bundled(width, lyric_size)
 }
 
 fn chart(book: &FontBook, width: f64) -> FixtureChart {
@@ -427,7 +421,9 @@ fn the_staff_has_five_lines_and_two_bravura_noteheads_with_stems_at_their_anchor
     let lines: Vec<_> = all
         .iter()
         .filter_map(|op| match op {
-            Op::Line(a, b, w, _) if a.1 >= s.top => Some((*a, *b, *w)),
+            Op::Line(a, b, w, _) if a.1 >= s.top && a.1 < s.top + 5. * s.space => {
+                Some((*a, *b, *w))
+            }
             _ => None,
         })
         .collect();
@@ -540,9 +536,15 @@ fn spanish_and_korean_render_with_the_right_faces_and_no_missing_glyph() {
         .collect();
     assert_eq!(
         fonts,
-        [bundled::TEXT, bundled::KOREAN, bundled::MUSIC]
-            .into_iter()
-            .collect()
+        [
+            bundled::TEXT,
+            bundled::KOREAN,
+            bundled::MUSIC,
+            bundled::BOLD,
+            bundled::ITALIC
+        ]
+        .into_iter()
+        .collect()
     );
 
     // Real renderer: no paint errors, and ink on the Spanish and Korean rows.

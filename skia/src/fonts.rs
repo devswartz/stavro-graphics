@@ -106,11 +106,15 @@ pub mod bundled {
         include_bytes!("../../assets/fonts/noto-sans/NotoSans-Regular-subset.ttf");
     pub const NOTO_SANS_KR: &[u8] =
         include_bytes!("../../assets/fonts/noto-sans-kr/NotoSansKR-Regular-subset.ttf");
+    pub const NOTO_SANS_BOLD: &[u8] =
+        include_bytes!("../../assets/fonts/noto-sans/NotoSans-Bold-subset.ttf");
+    pub const NOTO_SANS_ITALIC: &[u8] =
+        include_bytes!("../../assets/fonts/noto-sans/NotoSans-Italic-subset.ttf");
     /// SMuFL metadata for Bravura (anchors, bounding boxes, engraving defaults).
     pub const BRAVURA_METADATA: &str = include_str!("../../assets/fonts/bravura/Bravura.json");
 
     /// SHA-256 of each bundled file, as recorded in `assets/fonts/README.md`.
-    pub const HASHES: [(&str, &str); 4] = [
+    pub const HASHES: [(&str, &str); 6] = [
         (
             "bravura/Bravura.otf",
             "cdf0f893ee1fdb64b7f6713d71ee0dcfc349c0ac01429a8e451b01a9e79f5f3b",
@@ -127,13 +131,28 @@ pub mod bundled {
             "noto-sans-kr/NotoSansKR-Regular-subset.ttf",
             "7360cd4076fedd651c7206a54875c968253c1ced02c602009149a2131d67591c",
         ),
+        (
+            "noto-sans/NotoSans-Bold-subset.ttf",
+            "ccbea4ea0581b47d4a7c44d75541e6e6ebafe2f73aa876248dc731c2eec3d705",
+        ),
+        (
+            "noto-sans/NotoSans-Italic-subset.ttf",
+            "4046d4b0bddbb1dd5326955b446c9a8124667fbac6616852af8417134b0993ed",
+        ),
     ];
 
     pub const TEXT: FontId = FontId(0);
     pub const KOREAN: FontId = FontId(1);
     pub const MUSIC: FontId = FontId(2);
+    /// Styled paragraphs (appended after the original three so existing ids hold).
+    pub const BOLD: FontId = FontId(3);
+    pub const ITALIC: FontId = FontId(4);
     /// Fallback order for lyrics and chords: Noto Sans, then Noto Sans KR.
     pub const TEXT_FALLBACK: [FontId; 2] = [TEXT, KOREAN];
+    /// Bold and italic Latin, then Hangul (Noto Sans KR has no bold or italic
+    /// here, so Korean in a styled paragraph uses its Regular face).
+    pub const BOLD_FALLBACK: [FontId; 2] = [BOLD, KOREAN];
+    pub const ITALIC_FALLBACK: [FontId; 2] = [ITALIC, KOREAN];
 
     /// Load the bundled faces with the ids above.
     pub fn book() -> Result<FontBook, FontError> {
@@ -141,6 +160,8 @@ pub mod bundled {
             ("Noto Sans (subset)", NOTO_SANS),
             ("Noto Sans KR (subset)", NOTO_SANS_KR),
             ("Bravura", BRAVURA),
+            ("Noto Sans Bold (subset)", NOTO_SANS_BOLD),
+            ("Noto Sans Italic (subset)", NOTO_SANS_ITALIC),
         ])
     }
 }

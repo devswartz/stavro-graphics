@@ -19,4 +19,4 @@ crate-type = ["lib", "cdylib"]
 uniffi = "=0.33.0"
 stavro-graphics = { path = ".." }
 stavro-graphics-skia = { path = "../skia" }
-stavro-graphics-demo = { path = "../demo" }
+stavro-graphics-demo = { path = "../demo", default-features = false }

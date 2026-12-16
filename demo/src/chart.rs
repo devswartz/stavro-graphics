@@ -4,9 +4,9 @@
 //! All geometry is in page units (logical points at 100%).
 
 use crate::interact::Interaction;
-use chordsketch_chordpro::ast::{DirectiveKind, Line};
+use chordsketch_chordpro::ast::{CommentStyle, DirectiveKind, Line};
 use stavro_graphics::{
-    FontId, LaidOutLine, Painter, PlacedRun, Point, Rect, Reply, StylusPhase, StylusSample,
+    FontId, LaidOutLine, Painter, PlacedRun, Point, Rect, Reply, Rgba, StylusPhase, StylusSample,
     TextError, TextMeasure, TextStyle, View,
 };
 use std::time::Duration;
@@ -25,6 +25,8 @@ const REFERENCE_SIZE: f64 = 16.;
 const TITLE_SIZE: f64 = 24.;
 const LABEL_SIZE: f64 = 12.;
 const CHORD_SIZE: f64 = 12.;
+const SUBTITLE_SIZE: f64 = 13.;
+const PARAGRAPH_SIZE: f64 = 14.;
 /// Room above each visual lyric line for its chords.
 const CHORD_ROW: f64 = 12.;
 /// SMuFL: the em is four staff spaces.
@@ -73,6 +75,10 @@ impl From<TextError> for ChartError {
 pub struct ChartConfig<'a> {
     /// Text faces in fallback order (Latin first, then Hangul).
     pub text_fonts: &'a [FontId],
+    /// Bold faces (Latin, then Hangul) for `{highlight}` paragraphs.
+    pub bold_fonts: &'a [FontId],
+    /// Italic faces for `{comment_italic}` paragraphs.
+    pub italic_fonts: &'a [FontId],
     /// The SMuFL face used for noteheads.
     pub music_font: FontId,
     /// The face's SMuFL metadata JSON (anchors and engraving defaults).
@@ -82,6 +88,22 @@ pub struct ChartConfig<'a> {
     /// Lyric size in logical points per em; chords, title, label, staff and
     /// spacing scale with it (16 is the reference size).
     pub lyric_size: f64,
+}
+
+impl ChartConfig<'static> {
+    /// The bundled faces at `width` and `lyric_size`.
+    pub fn bundled(width: f64, lyric_size: f64) -> Self {
+        use stavro_graphics_skia::fonts::bundled;
+        Self {
+            text_fonts: &bundled::TEXT_FALLBACK,
+            bold_fonts: &bundled::BOLD_FALLBACK,
+            italic_fonts: &bundled::ITALIC_FALLBACK,
+            music_font: bundled::MUSIC,
+            smufl_metadata: bundled::BRAVURA_METADATA,
+            width,
+            lyric_size,
+        }
+    }
 }
 
 /// A selectable word. A word that wraps has one rect per visual line.
@@ -116,6 +138,9 @@ pub struct LyricLine {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextRole {
     Title,
+    Subtitle,
+    /// An italic or bold paragraph.
+    Paragraph,
     Section,
     Chord,
     Lyric,
@@ -140,6 +165,73 @@ pub struct InkPoint {
     pub at: Point,
     /// 0 through 1, as delivered by the host.
     pub pressure: f64,
+}
+
+/// Height of the swatch strip under the staff, in reference units.
+const SWATCH_HEIGHT: f64 = 28.;
+
+/// Plain geometry the roadmap's M0 asks the page to include: lines of
+/// different widths, overlapping translucent rectangles and a clip whose
+/// boundary cuts a thick line. All in page units.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Swatches {
+    /// Horizontal lines `(from, to, width)`, thinnest first.
+    pub lines: Vec<(Point, Point, f64)>,
+    /// Two overlapping rectangles, drawn in order, with their RGBA.
+    pub rects: [(Rect, Rgba); 2],
+    /// The clip rectangle and the thick line drawn through it.
+    pub clip: Rect,
+    pub clipped_line: (Point, Point, f64),
+}
+
+/// Widths of the line swatches in page units at the reference size.
+pub const SWATCH_WIDTHS: [f64; 4] = [0.5, 1., 2., 4.];
+const SWATCH_BLUE: Rgba = [24, 84, 160, 128];
+const SWATCH_GREEN: Rgba = [40, 150, 90, 128];
+const SWATCH_CLIPPED: Rgba = [32, 39, 47, 255];
+
+impl Swatches {
+    fn new(left: f64, top: f64, k: f64) -> Self {
+        let lines = SWATCH_WIDTHS
+            .iter()
+            .enumerate()
+            .map(|(i, w)| {
+                let y = top + (4. + 7. * i as f64) * k;
+                (Point(left, y), Point(left + 100. * k, y), w * k)
+            })
+            .collect();
+        let rx = left + 130. * k;
+        let rects = [
+            (Rect(rx, top, 44. * k, 24. * k), SWATCH_BLUE),
+            (
+                Rect(rx + 22. * k, top + 6. * k, 44. * k, 24. * k),
+                SWATCH_GREEN,
+            ),
+        ];
+        let cx = left + 230. * k;
+        let clip = Rect(cx, top, 44. * k, 24. * k);
+        let y = top + 12. * k;
+        Self {
+            lines,
+            rects,
+            clip,
+            clipped_line: (Point(cx - 14. * k, y), Point(cx + 58. * k, y), 8. * k),
+        }
+    }
+
+    fn draw(&self, p: &mut dyn Painter, ink: Rgba) {
+        for (a, b, w) in &self.lines {
+            p.line(*a, *b, *w, ink);
+        }
+        for (r, c) in &self.rects {
+            p.fill(*r, *c);
+        }
+        p.save();
+        p.clip(self.clip);
+        let (a, b, w) = self.clipped_line;
+        p.line(a, b, w, SWATCH_CLIPPED);
+        p.restore();
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -167,6 +259,10 @@ pub struct FixtureChart {
     /// Scale relative to the 16-unit reference size.
     k: f64,
     title: Vec<PlacedRun>,
+    subtitle: Vec<PlacedRun>,
+    italic: Vec<PlacedRun>,
+    bold: Vec<PlacedRun>,
+    swatches: Swatches,
     labels: Vec<PlacedRun>,
     rule: (Point, Point),
     chords: Vec<PlacedRun>,
@@ -259,6 +355,10 @@ impl FixtureChart {
             height: 0.,
             k,
             title: Vec::new(),
+            subtitle: Vec::new(),
+            italic: Vec::new(),
+            bold: Vec::new(),
+            swatches: Swatches::new(0., 0., 1.),
             labels: Vec::new(),
             rule: (Point(0., 0.), Point(0., 0.)),
             chords: Vec::new(),
@@ -303,7 +403,21 @@ impl FixtureChart {
                     bounds: line_bounds(at, line),
                 });
             }
-            y += l.height + 6. * k;
+            y += l.height + 2. * k;
+            for sub in &song.metadata.subtitles {
+                let l = measure.layout(sub, style(SUBTITLE_SIZE), content)?;
+                for line in &l.lines {
+                    let at = Point(margin, y + line.baseline);
+                    line.place_into(at, &mut chart.subtitle);
+                    chart.text_elements.push(TextElement {
+                        role: TextRole::Subtitle,
+                        text: sub[line.range.clone()].trim_end().to_owned(),
+                        bounds: line_bounds(at, line),
+                    });
+                }
+                y += l.height + 2. * k;
+            }
+            y += 4. * k;
             chart.rule = (Point(margin, y), Point(margin + content, y));
             y += 8. * k;
         }
@@ -327,6 +441,15 @@ impl FixtureChart {
                         y += l.height + 2. * k;
                     }
                 }
+                Line::Comment(kind @ (CommentStyle::Italic | CommentStyle::Highlight), text) => {
+                    let bold = *kind == CommentStyle::Highlight;
+                    let fonts = if bold {
+                        config.bold_fonts
+                    } else {
+                        config.italic_fonts
+                    };
+                    y = chart.lay_paragraph(text, fonts, bold, measure, content, y)?;
+                }
                 Line::Lyrics(ll) => {
                     y = chart.lay_lyrics(
                         ll,
@@ -349,8 +472,44 @@ impl FixtureChart {
 
         y += 16. * k;
         chart.lay_staff(&metrics, config, measure, margin, content, y + 2. * k)?;
-        chart.height = chart.staff.top + 4. * chart.staff.space + margin;
+        let below = chart.staff.top + 4. * chart.staff.space + 10. * k;
+        chart.swatches = Swatches::new(margin, below, k);
+        chart.height = below + SWATCH_HEIGHT * k + margin;
         Ok(chart)
+    }
+
+    /// A styled paragraph (bold or italic) wrapped to the content width.
+    fn lay_paragraph(
+        &mut self,
+        text: &str,
+        fonts: &[FontId],
+        bold: bool,
+        measure: &dyn TextMeasure,
+        content: f64,
+        y: f64,
+    ) -> Result<f64, ChartError> {
+        let y = y + 3. * self.k;
+        let style = TextStyle {
+            fonts,
+            size: PARAGRAPH_SIZE * self.k,
+        };
+        let l = measure.layout(text, style, content)?;
+        let mut runs = Vec::new();
+        for line in &l.lines {
+            let at = Point(self.margin(), y + line.baseline);
+            line.place_into(at, &mut runs);
+            self.text_elements.push(TextElement {
+                role: TextRole::Paragraph,
+                text: text[line.range.clone()].trim_end().to_owned(),
+                bounds: line_bounds(at, line),
+            });
+        }
+        if bold {
+            self.bold.extend(runs);
+        } else {
+            self.italic.extend(runs);
+        }
+        Ok(y + l.height + 3. * self.k)
     }
 
     fn lay_lyrics(
@@ -586,6 +745,9 @@ impl FixtureChart {
     pub fn lyric_lines(&self) -> &[LyricLine] {
         &self.lyric_lines
     }
+    pub fn swatches(&self) -> &Swatches {
+        &self.swatches
+    }
     pub fn staff(&self) -> &Staff {
         &self.staff
     }
@@ -651,23 +813,24 @@ impl FixtureChart {
 }
 
 /// Lyric size used on the Letter print sheet.
-pub const PRINT_LYRIC_SIZE: f64 = 12.;
+pub const PRINT_LYRIC_SIZE: f64 = 10.;
 /// Letter portrait in points.
 pub const SHEET: (f64, f64) = (612., 792.);
-const SHEET_MARGIN: f64 = 24.;
-const SAMPLE_GAP: f64 = 18.;
+const SHEET_MARGIN: f64 = 12.;
+const SHEET_TOP: f64 = 18.;
+const SAMPLE_GAP: f64 = 12.;
 
 /// Page origin on the sheet, and scale.
 pub type Placement = ((f64, f64), f64);
 
 /// Where the two print samples go on the Letter sheet: `(origin, scale)` of
 /// the upper (100%) and lower (125%) sample for a page `width` x `height`.
-/// Each is centred horizontally; the upper sits 30 pt from the top and the
-/// lower follows it after an 18 pt gap. Fails if the lower would cross the
+/// Each is centred horizontally; the upper sits 18 pt from the top and the
+/// lower follows it after a 12 pt gap. Fails if the lower would cross the
 /// bottom margin.
 pub fn print_placements(width: f64, height: f64) -> Result<[Placement; 2], String> {
-    let upper = ((((SHEET.0 - width) / 2.).max(0.), 30.), 1.);
-    let lower_y = 30. + height + SAMPLE_GAP;
+    let upper = ((((SHEET.0 - width) / 2.).max(0.), SHEET_TOP), 1.);
+    let lower_y = SHEET_TOP + height + SAMPLE_GAP;
     let lower = ((((SHEET.0 - 1.25 * width) / 2.), lower_y), 1.25);
     if lower.0 .0 < SHEET_MARGIN * 0.5 || lower_y + 1.25 * height > SHEET.1 - SHEET_MARGIN {
         return Err(format!(
@@ -701,6 +864,15 @@ impl View for FixtureChart {
         for run in &self.title {
             run.draw(p, INK);
         }
+        for run in &self.subtitle {
+            run.draw(p, MUTED);
+        }
+        for run in &self.italic {
+            run.draw(p, INK);
+        }
+        for run in &self.bold {
+            run.draw(p, INK);
+        }
         for run in &self.labels {
             run.draw(p, MUTED);
         }
@@ -720,6 +892,7 @@ impl View for FixtureChart {
         }
         p.fill(s.quarter.stem, INK);
         p.fill(s.half.stem, INK);
+        self.swatches.draw(p, INK);
         for stroke in &self.ink {
             for pair in stroke.windows(2) {
                 let pressure = (pair[0].pressure + pair[1].pressure) / 2.;

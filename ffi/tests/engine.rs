@@ -33,17 +33,7 @@ fn word_point(e: &ChartEngine, word: &str) -> (f64, f64) {
     use stavro_graphics_skia::fonts::bundled;
     let s = state(e);
     let book = bundled::book().unwrap();
-    let chart = FixtureChart::new(
-        &ChartConfig {
-            text_fonts: &bundled::TEXT_FALLBACK,
-            music_font: bundled::MUSIC,
-            smufl_metadata: bundled::BRAVURA_METADATA,
-            width: s.page_width,
-            lyric_size: 16.,
-        },
-        &book,
-    )
-    .unwrap();
+    let chart = FixtureChart::new(&ChartConfig::bundled(s.page_width, 16.), &book).unwrap();
     let r = chart.words().iter().find(|w| w.text == word).unwrap().rects[0];
     (
         s.offset_x + s.zoom * (r.0 + r.2 / 2.),
