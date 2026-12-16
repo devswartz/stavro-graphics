@@ -1577,28 +1577,28 @@ fn map_event<'a>(
 ) -> stavro_graphics::Event<'a> {
     use stavro_graphics::Event;
     match event {
-            Event::Pointer(s) => Event::Pointer(PointerSample {
-                at: inv.apply(s.at),
-                ..s
-            }),
-            Event::Click(at) => Event::Click(inv.apply(at)),
-            Event::Zoom { anchor, factor } => Event::Zoom {
-                anchor: inv.apply(anchor),
-                factor,
-            },
-            Event::Predicted { id, points } => {
-                pts.extend(points.iter().map(|p| inv.apply(*p)));
-                Event::Predicted { id, points: pts }
-            }
-            Event::Scroll { delta } => Event::Scroll {
-                delta: inv.apply_vector(delta),
-            },
-            Event::Pan { delta } => Event::Pan {
-                delta: inv.apply_vector(delta),
-            },
-            Event::PanEnd { velocity } => Event::PanEnd {
-                velocity: inv.apply_vector(velocity),
-            },
-            other => other,
+        Event::Pointer(s) => Event::Pointer(PointerSample {
+            at: inv.apply(s.at),
+            ..s
+        }),
+        Event::Click(at) => Event::Click(inv.apply(at)),
+        Event::Zoom { anchor, factor } => Event::Zoom {
+            anchor: inv.apply(anchor),
+            factor,
+        },
+        Event::Predicted { id, points } => {
+            pts.extend(points.iter().map(|p| inv.apply(*p)));
+            Event::Predicted { id, points: pts }
+        }
+        Event::Scroll { delta } => Event::Scroll {
+            delta: inv.apply_vector(delta),
+        },
+        Event::Pan { delta } => Event::Pan {
+            delta: inv.apply_vector(delta),
+        },
+        Event::PanEnd { velocity } => Event::PanEnd {
+            velocity: inv.apply_vector(velocity),
+        },
+        other => other,
     }
 }

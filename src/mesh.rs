@@ -115,7 +115,7 @@ impl Mesh {
         if self.texcoords.len() != n || self.colors.as_ref().is_some_and(|c| c.len() != n) {
             return Err(MeshError::LengthMismatch);
         }
-        if self.indices.len() % 3 != 0 {
+        if !self.indices.len().is_multiple_of(3) {
             return Err(MeshError::NotTriangles);
         }
         if self.indices.iter().any(|&i| usize::from(i) >= n) {
@@ -147,8 +147,8 @@ impl Mesh {
     /// point of the content follows a pointer through the deformation.
     pub fn locate(&self, t: Point) -> Option<Point> {
         let mut found = None;
-        for tri in self.indices.chunks_exact(3) {
-            let [a, b, c] = [tri[0], tri[1], tri[2]].map(usize::from);
+        for tri in self.indices.as_chunks::<3>().0 {
+            let [a, b, c] = tri.map(usize::from);
             let (ta, tb, tc) = (self.texcoords[a], self.texcoords[b], self.texcoords[c]);
             let Some((wa, wb, wc)) = barycentric(t, ta, tb, tc) else {
                 continue;

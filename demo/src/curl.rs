@@ -95,7 +95,8 @@ impl Curl {
     pub fn solve(grab: Point, pointer: Point, radius: f64) -> Option<Curl> {
         let d = Point(grab.0 - pointer.0, grab.1 - pointer.1);
         let len = d.0.hypot(d.1);
-        if !(len > 1e-9) || !(radius >= 0.) {
+        // NaN fails both tests.
+        if !(len > 1e-9 && radius >= 0.) || !len.is_finite() || !radius.is_finite() {
             return None;
         }
         let n = Point(d.0 / len, d.1 / len);
@@ -335,7 +336,11 @@ mod tests {
 
     #[test]
     fn the_mesh_carries_the_grab_within_the_chord_tolerance() {
-        assert!(chord_tolerance(R) <= CHORD_TOLERANCE, "{}", chord_tolerance(R));
+        assert!(
+            chord_tolerance(R) <= CHORD_TOLERANCE,
+            "{}",
+            chord_tolerance(R)
+        );
         let grab = Point(380., 120.);
         for pointer in [Point(370., 118.), Point(300., 110.), Point(100., 140.)] {
             let c = Curl::solve(grab, pointer, R).unwrap();
@@ -349,7 +354,10 @@ mod tests {
             all.colors = None;
             let at = all.locate(t).unwrap();
             let tol = CHORD_TOLERANCE + 2. / 1024.;
-            assert!(close(at, pointer, tol), "{pointer:?}: mesh puts it at {at:?}");
+            assert!(
+                close(at, pointer, tol),
+                "{pointer:?}: mesh puts it at {at:?}"
+            );
             assert_eq!(s.front.validate(), Ok(()));
             assert_eq!(s.back.validate(), Ok(()));
         }

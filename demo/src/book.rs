@@ -45,10 +45,12 @@ use std::cell::Cell;
 use std::time::Duration;
 
 /// Card size in card units.
-pub const BOOK: (f64, f64) = (576., 470.);
-/// Where the spine's top sits on the card, and the spread's scale.
-pub const SPINE: Point = Point(288., 46.);
-pub const SPREAD_SCALE: f64 = 1.08;
+pub const BOOK: (f64, f64) = (576., 432.);
+/// Where the spine's top sits on the card, and the spread's scale. On the
+/// iPad page (4/3 view units per card unit) both put the pages on whole
+/// pixels at device scales 1, 1.25 and 2, so a cached page is drawn 1:1.
+pub const SPINE: Point = Point(288., 45.);
+pub const SPREAD_SCALE: f64 = 1.;
 pub const PAGES: usize = 3;
 /// The curl's radius in page units, mid-turn.
 pub const RADIUS: f64 = 22.;
@@ -152,6 +154,9 @@ pub struct Turn {
     /// The contact holding the page, and the offset from the contact to
     /// the grabbed point (zero unless a re-grab fell back to relative).
     contact: Option<(PointerId, Point)>,
+    /// Where the released page is easing to. Kept as a decision, not
+    /// inferred from the track's coordinates, which may end an ulp off.
+    to: Option<Rest>,
 }
 
 impl Turn {
@@ -176,12 +181,7 @@ impl Turn {
         if self.contact.is_some() {
             return None;
         }
-        let t = self.pointer.target();
-        if t == self.grab {
-            Some(Rest::Flat)
-        } else {
-            Some(Rest::Turned)
-        }
+        self.to
     }
 }
 
@@ -433,6 +433,7 @@ impl Book {
             from,
             pointer: Track::new(rest),
             contact: contact.map(|id| (id, Point(0., 0.))),
+            to: None,
         });
         self.grabs += 1;
     }
@@ -446,6 +447,7 @@ impl Book {
             return false;
         };
         t.pointer.cancel_all(now);
+        t.to = None;
         let p = t.pointer.value();
         let old = curl_for(t.grab, p);
         let hit = match old {
@@ -542,10 +544,8 @@ impl Book {
         if !t.pointer.is_settled() {
             return moving(true);
         }
-        let landed = if t.pointer.value() == t.grab {
-            Rest::Flat
-        } else {
-            Rest::Turned
+        let Some(landed) = t.to else {
+            return Reply::default();
         };
         let page = t.page;
         let from = t.from;
@@ -596,7 +596,9 @@ impl Book {
 
     fn cached(&self, page: usize) -> Option<&Image> {
         let c = &self.caches[page];
-        c.image.as_ref().filter(|_| self.caching && c.version == self.versions[page])
+        c.image
+            .as_ref()
+            .filter(|_| self.caching && c.version == self.versions[page])
     }
 
     /// A page flat on the right.
@@ -703,10 +705,17 @@ impl Book {
         let start = c.silhouette();
         let w = 10. + 26. * lift;
         let end = plus(start, Point(n.0 * w, n.1 * w));
+        // Only the band itself: a gradient clamps to its end colours, so a
+        // wider fill would darken everything behind the fold too.
+        let along = Point(-n.1, n.0);
+        let l = 2. * (PAGE.0 + PAGE.1);
+        let side = |q: Point, k: f64| plus(q, Point(along.0 * k, along.1 * k));
+        let mut band = Path::new();
+        band.add_polygon(&[side(start, -l), side(start, l), side(end, l), side(end, -l)]);
         p.save();
         p.clip(Rect(-PAGE.0, 0., 2. * PAGE.0, PAGE.1));
         p.fill_path(
-            &Path::rect(Rect(-PAGE.0, 0., 2. * PAGE.0, PAGE.1)),
+            &band,
             &Paint::Linear {
                 start,
                 end,
@@ -813,6 +822,7 @@ impl Book {
 /// along the way (`v`, page units per second) when it points there.
 fn settle(t: &mut Turn, to: Rest, v: Point, now: Duration) {
     let target = t.rest(to);
+    t.to = Some(to);
     let p = t.pointer.value();
     let d = sub(target, p);
     let dist = len(d);
@@ -821,10 +831,8 @@ fn settle(t: &mut Turn, to: Rest, v: Point, now: Duration) {
         return;
     }
     let toward = (v.0 * d.0 + v.1 * d.1) / dist;
-    let secs = (dist / SETTLE_SPEED.max(toward)).clamp(
-        SETTLE_MIN.as_secs_f64(),
-        SETTLE_MAX.as_secs_f64(),
-    );
+    let secs =
+        (dist / SETTLE_SPEED.max(toward)).clamp(SETTLE_MIN.as_secs_f64(), SETTLE_MAX.as_secs_f64());
     // The curve's initial slope matches the release speed (no velocity
     // jump) up to what a bezier can start with.
     let slope = (toward.max(0.) * secs / dist).min(3.);
@@ -837,7 +845,10 @@ fn settle(t: &mut Turn, to: Rest, v: Point, now: Duration) {
 
 impl View for Book {
     fn render(&self, p: &mut dyn Painter) {
-        p.fill(Rect(-PAGE.0 - 6., -6., 2. * PAGE.0 + 12., PAGE.1 + 12.), DESK_BG);
+        p.fill(
+            Rect(-PAGE.0 - 6., -6., 2. * PAGE.0 + 12., PAGE.1 + 12.),
+            DESK_BG,
+        );
         let (left, right) = self.base();
         if let Some(l) = left {
             self.draw_turned(p, l);
@@ -922,7 +933,7 @@ impl BookCard {
                 0.,
                 &mut heading,
             )?;
-            let mut y = 366.;
+            let mut y = 334.;
             for line in [
                 "K comes here. Grab a page by its outer edge (corner or",
                 "anywhere along it) and drag; the page bends under your",
@@ -971,7 +982,11 @@ impl BookCard {
         match event {
             Event::Key(k) => dispatch(book, Event::Key(k), now),
             Event::Frame => book.frame(now),
-            e => router.route(e, &children, now, |_, e, t| dispatch(book, e, t)).reply,
+            e => {
+                router
+                    .route(e, &children, now, |_, e, t| dispatch(book, e, t))
+                    .reply
+            }
         }
     }
 
@@ -1009,6 +1024,10 @@ impl BookCard {
         }
         render_child(p, &self.placement(), &self.book);
         let b = self.placement().bounds();
-        p.stroke_path(&Path::rect(b), &Stroke::new(0.75), &[214, 204, 188, 255].into());
+        p.stroke_path(
+            &Path::rect(b),
+            &Stroke::new(0.75),
+            &[214, 204, 188, 255].into(),
+        );
     }
 }

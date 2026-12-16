@@ -13,6 +13,7 @@ pub mod board;
 pub mod book;
 pub mod chart;
 pub mod curl;
+pub mod curl_check;
 pub mod desk;
 pub mod export;
 pub mod gallery;
