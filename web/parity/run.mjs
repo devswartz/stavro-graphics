@@ -64,7 +64,9 @@
 //    the text; frame times, input latency and no animation frame in 2 idle
 //    seconds. The card at rest and with the drag selection are also states
 //    of the renderer parity comparison (4).
-// 12. Performance (M10) on each renderer: the shared --perf-check suite on
+// 12. Printing (M9) on each renderer: the shared print suite inside the
+//    wasm build, Ctrl+P, the preview keys and the page downloads.
+// 13. Performance (M10) on each renderer: the shared --perf-check suite on
 //    the page's renderer, including WebGL context loss and restore, with
 //    its report saved as m10-perf-web-<renderer>.json.
 //
@@ -1507,7 +1509,7 @@ try {
     check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
     await context.close();
   }
-  // 12. Performance (M10) on each renderer: the shared --perf-check suite
+  // 13. Performance (M10) on each renderer: the shared --perf-check suite
   // in wasm on the page's own renderer (the 100-page document scrolled,
   // zoomed, annotated, resized and turned three times; under WebGL 2 each
   // run loses the context through WEBGL_lose_context and recovers), its
