@@ -6,8 +6,8 @@
 | M0.02 | 01 | Create checkpoint records and verify each root tree | done |
 | M0.03 | 02 | Fix reference inputs, geometry and acceptance thresholds | done |
 | M0.04 | 03 | Safe drawing contract and consumer isolation checks | open |
-| M0.05 | 04 | Versioned ABI, painter lifetime and invalid inputs | open |
-| M0.06 | 05 | Build four SDK packages from one revision | open |
+| M0.05 | 04 | Versioned ABI, painter lifetime and invalid inputs | done |
+| M0.06 | 05 | Build four SDK packages from one revision | done |
 | M0.07 | 06 | Pin and restore verified binary packages on clean runners | open |
 | M0.08 | 07 | Build separate Lab core against the installed interface | open |
 | M0.09 | 08 | Windows view and downloadable ZIP | open |

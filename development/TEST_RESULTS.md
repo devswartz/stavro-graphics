@@ -9,3 +9,17 @@
 These setup checks do not verify runtime behavior. No physical checks or runner costs recorded yet.
 
 M0.04–05. Rustfmt parsed and formatted the portable renderer and ABI. SHA-256 verified both dependency archives against Cargo.lock. Compilation and runtime tests pending Actions.
+
+[First Actions run](https://github.com/scott1717/stavro-graphics/actions/runs/49835474187) on `3eedeab25801e9944e2df482b6cf62672fabb29f` started all four build jobs concurrently. Results pending.
+
+All five jobs passed. Times from the Actions jobs API and compressed artifact sizes follow.
+
+| SDK job | Elapsed | Artifact bytes |
+|---|---:|---:|
+| macOS arm64 | 21 s | 1,306,744 |
+| Windows x64 | 55 s | 617,114 |
+| web cross-build on Linux | 23 s | 705,199 |
+| Linux x64 | 25 s | 1,318,414 |
+| Publication on Linux | 11 s | — |
+
+Four tests exercised native lifetime, clipping, invalid inputs and Letter vector output. Web ran the native tests on Linux and compiled Wasm. Browser execution belongs to Lab. Five rounded runner minutes total, estimated $0.09 before plan allowance. No restored caches. All four SHA-256 values and the pin hash agreed with the private release asset metadata. Private package visibility and read permission for Lab Actions verified in GitHub.
