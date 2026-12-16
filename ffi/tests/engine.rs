@@ -863,3 +863,51 @@ fn text_check_passes_through_the_ffi() {
     let g: serde_json::Value = serde_json::from_str(&text_geometry().unwrap()).unwrap();
     assert_eq!(g["blocks"].as_array().unwrap().len(), 2);
 }
+
+#[test]
+fn print_check_passes_through_the_ffi() {
+    let dir = std::env::temp_dir().join(format!("stavro-ffi-m9-{}", std::process::id()));
+    let report = stavro_graphics_ffi::print_check(Some(dir.to_string_lossy().into_owned()))
+        .expect("print check");
+    let v: serde_json::Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(v["pass"], true);
+    for f in [
+        "m9-letter.pdf",
+        "m9-a4.pdf",
+        "m9-overlay-letter.pdf",
+        "m9-letter-300dpi.png",
+        "print-check.json",
+    ] {
+        assert!(dir.join(f).metadata().unwrap().len() > 0, "{f}");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn print_exports_and_the_cmd_p_preview_through_the_ffi() {
+    let pdf = stavro_graphics_ffi::print_pdf("a4".into(), false).unwrap();
+    assert!(pdf.starts_with(b"%PDF"));
+    let overlay = stavro_graphics_ffi::print_pdf("letter".into(), true).unwrap();
+    assert!(overlay.starts_with(b"%PDF") && overlay.len() < pdf.len());
+    let png = stavro_graphics_ffi::print_png("letter".into(), 72.).unwrap();
+    assert!(png.starts_with(b"\x89PNG"));
+    assert!(stavro_graphics_ffi::print_pdf("legal".into(), false).is_err());
+
+    let e = engine(PageWidth::MacWindow, 900., 700., 2.);
+    // Not the preview's: an ink shortcut stays the host's.
+    assert!(!e.preview_key("v".into(), false, false, 1.).handled);
+    let r = e.preview_key("p".into(), true, false, 1.);
+    assert!(r.handled && r.repaint);
+    assert!(state(&e).preview_open);
+    // While open, every key is the preview's: V does not change the tool.
+    let tool = state(&e).tool;
+    assert!(e.preview_key("v".into(), false, false, 1.1).handled);
+    assert_eq!(state(&e).tool, tool);
+    e.preview_key("a".into(), false, false, 1.2);
+    assert_eq!(state(&e).paper, "a4");
+    let r = e.preview_key("Escape".into(), false, false, 1.3);
+    assert!(r.handled && !state(&e).preview_open);
+    e.preview_key("p".into(), true, false, 1.4);
+    e.preview_key("p".into(), true, false, 1.5);
+    assert!(!state(&e).preview_open);
+}

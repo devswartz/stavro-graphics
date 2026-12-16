@@ -306,6 +306,14 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
             let chars = key.charactersIgnoringModifiers.lowercased()
             let command = key.modifierFlags.contains(.command)
             let shift = key.modifierFlags.contains(.shift)
+            // M9: Cmd+P opens and closes the print preview, which then
+            // takes every key (+ - 0 zoom, A paper, Escape closes).
+            let name = key.keyCode == .keyboardEscape ? "Escape" : chars
+            if controller.previewOpen || (command && chars == "p") {
+                controller.previewKey(name, command: command, shift: shift, time: press.timestamp)
+                handled = true
+                continue
+            }
             let plain = key.modifierFlags.intersection([.command, .control, .alternate]).isEmpty
             let arrow: String? = switch key.keyCode {
             case .keyboardUpArrow: ArrowKey.up

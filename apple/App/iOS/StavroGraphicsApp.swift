@@ -1,8 +1,14 @@
 // Stavro Graphics M0 for iPad: a SwiftUI shell with a native toolbar around
 // the UIKit chart view (ChartUIView via ChartViewRepresentable).
+//
+// M9: Cmd+P on a hardware keyboard opens the in-app print preview (zoom
+// + - 0, A toggles Letter/A4, Escape closes). The toolbar's Print button
+// hands the page PDF to UIPrintInteractionController (printed at actual
+// size: the PDF's MediaBox is the paper) and Export Page saves that PDF.
 
 import StavroGraphicsKit
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 @main
@@ -20,6 +26,7 @@ struct ContentView: View {
     @ObservedObject var model: ChartModel
     @State private var exported: PDFFile?
     @State private var showingExporter = false
+    @State private var exportName = "Stavro-Graphics-M0-ipad"
 
     var body: some View {
         NavigationStack {
@@ -38,9 +45,20 @@ struct ContentView: View {
                         Button {
                             if let url = model.exportPDF(), let data = try? Data(contentsOf: url) {
                                 exported = PDFFile(data: data)
+                                exportName = "Stavro-Graphics-M0-ipad"
                                 showingExporter = true
                             }
                         } label: { Label("Export PDF", systemImage: "square.and.arrow.up") }
+                        Button {
+                            if let page = model.pagePDF() {
+                                exported = PDFFile(data: page.data)
+                                exportName = "Stavro-Graphics-M9-\(page.paper)-ipad"
+                                showingExporter = true
+                            }
+                        } label: { Label("Export Page", systemImage: "doc.richtext") }
+                        Button {
+                            if let page = model.pagePDF() { printPage(page.data, paper: page.paper) }
+                        } label: { Label("Print", systemImage: "printer") }
                     }
                 }
                 .overlay(alignment: .bottom) {
@@ -50,10 +68,24 @@ struct ContentView: View {
                 }
                 .fileExporter(
                     isPresented: $showingExporter, document: exported, contentType: .pdf,
-                    defaultFilename: "Stavro-Graphics-M0-ipad"
+                    defaultFilename: exportName
                 ) { _ in exported = nil }
         }
     }
+}
+
+/// M9 native printing (opt-in, beside the shared preview): the page PDF to
+/// the system print panel. A PDF printing item prints page for page at its
+/// own size; the printer's unprintable margins are the only change.
+@MainActor
+func printPage(_ data: Data, paper: String) {
+    let controller = UIPrintInteractionController.shared
+    let info = UIPrintInfo.printInfo()
+    info.outputType = .general
+    info.jobName = "Stavro Graphics M9 (\(paper))"
+    controller.printInfo = info
+    controller.printingItem = data
+    controller.present(animated: true)
 }
 
 /// Native ink controls: tool, colour, width, smoothing, undo, redo, clear.

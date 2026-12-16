@@ -31,6 +31,7 @@ $m5Dir = Resolve-Anchored $(if ($env:STAVRO_M5) { $env:STAVRO_M5 } else { 'dist/
 $m6Dir = Resolve-Anchored $(if ($env:STAVRO_M6) { $env:STAVRO_M6 } else { 'dist/windows/m6' })
 $m7Dir = Resolve-Anchored $(if ($env:STAVRO_M7) { $env:STAVRO_M7 } else { 'dist/windows/m7' })
 $m8Dir = Resolve-Anchored $(if ($env:STAVRO_M8) { $env:STAVRO_M8 } else { 'dist/windows/m8' })
+$m9Dir = Resolve-Anchored $(if ($env:STAVRO_M9) { $env:STAVRO_M9 } else { 'dist/windows/m9' })
 $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
 
 # Run a native command and fail visibly on a non-zero exit status.
@@ -140,6 +141,11 @@ function Invoke-Package {
     # M8: the rich text checks; saves the text captures, report and geometry.
     Push-Location $work
     try { Invoke-Native $exe @('--text-check', $m8Dir) } finally { Pop-Location }
+    # M9: the print checks; saves the PDFs, PNGs and report, then poppler
+    # reopens and measures them.
+    Push-Location $work
+    try { Invoke-Native $exe @('--print-check', $m9Dir) | Out-Null } finally { Pop-Location }
+    Invoke-Native (Get-Python) @('-I', (Join-Path $root 'scripts/validate-print.py'), $m9Dir, (Join-Path $m9Dir 'poppler-check.json'))
     if (-not ((Get-Item $archive).Length -gt 0 -and (Get-Item $pdf).Length -gt 0)) { throw 'empty archive or PDF' }
     Write-Host "Archive: $archive"
     Write-Host "PDF: $pdf"

@@ -21,8 +21,19 @@
 // runs the M8 rich text checks headless and prints the JSON report; with a
 // directory, also writes text-check.json and m8-geometry.json there (the
 // paragraph geometry every target compares exactly); exit 1 on any failure.
+//   ... --print-check [dir]
+// runs the M9 print checks headless (the annotated page to PDF and PNG on
+// Letter and A4, reopened and measured; the Cmd+P preview flow) and prints
+// the JSON report; with a directory, also writes the PDFs, PNGs, recorded
+// draw ops and print-check.json there; exit 1 on any failure.
+//
+// In the window, Cmd+P opens the in-app print preview (zoom + - 0, A toggles
+// Letter/A4, Escape closes); the toolbar's Print... button hands the page PDF
+// to the native print panel at actual size, and Export Page... saves the
+// PDF with a 300 dpi PNG beside it.
 
 import AppKit
+import PDFKit
 import StavroGraphicsKit
 import UniformTypeIdentifiers
 
@@ -110,6 +121,17 @@ if let i = args.firstIndex(of: "--text-check") {
     }
 }
 
+if let i = args.firstIndex(of: "--print-check") {
+    do {
+        let dir = i + 1 < args.count && !args[i + 1].hasPrefix("--") ? args[i + 1] : nil
+        print(try PrintCheck.run(dir: dir))
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data("print check failed: \(error)\n".utf8))
+        exit(1)
+    }
+}
+
 if args.contains("--viewport-check") {
     do {
         print(try ViewportCheck.run())
@@ -143,6 +165,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate {
         static let zoomToggle = NSToolbarItem.Identifier("zoomToggle")
         static let zoomIn = NSToolbarItem.Identifier("zoomIn")
         static let export = NSToolbarItem.Identifier("export")
+        static let print = NSToolbarItem.Identifier("printPage")
+        static let exportPage = NSToolbarItem.Identifier("exportPage")
         static let tool = NSToolbarItem.Identifier("inkTool")
         static let color = NSToolbarItem.Identifier("inkColor")
         static let width = NSToolbarItem.Identifier("inkWidth")
@@ -204,6 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate {
         [
             Item.tool, Item.color, Item.width, Item.smoothing, Item.undo, Item.redo, Item.clear,
             .flexibleSpace, Item.zoomOut, Item.zoomToggle, Item.zoomIn, Item.export,
+            Item.exportPage, Item.print,
         ]
     }
 
@@ -226,6 +251,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate {
             configure(item, "Zoom In", "plus.magnifyingglass", #selector(zoomIn))
         case Item.export:
             configure(item, "Export PDF", "square.and.arrow.up", #selector(exportPDF))
+        case Item.exportPage:
+            configure(item, "Export Page", "doc.richtext", #selector(exportPage))
+        case Item.print:
+            configure(item, "Print", "printer", #selector(printPage))
         case Item.tool:
             let c = NSSegmentedControl(
                 images: Self.tools.map { NSImage(systemSymbolName: $0.2, accessibilityDescription: $0.1)! },
@@ -343,6 +372,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate {
                     NSAlert(error: error).beginSheetModal(for: self.window)
                 }
             }
+        }
+    }
+}
+
+extension AppDelegate {
+    /// M9: the annotated page as PDF in the paper the preview shows, saved
+    /// with a 300 dpi PNG of the same page beside it.
+    @objc fileprivate func exportPage() {
+        guard let controller = chart?.controller else { return }
+        let paper = controller.paper
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.nameFieldStringValue = "Stavro-Graphics-M9-\(paper)-macos.pdf"
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { return }
+            MainActor.assumeIsolated {
+                do {
+                    try PrintPage.pdf(paper: paper).write(to: url)
+                    let png = url.deletingPathExtension().appendingPathExtension("png")
+                    try PrintPage.png(paper: paper, dpi: 300).write(to: png)
+                } catch {
+                    NSAlert(error: error).beginSheetModal(for: self.window)
+                }
+            }
+        }
+    }
+
+    /// M9 native printing (opt-in, beside the shared preview): the same page
+    /// PDF the exports write, through PDFKit to the system print panel at
+    /// actual size (never scaled to fit, so the 100 mm rule prints 100 mm).
+    @objc fileprivate func printPage() {
+        guard let controller = chart?.controller else { return }
+        do {
+            let data = try PrintPage.pdf(paper: controller.paper)
+            guard let doc = PDFDocument(data: data) else {
+                throw EngineError.Render(message: "the page PDF did not reopen")
+            }
+            let info = NSPrintInfo.shared.copy() as! NSPrintInfo
+            info.horizontalPagination = .clip
+            info.verticalPagination = .clip
+            info.topMargin = 0
+            info.bottomMargin = 0
+            info.leftMargin = 0
+            info.rightMargin = 0
+            guard let op = doc.printOperation(for: info, scalingMode: .pageScaleNone, autoRotate: false) else {
+                throw EngineError.Render(message: "PDFKit offered no print operation")
+            }
+            op.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+        } catch {
+            NSAlert(error: error).beginSheetModal(for: window)
         }
     }
 }

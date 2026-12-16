@@ -388,4 +388,27 @@ final class ControllerTests: XCTestCase {
         XCTAssertEqual(c.state()?.penWidth, penWidths().last)
         XCTAssertFalse(c.shortcut("q", command: false, shift: false).handled)
     }
+
+    func testPrintPreviewAndPageExports() throws {
+        let c = try ChartController(page: .macWindow, size: CGSize(width: 900, height: 700), scale: 2)
+        XCTAssertFalse(c.previewOpen)
+        XCTAssertFalse(c.previewKey("q", command: false, shift: false, time: 1).handled)
+        XCTAssertTrue(c.previewKey("p", command: true, shift: false, time: 1).handled)
+        XCTAssertTrue(c.previewOpen)
+        XCTAssertEqual(c.paper, "letter")
+        XCTAssertTrue(c.previewKey("a", command: false, shift: false, time: 1.1).handled)
+        XCTAssertEqual(c.paper, "a4")
+        XCTAssertTrue(c.previewKey("Escape", command: false, shift: false, time: 1.2).handled)
+        XCTAssertFalse(c.previewOpen)
+        let pdf = try PrintPage.pdf(paper: "letter")
+        XCTAssertTrue(pdf.starts(with: Data("%PDF".utf8)))
+        let png = try PrintPage.png(paper: "a4", dpi: 72)
+        XCTAssertTrue(png.starts(with: Data([0x89, 0x50, 0x4E, 0x47])))
+        XCTAssertThrowsError(try PrintPage.pdf(paper: "tabloid"))
+    }
+
+    func testPrintCheckPasses() throws {
+        // Throws unless the report says every check passed.
+        XCTAssertFalse(try PrintCheck.run().isEmpty)
+    }
 }

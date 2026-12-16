@@ -12,7 +12,9 @@
 #                               dist/linux/m6) and the M7 page curl checks (curl captures +
 #                               report to $STAVRO_M7, default dist/linux/m7) and the M8 rich
 #                               text checks (captures, report and paragraph geometry to
-#                               $STAVRO_M8, default dist/linux/m8),
+#                               $STAVRO_M8, default dist/linux/m8) and the M9 print checks
+#                               (PDFs, PNGs, preview capture and report to $STAVRO_M9,
+#                               default dist/linux/m9, validated with poppler),
 #                               then run the scripted window (--smoke) under a virtual display
 #                               and save its timings to $STAVRO_SMOKE
 # Prerequisites: Rust (rustup), a C/C++ toolchain, clang, and poppler-utils
@@ -36,6 +38,8 @@ m7_dir="${STAVRO_M7:-$root/dist/linux/m7}"
 case "$m7_dir" in /*) ;; *) m7_dir="$root/$m7_dir" ;; esac
 m8_dir="${STAVRO_M8:-$root/dist/linux/m8}"
 case "$m8_dir" in /*) ;; *) m8_dir="$root/$m8_dir" ;; esac
+m9_dir="${STAVRO_M9:-$root/dist/linux/m9}"
+case "$m9_dir" in /*) ;; *) m9_dir="$root/$m9_dir" ;; esac
 
 # Run the scripted window (input replay, two idle seconds, timings). Prints the
 # JSON line, writes it to $2, and fails if the app requested any idle frame.
@@ -101,6 +105,9 @@ Run it (no Rust, no build, no fonts to install):
     ./stavro-graphics-demo --nested-check   the M6 nested-view checks, headless
     ./stavro-graphics-demo --curl-check     the M7 page curl checks, headless
     ./stavro-graphics-demo --text-check     the M8 rich text checks, headless
+    ./stavro-graphics-demo --print-check DIR  the M9 print checks; saves the
+                                            page PDFs (Letter, A4), overlay
+                                            sheets and PNGs to DIR
 
 In the window: click a word to select it (200 ms fade), press Z to toggle
 100% / 125%. Viewport (M3): Ctrl + wheel or a pinch zooms about the pointer
@@ -122,6 +129,11 @@ M8: then 8 eases to the text card below the book: click between characters,
 drag or Shift+click to select (across lines and the right-to-left block),
 arrows / Home / End move (Shift extends), type, Backspace / Delete,
 Ctrl+Z / Ctrl+Shift+Z undo and redo, Ctrl+A selects all, Escape leaves.
+M9: 9 eases to the annotated page card below the text card; Ctrl+P opens
+the print preview at actual size (+ / - zoom, 0 actual size, a pinch or
+Ctrl + wheel zooms about the pointer, drag or scroll pans, A switches
+Letter / A4, Escape or Ctrl+P closes). To print, use --print-check DIR and
+print m9-letter.pdf (or m9-a4.pdf) and the overlay sheet at Actual size.
 Motion tile (M2): M / N move it +100 / -100 (presses overlap), R reverses,
 X cancels, T redirects home, B scale, O opacity, C colour, L switches the
 release between eased and velocity; drag the tile and release to throw it.
@@ -155,6 +167,10 @@ RUNEOF
   (cd "$work/cwd" && "$work/extract/$name/stavro-graphics-demo" --curl-check "$m7_dir")
   # M8: the rich text checks; saves the text captures, report and geometry.
   (cd "$work/cwd" && "$work/extract/$name/stavro-graphics-demo" --text-check "$m8_dir")
+  # M9: the print checks; saves the PDFs, PNGs and report, then poppler
+  # reopens and measures them.
+  (cd "$work/cwd" && "$work/extract/$name/stavro-graphics-demo" --print-check "$m9_dir" >/dev/null)
+  python3 -I "$root/scripts/validate-print.py" "$m9_dir" "$m9_dir/poppler-check.json"
   case "$smoke_json" in /*) ;; *) smoke_json="$root/$smoke_json" ;; esac
   (cd "$work/cwd" && smoke "$work/extract/$name/stavro-graphics-demo" "$smoke_json")
   test -s "$archive" && test -s "$pdf"

@@ -10,7 +10,10 @@
 #                                target (docs/REVISIONS.md), the demo binary is
 #                                the headless exporter.
 #   ./scripts/macos.sh export    headless demo --export-pdf, validated
-#   ./scripts/macos.sh smoke     scripted winit window run of the demo (--smoke):
+#   ./scripts/macos.sh smoke     M2-M9 headless checks (M9: --print-check to
+#                                STAVRO_M9, default dist/macos/m9, validated
+#                                with scripts/validate-print.py), then a
+#                                scripted winit window run of the demo (--smoke):
 #                                input replay, input-to-present latency, frame
 #                                time, memory, frames requested in 2 idle seconds
 #                                (JSON to STAVRO_SMOKE, default dist/macos/smoke.json)
@@ -114,6 +117,13 @@ package() {
   m8_app_dir="${STAVRO_M8_APP:-$root/dist/macos/m8/app}"
   case "$m8_app_dir" in /*) ;; *) m8_app_dir="$root/$m8_app_dir" ;; esac
   "$app/Contents/MacOS/Stavro Graphics M0" --text-check "$m8_app_dir" >/dev/null
+  # M9: the print checks, run through the app's own engine (ffi); its PDFs,
+  # PNGs and recorded draw ops go beside the demo binary's (smoke compares
+  # the ops exactly and validates both sets with poppler).
+  m9_app_dir="${STAVRO_M9_APP:-$root/dist/macos/m9/app}"
+  case "$m9_app_dir" in /*) ;; *) m9_app_dir="$root/$m9_app_dir" ;; esac
+  "$app/Contents/MacOS/Stavro Graphics M0" --print-check "$m9_app_dir" >/dev/null
+  python3 -I "$root/scripts/validate-print.py" "$m9_app_dir" "$m9_app_dir/poppler-check.json"
   (cd "$tmp" && "$app/Contents/MacOS/Stavro Graphics M0" --export-pdf "$pdf" >"$tmp/placements.json")
   validate "$pdf" "$tmp/placements.json"
   echo "Archive: $archive"
@@ -169,6 +179,18 @@ smoke() {
   if [ -f "$m8_dir/app/m8-geometry.json" ]; then
     cmp "$m8_dir/m8-geometry.json" "$m8_dir/app/m8-geometry.json"
   fi
+  # M9: the print checks; saves the PDFs, PNGs, ops and report, then the
+  # same poppler validator every target runs reopens and measures them.
+  m9_dir="${STAVRO_M9:-$root/dist/macos/m9}"
+  case "$m9_dir" in /*) ;; *) m9_dir="$root/$m9_dir" ;; esac
+  (cd "$tmp" && "$target_dir/release/stavro-graphics-demo" --print-check "$m9_dir" >/dev/null)
+  python3 -I "$root/scripts/validate-print.py" "$m9_dir" "$m9_dir/poppler-check.json"
+  # The app (ffi) and the demo binary must record the same drawing exactly.
+  for paper in letter a4; do
+    if [ -f "$m9_dir/app/m9-page-ops-$paper.txt" ]; then
+      cmp "$m9_dir/m9-page-ops-$paper.txt" "$m9_dir/app/m9-page-ops-$paper.txt"
+    fi
+  done
   # Fails (non-zero) if the script's checks fail (including the ink fixture
   # replay through the window) or the app requested any idle frame.
   (cd "$tmp" && "$target_dir/release/stavro-graphics-demo" --smoke) | tee "$smoke_json"

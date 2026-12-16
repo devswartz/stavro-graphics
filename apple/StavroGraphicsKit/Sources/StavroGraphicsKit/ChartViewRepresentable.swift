@@ -65,6 +65,22 @@ public final class ChartModel: ObservableObject {
         }
     }
 
+    /// M9: the annotated page as PDF in the paper the print preview shows
+    /// (Cmd+P on a hardware keyboard; A toggles Letter/A4), at physical
+    /// size, for the system print panel or a file export.
+    public func pagePDF() -> (paper: String, data: Data)? {
+        guard let controller else { return nil }
+        let paper = controller.paper
+        do {
+            let data = try PrintPage.pdf(paper: paper)
+            error = nil
+            return (paper, data)
+        } catch {
+            self.error = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+            return nil
+        }
+    }
+
     public func refresh() {
         if let z = controller?.state()?.zoom { zoomPercent = Int((z * 100).rounded()) }
     }

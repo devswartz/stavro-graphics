@@ -143,6 +143,21 @@ public final class ChartController {
     /// the ink shortcuts out of the way.
     public var textFocused: Bool { state()?.textFocused ?? false }
 
+    /// M9: offer a key to the print preview before any other shortcut.
+    /// Cmd+P opens and closes it; while it is open it takes every key
+    /// (`+` `-` `0` zoom, `a` paper, `Escape` closes). `handled` is false
+    /// when the key is not the preview's.
+    @discardableResult
+    public func previewKey(_ key: String, command: Bool, shift: Bool, time: Double) -> Reply {
+        handle(engine.previewKey(key: key, command: command, shift: shift, time: time))
+    }
+
+    /// The print preview is open (see `previewKey`).
+    public var previewOpen: Bool { state()?.previewOpen ?? false }
+
+    /// The preview's paper name ("letter" or "a4").
+    public var paper: String { state()?.paper ?? "letter" }
+
     /// A key for the text card (see `TextKey`): a named editing key or the
     /// typed characters, with its modifiers (`command` is Cmd).
     @discardableResult
@@ -390,6 +405,40 @@ public enum CurlCheck {
               json["pass"] as? Bool == true
         else { throw EngineError.Layout(message: "curl check failed: \(report)") }
         return report
+    }
+}
+
+/// The M9 print checks (the annotated page to PDF on Letter and A4, the
+/// overlay sheets, PNGs at 72/144/300 dpi and the screen preview, all the
+/// committed reference drawing; the PDFs reopened: page size, embedded
+/// subset fonts, raster regions; the 100 mm rule; the preview flow; idle;
+/// the reference capture), run headless through the engine: the same
+/// checks every target runs.
+public enum PrintCheck {
+    /// The JSON report; throws unless every check passed. With `dir`, the
+    /// PDFs, PNGs, ops texts and `print-check.json` are saved there.
+    public static func run(dir: String? = nil) throws -> String {
+        let report = try printCheck(dir: dir)
+        guard let data = report.data(using: .utf8),
+              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              json["pass"] as? Bool == true
+        else { throw EngineError.Layout(message: "print check failed: \(report)") }
+        return report
+    }
+}
+
+/// M9 exports of the annotated page for the host's print system: the PDF
+/// is at physical size (the paper's MediaBox) and must be printed at
+/// actual size, never scaled to fit.
+public enum PrintPage {
+    /// The page (or, with `overlay`, the overlay sheet) as PDF bytes.
+    public static func pdf(paper: String, overlay: Bool = false) throws -> Data {
+        try printPdf(paperName: paper, overlay: overlay)
+    }
+
+    /// The page as a PNG stating `dpi` in its pHYs chunk.
+    public static func png(paper: String, dpi: Double) throws -> Data {
+        try printPng(paperName: paper, dpi: dpi)
     }
 }
 

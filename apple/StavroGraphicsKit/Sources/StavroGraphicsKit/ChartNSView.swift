@@ -164,6 +164,12 @@ public final class ChartNSView: NSView {
               event.modifierFlags.intersection([.command, .control, .option]) == .command,
               let chars = event.charactersIgnoringModifiers?.lowercased()
         else { return super.performKeyEquivalent(with: event) }
+        // M9: Cmd+P opens and closes the print preview.
+        if controller.previewKey(
+            chars, command: true, shift: event.modifierFlags.contains(.shift), time: event.timestamp
+        ).handled {
+            return true
+        }
         if controller.shortcut(chars, command: true, shift: event.modifierFlags.contains(.shift)).handled {
             return true
         }
@@ -204,6 +210,15 @@ public final class ChartNSView: NSView {
         }
         let mods = event.modifierFlags.intersection([.command, .control, .option])
         let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        // M9: while the print preview is open it takes every key.
+        if controller.previewOpen {
+            let name = event.keyCode == 53 ? "Escape" : chars
+            controller.previewKey(
+                name, command: mods.contains(.command), shift: event.modifierFlags.contains(.shift),
+                time: event.timestamp
+            )
+            return
+        }
         let arrow: String? = switch event.specialKey {
         case .upArrow?: ArrowKey.up
         case .downArrow?: ArrowKey.down

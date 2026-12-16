@@ -337,6 +337,11 @@ pub struct EngineState {
     /// The M8 text card has keyboard focus: send keys with
     /// [ChartEngine::text_key] and keep the ink shortcuts out of the way.
     pub text_focused: bool,
+    /// The M9 print preview is open: it takes zoom, pan, `+` `-` `0`, `a`
+    /// (paper) and `Escape`; pointers do not ink.
+    pub preview_open: bool,
+    /// The M9 page's paper (`letter` or `a4`).
+    pub paper: String,
 }
 
 /// A saved print sheet.
@@ -654,6 +659,12 @@ impl Inner {
             layouts: self.layouts,
             renders: self.renders,
             text_focused: self.chart.text_focused(),
+            preview_open: self.chart.preview().is_some(),
+            paper: self
+                .chart
+                .page()
+                .map_or("letter", |p| p.paper().name())
+                .to_owned(),
         }
     }
 
@@ -914,6 +925,9 @@ impl ChartEngine {
     /// The shared ink keyboard shortcuts (V P H E, 1-4, `[` `]`, S, and
     /// Cmd+Z / Cmd+Shift+Z / Cmd+Y). `handled` is false when `key` is not
     /// one, so the host can pass the event on.
+    /// The shared ink keyboard shortcuts (V P H E, 1-4, `[` `]`, S, and
+    /// Cmd+Z / Cmd+Shift+Z / Cmd+Y). `handled` is false when `key` is not
+    /// one, so the host can pass the event on.
     pub fn shortcut(&self, key: String, command: bool, shift: bool) -> Reply {
         self.input(
             move |i| match ink::shortcut(i.chart.ink(), &key, command, shift) {
@@ -921,6 +935,34 @@ impl ChartEngine {
                 None => Reply::default(),
             },
         )
+    }
+
+    /// M9: hosts offer every key here before their other shortcuts. Cmd+P
+    /// (Ctrl+P elsewhere) opens and closes the print preview; while it is
+    /// open it takes every key (`+` `-` `0` zoom, `a` paper, `Escape`
+    /// closes; others are swallowed so the ink shortcuts stay off).
+    /// `handled` is false when the key is not the preview's.
+    pub fn preview_key(&self, key: String, command: bool, shift: bool, time: f64) -> Reply {
+        self.input(move |i| {
+            let open = i.chart.preview().is_some();
+            if !(open || (command && !shift && key.eq_ignore_ascii_case("p"))) {
+                return Reply::default();
+            }
+            let modifiers = graphics::Modifiers {
+                shift,
+                alt: false,
+                command,
+            };
+            let event = if command {
+                Event::ModifiedKey {
+                    key: &key,
+                    modifiers,
+                }
+            } else {
+                Event::Key(&key)
+            };
+            i.dispatch(event, time)
+        })
     }
 
     /// Replay a recorded input script (the `assets/replay/*.txt` format).
@@ -1186,6 +1228,83 @@ pub fn text_geometry() -> Result<String, EngineError> {
     })?;
     stavro_graphics_demo::text_check::geometry_text(&book)
         .map_err(|message| EngineError::Layout { message })
+}
+
+fn paper(name: &str) -> Result<stavro_graphics_demo::page::Paper, EngineError> {
+    stavro_graphics_demo::page::Paper::parse(name).ok_or_else(|| EngineError::Export {
+        message: format!("unknown paper {name:?} (letter or a4)"),
+    })
+}
+
+fn fonts() -> Result<stavro_graphics_skia::FontBook, EngineError> {
+    bundled::book().map_err(|e| EngineError::Fonts {
+        message: e.to_string(),
+    })
+}
+
+/// Run the M9 print checks headless: the annotated page to PDF (Letter
+/// and A4), the overlay sheets, PNGs at 72/144/300 dpi and the 144 dpi
+/// screen preview, all drawing the committed reference ops; the PDFs
+/// reopened (page size, embedded subset fonts, raster regions); the
+/// 100 mm rule measured; the preview flow; idle; the reference capture.
+/// With `dir`, every export is saved there first (`m9-*.pdf`, `m9-*.png`,
+/// the ops texts) and the report as `print-check.json`. Returns the JSON
+/// report; it carries `"pass": true` when every check held.
+#[uniffi::export]
+pub fn print_check(dir: Option<String>) -> Result<String, EngineError> {
+    use stavro_graphics_demo::{export::write_file, print_check};
+    let book = fonts()?;
+    let fail = |message: String| EngineError::Export { message };
+    let ex = print_check::exports(&book).map_err(fail)?;
+    let dir = dir.map(std::path::PathBuf::from);
+    if let Some(dir) = &dir {
+        for (name, bytes) in &ex.files {
+            write_file(&dir.join(name), bytes).map_err(fail)?;
+        }
+    }
+    let report = print_check::run(&book, &ex)
+        .map_err(|message| EngineError::Layout { message })?
+        .to_string();
+    if let Some(dir) = &dir {
+        write_file(
+            &dir.join("print-check.json"),
+            format!("{report}\n").as_bytes(),
+        )
+        .map_err(fail)?;
+    }
+    Ok(report)
+}
+
+/// The M9 annotated page as a one-page PDF on `paper` (`letter` or `a4`):
+/// the paper's MediaBox, fonts embedded as subsets, vector except the
+/// documented raster regions. With `overlay`, the overlay sheet instead
+/// (registration and crop marks, the 100 mm rule and hairlines over the
+/// geometry to compare). Hosts hand these bytes to their print system.
+#[uniffi::export]
+pub fn print_pdf(paper_name: String, overlay: bool) -> Result<Vec<u8>, EngineError> {
+    use stavro_graphics_demo::print_check;
+    let book = fonts()?;
+    let fail = |message: String| EngineError::Export { message };
+    let page = print_check::page(paper(&paper_name)?, &book).map_err(fail)?;
+    let e = if overlay {
+        print_check::overlay_pdf(&page, &book)
+    } else {
+        print_check::page_pdf(&page, &book)
+    };
+    Ok(e.map_err(fail)?.bytes)
+}
+
+/// The M9 annotated page as a PNG at `dpi`, stating its resolution in a
+/// `pHYs` chunk so it opens at actual size.
+#[uniffi::export]
+pub fn print_png(paper_name: String, dpi: f64) -> Result<Vec<u8>, EngineError> {
+    use stavro_graphics_demo::print_check;
+    let book = fonts()?;
+    let fail = |message: String| EngineError::Export { message };
+    let page = print_check::page(paper(&paper_name)?, &book).map_err(fail)?;
+    Ok(print_check::page_png(&page, dpi, &book)
+        .map_err(fail)?
+        .bytes)
 }
 
 /// `stavro-graphics-ffi <version>`, for About boxes and smoke tests.

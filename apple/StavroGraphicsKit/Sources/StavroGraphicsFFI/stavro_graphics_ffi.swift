@@ -722,6 +722,15 @@ public protocol ChartEngineProtocol: AnyObject, Sendable {
     func predicted(id: UInt64, points: [ViewPoint], time: Double)  -> Reply
     
     /**
+     * M9: hosts offer every key here before their other shortcuts. Cmd+P
+     * (Ctrl+P elsewhere) opens and closes the print preview; while it is
+     * open it takes every key (`+` `-` `0` zoom, `a` paper, `Escape`
+     * closes; others are swallowed so the ink shortcuts stay off).
+     * `handled` is false when the key is not the preview's.
+     */
+    func previewKey(key: String, command: Bool, shift: Bool, time: Double)  -> Reply
+    
+    /**
      * Render the current state to an RGBA frame at the view's pixel size.
      */
     func render() throws  -> Frame
@@ -751,6 +760,9 @@ public protocol ChartEngineProtocol: AnyObject, Sendable {
     func setPointerFallback(on: Bool) 
     
     /**
+     * The shared ink keyboard shortcuts (V P H E, 1-4, `[` `]`, S, and
+     * Cmd+Z / Cmd+Shift+Z / Cmd+Y). `handled` is false when `key` is not
+     * one, so the host can pass the event on.
      * The shared ink keyboard shortcuts (V P H E, 1-4, `[` `]`, S, and
      * Cmd+Z / Cmd+Shift+Z / Cmd+Y). `handled` is false when `key` is not
      * one, so the host can pass the event on.
@@ -1056,6 +1068,26 @@ open func predicted(id: UInt64, points: [ViewPoint], time: Double) -> Reply  {
 }
     
     /**
+     * M9: hosts offer every key here before their other shortcuts. Cmd+P
+     * (Ctrl+P elsewhere) opens and closes the print preview; while it is
+     * open it takes every key (`+` `-` `0` zoom, `a` paper, `Escape`
+     * closes; others are swallowed so the ink shortcuts stay off).
+     * `handled` is false when the key is not the preview's.
+     */
+open func previewKey(key: String, command: Bool, shift: Bool, time: Double) -> Reply  {
+    return try!  FfiConverterTypeReply_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_preview_key(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(key),
+        FfiConverterBool.lower(command),
+        FfiConverterBool.lower(shift),
+        FfiConverterDouble.lower(time),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * Render the current state to an RGBA frame at the view's pixel size.
      */
 open func render()throws  -> Frame  {
@@ -1127,6 +1159,9 @@ open func setPointerFallback(on: Bool)  {try! rustCall() {
 }
     
     /**
+     * The shared ink keyboard shortcuts (V P H E, 1-4, `[` `]`, S, and
+     * Cmd+Z / Cmd+Shift+Z / Cmd+Y). `handled` is false when `key` is not
+     * one, so the host can pass the event on.
      * The shared ink keyboard shortcuts (V P H E, 1-4, `[` `]`, S, and
      * Cmd+Z / Cmd+Shift+Z / Cmd+Y). `handled` is false when `key` is not
      * one, so the host can pass the event on.
@@ -1385,6 +1420,15 @@ public struct EngineState: Equatable, Hashable {
      * [ChartEngine::text_key] and keep the ink shortcuts out of the way.
      */
     public var textFocused: Bool
+    /**
+     * The M9 print preview is open: it takes zoom, pan, `+` `-` `0`, `a`
+     * (paper) and `Escape`; pointers do not ink.
+     */
+    public var previewOpen: Bool
+    /**
+     * The M9 page's paper (`letter` or `a4`).
+     */
+    public var paper: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -1404,7 +1448,14 @@ public struct EngineState: Equatable, Hashable {
         /**
          * The M8 text card has keyboard focus: send keys with
          * [ChartEngine::text_key] and keep the ink shortcuts out of the way.
-         */textFocused: Bool) {
+         */textFocused: Bool, 
+        /**
+         * The M9 print preview is open: it takes zoom, pan, `+` `-` `0`, `a`
+         * (paper) and `Escape`; pointers do not ink.
+         */previewOpen: Bool, 
+        /**
+         * The M9 page's paper (`letter` or `a4`).
+         */paper: String) {
         self.zoom = zoom
         self.offsetX = offsetX
         self.offsetY = offsetY
@@ -1428,6 +1479,8 @@ public struct EngineState: Equatable, Hashable {
         self.layouts = layouts
         self.renders = renders
         self.textFocused = textFocused
+        self.previewOpen = previewOpen
+        self.paper = paper
     }
 
     
@@ -1468,7 +1521,9 @@ public struct FfiConverterTypeEngineState: FfiConverterRustBuffer {
                 activePointers: FfiConverterUInt32.read(from: &buf), 
                 layouts: FfiConverterUInt64.read(from: &buf), 
                 renders: FfiConverterUInt64.read(from: &buf), 
-                textFocused: FfiConverterBool.read(from: &buf)
+                textFocused: FfiConverterBool.read(from: &buf), 
+                previewOpen: FfiConverterBool.read(from: &buf), 
+                paper: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -1496,6 +1551,8 @@ public struct FfiConverterTypeEngineState: FfiConverterRustBuffer {
         FfiConverterUInt64.write(value.layouts, into: &buf)
         FfiConverterUInt64.write(value.renders, into: &buf)
         FfiConverterBool.write(value.textFocused, into: &buf)
+        FfiConverterBool.write(value.previewOpen, into: &buf)
+        FfiConverterString.write(value.paper, into: &buf)
     }
 }
 
@@ -3316,6 +3373,53 @@ public func penWidths() -> [Double]  {
 })
 }
 /**
+ * Run the M9 print checks headless: the annotated page to PDF (Letter
+ * and A4), the overlay sheets, PNGs at 72/144/300 dpi and the 144 dpi
+ * screen preview, all drawing the committed reference ops; the PDFs
+ * reopened (page size, embedded subset fonts, raster regions); the
+ * 100 mm rule measured; the preview flow; idle; the reference capture.
+ * With `dir`, every export is saved there first (`m9-*.pdf`, `m9-*.png`,
+ * the ops texts) and the report as `print-check.json`. Returns the JSON
+ * report; it carries `"pass": true` when every check held.
+ */
+public func printCheck(dir: String?)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeEngineError_lift) {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_func_print_check(
+        FfiConverterOptionString.lower(dir),uniffiCallStatus
+    )
+})
+}
+/**
+ * The M9 annotated page as a one-page PDF on `paper` (`letter` or `a4`):
+ * the paper's MediaBox, fonts embedded as subsets, vector except the
+ * documented raster regions. With `overlay`, the overlay sheet instead
+ * (registration and crop marks, the 100 mm rule and hairlines over the
+ * geometry to compare). Hosts hand these bytes to their print system.
+ */
+public func printPdf(paperName: String, overlay: Bool)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeEngineError_lift) {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_func_print_pdf(
+        FfiConverterString.lower(paperName),
+        FfiConverterBool.lower(overlay),uniffiCallStatus
+    )
+})
+}
+/**
+ * The M9 annotated page as a PNG at `dpi`, stating its resolution in a
+ * `pHYs` chunk so it opens at actual size.
+ */
+public func printPng(paperName: String, dpi: Double)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeEngineError_lift) {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_func_print_png(
+        FfiConverterString.lower(paperName),
+        FfiConverterDouble.lower(dpi),uniffiCallStatus
+    )
+})
+}
+/**
  * The fixtures every target replays: build a [ChartEngine] with
  * `PageWidth::Fixed { width: 768 }` and an 816 x 640 view at scale 1, call
  * [ChartEngine::replay], then [compare_ink].
@@ -3415,6 +3519,15 @@ private let initializationResult: InitializationResult = {
     if (uniffi_stavro_graphics_ffi_checksum_func_pen_widths() != 37078) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_stavro_graphics_ffi_checksum_func_print_check() != 50842) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_func_print_pdf() != 14428) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_func_print_png() != 7815) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_stavro_graphics_ffi_checksum_func_replay_fixtures() != 31769) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3466,6 +3579,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_predicted() != 21721) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_preview_key() != 11700) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_render() != 39313) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3481,7 +3597,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_set_pointer_fallback() != 51521) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_shortcut() != 59579) {
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_shortcut() != 18607) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_state() != 13896) {
