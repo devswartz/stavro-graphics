@@ -407,3 +407,24 @@ mod segment_contract {
         }
     }
 }
+
+#[cfg(test)]
+mod translucent_contract {
+    use super::*;
+    #[test]
+    fn continuous_marker_has_one_opacity() {
+        let segment = |x: u32, end: u32| [4, x * 64, 384, end * 64, 384, 0xf39b0050, 384, 0];
+        let batch = [
+            segment(4, 15),
+            segment(15, 16),
+            segment(16, 26),
+            segment(26, 9),
+        ];
+        let pixels = render(&batch, &Fonts::default(), 32, 12, false).unwrap();
+        let pixel = |x: usize| &pixels[(6 * 32 + x) * 4..(6 * 32 + x + 1) * 4];
+        assert_eq!(pixel(5), &[251, 224, 175, 255]);
+        for x in 6..26 {
+            assert_eq!(pixel(x), pixel(5), "dark spot at x={x}");
+        }
+    }
+}
