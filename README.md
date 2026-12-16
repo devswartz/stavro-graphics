@@ -2,7 +2,7 @@
 
 A shared Rust drawing library (View / Painter / Surface on Skia) for Stavro's apps. The first user is Revive Song, a worship chord-chart and score app.
 
-**Status:** M0 (visual and typographic parity, see [docs/ROADMAP.md](docs/ROADMAP.md)) is in acceptance. The portable core, Skia backend, ChordPro fixture chart, headless PDF export, Windows and Linux window hosts (winit, software rendering) and the native Apple hosts are written; [docs/M0-ACCEPTANCE.md](docs/M0-ACCEPTANCE.md) lists every roadmap item per target (Windows, macOS, Linux, web) with its evidence. A milestone is complete only when all four targets pass. Native Apple hosts (M0 hosting): an AppKit app and a SwiftUI/UIKit iPad app over a UniFFI crate, verified on an Intel Mac and awaiting the first arm64 CI run ([docs/APPLE.md](docs/APPLE.md)). Logged limitations: [docs/KNOWN-GAPS.md](docs/KNOWN-GAPS.md).
+**Status:** M0 (visual and typographic parity, see [docs/ROADMAP.md](docs/ROADMAP.md)) is in acceptance. The portable core, Skia backend, ChordPro fixture chart, headless PDF export, Windows and Linux window hosts (winit; Skia on the GPU over OpenGL, with a CPU fallback, see [docs/DESKTOP-GPU.md](docs/DESKTOP-GPU.md)) and the native Apple hosts are written; [docs/M0-ACCEPTANCE.md](docs/M0-ACCEPTANCE.md) lists every roadmap item per target (Windows, macOS, Linux, web) with its evidence. A milestone is complete only when all four targets pass. Native Apple hosts (M0 hosting): an AppKit app and a SwiftUI/UIKit iPad app over a UniFFI crate, verified on an Intel Mac and awaiting the first arm64 CI run ([docs/APPLE.md](docs/APPLE.md)). Logged limitations: [docs/KNOWN-GAPS.md](docs/KNOWN-GAPS.md).
 
 | Crate | Path | Role |
 |---|---|---|
@@ -44,7 +44,7 @@ The PDFs from one verified source commit are committed under [proofs/](proofs/RE
 
 ### Windows
 
-The demo opens a winit window with software rendering; WinUI embedding is M11 (native integration). The zip holds the demo exe and the bundled fonts' licences.
+The demo opens a winit window drawn by Skia on the GPU over OpenGL, falling back to the CPU when no usable GL driver is present (`--renderer=cpu` forces the CPU, `--renderer=gpu` refuses the fallback; [docs/DESKTOP-GPU.md](docs/DESKTOP-GPU.md)); WinUI embedding is M11 (native integration). The zip holds the demo exe and the bundled fonts' licences.
 
 1. Download `stavro-graphics-demo-windows-x86_64-<sha>-r<n>.zip` from the run summary and extract it (right-click, **Extract All**) to a folder outside any checkout.
 2. Open PowerShell in that folder: `cd stavro-graphics-demo`.
@@ -55,7 +55,7 @@ Print the PDF on US Letter, portrait, **Actual size (100%)**; the upper staff is
 
 ### Linux (x86_64)
 
-Download `stavro-graphics-demo-linux-x86_64-<sha>-r<n>.tar.gz` from the run summary and extract it anywhere. Run `./stavro-graphics-demo` in an X11 or Wayland session; no Rust and no font installation are needed (the fonts are embedded and also shipped under `fonts/`). `README.txt` in the archive lists the input and the few shared libraries it uses. `./stavro-graphics-demo --smoke` replays a scripted session and prints frame times, memory and the idle-frame count (run it under `xvfb-run -a` on a headless machine).
+Download `stavro-graphics-demo-linux-x86_64-<sha>-r<n>.tar.gz` from the run summary and extract it anywhere. Run `./stavro-graphics-demo` in an X11 or Wayland session; no Rust and no font installation are needed (the fonts are embedded and also shipped under `fonts/`). `README.txt` in the archive lists the input and the few shared libraries it uses. `./stavro-graphics-demo --smoke` replays a scripted session and prints the active renderer (GPU over OpenGL, or the CPU fallback), frame times, memory and the idle-frame count (run it under `xvfb-run -a` on a headless machine; `--renderer=cpu` or `--renderer=gpu` picks the renderer).
 
 ### macOS app (unsigned)
 
