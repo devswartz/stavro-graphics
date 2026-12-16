@@ -150,13 +150,17 @@ Logged, not fixed in M0.
 - **The 100-page document is the only paginated view (M10).** `DocView`
   shows generated pages for measuring. It is not a document format or an
   editor, and its ink is not saved between sessions.
-- **macOS fails the M10 growth budget.** In the macOS demo window and
-  the macOS app, process RSS grows more than 8 MB between the second and
-  third repetitions of `--perf-check` (+36.44 MB and +8.86 MB in the final
-  run), although the page cache and surfaces stay identical. Each frame is
-  handed to Core Animation as a freshly allocated `CGImage`. The likely fix
-  is a persistent present buffer (an `IOSurface`); see
-  [M10-ACCEPTANCE.md](M10-ACCEPTANCE.md).
+- **macOS judges M10 growth on the physical footprint, not RSS.** On
+  macOS, libmalloc's medium zone keeps freed pages resident but clean, so
+  RSS between identical runs moves by anything up to about +15 MB while
+  the physical footprint stays within about 1 MB. The demo and the app are
+  judged on `phys_footprint` (read with `vmmap`) with a judged Core
+  Animation leak guard, against the unchanged 8 MB budget; RSS is still
+  reported. See departure 13 in [M10-ACCEPTANCE.md](M10-ACCEPTANCE.md).
+- **softbuffer leaks a layer per macOS surface.** softbuffer 0.4 adds a
+  Core Animation sublayer for each surface it creates on macOS and never
+  removes it, so the demo's simulated loss keeps the window surface there
+  instead of recreating it (departure 14).
 - **The page-turn shadow is simplified (M10).** To keep a 100-page turn
   inside the frame budget, the curl's shadow over the page below is a few
   translucent filled paths instead of the M7 gradient strip, and the

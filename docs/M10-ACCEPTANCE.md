@@ -2,29 +2,29 @@
 
 This file covers roadmap M10, "Performance" ([ROADMAP.md](ROADMAP.md)). The budgets were committed before any measuring code existed ([M10-BUDGETS.md](M10-BUDGETS.md), commit c93dc8d) and were not changed afterwards. A milestone is complete only when **all four targets pass**.
 
-**Result: M10 is not complete.** Windows, Linux and the web (WebGL 2 and CPU) pass every budget and check. macOS (the demo window and the app) meets every frame-time, input-latency, peak-memory, cache, culling, recovery and idle budget, but **fails the growth budget**.
+**Result: M10 passes on all four targets** on `c2a10f4`, measured in CI on hosted runners. Windows, Linux, macOS (the demo window and the app) and the web (WebGL 2 and CPU) meet every frame-time, input-latency, peak-memory, cache, culling, growth, recovery and idle budget. The hands-on rows below are still **pending** on Devon's devices.
 
-- **What fails.** Between the ends of runs 2 and 3, process RSS grows more than 8 MB: by +36.44 MB in the demo and +8.86 MB in the app on the final run. The app's own peak memory (257 MB) and the demo's (286 MB) are still under the 320 MB budget, but the demo's growth has varied from +10.75 to +36.44 MB between runs.
-- **What does not grow.** Everything the library and the hosts own stays identical in runs 2 and 3: 17 cached pages, 51,885,024 B and 17 live surfaces. Windows grows +0.04 MB and Linux +1.18 MB on the same code.
-- **Likely cause (not proven).** Both macOS hosts hand Core Animation a freshly allocated full-window frame (about 3 MB at 1024 × 768, more on a Retina window) as a `CGImage` every frame. In the demo that is softbuffer's buffer; in the app it is the engine frame's `CFData`. RSS, as `memory-stats` reads it (`resident_size`), also counts freed large blocks that macOS malloc keeps resident. It may also count images still held in Core Animation. Two fixes were tried. An autorelease pool per frame fixed the app's earlier +19.78 MB. A Core Animation flush per frame made no difference to the demo.
-- **Work needed.**
-  1. Present from a persistent buffer, an `IOSurface` or a reused `CGImage` backing, instead of allocating one per frame. In the demo that means a host-side present path in place of softbuffer's on macOS.
-  2. Record `phys_footprint` and the malloc zone statistics next to RSS, to separate retained free memory from live allocations.
-  3. Run more than three repetitions, to show whether RSS plateaus.
+macOS growth is judged on the process's **physical footprint** rather than RSS, with a judged Core Animation leak guard (departure 13). The 8 MB number is unchanged. The project manager approved the change after the evidence below. Every other target keeps its metric. What changed to get there:
 
-  The budget (RSS growth ≤ 8 MB) stays as committed.
+- **A real leak, fixed.** On macOS, each run's simulated loss recreated the demo's softbuffer surface. softbuffer adds a Core Animation sublayer when a surface is created and never removes it, so every loss left a layer holding a full frame: the `CoreAnimation` region grew by exactly 3 MB per run (3.08 → 24.1 MB over 8 runs, diagnosis run 49920876039). `leaks` found nothing, because the layer is still referenced. The macOS demo's loss now keeps the window surface (departure 14). The region is flat at 3.08 MB in every later run, and the growth check now judges it.
+- **What remained was not live memory.** After that fix, macOS RSS still moved between runs 2 and 3 by anything from +0.64 to +14.50 MB across identical runs. The growth was all in libmalloc's medium zone: pages freed and kept **resident but clean** (reusable). They count in RSS (`resident_size`, what `memory-stats` reads) but not in the physical footprint. With the medium zone turned off, the same demo grew +0.56 MB (departure 13 has the figures).
+- **A Linux regression, caught and fixed.** 0c5a9fa kept the readback buffer between frames but freed it on each loss. That raised glibc's dynamic mmap threshold, after which frame-sized allocations stayed in the heap: Linux RSS rose +24.8 MB at run 3 (run 49924702982, reproduced locally under Xvfb). 9524d13 keeps the buffer across losses, and Linux is flat again.
 
 The same CI runs also repeat the M0 to M9 checks unchanged:
 - M0 web parity stays at maximum difference 0 in every category, with draw ops compared exactly.
 - The M1 ink fixtures and the M2 and M3 replay fixtures still match.
 - `--motion-check`, `--viewport-check`, `--paths-check`, `--images-check`, `--nested-check`, `--curl-check`, `--text-check` (M8 geometry byte for byte) and `--print-check` (M9 ops identical, poppler check) still pass.
 
-**Revision under test:** `61ebc08`. The next commit fills in this file's results and changes no code.
+**Revision under test:** `c2a10f4`. The next commit fills in this file's results and changes no code.
 
-**CI runs (this revision):**
-- Desktop (Windows and Linux): run 49916152783, success.
-- Web (WebGL 2 and CPU): run 49916152853, success.
-- Apple (macOS demo and app, iPad build): run 49916153378, **failure**. Every M0 to M9 step passed, including the Swift package tests, the macOS app, both iPad builds and the M4 to M9 comparison uploads. The only failing step is the M10 suite, and only its growth check: the demo grew +36.44 MB and the app +8.86 MB (budget 8 MB). The M10 comparison files were uploaded anyway.
+**CI runs (this revision), all on hosted runners:**
+- Desktop (Windows and Linux): run 49932041654, success.
+- Web (WebGL 2 and CPU): run 49932041958, success. The WebGL 2 frame median was 14.0 ms (budget 16). It missed once at 0c5a9fa (see below).
+- Apple (macOS demo and app, iPad build): run 49932041911, success. Every M0 to M10 step passed, including the Swift package tests, the macOS app, both iPad builds and the comparison uploads. Growth (runs 2 → 3), physical footprint judged:
+  - Demo: footprint −1.8 MB, RSS +0.28 MB.
+  - App: footprint +0.10 MB, RSS +0.04 MB.
+  - Core Animation: 3.08 → 3.08 MB in both.
+  TestFlight was not dispatched.
 
 Earlier runs on the M10 code, and what changed after them:
 - 07fad7c: web run 49884050983 failed on WebGL 2 (p95 71 ms, p99 413 ms, first-input p95 987 ms, GPU 233 MB with the resource count rising). Three causes were fixed:
@@ -35,9 +35,26 @@ Earlier runs on the M10 code, and what changed after them:
 - bb209d5: superseded by the merge of main (a web smoke-test fix) and cancelled.
 - 17d40e8: desktop (49896142269) and web (49896142229) passed. The Apple run 49896142128 was first cancelled in the queue before any step started. On its second attempt the macOS app passed (growth +6.22 MB) and the XCTest passed, but the macOS **demo binary** failed the growth check: RSS +10.75 MB between the ends of runs 2 and 3 (budget 8 MB), with caches and surfaces identical. It had the same cause as the app: softbuffer's macOS present makes a `CGImage` and a Core Animation transaction every frame, and the suite runs inside one winit callback, so the run loop's autorelease pool never drained. f867d61 presents each perf frame inside an autorelease pool (`objc2::rc::autoreleasepool`, a safe function; `objc2` was already in the tree through softbuffer and is a macOS-only dependency of the window host).
 - f867d61: desktop (49908693466) and web (49908693451) passed. In Apple run 49908693435 the XCTest's growth check failed at +14.61 MB, after passing on 17d40e8. That figure is the XCTest runner's RSS, so b3accc4 made the test assert the cache and surface plateau instead (departure 11).
-- b3accc4: desktop (49911265469) and web (49911265511) passed. Apple run 49911265572 failed growth in both macOS runs: demo +24.72 MB, app +8.81 MB. 61ebc08 also flushes Core Animation after each demo frame, as the app does. On the final run that made no difference (+36.44 MB).
+- b3accc4: desktop (49911265469) and web (49911265511) passed. Apple run 49911265572 failed growth in both macOS runs: demo +24.72 MB, app +8.81 MB. 61ebc08 also flushes Core Animation after each demo frame, as the app does. That made no difference (+36.44 MB).
+- 61ebc08: desktop (49916152783) and web (49916152853) passed. Apple run 49916153378 failed only the growth check: demo +36.44 MB, app +8.86 MB.
+- 17db510 added diagnosis only, all unbudgeted in the judged runs:
+  - `phys_footprint` and `vmmap -summary` region and malloc-zone figures at the end of every run;
+  - `STAVRO_PERF_RUNS` for more repetitions;
+  - `STAVRO_PERF_PRESENT` to skip presenting or keep images off the layer;
+  - a temporary `m10-macos-diag.yml`, now manual-dispatch only.
 
-**macOS growth across these runs** (RSS between the ends of runs 2 and 3; budget 8 MB; caches and surfaces identical every time):
+  Diagnosis run 49920876039 found the leaked softbuffer layer (above). It also showed medium-zone retention even with presenting skipped, so that retention is not the frame handoff. Apple run 49920876002 was cancelled in the queue.
+- 0c5a9fa: the macOS demo keeps its softbuffer surface across the loss, and the demo reads each frame into one kept buffer.
+  - Desktop run 49924702982 **failed** on Linux growth: +24.8 MB, from the glibc regression above.
+  - Web run 49924702977 **failed** on the WebGL 2 frame median: 16.6 ms against a 16 ms budget. That is a real miss of this budget on that run, recorded as a fail. Every web run since has passed: 49928325147, and 49932041958 at 14.0 ms.
+  - The Apple run and the diagnosis run were cancelled in the queue.
+- 9524d13 keeps the readback buffer across losses. Desktop (49928324893) and web (49928325147) passed.
+  - Apple run 49928324911, judged on RSS: demo +14.50 MB **FAIL**, with footprint 52.2 → 48.0 MB; app +4.53 MB pass.
+  - Diagnosis run 49928324821: Core Animation flat at 3.08 MB everywhere, and the RSS spread in the repeats below.
+
+  On this evidence the growth metric for macOS was put to the project manager, who approved departure 13. c2a10f4 implements it.
+
+**macOS growth across these runs** (RSS between the ends of runs 2 and 3 unless stated; budget 8 MB; caches and surfaces identical every time):
 
 | Revision | macOS demo | macOS app | XCTest |
 | --- | --- | --- | --- |
@@ -46,6 +63,8 @@ Earlier runs on the M10 code, and what changed after them:
 | f867d61 | not run | not run | +14.61 MB |
 | b3accc4 | +24.72 MB | +8.81 MB | plateau holds |
 | 61ebc08 | +36.44 MB | +8.86 MB | plateau holds |
+| 9524d13 | +14.50 MB (footprint −4.2) | +4.53 MB (footprint −0.5) | plateau holds |
+| c2a10f4 (judged on footprint) | footprint **−1.8 MB**, RSS +0.28 MB, Core Animation +0 | footprint **+0.10 MB**, RSS +0.04 MB, Core Animation +0 | plateau holds |
 
 Cell values: **pass** (ran in CI on that target and met the budget), **FAIL** (ran and missed), **pending** (needs Devon's hardware), **n/a** (no such path).
 
@@ -67,7 +86,7 @@ One run of the script, on a controlled 60 Hz clock, with M2 sparks animating con
 
 | Target | Host | Surface | Resource loss |
 | --- | --- | --- | --- |
-| Windows, Linux, macOS demo | winit window (`perf_window.rs`) | Skia CPU raster into softbuffer | softbuffer surface, raster target and offscreen pool recreated |
+| Windows, Linux, macOS demo | winit window (`perf_window.rs`) | Skia CPU raster into softbuffer | raster target and offscreen pool recreated; the softbuffer surface too on Windows and Linux (kept on macOS, departure 14) |
 | macOS app | `ChartController` through the FFI (`PerfCheck`, `LayerPerfPresenter`) | Skia CPU raster shown on the window's `CALayer` | the engine's surfaces recreated |
 | Web GL | wasm `WebPerfHost` | Skia Ganesh on WebGL 2 | **real context loss** (`WEBGL_lose_context`), Skia context abandoned and rebuilt on the restored context |
 | Web CPU | wasm `WebPerfHost` | Skia raster in wasm, `putImageData` | raster target and offscreen pool recreated |
@@ -84,7 +103,7 @@ One run of the script, on a controlled 60 Hz clock, with M2 sparks animating con
 | Target | Runner | CPU | Cores / RAM |
 | --- | --- | --- | --- |
 | Windows | `windows-2025` hosted | AMD EPYC 9V74 | 4 / 16 GB |
-| Linux | `ubuntu-24.04` hosted, Xvfb | Intel Xeon Platinum 8573C | 4 / 15.6 GB |
+| Linux | `ubuntu-24.04` hosted, Xvfb | Intel Xeon 6975P-C | 4 / 15.3 GB |
 | macOS | `macos-15` hosted | Apple M1 (Virtual) | 3 / 7 GB |
 | Web GL and CPU | `ubuntu-24.04` hosted, headless Chromium 159 | AMD EPYC 9V74; WebGL 2 is ANGLE on SwiftShader (no GPU) | 4 / 16 GB |
 
@@ -96,36 +115,36 @@ All times in ms. Budgets in brackets.
 
 | Target | Median (typical) | p95 (slow) | p99 (slow) | Max (not budgeted) | Result |
 | --- | --- | --- | --- | --- | --- |
-| Windows | 10.88 (≤ 25) | 15.97 (≤ 50) | 19.26 (≤ 100) | 35.01 | pass |
-| Linux | 10.72 (≤ 25) | 13.95 (≤ 50) | 16.04 (≤ 100) | 24.96 | pass |
-| macOS demo | 9.43 (≤ 33) | 12.34 (≤ 66) | 14.89 (≤ 120) | 41.19 | pass |
-| macOS app | 11.59 (≤ 33) | 15.29 (≤ 66) | 17.89 (≤ 120) | 49.44 | pass |
-| Web GL | 14.0 (≤ 16) | 21.9 (≤ 50) | 27.3 (≤ 100) | 75.8 | pass |
-| Web CPU | 67.2 (≤ 120) | 102.1 (≤ 200) | 141 (≤ 300) | 177.3 | pass |
+| Windows | 9.42 (≤ 25) | 14.12 (≤ 50) | 16.40 (≤ 100) | 24.24 | pass |
+| Linux | 10.61 (≤ 25) | 13.99 (≤ 50) | 16.09 (≤ 100) | 24.18 | pass |
+| macOS demo | 10.94 (≤ 33) | 17.58 (≤ 66) | 22.18 (≤ 120) | 42.64 | pass |
+| macOS app | 12.67 (≤ 33) | 18.88 (≤ 66) | 22.35 (≤ 120) | 42.12 | pass |
+| Web GL | 14.0 (≤ 16) | 21.6 (≤ 50) | 26.8 (≤ 100) | 73.7 | pass |
+| Web CPU | 66.7 (≤ 120) | 100.5 (≤ 200) | 140.2 (≤ 300) | 186.8 | pass |
 
 ### Input latency
 
 | Target | First, p95 over 87 gestures | First, max (slowest gesture) | Steady median | Steady p95 | Result |
 | --- | --- | --- | --- | --- | --- |
-| Windows | 18.24 (≤ 100) | 26.65 (resize) | 8.36 (≤ 33) | 15.97 | pass |
-| Linux | 16.12 (≤ 100) | 24.96 (resize) | 8.20 (≤ 33) | 14.25 | pass |
-| macOS demo | 14.32 (≤ 120) | 19.12 (resize) | 8.06 (≤ 50) | 12.89 | pass |
-| macOS app | 17.04 (≤ 120) | 25.26 (resize) | 10.13 (≤ 50) | 14.86 | pass |
-| Web GL | 31.1 (≤ 150) | 43.4 (resize) | 9.8 (≤ 33) | 21.3 | pass |
-| Web CPU | 103.8 (≤ 300) | 126.8 (turn by key) | 61.8 (≤ 150) | 93.4 | pass |
+| Windows | 16.58 (≤ 100) | 24.24 (resize) | 7.51 (≤ 33) | 14.83 | pass |
+| Linux | 15.09 (≤ 100) | 24.18 (resize) | 8.17 (≤ 33) | 14.11 | pass |
+| macOS demo | 23.54 (≤ 120) | 42.64 (resize) | 9.63 (≤ 50) | 16.46 | pass |
+| macOS app | 22.01 (≤ 120) | 42.12 (resize) | 11.06 (≤ 50) | 16.80 | pass |
+| Web GL | 31.7 (≤ 150) | 43.4 (resize) | 9.7 (≤ 33) | 21.2 | pass |
+| Web CPU | 102.3 (≤ 300) | 122.3 (turn by key) | 60.5 (≤ 150) | 91.0 | pass |
 
 ### Peak memory
 
 | Target | Measure | Peak | End of last run | Result |
 | --- | --- | --- | --- | --- |
-| Windows | RSS | 135.91 MB (≤ 192) | 77.07 MB | pass |
-| Linux | RSS | 141.20 MB (≤ 192) | 73.42 MB | pass |
-| macOS demo | RSS | 285.58 MB (≤ 320) | 285.58 MB (still rising, see growth) | pass |
-| macOS app | RSS | 257.09 MB (≤ 320) | 257.09 MB (still rising, see growth) | pass |
+| Windows | RSS | 143.13 MB (≤ 192) | 81.09 MB | pass |
+| Linux | RSS | 146.05 MB (≤ 192) | 83.12 MB | pass |
+| macOS demo | RSS | 256.55 MB (≤ 320) | 256.55 MB (physical footprint 45.7 MB) | pass |
+| macOS app | RSS | 244.98 MB (≤ 320) | 243.59 MB (physical footprint 44.2 MB) | pass |
 | Web GL | wasm heap; Skia GPU resources | 146.94 MB (≤ 256); 95.98 MB (≤ 160) | 146.94 MB | pass |
 | Web CPU | wasm heap | 146.94 MB (≤ 288) | 146.94 MB | pass |
 
-The wasm heap never shrinks, so its peak and end are the same.
+The wasm heap never shrinks, so its peak and end are the same. The macOS peak stays an RSS figure, judged against the unchanged 320 MB budget. RSS includes the medium zone's clean resident pages (departure 13), so it overstates live memory there.
 
 ### Slow frames: what they were
 
@@ -133,12 +152,12 @@ Each report lists the 12 slowest frames with their run, gesture, page renders an
 
 | Target | Slowest frames |
 | --- | --- |
-| Windows | key turns in run 2 (35.0, 34.2, 32.5, 30.5 ms: two curl meshes and the shadow), then `Home` (25.4 ms: the jump back from page 100 renders two pages in one frame) |
-| Linux | `Home` in each run (21.2, 21.0, 20.7 ms: two page renders), then key turns (19.2, 18.0 ms) |
-| macOS demo | the first scroll frame of run 1 (41.2 ms: first presents to the new window), then `Home` (19.7, 19.1 ms: two page renders) and the first stroke of run 2 (19.0 ms) |
-| macOS app | scroll in run 3 (49.4, 26.8, 22.9 ms: one page render each), then `Home` (22.3, 21.3 ms: two page renders) |
-| Web GL | the first pinch-in frame of runs 3 and 2 (75.8, 71.3 ms: cached pages scaled up, all on SwiftShader), then key turns (49.2, 38.9 ms: one page render and two curl meshes) |
-| Web CPU | key turns (177.3, 174.9, 170.2 ms: two curl meshes plus the shadow, rastered in wasm) |
+| Windows | `Home` in each run (23.9, 23.4, 23.3 ms: the jump back from page 100 renders two pages in one frame), then scroll frames (18.5, 18.3 ms: one page render) |
+| Linux | `Home` in each run (21.7, 21.0, 20.9 ms: two page renders), then a key turn (19.4 ms: one page render) |
+| macOS demo | wheel steps in run 3 (28.2, 27.6 ms: one page render), then key turns (27.4, 27.3, 26.1 ms) |
+| macOS app | key turns in runs 2 and 3 (29.7, 28.8, 26.8 ms: no page render, the curl and its shadow), then a scroll frame (26.2 ms: one page render) |
+| Web GL | the first pinch-in frame of runs 3 and 2 (73.7, 72.8 ms: cached pages scaled up, all on SwiftShader), then a key turn (48.8 ms: one page render) |
+| Web CPU | key turns (186.8, 184.0, 178.2, 174.1 ms: the curl plus the shadow, rastered in wasm) |
 
 ## Pass criteria
 
@@ -151,7 +170,7 @@ Each report lists the 12 slowest frames with their run, gesture, page renders an
 | Peak memory within budget | pass | pass | pass | pass | tables above |
 | Cache behaviour: bounded, evicting, hits ≫ misses | pass | pass | pass | pass | page cache: 4,629 hits, 109 misses, 303 evictions, 428 renders, 319 prefetches, peak 67,083,264 B of 67,108,864 B, 3 direct draws (zoomed past the cap), 240 stale draws (pinch); layout cache 8 MiB, 82 entries; identical on every target |
 | Culling: only visible pages laid out and painted | pass | pass | pass | pass | P `culling`: at most 3 pages painted in any frame, 296 layouts over the whole workload, 0 violations |
-| Growth: runs 2…N identical caches and surfaces, GPU count not rising, memory ≤ 8 MB | pass (+0.04 MB) | **FAIL**: caches and surfaces identical, but RSS grew +36.44 MB (demo) and +8.86 MB (app), budget 8 MB | pass (+1.18 MB) | pass (GL +0 MB, GPU count 255 → 255; CPU +0 MB) | P `growth`; 17 cached pages, 51,885,024 B and 17 live surfaces at the end of runs 2 and 3 on every target |
+| Growth: runs 2…N identical caches and surfaces, GPU count not rising, memory ≤ 8 MB | pass (RSS +0.15 MB) | pass: physical footprint −1.8 MB (demo) and +0.10 MB (app); Core Animation 3.08 → 3.08 MB in both; RSS reported +0.28 and +0.04 MB (departure 13) | pass (RSS +0.57 MB) | pass (GL +0 MB, GPU count 255 → 255; CPU +0 MB) | P `growth`; 17 cached pages, 51,885,024 B and 17 live surfaces at the end of runs 2 and 3 on every target |
 | Resource loss and recovery preserve the document and annotations | pass (surfaces recreated) | pass (surfaces recreated; no GPU, see departures) | pass (surfaces recreated) | pass: **real WebGL 2 context loss**, 3 of 3 recoveries; CPU 3 of 3 | P `recovery`: every run, 13 draw ops equal, 0 pixel bytes differing at 1024 × 768, 4 / 8 / 12 annotations and 304 / 308 / 312 strokes before and after |
 | Idle: 0 frames in 2 s after the last repaint | pass | pass | pass | pass (also 0 `requestAnimationFrame` requests) | P `idle`; W |
 | Earlier milestones still pass | pass | pass | pass | pass | the same CI jobs |
@@ -161,12 +180,12 @@ Each report lists the 12 slowest frames with their run, gesture, page renders an
 
 | Target | Recovery frame, runs 1 / 2 / 3 (ms) |
 | --- | --- |
-| Windows | 10.84 / 11.69 / 10.90 |
-| Linux | 11.68 / 11.66 / 11.40 |
-| macOS demo | 9.78 / 10.43 / 11.45 |
-| macOS app | 11.60 / 10.65 / 11.22 |
-| Web GL | 314.0 / 317.4 / 303.6 (a new Skia context: programs, glyph atlas and 17 page textures re-uploaded, plus the warm-up draw) |
-| Web CPU | 65.2 / 76.1 / 64.3 |
+| Windows | 10.33 / 10.65 / 10.67 |
+| Linux | 12.17 / 11.26 / 10.95 |
+| macOS demo | 10.86 / 16.30 / 16.88 |
+| macOS app | 21.08 / 18.95 / 22.46 |
+| Web GL | 314.7 / 301.1 / 297.1 (a new Skia context: programs, glyph atlas and 17 page textures re-uploaded, plus the warm-up draw) |
+| Web CPU | 63.9 / 64.9 / 63.9 |
 
 ## Hands-on rows (pending, Devon's devices)
 
@@ -190,4 +209,27 @@ Each report lists the 12 slowest frames with their run, gesture, page renders an
 9. **Warm-up.** After creating a WebGL context, the host draws `DocView::warm_up` once (a scaled page, a turned back, a lifted curl) so first use of those draws is in the recovery frame.
 10. **Web GL numbers are SwiftShader.** They measure the GPU code path running on the CPU; a real GPU is a pending row.
 11. **The Swift package test checks growth by its plateau only.** `testPerfCheckRunsThroughTheEngine` runs the suite inside the XCTest runner, so its process RSS includes every earlier test in that runner (it measured +14.61 MB on f867d61). That test asserts that cache entries, cache bytes and live surfaces are identical in runs 2…N. The 8 MB process-growth budget is judged, unchanged, in the macOS app's own `--perf-check` run and in the macOS demo run.
-12. **Autorelease pools and a Core Animation flush on macOS.** Both macOS suites run inside one run-loop callback. So each perf frame's present is wrapped in an autorelease pool and followed by `CATransaction` flush: `LayerPerfPresenter` in the app, and `objc2::rc::autoreleasepool` with `objc2_quartz_core::CATransaction::flush` in the demo (both crates were already in the tree through softbuffer; both are safe calls). The pool fixed the app's XCTest growth (+19.78 MB on 07fad7c). Neither the pool nor the flush brought the demo under the growth budget (see the result above).
+12. **Autorelease pools and a Core Animation flush on macOS.** Both macOS suites run inside one run-loop callback. So each perf frame's present is wrapped in an autorelease pool and followed by `CATransaction` flush: `LayerPerfPresenter` in the app, and `objc2::rc::autoreleasepool` with `objc2_quartz_core::CATransaction::flush` in the demo (both crates were already in the tree through softbuffer; both are safe calls). The pool fixed the app's XCTest growth (+19.78 MB on 07fad7c). Neither the pool nor the flush brought the demo under the growth budget. The cause was the leaked layer (departure 14) and the medium zone (departure 13).
+13. **macOS growth is judged on the physical footprint, with a Core Animation leak guard.** On the macOS demo and app, the 8 MB growth budget (end of run 2 to end of run N, unchanged) is judged on `phys_footprint`, read with `vmmap -summary` on the suite's own pid after each run, outside every timed frame. A missing reading fails the check.
+    - **Leak guard (judged).** The `CoreAnimation` region's resident size may not rise more than 0.25 MB above its run-2 value (`CORE_ANIMATION_FLAT_MB`). The cache and surface plateau still applies. RSS is still sampled, reported per run and judged against the 320 MB peak.
+    - **Scope.** Windows and Linux keep RSS, and the web keeps the wasm heap. The project manager approved this on the evidence below. It is recorded in [M10-BUDGETS.md](M10-BUDGETS.md) and unit-tested (`macos_growth_is_judged_on_the_footprint_with_a_layer_guard`).
+
+    The evidence, all on `macos-15` at scale 1, with caches and surfaces identical in every run:
+    - **Resident but clean.** In diagnosis run 49928324821 (9524d13, the layer leak already fixed), the demo's 8-run RSS rose 260.27 → 291.02 MB over runs 2 to 8. Over the same runs, `MALLOC_MEDIUM` resident rose 167.0 → 195.1 MB while its dirty size held at 8.66 MB, and the physical footprint moved 45.5 → 48.4 MB.
+    - **The control.** The same binary with `MallocMediumZone=0` (diagnosis only, never in a judged run) grew +0.56 MB over runs 2 → 3 and +1.75 MB over runs 2 → 8. The app grew +2.75 MB over runs 2 → 3 under the same control.
+    - **The spread.** RSS growth over runs 2 → 3 in identical 3-run repeats of the same commit:
+      - Demo: +13.87, +3.72, +5.53 and +11.03 MB in diagnosis run 49928324821; +14.50 MB in Apple run 49928324911.
+      - App: +10.33, +0.64 and +4.43 MB in diagnosis run 49928324821; +4.53 MB in Apple run 49928324911.
+
+      The footprint over the same intervals moved −4.2 to +0.7 MB.
+    - **Not the frame handoff.** Diagnosis run 49920876039 (17db510) showed the same retention with presenting skipped (`STAVRO_PERF_PRESENT=skip`).
+
+    Not done, because each would game the figure rather than measure it:
+    - releasing the malloc zones before sampling (`malloc_zone_pressure_relief`, which would also need first-party `unsafe`);
+    - turning the medium zone off in a judged run.
+
+    The diagnosis workflow (`m10-macos-diag.yml`) is kept, manual-dispatch only, to repeat this evidence.
+14. **The macOS demo's simulated loss keeps its softbuffer surface.** softbuffer 0.4's macOS surface adds a `CALayer` sublayer to the view's layer when created and does not remove it when dropped. Recreating the surface per loss therefore left one layer per run holding its last frame: +3 MB of Core Animation memory per run, the leak found in diagnosis run 49920876039.
+    - **On macOS.** The loss still drops and recreates the raster target and the offscreen pool, and still redraws identical ops and pixels. The surface is kept (`RECREATE_WINDOW_SURFACE`).
+    - **On Windows and Linux.** The surface is recreated as before.
+    - **The readback buffer** is plain host memory and is kept on every OS. See the Linux note in the result above.
