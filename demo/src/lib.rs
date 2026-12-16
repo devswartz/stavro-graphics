@@ -27,6 +27,7 @@ pub mod motion_check;
 pub mod nested_check;
 pub mod page;
 pub mod paths_check;
+pub mod perf_check;
 pub mod pointers;
 pub mod print_check;
 pub mod replay;

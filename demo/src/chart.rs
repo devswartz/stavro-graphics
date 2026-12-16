@@ -1437,6 +1437,10 @@ impl FixtureChart {
     }
 
     pub fn animating(&self) -> bool {
+        // The open document is modal: only its own motion asks for frames.
+        if let Some(d) = self.document() {
+            return d.animating();
+        }
         self.state.animating()
             || self.motion.animating()
             || self.board.as_ref().is_some_and(Board::animating)
