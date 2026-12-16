@@ -303,6 +303,13 @@ pub struct FixtureChart {
     /// view while open.
     preview: Option<PrintPreview>,
     preview_open: bool,
+    /// The M10 100-page document (7), built on first open and drawn over
+    /// the whole view while open; Escape closes it and keeps its state.
+    document: Option<crate::doc::DocView>,
+    document_open: bool,
+    /// What the document is built with: the hosts' font book and the photo.
+    doc_measure: Option<std::rc::Rc<dyn TextMeasure>>,
+    doc_photo: Option<stavro_graphics::Image>,
 }
 
 /// Gap between the page and the gallery card, in reference units.
@@ -426,6 +433,10 @@ impl FixtureChart {
             page: None,
             preview: None,
             preview_open: false,
+            document: None,
+            document_open: false,
+            doc_measure: None,
+            doc_photo: None,
         };
 
         let mut y = margin;
@@ -528,6 +539,7 @@ impl FixtureChart {
         chart.page = Some(
             AnnotatedPage::new(Paper::Letter, measure, photo.clone()).map_err(ChartError::Page)?,
         );
+        chart.doc_photo = Some(photo.clone());
         chart.preview = Some(PrintPreview::new(Rect(0., 0., 1024., 768.), measure)?);
         chart.board = Some(Board::new(
             config.text_fonts,
@@ -925,6 +937,10 @@ impl FixtureChart {
         offscreen: &mut dyn stavro_graphics::Offscreen,
         device_scale: f64,
     ) -> Result<crate::board::Refreshed, stavro_graphics::OffscreenError> {
+        if let Some(d) = self.document.as_mut().filter(|_| self.document_open) {
+            d.refresh(offscreen, device_scale)?;
+            return Ok(Default::default());
+        }
         let scale = self.board_pixel_scale(device_scale);
         let settled = self.state.viewport.is_settled();
         let shown = self.board_shown();
@@ -1057,8 +1073,52 @@ impl FixtureChart {
     /// Give the text card the measure it re-lays out edits with (hosts
     /// pass their font book). Without one the text is read-only.
     pub fn set_text_measure(&mut self, measure: std::rc::Rc<dyn TextMeasure>) {
+        self.doc_measure = Some(measure.clone());
         if let Some(t) = &mut self.text {
             t.set_measure(measure);
+        }
+    }
+
+    /// The M10 document, when open.
+    pub fn document(&self) -> Option<&crate::doc::DocView> {
+        self.document.as_ref().filter(|_| self.document_open)
+    }
+    pub fn document_mut(&mut self) -> Option<&mut crate::doc::DocView> {
+        self.document.as_mut().filter(|_| self.document_open)
+    }
+
+    /// Open or close the M10 document (7 opens, Escape closes). It is
+    /// generated on first open from the committed seed; that needs the
+    /// hosts' font book ([FixtureChart::set_text_measure]) and the photo,
+    /// and without them the key is visibly not handled.
+    pub fn toggle_document(&mut self) -> Reply {
+        if self.document_open {
+            self.document_open = false;
+        } else {
+            if self.document.is_none() {
+                let (Some(m), Some(photo)) = (&self.doc_measure, &self.doc_photo) else {
+                    return Reply::default();
+                };
+                let view = self.state.view.unwrap_or(Rect(0., 0., 1024., 768.));
+                self.document = Some(crate::doc::DocView::new(m.clone(), photo.clone(), view));
+            }
+            self.document_open = true;
+        }
+        Reply {
+            handled: true,
+            redraw: true,
+            ..Reply::default()
+        }
+    }
+
+    /// One event while the document is open: it is modal.
+    fn document_input(&mut self, event: stavro_graphics::Event<'_>, now: Duration) -> Reply {
+        if matches!(event, stavro_graphics::Event::Key("Escape")) {
+            return self.toggle_document();
+        }
+        match &mut self.document {
+            Some(d) => stavro_graphics::dispatch(d, event, now),
+            None => Reply::default(),
         }
     }
 
@@ -1312,6 +1372,9 @@ impl FixtureChart {
         if let Some(pv) = &mut self.preview {
             pv.set_view(view);
         }
+        if let Some(d) = &mut self.document {
+            d.set_view(view);
+        }
     }
 
     /// The page region visible under the displayed transform, if the view
@@ -1493,6 +1556,11 @@ pub fn print_placements(width: f64, height: f64) -> Result<[Placement; 2], Strin
 
 impl View for FixtureChart {
     fn render(&self, p: &mut dyn Painter) {
+        // M10: the open document covers the whole view.
+        if let Some(d) = self.document() {
+            d.render(p);
+            return;
+        }
         // M9: the open print preview covers the whole view.
         if let (Some(pv), Some(page)) = (self.preview(), &self.page) {
             pv.render(page, p);
@@ -1640,6 +1708,9 @@ impl View for FixtureChart {
     }
 
     fn on_click(&mut self, at: Point, now: Duration) -> Reply {
+        if self.document_open {
+            return self.document_input(stavro_graphics::Event::Click(at), now);
+        }
         if self.preview_open {
             return self.preview_input(stavro_graphics::Event::Click(at));
         }
@@ -1680,8 +1751,14 @@ impl View for FixtureChart {
     }
 
     fn on_key(&mut self, key: &str, now: Duration) -> Reply {
+        if self.document_open {
+            return self.document_input(stavro_graphics::Event::Key(key), now);
+        }
         if self.preview_open {
             return self.preview_input(stavro_graphics::Event::Key(key));
+        }
+        if key == "7" && !self.text_focused() {
+            return self.toggle_document();
         }
         // M8: the focused text takes keys first (typing, arrows, Escape).
         if self.text_focused() {
@@ -1776,6 +1853,12 @@ impl View for FixtureChart {
         modifiers: stavro_graphics::Modifiers,
         _now: Duration,
     ) -> Reply {
+        if self.document_open {
+            return Reply {
+                handled: true,
+                ..Reply::default()
+            };
+        }
         if key.eq_ignore_ascii_case("p") && modifiers.command && !modifiers.alt {
             return self.toggle_preview();
         }
@@ -1789,6 +1872,9 @@ impl View for FixtureChart {
     }
 
     fn on_zoom(&mut self, anchor: Point, factor: f64, now: Duration) -> Reply {
+        if self.document_open {
+            return self.document_input(stavro_graphics::Event::Zoom { anchor, factor }, now);
+        }
         if self.preview_open {
             return self.preview_input(stavro_graphics::Event::Zoom { anchor, factor });
         }
@@ -1801,6 +1887,9 @@ impl View for FixtureChart {
     }
 
     fn on_pan(&mut self, delta: Point, now: Duration) -> Reply {
+        if self.document_open {
+            return self.document_input(stavro_graphics::Event::Pan { delta }, now);
+        }
         if self.preview_open {
             return self.preview_input(stavro_graphics::Event::Pan { delta });
         }
@@ -1812,6 +1901,9 @@ impl View for FixtureChart {
     }
 
     fn on_scroll(&mut self, delta: Point, now: Duration) -> Reply {
+        if self.document_open {
+            return self.document_input(stavro_graphics::Event::Scroll { delta }, now);
+        }
         if self.preview_open {
             return self.preview_input(stavro_graphics::Event::Scroll { delta });
         }
@@ -1823,6 +1915,9 @@ impl View for FixtureChart {
     }
 
     fn on_pan_end(&mut self, velocity: Point, now: Duration) -> Reply {
+        if self.document_open {
+            return self.document_input(stavro_graphics::Event::PanEnd { velocity }, now);
+        }
         if self.preview_open {
             return self.preview_input(stavro_graphics::Event::PanEnd { velocity });
         }
@@ -1836,6 +1931,9 @@ impl View for FixtureChart {
     /// Ink in page units, so strokes stay on the same page points at every
     /// zoom. A contact that starts a stroke asks the host to capture it.
     fn on_pointer(&mut self, sample: PointerSample, now: Duration) -> Reply {
+        if self.document_open {
+            return self.document_input(stavro_graphics::Event::Pointer(sample), now);
+        }
         if self.preview_open {
             return self.preview_input(stavro_graphics::Event::Pointer(sample));
         }
@@ -1883,6 +1981,9 @@ impl View for FixtureChart {
 
     /// Display-only: drawn after the open stroke, never committed.
     fn on_predicted(&mut self, id: PointerId, points: &[Point], now: Duration) -> Reply {
+        if self.document_open {
+            return Reply::default();
+        }
         self.state.sync(now);
         let r = self.desk_input(stavro_graphics::Event::Predicted { id, points }, now);
         if r.handled {
@@ -1892,6 +1993,9 @@ impl View for FixtureChart {
     }
 
     fn on_frame(&mut self, now: Duration) -> Reply {
+        if let Some(d) = self.document.as_mut().filter(|_| self.document_open) {
+            return d.on_frame(now);
+        }
         let mut r = self.state.frame(now).merge(self.motion.frame(now));
         if let Some(b) = &mut self.board {
             r = r.merge(b.frame(now));

@@ -1,0 +1,1931 @@
+//! M10: a 100-page document, generated deterministically from [SEED], to
+//! measure scrolling, zooming, annotating, resizing and turning pages.
+//!
+//! Every page carries a title, about a thousand characters of paragraphs
+//! across scripts (Latin, Spanish, Korean, Hebrew, Arabic and Devanagari,
+//! right-to-left where the script is), M4 vector objects, M1 ink written as
+//! real pen samples and, on every third page, the M5 photo. Nothing is a
+//! binary asset beyond the photo the demo already bundles.
+//!
+//! [DocView] shows the pages in a continuous vertical scroll on an M3
+//! [Viewport] (wheel, trackpad, pinch, keyboard, touch drag with fling) or
+//! as a spread whose pages turn with the M7 curl (B toggles; Q and A, the
+//! arrows or a drag on a page edge turn). M2 animations (P) run over
+//! either.
+//!
+//! Performance policy, all here in the demo:
+//!
+//! - **Culling and virtualisation.** Only pages meeting the visible region
+//!   are laid out or painted. Paragraph layouts live in a byte-budget
+//!   [ByteCache] ([LAYOUT_BUDGET]), so the document never holds every
+//!   page's layout.
+//! - **Page cache.** Each visible page is drawn from an M5 offscreen image
+//!   held in a byte-budget LRU [ByteCache] ([PAGE_BUDGET]); evicted images
+//!   are recycled as the next render's surface. While a zoom animates,
+//!   cached pages are drawn scaled and re-rendered when the viewport comes
+//!   to rest. A page whose pixels would exceed [PAGE_CAP] (a deep zoom) is
+//!   drawn directly, clipped, instead of cached. When a frame has no miss,
+//!   it prefetches one adjacent page.
+//! - **Annotation.** A stroke in progress is drawn live over the cached
+//!   page; lifting the pen commits it to the page's ink (document data) and
+//!   re-renders that page once.
+//! - **Resource loss.** [DocView::purge] drops every cached image (a lost
+//!   GPU context, a memory warning); the next refresh rebuilds what is
+//!   visible from the document, which is never stored in a cache.
+
+use crate::book::{curl_for, mirror};
+use crate::curl::{self, Curl, Sheet};
+use crate::ink::{Control, Ink, Stroke as InkStroke, Tool, PALETTE};
+use stavro_graphics::anim::{Easing, Track};
+use stavro_graphics::cache::{ByteCache, CacheStats};
+use stavro_graphics::viewport::Viewport;
+use stavro_graphics::{
+    Affine, Cap, Direction, FontId, GradientStop, Image, Join, Layer, Offscreen, OffscreenError,
+    Paint, Painter, Paragraph, Path, Point, PointerId, PointerKind, PointerPhase, PointerSample,
+    Rect, Reply, Rgba, Shadow, Stroke, TextError, TextMeasure, TextSpan, TextStyle, Transform,
+    VelocityTracker, View,
+};
+use stavro_graphics_skia::fonts::bundled;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Duration;
+
+/// The committed seed every page is generated from.
+pub const SEED: u64 = 0x5354_4156_524f_0010;
+pub const PAGES: usize = 100;
+/// US Letter in points.
+pub const PAGE: (f64, f64) = (612., 792.);
+/// Gap between pages in the scroll, page units.
+pub const GAP: f64 = 24.;
+const MARGIN: f64 = 54.;
+const COLUMN: f64 = PAGE.0 - 2. * MARGIN;
+/// Characters each page's paragraphs reach at least (title and footer extra).
+pub const PAGE_CHARS: usize = 1000;
+/// Vector objects per page.
+pub const SHAPES_PER_PAGE: usize = 36;
+/// Seeded ink strokes per page.
+pub const STROKES_PER_PAGE: usize = 3;
+/// Pages carrying the photo: every `PHOTO_EVERY`-th, from the first.
+pub const PHOTO_EVERY: usize = 3;
+/// The page image cache's budget in bytes (RGBA pixels).
+pub const PAGE_BUDGET: usize = 64 << 20;
+/// A page larger than this (bytes of pixels) is drawn directly.
+pub const PAGE_CAP: usize = 16 << 20;
+/// The layout cache's budget (an estimate of the layouts' size).
+pub const LAYOUT_BUDGET: usize = 8 << 20;
+pub const MIN_SCALE: f64 = 0.15;
+pub const MAX_SCALE: f64 = 8.;
+/// The grab band along a spread page's free edge, page units.
+pub const EDGE: f64 = 60.;
+const FLICK: f64 = 400.;
+const SETTLE_SPEED: f64 = 1600.;
+const SETTLE_MIN: f64 = 0.24;
+const SETTLE_MAX: f64 = 0.56;
+const FLING_RATE: f64 = 4.;
+const FLING_REST: f64 = 30.;
+/// Keyboard and wheel easing.
+const EASE: Duration = Duration::from_millis(160);
+/// Number of concurrent M2 sparks P starts.
+pub const SPARKS: usize = 24;
+
+const BG: Rgba = [205, 199, 188, 255];
+const PAPER: Rgba = [255, 253, 248, 255];
+const SHADOW: Rgba = [0, 0, 0, 40];
+const INK_TEXT: Rgba = [32, 39, 47, 255];
+const TITLE: Rgba = [20, 30, 90, 255];
+const MUTED: Rgba = [110, 96, 76, 255];
+const THUMB: Rgba = [60, 60, 60, 120];
+const FAULT: Rgba = [200, 20, 20, 255];
+const BACK_SHOW: f64 = 0.16;
+const SPREAD_BG: Rgba = [214, 206, 192, 255];
+
+/// splitmix64: small, deterministic on every target.
+#[derive(Debug, Clone)]
+pub struct Rng(u64);
+
+impl Rng {
+    pub fn new(seed: u64) -> Self {
+        Self(seed)
+    }
+    pub fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+    /// `0..n`.
+    pub fn below(&mut self, n: u64) -> u64 {
+        self.next_u64() % n.max(1)
+    }
+    /// A multiple of 0.25 in `lo..hi` (exact in binary, so geometry is the
+    /// same bits everywhere).
+    pub fn quarter(&mut self, lo: f64, hi: f64) -> f64 {
+        let steps = ((hi - lo) * 4.).max(1.) as u64;
+        lo + self.below(steps) as f64 * 0.25
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Script {
+    English,
+    Spanish,
+    Korean,
+    Hebrew,
+    Arabic,
+    Devanagari,
+}
+
+impl Script {
+    fn words(self) -> &'static str {
+        match self {
+            Script::English => "the quiet river carried morning light across stone and field while voices gathered near the old bridge to sing a slow song of harvest and return under a wide and patient sky",
+            Script::Spanish => "la luz de la mañana cruza el río y las voces cantan juntas con alegría bajo los árboles del camino viejo hacia el pueblo donde el pan está caliente",
+            Script::Korean => "아침 햇살 강물 노래 함께 우리 목소리 들판 바람 마을 다리 저녁 별빛 고요한 길 따뜻한 빵",
+            Script::Hebrew => "אור הבוקר על הנהר והקולות שרים יחד בשמחה ליד הגשר הישן בשדה הרחב תחת שמיים",
+            Script::Arabic => "ضوء الصباح على النهر والأصوات تغني معا بفرح قرب الجسر القديم في الحقل الواسع تحت سماء",
+            Script::Devanagari => "सुबह की रोशनी नदी पर गिरती है और आवाज़ें साथ में गाती हैं पुराने पुल के पास खेत में",
+        }
+    }
+    fn direction(self) -> Direction {
+        match self {
+            Script::Hebrew | Script::Arabic => Direction::Rtl,
+            _ => Direction::Ltr,
+        }
+    }
+    fn pick(rng: &mut Rng) -> Script {
+        match rng.below(10) {
+            0..=3 => Script::English,
+            4 | 5 => Script::Spanish,
+            6 => Script::Korean,
+            7 => Script::Hebrew,
+            8 => Script::Arabic,
+            _ => Script::Devanagari,
+        }
+    }
+}
+
+/// One paragraph's source.
+#[derive(Debug, Clone)]
+pub struct ParaSource {
+    pub text: String,
+    pub script: Script,
+}
+
+/// One vector object.
+#[derive(Debug, Clone)]
+pub struct Shape {
+    pub path: Path,
+    pub paint: Paint,
+    pub stroke: Option<Stroke>,
+}
+
+/// One page of the document: its data, never a cache.
+pub struct PageData {
+    pub index: usize,
+    pub title: String,
+    pub footer: String,
+    pub paragraphs: Vec<ParaSource>,
+    pub shapes: Vec<Shape>,
+    /// The part of the photo it shows and where, page units.
+    pub photo: Option<(Rect, Rect)>,
+    pub ink: Ink,
+}
+
+impl PageData {
+    pub fn chars(&self) -> usize {
+        self.title.chars().count()
+            + self.footer.chars().count()
+            + self
+                .paragraphs
+                .iter()
+                .map(|p| p.text.chars().count())
+                .sum::<usize>()
+    }
+}
+
+fn color(rng: &mut Rng, alpha: u8) -> Rgba {
+    const HUES: [Rgba; 8] = [
+        [178, 34, 52, 0],
+        [24, 84, 160, 0],
+        [40, 140, 70, 0],
+        [214, 140, 20, 0],
+        [120, 60, 160, 0],
+        [20, 140, 150, 0],
+        [90, 90, 90, 0],
+        [200, 90, 60, 0],
+    ];
+    let [r, g, b, _] = HUES[rng.below(8) as usize];
+    [r, g, b, alpha]
+}
+
+fn paragraph_text(rng: &mut Rng, script: Script, target: usize) -> String {
+    let words: Vec<&str> = script.words().split(' ').collect();
+    let mut s = String::new();
+    let mut n = 0;
+    while n < target {
+        if !s.is_empty() {
+            s.push(' ');
+            n += 1;
+        }
+        let w = words[rng.below(words.len() as u64) as usize];
+        s.push_str(w);
+        n += w.chars().count();
+    }
+    s.push('.');
+    s
+}
+
+/// A vector object in the figure area.
+fn shape(rng: &mut Rng, area: Rect) -> Shape {
+    let Rect(x, y, w, h) = area;
+    let c = Point(
+        rng.quarter(x + 20., x + w - 20.),
+        rng.quarter(y + 20., y + h - 20.),
+    );
+    match rng.below(6) {
+        0 => Shape {
+            path: Path::circle(c, rng.quarter(5., 26.)),
+            paint: color(rng, 200).into(),
+            stroke: None,
+        },
+        1 => {
+            let r = Rect(
+                c.0 - 20.,
+                c.1 - 12.,
+                rng.quarter(16., 60.),
+                rng.quarter(10., 36.),
+            );
+            Shape {
+                path: Path::rounded_rect(r, rng.quarter(2., 8.)),
+                paint: color(rng, 170).into(),
+                stroke: None,
+            }
+        }
+        2 => {
+            let n = 3 + rng.below(5) as usize;
+            let pts: Vec<Point> = (0..n)
+                .map(|_| Point(c.0 + rng.quarter(-28., 28.), c.1 + rng.quarter(-28., 28.)))
+                .collect();
+            Shape {
+                path: Path::polygon(&pts),
+                paint: color(rng, 150).into(),
+                stroke: None,
+            }
+        }
+        3 => {
+            let mut p = Path::new();
+            p.move_to(c).cubic_to(
+                Point(c.0 + rng.quarter(-40., 40.), c.1 + rng.quarter(-40., 40.)),
+                Point(c.0 + rng.quarter(-40., 40.), c.1 + rng.quarter(-40., 40.)),
+                Point(c.0 + rng.quarter(-60., 60.), c.1 + rng.quarter(-30., 30.)),
+            );
+            Shape {
+                path: p,
+                paint: color(rng, 255).into(),
+                stroke: Some(
+                    Stroke::new(rng.quarter(1., 4.))
+                        .cap(Cap::Round)
+                        .join(Join::Round),
+                ),
+            }
+        }
+        4 => {
+            let r = Rect(
+                c.0 - 18.,
+                c.1 - 18.,
+                rng.quarter(20., 50.),
+                rng.quarter(20., 50.),
+            );
+            Shape {
+                path: Path::rect(r),
+                paint: Paint::Linear {
+                    start: Point(r.0, r.1),
+                    end: Point(r.0 + r.2, r.1 + r.3),
+                    stops: vec![
+                        GradientStop::new(0., color(rng, 220)),
+                        GradientStop::new(1., color(rng, 60)),
+                    ],
+                },
+                stroke: None,
+            }
+        }
+        _ => {
+            let pts: Vec<Point> = (0..4)
+                .map(|_| Point(c.0 + rng.quarter(-50., 50.), c.1 + rng.quarter(-24., 24.)))
+                .collect();
+            Shape {
+                path: Path::polyline(&pts),
+                paint: color(rng, 230).into(),
+                stroke: Some(Stroke::new(1.5).dash(&[6., 3.], 0.)),
+            }
+        }
+    }
+}
+
+/// Seed one stroke as real pen samples along a quadratic curve.
+fn seed_stroke(rng: &mut Rng, ink: &mut Ink, id: u64, t0: u64) {
+    ink.control(Control::Color(PALETTE[rng.below(4) as usize]));
+    let a = Point(rng.quarter(MARGIN, PAGE.0 - MARGIN), rng.quarter(80., 700.));
+    let b = Point(a.0 + rng.quarter(-160., 160.), a.1 + rng.quarter(-60., 60.));
+    let m = Point(
+        (a.0 + b.0) / 2. + rng.quarter(-50., 50.),
+        (a.1 + b.1) / 2. + rng.quarter(-50., 50.),
+    );
+    let n = 20;
+    for k in 0..=n {
+        let u = k as f64 / n as f64;
+        let v = 1. - u;
+        let at = Point(
+            v * v * a.0 + 2. * u * v * m.0 + u * u * b.0,
+            v * v * a.1 + 2. * u * v * m.1 + u * u * b.1,
+        );
+        let phase = match k {
+            0 => PointerPhase::Down,
+            k if k == n => PointerPhase::Up,
+            _ => PointerPhase::Move,
+        };
+        let pressure = 0.3 + 0.6 * (rng.below(64) as f64 / 64.);
+        let s =
+            PointerSample::new(PointerId(id), PointerKind::Pen, phase, at).with_pressure(pressure);
+        ink.pointer(
+            s,
+            Transform::IDENTITY,
+            Duration::from_millis(t0 + 8 * k as u64),
+        );
+    }
+}
+
+/// Generate every page from `seed`.
+pub fn generate(seed: u64) -> Vec<PageData> {
+    let mut rng = Rng::new(seed);
+    let figure = Rect(MARGIN, 470., COLUMN, 270.);
+    (0..PAGES)
+        .map(|i| {
+            let title = format!(
+                "Chapter {} · {}",
+                i + 1,
+                paragraph_text(&mut rng, Script::English, 12).trim_end_matches('.')
+            );
+            let mut paragraphs = Vec::new();
+            let mut n = 0;
+            while n < PAGE_CHARS {
+                let script = Script::pick(&mut rng);
+                let target = (PAGE_CHARS - n).clamp(120, 300);
+                let text = paragraph_text(&mut rng, script, target);
+                n += text.chars().count();
+                paragraphs.push(ParaSource { text, script });
+            }
+            let shapes = (0..SHAPES_PER_PAGE)
+                .map(|_| shape(&mut rng, figure))
+                .collect();
+            let photo = (i % PHOTO_EVERY == 0).then(|| {
+                let crop = Rect(rng.quarter(0., 120.), rng.quarter(0., 80.), 360., 240.);
+                let dst = Rect(PAGE.0 - MARGIN - 180., 520., 180., 120.);
+                (crop, dst)
+            });
+            let mut ink = Ink::new();
+            ink.control(Control::Tool(Tool::Pen));
+            for k in 0..STROKES_PER_PAGE {
+                seed_stroke(&mut rng, &mut ink, k as u64 + 1, 1000 * k as u64);
+            }
+            PageData {
+                index: i,
+                title,
+                footer: format!("— {} —", i + 1),
+                paragraphs,
+                shapes,
+                photo,
+                ink,
+            }
+        })
+        .collect()
+}
+
+/// A page's laid-out text.
+pub struct PageLayout {
+    pub title: Paragraph,
+    pub footer: Paragraph,
+    /// Each paragraph and its top.
+    pub paragraphs: Vec<(Paragraph, f64)>,
+    pub bytes: usize,
+}
+
+fn para_bytes(p: &Paragraph) -> usize {
+    let glyphs: usize = p
+        .lines
+        .iter()
+        .flat_map(|l| l.runs.iter())
+        .map(|r| r.glyphs.len())
+        .sum();
+    256 + p.graphemes.len() * 64 + glyphs * 32
+}
+
+fn lay_out(page: &PageData, measure: &dyn TextMeasure) -> Result<PageLayout, TextError> {
+    let one = |text: &str, fonts: &[FontId], size: f64, color: Rgba, dir: Direction| {
+        let span = TextSpan {
+            range: 0..text.len(),
+            style: TextStyle { fonts, size },
+            color,
+        };
+        measure.paragraph(text, &[span], dir, COLUMN)
+    };
+    let title = one(
+        &page.title,
+        &bundled::BOLD_FALLBACK,
+        20.,
+        TITLE,
+        Direction::Ltr,
+    )?;
+    let footer = one(
+        &page.footer,
+        &bundled::TEXT_FALLBACK,
+        9.,
+        MUTED,
+        Direction::Ltr,
+    )?;
+    let mut y = MARGIN + title.height + 14.;
+    let mut paragraphs = Vec::new();
+    for p in &page.paragraphs {
+        let laid = one(
+            &p.text,
+            &bundled::ALL_SCRIPTS,
+            11.,
+            INK_TEXT,
+            p.script.direction(),
+        )?;
+        let h = laid.height;
+        paragraphs.push((laid, y));
+        y += h + 8.;
+    }
+    let bytes = para_bytes(&title)
+        + para_bytes(&footer)
+        + paragraphs.iter().map(|(p, _)| para_bytes(p)).sum::<usize>();
+    Ok(PageLayout {
+        title,
+        footer,
+        paragraphs,
+        bytes,
+    })
+}
+
+/// One page as a View, in page units: what the cache renders and what a
+/// direct draw paints.
+pub struct PageView<'a> {
+    pub page: &'a PageData,
+    pub layout: Option<&'a PageLayout>,
+    pub photo: &'a Image,
+    /// Draw the stroke in progress (false when it is drawn live on top).
+    pub open_stroke: bool,
+}
+
+impl View for PageView<'_> {
+    fn render(&self, p: &mut dyn Painter) {
+        p.fill(Rect(0., 0., PAGE.0, PAGE.1), PAPER);
+        if self.open_stroke {
+            self.page.ink.render_under(p);
+        } else {
+            for s in self.page.ink.strokes() {
+                if s.kind == crate::ink::StrokeKind::Highlighter {
+                    draw_stroke(p, s);
+                }
+            }
+        }
+        match self.layout {
+            Some(l) => {
+                l.title.draw(p, Point(MARGIN, MARGIN));
+                for (para, top) in &l.paragraphs {
+                    para.draw(p, Point(MARGIN, *top));
+                }
+                l.footer
+                    .draw(p, Point((PAGE.0 - l.footer.width) / 2., PAGE.1 - 36.));
+            }
+            // A layout that failed is shown, not hidden.
+            None => p.fill(Rect(MARGIN, MARGIN, COLUMN, 24.), FAULT),
+        }
+        for s in &self.page.shapes {
+            match &s.stroke {
+                Some(st) => p.stroke_path(&s.path, st, &s.paint),
+                None => p.fill_path(&s.path, &s.paint),
+            }
+        }
+        if let Some((crop, dst)) = self.page.photo {
+            p.draw_image(self.photo, crop, dst, 1.);
+        }
+        if self.open_stroke {
+            self.page.ink.render_over(p);
+        } else {
+            for s in self.page.ink.strokes() {
+                if s.kind == crate::ink::StrokeKind::Pen {
+                    draw_stroke(p, s);
+                }
+            }
+        }
+    }
+}
+
+/// Draw one ink stroke as [Ink] does (raw path).
+fn draw_stroke(p: &mut dyn Painter, s: &InkStroke) {
+    let path = s.path(false);
+    let uniform = s.kind == crate::ink::StrokeKind::Highlighter
+        || s.points.iter().all(|q| q.pressure.is_none());
+    if uniform || path.len() == 1 {
+        p.polyline(&path, s.segment_width(0), s.color);
+    } else {
+        for (i, w) in path.windows(2).enumerate() {
+            p.polyline(w, s.segment_width(i), s.color);
+        }
+    }
+}
+
+/// A cached page image.
+struct Cached {
+    image: Image,
+    /// Pixels per page unit it was rendered at.
+    scale: f64,
+    version: u64,
+}
+
+fn page_bytes(scale: f64) -> usize {
+    let w = (PAGE.0 * scale).ceil() as usize;
+    let h = (PAGE.1 * scale).ceil() as usize;
+    w * h * 4
+}
+
+/// Where a turned page rests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rest {
+    Flat,
+    Turned,
+}
+
+struct Turn {
+    page: usize,
+    grab: Point,
+    from: Rest,
+    pointer: Track<Point>,
+    contact: Option<PointerId>,
+    to: Option<Rest>,
+}
+
+impl Turn {
+    fn rest(&self, r: Rest) -> Point {
+        match r {
+            Rest::Flat => self.grab,
+            Rest::Turned => mirror(self.grab),
+        }
+    }
+    fn curl(&self) -> Option<Curl> {
+        curl_for(self.grab, self.pointer.value())
+    }
+    fn lift(&self) -> f64 {
+        let p = self.pointer.value();
+        let d = |a: Point, b: Point| ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt();
+        (d(p, self.grab).min(d(p, mirror(self.grab))) / crate::book::FLATTEN).clamp(0., 1.)
+    }
+}
+
+fn settle(t: &mut Turn, to: Rest, now: Duration) {
+    let target = t.rest(to);
+    t.to = Some(to);
+    let p = t.pointer.value();
+    let dist = ((target.0 - p.0).powi(2) + (target.1 - p.1).powi(2)).sqrt();
+    t.pointer.cancel_all(now);
+    if dist <= 0. {
+        t.pointer.set(target, now);
+        return;
+    }
+    let secs = (dist / SETTLE_SPEED).clamp(SETTLE_MIN, SETTLE_MAX);
+    t.pointer
+        .animate_to(target, now, Duration::from_secs_f64(secs), Easing::Ease);
+}
+
+/// One M2 spark: position and opacity on their own tracks.
+struct Spark {
+    at: Track<Point>,
+    alpha: Track<f64>,
+    color: Rgba,
+    radius: f64,
+}
+
+/// What the document has done, for the perf check.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct DocStats {
+    pub pages: usize,
+    pub chars: usize,
+    pub vector_objects: usize,
+    pub seeded_strokes: usize,
+    pub strokes: usize,
+    pub images: usize,
+    pub layouts: u64,
+    pub layout_cache: CacheStats,
+    pub page_cache: CacheStats,
+    /// Page renders into the cache, and prefetches among them.
+    pub renders: u64,
+    pub prefetches: u64,
+    /// Pages painted from a current cache, from a cache at another scale
+    /// (zoom in flight), directly, and through the curl mesh.
+    pub cached_draws: u64,
+    pub stale_draws: u64,
+    pub direct_draws: u64,
+    pub mesh_draws: u64,
+    /// Pages painted by the last render, and the most in one render.
+    pub painted_last: usize,
+    pub painted_max: usize,
+    /// Committed strokes added through the pointer.
+    pub annotations: u64,
+    pub turns_completed: u64,
+    pub turns_cancelled: u64,
+    pub sparks_started: u64,
+    pub purges: u64,
+    pub layout_errors: u64,
+}
+
+/// The document view (view units; the host sets the view rectangle).
+pub struct DocView {
+    pages: Vec<PageData>,
+    versions: Vec<u64>,
+    measure: Rc<dyn TextMeasure>,
+    photo: Image,
+    layouts: RefCell<ByteCache<usize, Rc<PageLayout>>>,
+    layout_runs: Cell<u64>,
+    layout_errors: Cell<u64>,
+    cache: ByteCache<usize, Cached>,
+    spare: Vec<Image>,
+    view: Rect,
+    viewport: Viewport,
+    /// True until a zoom: resizing keeps the page width fitted.
+    fit: bool,
+    spread: bool,
+    current: usize,
+    turn: Option<Turn>,
+    velocity: VelocityTracker,
+    inking: Option<(PointerId, usize)>,
+    drag: Option<(PointerId, Point)>,
+    sparks: Vec<Spark>,
+    seeded: usize,
+    renders: u64,
+    prefetches: u64,
+    cached_draws: Cell<u64>,
+    stale_draws: Cell<u64>,
+    direct_draws: Cell<u64>,
+    mesh_draws: Cell<u64>,
+    painted_last: Cell<usize>,
+    painted_max: Cell<usize>,
+    annotations: u64,
+    turns_completed: u64,
+    turns_cancelled: u64,
+    sparks_started: u64,
+    purges: u64,
+    /// Pixels per view unit of the last refresh.
+    device_scale: f64,
+    now: Duration,
+}
+
+fn handled() -> Reply {
+    Reply {
+        handled: true,
+        redraw: true,
+        ..Reply::default()
+    }
+}
+
+fn moving() -> Reply {
+    Reply {
+        handled: true,
+        redraw: true,
+        next_frame: true,
+        capture: false,
+    }
+}
+
+fn page_top(i: usize) -> f64 {
+    i as f64 * (PAGE.1 + GAP)
+}
+
+/// Height of the whole scroll, page units.
+pub fn doc_height() -> f64 {
+    page_top(PAGES) - GAP
+}
+
+impl DocView {
+    pub fn new(measure: Rc<dyn TextMeasure>, photo: Image, view: Rect) -> Self {
+        let pages = generate(SEED);
+        let seeded = pages.iter().map(|p| p.ink.strokes().len()).sum();
+        let mut d = Self {
+            versions: vec![0; pages.len()],
+            pages,
+            measure,
+            photo,
+            layouts: RefCell::new(ByteCache::new(LAYOUT_BUDGET)),
+            layout_runs: Cell::new(0),
+            layout_errors: Cell::new(0),
+            cache: ByteCache::new(PAGE_BUDGET),
+            spare: Vec::new(),
+            view,
+            viewport: Viewport::new(Transform::IDENTITY),
+            fit: true,
+            spread: false,
+            current: 0,
+            turn: None,
+            velocity: VelocityTracker::new(),
+            inking: None,
+            drag: None,
+            sparks: Vec::new(),
+            seeded,
+            renders: 0,
+            prefetches: 0,
+            cached_draws: Cell::new(0),
+            stale_draws: Cell::new(0),
+            direct_draws: Cell::new(0),
+            mesh_draws: Cell::new(0),
+            painted_last: Cell::new(0),
+            painted_max: Cell::new(0),
+            annotations: 0,
+            turns_completed: 0,
+            turns_cancelled: 0,
+            sparks_started: 0,
+            purges: 0,
+            device_scale: 1.,
+            now: Duration::ZERO,
+        };
+        d.fit_width(0., Duration::ZERO);
+        d
+    }
+
+    pub fn pages(&self) -> &[PageData] {
+        &self.pages
+    }
+
+    pub fn view(&self) -> Rect {
+        self.view
+    }
+
+    pub fn viewport(&self) -> &Viewport {
+        &self.viewport
+    }
+
+    pub fn spread(&self) -> bool {
+        self.spread
+    }
+
+    /// The right-hand page of the spread.
+    pub fn current(&self) -> usize {
+        self.current
+    }
+
+    pub fn turning(&self) -> bool {
+        self.turn.is_some()
+    }
+
+    pub fn stats(&self) -> DocStats {
+        DocStats {
+            pages: self.pages.len(),
+            chars: self.pages.iter().map(PageData::chars).sum(),
+            vector_objects: self.pages.iter().map(|p| p.shapes.len()).sum(),
+            seeded_strokes: self.seeded,
+            strokes: self.pages.iter().map(|p| p.ink.strokes().len()).sum(),
+            images: self.pages.iter().filter(|p| p.photo.is_some()).count(),
+            layouts: self.layout_runs.get(),
+            layout_cache: self.layouts.borrow().stats(),
+            page_cache: self.cache.stats(),
+            renders: self.renders,
+            prefetches: self.prefetches,
+            cached_draws: self.cached_draws.get(),
+            stale_draws: self.stale_draws.get(),
+            direct_draws: self.direct_draws.get(),
+            mesh_draws: self.mesh_draws.get(),
+            painted_last: self.painted_last.get(),
+            painted_max: self.painted_max.get(),
+            annotations: self.annotations,
+            turns_completed: self.turns_completed,
+            turns_cancelled: self.turns_cancelled,
+            sparks_started: self.sparks_started,
+            purges: self.purges,
+            layout_errors: self.layout_errors.get(),
+        }
+    }
+
+    /// The scroll's page-to-view transform now.
+    pub fn transform(&self) -> Transform {
+        self.viewport.transform()
+    }
+
+    /// The spread's page-to-view transform (spine at page x = 0).
+    pub fn spread_transform(&self) -> Transform {
+        let Rect(x, y, w, h) = self.view;
+        let k = ((w - 48.) / (2. * PAGE.0))
+            .min((h - 48.) / PAGE.1)
+            .max(0.05);
+        Transform {
+            offset: Point(x + w / 2., y + (h - PAGE.1 * k) / 2.),
+            scale: k,
+        }
+    }
+
+    fn page_transform(&self, i: usize) -> Transform {
+        let t = self.transform();
+        Transform {
+            offset: Point(t.offset.0, t.offset.1 + page_top(i) * t.scale),
+            scale: t.scale,
+        }
+    }
+
+    /// Pages meeting the visible region, in order.
+    pub fn visible_pages(&self) -> std::ops::Range<usize> {
+        if self.spread {
+            let (a, b) = self.spread_pages();
+            return a..b;
+        }
+        let r = self.viewport.visible(self.view);
+        let step = PAGE.1 + GAP;
+        let first = ((r.1 / step).floor().max(0.) as usize).min(PAGES);
+        let mut last = first;
+        while last < PAGES && page_top(last) < r.1 + r.3 {
+            last += 1;
+        }
+        let first = (first..last)
+            .find(|&i| page_top(i) + PAGE.1 > r.1)
+            .unwrap_or(last);
+        if r.0 + r.2 <= 0. || r.0 >= PAGE.0 {
+            return first..first;
+        }
+        first..last
+    }
+
+    /// Pages the spread shows or may show during the current turn.
+    fn spread_pages(&self) -> (usize, usize) {
+        let c = self.current;
+        let lo = match &self.turn {
+            Some(t) if t.page < c => t.page.saturating_sub(1),
+            _ => c.saturating_sub(1),
+        };
+        let hi = match &self.turn {
+            Some(t) if t.page == c => (c + 2).min(PAGES),
+            _ => (c + 1).min(PAGES),
+        };
+        (lo, hi)
+    }
+
+    /// The page nearest the top of the view (the scroll's position).
+    pub fn top_page(&self) -> usize {
+        let r = self.viewport.visible(self.view);
+        (((r.1 + PAGE.1 / 2.) / (PAGE.1 + GAP)).floor().max(0.) as usize).min(PAGES - 1)
+    }
+
+    fn layout(&self, i: usize) -> Option<Rc<PageLayout>> {
+        if let Some(l) = self.layouts.borrow_mut().get(&i) {
+            return Some(l.clone());
+        }
+        self.layout_runs.set(self.layout_runs.get() + 1);
+        match lay_out(&self.pages[i], self.measure.as_ref()) {
+            Ok(l) => {
+                let l = Rc::new(l);
+                let bytes = l.bytes;
+                let _ = self.layouts.borrow_mut().insert(i, l.clone(), bytes);
+                Some(l)
+            }
+            Err(_) => {
+                self.layout_errors.set(self.layout_errors.get() + 1);
+                None
+            }
+        }
+    }
+
+    fn render_page(&self, p: &mut dyn Painter, i: usize, open_stroke: bool) {
+        let layout = self.layout(i);
+        PageView {
+            page: &self.pages[i],
+            layout: layout.as_deref(),
+            photo: &self.photo,
+            open_stroke,
+        }
+        .render(p);
+    }
+
+    /// A page as a View owning what it needs, for offscreen rendering.
+    fn page_view(&self, i: usize) -> OwnedPage<'_> {
+        OwnedPage {
+            doc: self,
+            index: i,
+        }
+    }
+
+    /// Pixels per page unit the visible pages want at `device_scale`.
+    fn wanted_scale(&self, device_scale: f64) -> f64 {
+        let s = if self.spread {
+            self.spread_transform().scale
+        } else {
+            self.viewport.transform().scale
+        };
+        s * device_scale
+    }
+
+    /// Bring the visible pages' caches up to date for a draw at
+    /// `device_scale` pixels per view unit (see the module notes).
+    pub fn refresh(
+        &mut self,
+        offscreen: &mut dyn Offscreen,
+        device_scale: f64,
+    ) -> Result<(), OffscreenError> {
+        self.device_scale = device_scale;
+        let scale = self.wanted_scale(device_scale);
+        if page_bytes(scale) > PAGE_CAP {
+            return Ok(());
+        }
+        let settled = self.viewport.is_settled();
+        let visible = self.visible_pages();
+        let mut missed = false;
+        for i in visible.clone() {
+            let current = match self.cache.peek(&i) {
+                Some(c) => c.version == self.versions[i] && (c.scale == scale || !settled),
+                None => false,
+            };
+            if current {
+                self.cache.get(&i);
+                continue;
+            }
+            if let Some(old) = self.cache.remove(&i) {
+                self.spare.push(old.image);
+            }
+            self.cache.get(&i);
+            self.render_into_cache(offscreen, i, scale)?;
+            missed = true;
+        }
+        if !missed && settled {
+            // Prefetch one neighbour: below the view, else above.
+            let next = [visible.end, visible.start.wrapping_sub(1)]
+                .into_iter()
+                .find(|&i| {
+                    i < PAGES
+                        && !self
+                            .cache
+                            .peek(&i)
+                            .is_some_and(|c| c.version == self.versions[i] && c.scale == scale)
+                });
+            if let Some(i) = next {
+                if let Some(old) = self.cache.remove(&i) {
+                    self.spare.push(old.image);
+                }
+                self.render_into_cache(offscreen, i, scale)?;
+                self.prefetches += 1;
+            }
+        }
+        Ok(())
+    }
+
+    fn render_into_cache(
+        &mut self,
+        offscreen: &mut dyn Offscreen,
+        i: usize,
+        scale: f64,
+    ) -> Result<(), OffscreenError> {
+        let bytes = page_bytes(scale);
+        // Images the cache evicted or replaced earlier are recycled as
+        // this render's surface when the pixel size matches.
+        let recycle = self
+            .spare
+            .iter()
+            .position(|im| {
+                let (w, h) = im.pixel_size();
+                (w as usize) * (h as usize) * 4 == bytes
+            })
+            .map(|k| self.spare.swap_remove(k));
+        self.spare.clear();
+        let image = offscreen.render(&self.page_view(i), PAGE.0, PAGE.1, scale, recycle)?;
+        self.renders += 1;
+        let version = self.versions[i];
+        match self.cache.insert(
+            i,
+            Cached {
+                image,
+                scale,
+                version,
+            },
+            bytes,
+        ) {
+            Ok(out) => self.spare.extend(out.into_iter().map(|c| c.image)),
+            Err(c) => drop(c),
+        }
+        self.spare.truncate(2);
+        Ok(())
+    }
+
+    /// Drop every cached page image (resource loss, memory warning). The
+    /// document and its annotations are untouched; the next refresh
+    /// rebuilds what is visible. Returns the number of images dropped.
+    pub fn purge(&mut self) -> usize {
+        self.spare.clear();
+        self.purges += 1;
+        self.cache.clear().len()
+    }
+
+    /// Drop the cached layouts too (a memory warning).
+    pub fn purge_layouts(&mut self) -> usize {
+        self.layouts.borrow_mut().clear().len()
+    }
+
+    /// The host's drawing area changed (resize). A fitted document keeps
+    /// the page width filling the view and the page at the top in place.
+    pub fn set_view(&mut self, view: Rect) {
+        if view == self.view {
+            return;
+        }
+        let top = self.viewport.visible(self.view).1;
+        self.view = view;
+        if self.fit {
+            self.fit_width(top, self.now);
+        } else {
+            self.clamp(self.now, true);
+        }
+    }
+
+    fn fit_width(&mut self, top: f64, now: Duration) {
+        let s = ((self.view.2 - 32.) / PAGE.0).clamp(MIN_SCALE, MAX_SCALE);
+        let t = Transform {
+            offset: Point(
+                self.view.0 + (self.view.2 - PAGE.0 * s) / 2.,
+                self.view.1 - top * s,
+            ),
+            scale: s,
+        };
+        self.viewport.stop(now);
+        self.viewport.set(t, now);
+        self.clamp(now, true);
+    }
+
+    /// The transform kept inside the document's bounds.
+    fn clamped(&self, t: Transform) -> Transform {
+        let Rect(vx, vy, vw, vh) = self.view;
+        let m = 16.;
+        let w = PAGE.0 * t.scale;
+        let x = if w + 2. * m <= vw {
+            vx + (vw - w) / 2.
+        } else {
+            t.offset.0.min(vx + m).max(vx + vw - m - w)
+        };
+        let h = doc_height() * t.scale;
+        let y = if h + 2. * m <= vh {
+            vy + m
+        } else {
+            t.offset.1.min(vy + m).max(vy + vh - m - h)
+        };
+        Transform {
+            offset: Point(x, y),
+            scale: t.scale,
+        }
+    }
+
+    /// Clamp when at rest (or `now_too`, immediately).
+    fn clamp(&mut self, now: Duration, now_too: bool) {
+        if !(now_too || self.viewport.is_settled()) {
+            return;
+        }
+        let t = self.viewport.transform();
+        let c = self.clamped(t);
+        if c != t {
+            self.viewport.stop(now);
+            self.viewport.set(c, now);
+        }
+    }
+
+    fn zoom(&mut self, anchor: Point, factor: f64, now: Duration, eased: bool) -> Reply {
+        let s = self.viewport.target().scale;
+        let f = (s * factor).clamp(MIN_SCALE, MAX_SCALE) / s;
+        if (f - 1.).abs() < 1e-12 {
+            return handled();
+        }
+        self.fit = false;
+        if eased {
+            self.viewport
+                .zoom_easy(f, anchor, now, EASE, Easing::EaseOut);
+            moving()
+        } else {
+            self.viewport.zoom_by(f, anchor, now);
+            self.clamp(now, false);
+            handled()
+        }
+    }
+
+    fn scroll(&mut self, delta: Point, now: Duration, eased: bool) -> Reply {
+        if eased {
+            self.viewport.scroll_easy(delta, now, EASE, Easing::EaseOut);
+            moving()
+        } else {
+            self.viewport.scroll_by(delta, now);
+            self.clamp(now, true);
+            handled()
+        }
+    }
+
+    fn center(&self) -> Point {
+        Point(
+            self.view.0 + self.view.2 / 2.,
+            self.view.1 + self.view.3 / 2.,
+        )
+    }
+
+    /// Scroll to put page `i` at the top.
+    pub fn go_to(&mut self, i: usize, now: Duration) -> Reply {
+        let t = self.viewport.transform();
+        let target = self.clamped(Transform {
+            offset: Point(
+                t.offset.0,
+                self.view.1 + 16. - page_top(i.min(PAGES - 1)) * t.scale,
+            ),
+            scale: t.scale,
+        });
+        self.viewport.animate_to(target, now, EASE, Easing::EaseOut);
+        moving()
+    }
+
+    /// Switch between the scroll and the spread.
+    pub fn toggle_spread(&mut self, now: Duration) -> Reply {
+        self.cancel_contacts(now);
+        if self.spread {
+            self.spread = false;
+            self.turn = None;
+            let c = self.current;
+            self.viewport.stop(now);
+            let t = self.viewport.transform();
+            let target = self.clamped(Transform {
+                offset: Point(t.offset.0, self.view.1 + 16. - page_top(c) * t.scale),
+                scale: t.scale,
+            });
+            self.viewport.set(target, now);
+        } else {
+            self.spread = true;
+            self.current = self.top_page();
+        }
+        handled()
+    }
+
+    fn cancel_contacts(&mut self, now: Duration) {
+        if let Some((id, i)) = self.inking.take() {
+            let at = Point(0., 0.);
+            let s = PointerSample::new(id, PointerKind::Mouse, PointerPhase::Cancel, at);
+            self.pages[i].ink.pointer(s, Transform::IDENTITY, now);
+        }
+        self.drag = None;
+    }
+
+    /// Start an M2 burst: [SPARKS] markers on their own tracks with
+    /// different durations and easings, finite, so the view goes idle.
+    pub fn sparks(&mut self, now: Duration) -> Reply {
+        let mut rng = Rng::new(SEED ^ self.sparks_started);
+        let Rect(x, y, w, h) = self.view;
+        let easings = [
+            Easing::Ease,
+            Easing::EaseIn,
+            Easing::EaseOut,
+            Easing::EaseInOut,
+            Easing::Linear,
+            Easing::CubicBezier(0.3, 1.4, 0.6, 1.),
+        ];
+        for k in 0..SPARKS {
+            let from = Point(x + w * (k as f64 + 0.5) / SPARKS as f64, y + h - 24.);
+            let to = Point(
+                x + w * (rng.below(1000) as f64 / 1000.),
+                y + h * (0.1 + 0.6 * rng.below(1000) as f64 / 1000.),
+            );
+            let dur = Duration::from_millis(500 + rng.below(700));
+            let mut at = Track::new(from);
+            at.animate_to(to, now, dur, easings[k % easings.len()]);
+            let mut alpha = Track::new(1.);
+            alpha.animate_to(0., now, dur, Easing::EaseIn);
+            self.sparks.push(Spark {
+                at,
+                alpha,
+                color: color(&mut rng, 255),
+                radius: 4. + rng.below(6) as f64,
+            });
+        }
+        self.sparks_started += 1;
+        moving()
+    }
+
+    /// Turn forward or back, as a flick from the edge's middle.
+    pub fn flip(&mut self, forward: bool, now: Duration) -> Reply {
+        if !self.spread || self.turn.is_some() {
+            return handled();
+        }
+        let grab = Point(PAGE.0, PAGE.1 * 0.62);
+        let c = self.current;
+        let (page, from, to) = if forward && c + 1 < PAGES {
+            (c, Rest::Flat, Rest::Turned)
+        } else if !forward && c > 0 {
+            (c - 1, Rest::Turned, Rest::Flat)
+        } else {
+            return handled();
+        };
+        let mut t = Turn {
+            page,
+            grab,
+            from,
+            pointer: Track::new(match from {
+                Rest::Flat => grab,
+                Rest::Turned => mirror(grab),
+            }),
+            contact: None,
+            to: None,
+        };
+        settle(&mut t, to, now);
+        self.turn = Some(t);
+        moving()
+    }
+
+    /// True while anything animates and the view wants frames.
+    pub fn animating(&self) -> bool {
+        !self.viewport.is_settled()
+            || self.turn.as_ref().is_some_and(|t| t.contact.is_none())
+            || !self.sparks.is_empty()
+    }
+
+    fn frame_inner(&mut self, now: Duration) -> Reply {
+        self.now = self.now.max(now);
+        let was = self.animating();
+        self.viewport.advance(now);
+        self.clamp(now, false);
+        if let Some(t) = self.turn.as_mut().filter(|t| t.contact.is_none()) {
+            t.pointer.advance(now);
+            if t.pointer.is_settled() {
+                if let Some(landed) = t.to {
+                    let (page, from) = (t.page, t.from);
+                    self.turn = None;
+                    if landed == from {
+                        self.turns_cancelled += 1;
+                    } else {
+                        self.turns_completed += 1;
+                        self.current = match landed {
+                            Rest::Turned => page + 1,
+                            Rest::Flat => page,
+                        };
+                    }
+                }
+            }
+        }
+        for s in &mut self.sparks {
+            s.at.advance(now);
+            s.alpha.advance(now);
+        }
+        self.sparks
+            .retain(|s| !(s.at.is_settled() && s.alpha.is_settled()));
+        Reply {
+            handled: true,
+            redraw: was,
+            next_frame: self.animating(),
+            capture: false,
+        }
+    }
+
+    fn key_inner(&mut self, key: &str, now: Duration) -> Reply {
+        let page_step = self.view.3 - 48.;
+        match key {
+            "b" | "B" => self.toggle_spread(now),
+            "p" | "P" => self.sparks(now),
+            _ if self.spread => match key {
+                "q" | "Q" | "ArrowRight" | "PageDown" | " " => self.flip(true, now),
+                "a" | "A" | "ArrowLeft" | "PageUp" => self.flip(false, now),
+                _ => Reply {
+                    handled: true,
+                    ..Reply::default()
+                },
+            },
+            "ArrowDown" => self.scroll(Point(0., 48.), now, true),
+            "ArrowUp" => self.scroll(Point(0., -48.), now, true),
+            "PageDown" | " " => self.scroll(Point(0., page_step), now, true),
+            "PageUp" => self.scroll(Point(0., -page_step), now, true),
+            "Home" => self.go_to(0, now),
+            "End" => self.go_to(PAGES - 1, now),
+            "+" | "=" => self.zoom(self.center(), 1.25, now, true),
+            "-" => self.zoom(self.center(), 0.8, now, true),
+            "0" => {
+                self.fit = true;
+                let top = self.viewport.visible(self.view).1;
+                self.fit_width(top, now);
+                handled()
+            }
+            _ => Reply {
+                handled: true,
+                ..Reply::default()
+            },
+        }
+    }
+
+    fn pointer_inner(&mut self, s: PointerSample, now: Duration) -> Reply {
+        if self.spread {
+            return self.spread_pointer(s, now);
+        }
+        match s.phase {
+            PointerPhase::Down => {
+                if self.inking.is_some() || self.drag.is_some() {
+                    return handled();
+                }
+                // A contact catches a running fling where it is shown.
+                self.viewport.stop(now);
+                let d = self.transform().to_page(s.at);
+                let i = (d.1 / (PAGE.1 + GAP)).floor();
+                let on_page = i >= 0.
+                    && (i as usize) < PAGES
+                    && Rect(0., page_top(i as usize), PAGE.0, PAGE.1).contains(d);
+                if on_page {
+                    let i = i as usize;
+                    let t = self.page_transform(i);
+                    let r = self.pages[i].ink.pointer(s, t, now);
+                    if r.handled {
+                        self.inking = Some((s.id, i));
+                        return Reply { capture: true, ..r };
+                    }
+                }
+                // Touch that does not ink (palm rule after a pen) pans.
+                self.drag = Some((s.id, s.at));
+                self.velocity.reset();
+                self.velocity.push(s.at, now);
+                Reply {
+                    capture: true,
+                    ..handled()
+                }
+            }
+            _ => {
+                if let Some((_, i)) = self.inking.filter(|(id, _)| *id == s.id) {
+                    let t = self.page_transform(i);
+                    let r = self.pages[i].ink.pointer(s, t, now);
+                    if matches!(s.phase, PointerPhase::Up | PointerPhase::Cancel) {
+                        self.inking = None;
+                        self.versions[i] += 1;
+                        if s.phase == PointerPhase::Up {
+                            self.annotations += 1;
+                        }
+                    }
+                    return r;
+                }
+                let Some((id, last)) = self.drag else {
+                    return Reply::default();
+                };
+                if id != s.id {
+                    return Reply::default();
+                }
+                self.velocity.push(s.at, now);
+                let delta = Point(s.at.0 - last.0, s.at.1 - last.1);
+                self.viewport.pan_by(delta, now);
+                self.clamp(now, true);
+                self.drag = Some((id, s.at));
+                match s.phase {
+                    PointerPhase::Up => {
+                        self.drag = None;
+                        let v = self.velocity.velocity();
+                        if self
+                            .viewport
+                            .fling(v, FLING_RATE, FLING_REST, now)
+                            .is_some()
+                        {
+                            return moving();
+                        }
+                        handled()
+                    }
+                    PointerPhase::Cancel => {
+                        self.drag = None;
+                        handled()
+                    }
+                    _ => handled(),
+                }
+            }
+        }
+    }
+
+    fn spread_pointer(&mut self, s: PointerSample, now: Duration) -> Reply {
+        let st = self.spread_transform();
+        let q = st.to_page(s.at);
+        let c = self.current;
+        let clamp_q = |grab: Point, p: Point| {
+            Point(
+                p.0.clamp(-grab.0, grab.0),
+                p.1.clamp(grab.1 - PAGE.1 / 2., grab.1 + PAGE.1 / 2.),
+            )
+        };
+        match s.phase {
+            PointerPhase::Down => {
+                if self.turn.is_some() || self.inking.is_some() {
+                    return handled();
+                }
+                let on_right = Rect(0., 0., PAGE.0, PAGE.1).contains(q);
+                let on_left = Rect(-PAGE.0, 0., PAGE.0, PAGE.1).contains(q);
+                let start = if on_right && q.0 >= PAGE.0 - EDGE && c + 1 < PAGES {
+                    Some((c, q, Rest::Flat))
+                } else if on_left && q.0 <= -PAGE.0 + EDGE && c > 0 {
+                    Some((c - 1, mirror(q), Rest::Turned))
+                } else {
+                    None
+                };
+                if let Some((page, grab, from)) = start {
+                    self.turn = Some(Turn {
+                        page,
+                        grab,
+                        from,
+                        pointer: Track::new(q),
+                        contact: Some(s.id),
+                        to: None,
+                    });
+                    self.velocity.reset();
+                    self.velocity.push(q, now);
+                    return Reply {
+                        capture: true,
+                        ..handled()
+                    };
+                }
+                if on_right {
+                    let r = self.pages[c].ink.pointer(s, st, now);
+                    if r.handled {
+                        self.inking = Some((s.id, c));
+                        return Reply { capture: true, ..r };
+                    }
+                }
+                Reply::default()
+            }
+            phase => {
+                if let Some((_, i)) = self.inking.filter(|(id, _)| *id == s.id) {
+                    let r = self.pages[i].ink.pointer(s, st, now);
+                    if matches!(phase, PointerPhase::Up | PointerPhase::Cancel) {
+                        self.inking = None;
+                        self.versions[i] += 1;
+                        if phase == PointerPhase::Up {
+                            self.annotations += 1;
+                        }
+                    }
+                    return r;
+                }
+                let Some(t) = self.turn.as_mut().filter(|t| t.contact == Some(s.id)) else {
+                    return Reply::default();
+                };
+                self.velocity.push(q, now);
+                t.pointer.set(clamp_q(t.grab, q), now);
+                match phase {
+                    PointerPhase::Up | PointerPhase::Cancel => {
+                        t.contact = None;
+                        let v = self.velocity.velocity();
+                        let p = t.pointer.value();
+                        let to = if phase == PointerPhase::Cancel {
+                            t.from
+                        } else if v.0 < -FLICK {
+                            Rest::Turned
+                        } else if v.0 > FLICK {
+                            Rest::Flat
+                        } else if p.0 < 0. {
+                            Rest::Turned
+                        } else {
+                            Rest::Flat
+                        };
+                        settle(t, to, now);
+                        moving()
+                    }
+                    _ => handled(),
+                }
+            }
+        }
+    }
+
+    fn cached(&self, i: usize) -> Option<&Cached> {
+        let settled = self.spread || self.viewport.is_settled();
+        let want = self.wanted_scale(self.device_scale);
+        self.cache
+            .peek(&i)
+            .filter(|c| c.version == self.versions[i] && (c.scale == want || !settled))
+    }
+
+    /// One page at page origin, from its cache or directly.
+    fn draw_page(&self, p: &mut dyn Painter, i: usize) {
+        let r = Rect(0., 0., PAGE.0, PAGE.1);
+        let live = self.inking.is_some_and(|(_, k)| k == i);
+        match self.cached(i) {
+            Some(c) => {
+                p.draw_image(&c.image, c.image.bounds(), r, 1.);
+                if c.scale != self.wanted_scale(self.device_scale) {
+                    self.stale_draws.set(self.stale_draws.get() + 1);
+                } else {
+                    self.cached_draws.set(self.cached_draws.get() + 1);
+                }
+                if live {
+                    if let Some(s) = self.pages[i].ink.open_stroke() {
+                        draw_stroke(p, s);
+                    }
+                }
+            }
+            None => {
+                p.save();
+                p.clip(r);
+                self.render_page(p, i, true);
+                p.restore();
+                self.direct_draws.set(self.direct_draws.get() + 1);
+            }
+        }
+    }
+
+    fn render_scroll(&self, p: &mut dyn Painter) {
+        let t = self.transform();
+        p.save();
+        p.transform(t);
+        let mut painted = 0;
+        for i in self.visible_pages() {
+            let y = page_top(i);
+            p.fill(Rect(3., y + 4., PAGE.0, PAGE.1), SHADOW);
+            p.save();
+            p.transform(Transform {
+                offset: Point(0., y),
+                scale: 1.,
+            });
+            self.draw_page(p, i);
+            p.restore();
+            painted += 1;
+        }
+        p.restore();
+        self.count_painted(painted);
+        // Scroll thumb.
+        let Rect(vx, vy, vw, vh) = self.view;
+        let h = doc_height() * t.scale;
+        if h > vh {
+            let frac = vh / h;
+            let pos = ((vy - t.offset.1) / h).clamp(0., 1. - frac);
+            p.fill(
+                Rect(vx + vw - 8., vy + pos * vh, 5., (frac * vh).max(12.)),
+                THUMB,
+            );
+        }
+    }
+
+    fn count_painted(&self, n: usize) {
+        self.painted_last.set(n);
+        self.painted_max.set(self.painted_max.get().max(n));
+    }
+
+    fn render_spread(&self, p: &mut dyn Painter) {
+        let st = self.spread_transform();
+        p.save();
+        p.transform(st);
+        p.fill(
+            Rect(-PAGE.0 - 8., -8., 2. * PAGE.0 + 16., PAGE.1 + 16.),
+            SPREAD_BG,
+        );
+        let c = self.current;
+        let (left, right) = match &self.turn {
+            Some(t) if t.page == c => (c.checked_sub(1), (c + 1 < PAGES).then_some(c + 1)),
+            Some(t) => (t.page.checked_sub(1), Some(c)),
+            None => (c.checked_sub(1), Some(c)),
+        };
+        let mut painted = 0;
+        if let Some(l) = left {
+            self.draw_turned(p, l);
+            painted += 1;
+        }
+        if let Some(r) = right {
+            self.draw_page(p, r);
+            painted += 1;
+        }
+        if let Some(t) = &self.turn {
+            if let Some(curl) = t.curl() {
+                let lift = t.lift();
+                self.draw_cast_shadow(p, &curl, lift);
+                self.draw_curled(p, t.page, &curl, lift);
+            } else {
+                self.draw_page(p, t.page);
+            }
+            painted += 1;
+        }
+        p.fill(Rect(-1., 0., 2., PAGE.1), [0, 0, 0, 38]);
+        p.restore();
+        self.count_painted(painted);
+    }
+
+    fn draw_turned(&self, p: &mut dyn Painter, page: usize) {
+        let c = Curl::solve(Point(PAGE.0, 0.), Point(-PAGE.0, 0.), 0.).expect("a fold");
+        self.draw_curled(p, page, &c, 0.);
+    }
+
+    fn draw_curled(&self, p: &mut dyn Painter, page: usize, c: &Curl, lift: f64) {
+        let Some(cached) = self.cached(page) else {
+            // No cache: drawn flat on the nearer side, visibly without a curl.
+            let turned = c.s(Point(PAGE.0 / 2., PAGE.1 / 2.)) > 0.;
+            p.save();
+            if turned {
+                p.fill(Rect(-PAGE.0, 0., PAGE.0, PAGE.1), PAPER);
+                p.save_layer(&Layer::opacity(BACK_SHOW));
+                p.concat(Affine::scale(-1., 1.));
+                self.render_page(p, page, true);
+                p.restore();
+            } else {
+                self.render_page(p, page, true);
+            }
+            p.restore();
+            self.direct_draws.set(self.direct_draws.get() + 1);
+            return;
+        };
+        let im = &cached.image;
+        let tex = im.size().0 / PAGE.0;
+        let Sheet {
+            front,
+            back,
+            back_outline,
+        } = curl::sheet(c, PAGE, tex);
+        if !front.is_empty() {
+            p.draw_mesh(im, &front, 1.);
+            self.mesh_draws.set(self.mesh_draws.get() + 1);
+        }
+        if back.is_empty() {
+            return;
+        }
+        let mut layer = Layer::opacity(1.);
+        if lift > 0. {
+            layer = layer.shadow(Shadow {
+                offset: Point(0., 3. * lift),
+                blur: 10. * lift,
+                color: [0, 0, 0, (70. * lift).round() as u8],
+            });
+        }
+        p.save_layer(&layer);
+        p.fill_path(&back_outline, &PAPER.into());
+        p.draw_mesh(im, &back, BACK_SHOW);
+        self.mesh_draws.set(self.mesh_draws.get() + 1);
+        p.restore();
+    }
+
+    fn draw_cast_shadow(&self, p: &mut dyn Painter, c: &Curl, lift: f64) {
+        if lift <= 0. {
+            return;
+        }
+        let n = c.normal;
+        let start = c.silhouette();
+        let w = 14. + 40. * lift;
+        let end = Point(start.0 + n.0 * w, start.1 + n.1 * w);
+        let along = Point(-n.1, n.0);
+        let l = 2. * (PAGE.0 + PAGE.1);
+        let side = |q: Point, k: f64| Point(q.0 + along.0 * k, q.1 + along.1 * k);
+        let mut band = Path::new();
+        band.add_polygon(&[side(start, -l), side(start, l), side(end, l), side(end, -l)]);
+        p.save();
+        p.clip(Rect(-PAGE.0, 0., 2. * PAGE.0, PAGE.1));
+        p.fill_path(
+            &band,
+            &Paint::Linear {
+                start,
+                end,
+                stops: vec![
+                    GradientStop::new(0., [0, 0, 0, (90. * lift).round() as u8]),
+                    GradientStop::new(1., [0, 0, 0, 0]),
+                ],
+            },
+        );
+        p.restore();
+    }
+
+    fn render_sparks(&self, p: &mut dyn Painter) {
+        for s in &self.sparks {
+            let a = s.alpha.value().clamp(0., 1.);
+            let [r, g, b, _] = s.color;
+            p.fill_path(
+                &Path::circle(s.at.value(), s.radius),
+                &[r, g, b, (230. * a).round() as u8].into(),
+            );
+        }
+    }
+}
+
+/// A page view borrowing the document, for [Offscreen::render].
+struct OwnedPage<'a> {
+    doc: &'a DocView,
+    index: usize,
+}
+
+impl View for OwnedPage<'_> {
+    fn render(&self, p: &mut dyn Painter) {
+        // The cache never holds a stroke in progress (it is drawn live).
+        self.doc.render_page(p, self.index, false);
+    }
+}
+
+impl View for DocView {
+    fn render(&self, p: &mut dyn Painter) {
+        p.save();
+        p.clip(self.view);
+        p.fill(self.view, BG);
+        if self.spread {
+            self.render_spread(p);
+        } else {
+            self.render_scroll(p);
+        }
+        self.render_sparks(p);
+        p.restore();
+    }
+
+    fn on_key(&mut self, key: &str, now: Duration) -> Reply {
+        self.now = self.now.max(now);
+        self.key_inner(key, now)
+    }
+
+    fn on_zoom(&mut self, anchor: Point, factor: f64, now: Duration) -> Reply {
+        self.now = self.now.max(now);
+        if self.spread {
+            return handled();
+        }
+        self.zoom(anchor, factor, now, false)
+    }
+
+    fn on_pan(&mut self, delta: Point, now: Duration) -> Reply {
+        self.now = self.now.max(now);
+        if self.spread {
+            return handled();
+        }
+        self.viewport.pan_by(delta, now);
+        self.clamp(now, true);
+        handled()
+    }
+
+    fn on_scroll(&mut self, delta: Point, now: Duration) -> Reply {
+        self.now = self.now.max(now);
+        if self.spread {
+            if delta.1.abs() > 0. {
+                return self.flip(delta.1 > 0., now);
+            }
+            return handled();
+        }
+        self.scroll(delta, now, true)
+    }
+
+    fn on_pan_end(&mut self, velocity: Point, now: Duration) -> Reply {
+        self.now = self.now.max(now);
+        if self.spread {
+            return handled();
+        }
+        if self
+            .viewport
+            .fling(velocity, FLING_RATE, FLING_REST, now)
+            .is_some()
+        {
+            return moving();
+        }
+        handled()
+    }
+
+    fn on_pointer(&mut self, s: PointerSample, now: Duration) -> Reply {
+        self.now = self.now.max(now);
+        self.pointer_inner(s, now)
+    }
+
+    fn on_frame(&mut self, now: Duration) -> Reply {
+        self.frame_inner(now)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stavro_graphics::recording::Surface;
+    use stavro_graphics_skia::{load_image, FontBook, OffscreenPool};
+
+    const VIEW: Rect = Rect(0., 0., 800., 600.);
+
+    fn doc() -> (DocView, FontBook) {
+        let book = bundled::book().unwrap();
+        let photo = load_image(crate::board::PHOTO_PNG, 1.).unwrap();
+        (DocView::new(Rc::new(book.clone()), photo, VIEW), book)
+    }
+
+    fn frame(d: &mut DocView, pool: &mut OffscreenPool, book: &FontBook) {
+        d.refresh(&mut pool.raster(book), 1.).unwrap();
+        let mut s = Surface::default();
+        d.render(&mut s.painter());
+    }
+
+    #[test]
+    fn the_document_is_as_large_as_m10_asks_and_deterministic() {
+        let pages = generate(SEED);
+        let chars: usize = pages.iter().map(PageData::chars).sum();
+        let shapes: usize = pages.iter().map(|p| p.shapes.len()).sum();
+        let strokes: usize = pages.iter().map(|p| p.ink.strokes().len()).sum();
+        assert_eq!(pages.len(), 100);
+        assert!(chars >= 100_000, "{chars}");
+        assert!(shapes >= 3000, "{shapes}");
+        assert!(strokes >= 300, "{strokes}");
+        assert_eq!(pages.iter().filter(|p| p.photo.is_some()).count(), 34);
+        let again = generate(SEED);
+        assert!(pages
+            .iter()
+            .zip(&again)
+            .all(|(a, b)| a.title == b.title && a.paragraphs.len() == b.paragraphs.len()));
+    }
+
+    #[test]
+    fn every_page_lays_out_with_the_bundled_fonts() {
+        let (d, _) = doc();
+        for i in 0..PAGES {
+            let l = d.layout(i).unwrap_or_else(|| panic!("page {i}"));
+            let bottom = l.paragraphs.last().map(|(p, y)| y + p.height).unwrap();
+            assert!(
+                bottom < 470.,
+                "page {i} text runs into the figures: {bottom}"
+            );
+        }
+        assert_eq!(d.stats().layout_errors, 0);
+        assert!(d.stats().layout_cache.bytes <= LAYOUT_BUDGET);
+    }
+
+    #[test]
+    fn only_visible_pages_are_painted_and_the_cache_plateaus() {
+        let (mut d, book) = doc();
+        let mut pool = OffscreenPool::new();
+        let mut t = Duration::ZERO;
+        let mut plateau = Vec::new();
+        for _run in 0..3 {
+            d.go_to(0, t);
+            for _ in 0..30 {
+                t += Duration::from_millis(17);
+                d.on_frame(t);
+            }
+            for _ in 0..(PAGES * 3) {
+                t += Duration::from_millis(17);
+                d.on_pan(Point(0., -420.), t);
+                d.on_frame(t);
+                frame(&mut d, &mut pool, &book);
+                assert!(d.stats().painted_last <= 2, "{:?}", d.visible_pages());
+            }
+            assert_eq!(d.top_page(), PAGES - 1);
+            let s = d.stats().page_cache;
+            plateau.push((s.entries, s.bytes, pool.stats().live_surfaces));
+        }
+        let s = d.stats();
+        assert!(s.page_cache.evictions > 0);
+        assert!(s.page_cache.peak_bytes <= PAGE_BUDGET);
+        assert_eq!(plateau[1], plateau[2], "{plateau:?}");
+        assert_eq!(s.direct_draws, 0);
+    }
+
+    #[test]
+    fn an_annotation_changes_only_its_page_and_survives_a_purge() {
+        let (mut d, book) = doc();
+        let mut pool = OffscreenPool::new();
+        frame(&mut d, &mut pool, &book);
+        let before = d.stats().renders;
+        let t = d.transform();
+        let at = |x: f64, y: f64| t.to_view(Point(x, y));
+        let id = PointerId(77);
+        let mut now = Duration::from_secs(1);
+        for (k, phase) in [PointerPhase::Down, PointerPhase::Move, PointerPhase::Up]
+            .into_iter()
+            .enumerate()
+        {
+            now += Duration::from_millis(8);
+            let s = PointerSample::new(
+                id,
+                PointerKind::Mouse,
+                phase,
+                at(100. + 40. * k as f64, 300.),
+            );
+            assert!(d.on_pointer(s, now).handled);
+        }
+        assert_eq!(d.pages()[0].ink.strokes().len(), STROKES_PER_PAGE + 1);
+        frame(&mut d, &mut pool, &book);
+        assert_eq!(d.stats().renders, before + 1, "only page 1 re-renders");
+        let mut a = Surface::default();
+        d.render(&mut a.painter());
+        assert!(d.purge() > 0);
+        frame(&mut d, &mut pool, &book);
+        let mut b = Surface::default();
+        d.render(&mut b.painter());
+        assert_eq!(a.ops.len(), b.ops.len());
+        assert_eq!(d.pages()[0].ink.strokes().len(), STROKES_PER_PAGE + 1);
+    }
+
+    #[test]
+    fn the_spread_turns_and_the_sparks_finish() {
+        let (mut d, book) = doc();
+        let mut pool = OffscreenPool::new();
+        d.on_key("b", Duration::ZERO);
+        assert!(d.spread());
+        let mut t = Duration::ZERO;
+        for _ in 0..3 {
+            d.on_key("q", t);
+            d.on_key("p", t);
+            for _ in 0..120 {
+                t += Duration::from_millis(17);
+                d.on_frame(t);
+                frame(&mut d, &mut pool, &book);
+            }
+        }
+        assert_eq!(d.current(), 3);
+        assert_eq!(d.stats().turns_completed, 3);
+        assert!(d.stats().mesh_draws > 0);
+        assert!(!d.animating());
+        t += Duration::from_millis(17);
+        let r = d.on_frame(t);
+        assert!(!r.next_frame && !r.redraw);
+    }
+
+    #[test]
+    fn resizing_keeps_the_page_width_fitted() {
+        let (mut d, _) = doc();
+        d.set_view(Rect(0., 0., 400., 700.));
+        let w = PAGE.0 * d.transform().scale;
+        assert!((w - 368.).abs() < 1e-9, "{w}");
+        d.on_zoom(Point(200., 300.), 2., Duration::ZERO);
+        d.set_view(Rect(0., 0., 900., 700.));
+        assert!((d.transform().scale - 2. * 368. / 612.).abs() < 1e-9);
+    }
+}
