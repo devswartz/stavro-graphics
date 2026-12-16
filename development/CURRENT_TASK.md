@@ -1,4 +1,8 @@
-# M0.17 · Verify the tested preview on devices
+# M1.01 · Public round segments and dots
+
+M0 lacks a continuous segment primitive. Exercise operation 4 with a failing public render case before extending the SDK. Keep ABI 1, bump the package, verify all four archives before updating Lab. Retain M0.17 as a separate open gate.
+
+## M0.17 · Verify the tested preview on devices
 
 Branch `m0/architecture`. Tested Lab `3ee462ab57d9af812ce4a01f53e7c7c94883db88`. SDK `3eedeab25801e9944e2df482b6cf62672fabb29f`. Later documentation commits do not change this pair.
 

@@ -332,3 +332,29 @@ mod tests {
         )
     }
 }
+
+#[cfg(test)]
+mod segment_contract {
+    use super::*;
+
+    #[test]
+    fn public_round_segment_and_dot() {
+        let line = [4, 128, 128, 640, 128, 0xff0000ff, 128, 0];
+        let dot = [4, 384, 384, 384, 384, 0x0000ffff, 192, 0];
+        let fonts = Fonts::default();
+        let rgba = render(&[line, dot], &fonts, 12, 9, false).unwrap();
+        for x in 2..10 {
+            let i = (24 + x) * 4;
+            assert_eq!(&rgba[i..i + 4], &[255, 0, 0, 255]);
+        }
+        assert_eq!(&rgba[312..316], &[0, 0, 255, 255]);
+        assert_eq!(&rgba[..4], &[255; 4]);
+        let pdf = render(&[line, dot], &fonts, 612, 792, true).unwrap();
+        assert!(pdf.starts_with(b"%PDF-"));
+        for width in [0, 8193] {
+            let mut bad = line;
+            bad[6] = width;
+            assert_eq!(render(&[bad], &fonts, 12, 9, false), Err(Error::Invalid));
+        }
+    }
+}

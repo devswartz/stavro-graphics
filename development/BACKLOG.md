@@ -20,4 +20,12 @@
 | M0.16 | 14–15 | Cross-target comparison and negative dependency tests | done |
 | M0.17 | 16 | Actual desktop launches, device checks and acceptance evidence | open |
 
-M1 through M11 remain queued in specification order. No later milestone starts until the current evidence is accepted.
+## M1 · Authorized in parallel with M0.17
+
+- [ ] M1.01 Public continuous segments and tap dots on four packaged targets
+- [ ] M1.02 Shared ink state, capture lifecycle, pressure, velocity and filtering
+- [ ] M1.03 Desktop and web controls and input adapters
+- [ ] M1.04 Four-way replay, boundary checks, M0 regression and private preview
+- [ ] M1.05 Physical pen, touch, palm and latency observations
+
+Keep M2 through M11 queued.

@@ -6,3 +6,5 @@
 4. Require explicit approval for scope, access or billing changes. Local and remote branches must share the same commit IDs. No other implementation is part of the project.
 
 5. Host the same archives on a private GitHub prerelease and in a private GitHub Packages npm bundle. Give Lab Actions package read access only. This adds a transfer copy but keeps SDK repository access out of Lab. Use pinned actions and publish only for owner pushes to the designated development branch. Other runs are diagnostic.
+
+Scott authorized M1 development while M0.17 stays open. Preview 14 remains the manual M0 checkpoint. Every M1 candidate must rerun all four targets and retain the installed-package boundary. No acceptance or M2 authorization is implied.
