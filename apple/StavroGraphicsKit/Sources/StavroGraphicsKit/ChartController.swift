@@ -427,6 +427,65 @@ public enum PrintCheck {
     }
 }
 
+/// The M10 performance suite (`docs/M10-BUDGETS.md`): the 100-page
+/// document scrolled, zoomed, annotated, resized and turned with sparks,
+/// three runs, a resource loss and recovery per run and idle, on the
+/// engine's CPU renderer. Every frame is handed to `presenter` inside its
+/// timing. On macOS it is judged against the macOS app budget.
+public enum PerfCheck {
+    /// The JSON report (it says `"pass": false` when a budget or check
+    /// missed; that is not thrown). With `dir`, it is also saved there as
+    /// `m10-perf-macos-app.json`.
+    public static func run(dir: String? = nil, scale: Double, presenter: PerfPresenter) throws -> String {
+        try perfCheck(dir: dir, deviceScale: scale, presenter: presenter)
+    }
+
+    /// Whether a report passed every budget and check.
+    public static func passed(_ report: String) -> Bool {
+        guard let data = report.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return false }
+        return json["pass"] as? Bool == true
+    }
+}
+
+/// Shows performance-suite frames on a layer: each frame becomes a CGImage
+/// (no copy) set as the layer's contents and committed to the render server
+/// before the next frame starts. The suite calls it on the thread that
+/// started it (the main thread in the app).
+public final class LayerPerfPresenter: PerfPresenter, @unchecked Sendable {
+    public let layer: CALayer
+    /// Called when the frame's point size changes (the window follows it).
+    public var onSize: (CGSize) -> Void
+    public private(set) var frames = 0
+    private var size = CGSize.zero
+
+    public init(layer: CALayer, onSize: @escaping (CGSize) -> Void = { _ in }) {
+        self.layer = layer
+        self.onSize = onSize
+    }
+
+    public func present(frame: Frame) -> Bool {
+        guard let image = frame.makeCGImage() else { return false }
+        let points = CGSize(
+            width: Double(frame.width) / frame.deviceScale,
+            height: Double(frame.height) / frame.deviceScale
+        )
+        if points != size {
+            size = points
+            onSize(points)
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.contentsScale = frame.deviceScale
+        layer.contents = image
+        CATransaction.commit()
+        CATransaction.flush()
+        frames += 1
+        return true
+    }
+}
+
 /// M9 exports of the annotated page for the host's print system: the PDF
 /// is at physical size (the paper's MediaBox) and must be printed at
 /// actual size, never scaled to fit.

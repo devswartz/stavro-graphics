@@ -1312,3 +1312,64 @@ pub fn print_png(paper_name: String, dpi: f64) -> Result<Vec<u8>, EngineError> {
 pub fn library_version() -> String {
     format!("stavro-graphics-ffi {}", env!("CARGO_PKG_VERSION"))
 }
+
+/// The app's side of the M10 performance suite: shows each frame in its
+/// window. The macOS app turns the RGBA frame into an image on a layer and
+/// commits it, so that cost is inside every timed frame.
+#[uniffi::export(callback_interface)]
+pub trait PerfPresenter: Send + Sync {
+    /// Show `frame` (its point size is `width / device_scale` by
+    /// `height / device_scale`; resize the window to it if it differs).
+    /// Return false if it could not be shown.
+    fn present(&self, frame: Frame) -> bool;
+}
+
+/// Run the M10 performance suite (`docs/M10-BUDGETS.md`) on the engine's
+/// CPU renderer at `device_scale`, presenting every frame through
+/// `presenter`: the 100-page document scrolled, zoomed, annotated, resized
+/// and turned, with sparks, three runs, a resource loss and recovery per
+/// run, and idle. On macOS it is judged against the macOS app budget; on
+/// other systems (the Rust tests) it is unbudgeted. With `dir`, the report
+/// is also saved there as `m10-perf-macos-app.json`. Returns the JSON
+/// report, `"pass": false` when a budget or check missed (not an error).
+#[uniffi::export]
+pub fn perf_check(
+    dir: Option<String>,
+    device_scale: f64,
+    presenter: Box<dyn PerfPresenter>,
+) -> Result<String, EngineError> {
+    use stavro_graphics_demo::perf_check::{self, CpuHost, Target};
+    let book = fonts()?;
+    let target = cfg!(target_os = "macos").then_some(Target::MacosApp);
+    let memory = || memory_stats::memory_stats().map(|m| m.physical_mem as f64 / 1_048_576.);
+    let mut host = CpuHost::new(
+        &book,
+        device_scale,
+        target,
+        "Stavro Graphics M0.app (StavroGraphicsKit through the FFI, Skia CPU raster, CALayer present)",
+        Box::new(memory),
+    )
+    .with_presenter(Box::new(move |px, scale| {
+        let frame = Frame {
+            width: px.width,
+            height: px.height,
+            bytes_per_row: px.width * 4,
+            device_scale: scale,
+            rgba: px.data,
+        };
+        if presenter.present(frame) {
+            Ok(())
+        } else {
+            Err("the app could not present a frame".into())
+        }
+    }));
+    let report = perf_check::run(&mut host, &book, perf_check::RUNS)
+        .map_err(|message| EngineError::Layout { message })?;
+    let text = serde_json::to_string_pretty(&report).unwrap_or_default();
+    if let Some(dir) = dir {
+        let path = std::path::Path::new(&dir).join("m10-perf-macos-app.json");
+        export::write_file(&path, format!("{text}\n").as_bytes())
+            .map_err(|message| EngineError::Export { message })?;
+    }
+    Ok(text)
+}

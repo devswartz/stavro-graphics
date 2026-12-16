@@ -1151,9 +1151,14 @@ pub struct CpuHost<'a> {
     target: Option<Target>,
     description: String,
     memory: Box<dyn FnMut() -> Option<f64> + 'a>,
+    present: Option<Presenter<'a>>,
     /// Surfaces created for the frame (resize and loss recreate it).
     pub surfaces: u64,
 }
+
+/// Hands a finished frame (pixels, device scale) to the platform: the
+/// macOS app shows it in its window through the FFI.
+pub type Presenter<'a> = Box<dyn FnMut(Pixels, f64) -> Result<(), String> + 'a>;
 
 impl<'a> CpuHost<'a> {
     pub fn new(
@@ -1172,8 +1177,16 @@ impl<'a> CpuHost<'a> {
             target,
             description: description.to_owned(),
             memory,
+            present: None,
             surfaces: 0,
         }
+    }
+
+    /// Present each frame through `present` (timed as part of the frame)
+    /// instead of only reading the pixels out.
+    pub fn with_presenter(mut self, present: Presenter<'a>) -> Self {
+        self.present = Some(present);
+        self
     }
 
     fn draw(&mut self, chart: &mut FixtureChart) -> Result<&mut RasterSurface, String> {
@@ -1218,8 +1231,13 @@ impl PerfHost for CpuHost<'_> {
     fn present(&mut self, chart: &mut FixtureChart) -> Result<(), String> {
         // The pixels leave the surface as a host hands them to the OS.
         let px = self.draw(chart)?.pixels();
-        std::hint::black_box(&px.data);
-        Ok(())
+        match &mut self.present {
+            Some(present) => present(px, self.scale),
+            None => {
+                std::hint::black_box(&px.data);
+                Ok(())
+            }
+        }
     }
     fn capture(&mut self, chart: &mut FixtureChart) -> Result<Pixels, String> {
         Ok(self.draw(chart)?.pixels())

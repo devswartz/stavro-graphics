@@ -1,4 +1,5 @@
 import CoreGraphics
+import QuartzCore
 import XCTest
 @testable import StavroGraphicsKit
 
@@ -405,6 +406,26 @@ final class ControllerTests: XCTestCase {
         let png = try PrintPage.png(paper: "a4", dpi: 72)
         XCTAssertTrue(png.starts(with: Data([0x89, 0x50, 0x4E, 0x47])))
         XCTAssertThrowsError(try PrintPage.pdf(paper: "tabloid"))
+    }
+
+    /// The M10 suite through the FFI with frames presented on a layer. Its
+    /// checks must hold; the budgets are judged in the app's own
+    /// `--perf-check` run (a test bundle under XCTest is not the app).
+    func testPerfCheckRunsThroughTheEngine() throws {
+        let layer = CALayer()
+        let presenter = LayerPerfPresenter(layer: layer)
+        let report = try PerfCheck.run(scale: 1, presenter: presenter)
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(report.utf8)) as? [String: Any])
+        let checks = try XCTUnwrap(json["checks"] as? [[String: Any]])
+        let budgeted: Set<String> = [
+            "frame_median", "frame_p95", "frame_p99", "latency_first_p95",
+            "latency_steady_median", "peak_rss",
+        ]
+        for c in checks where !budgeted.contains(c["check"] as? String ?? "") {
+            XCTAssertEqual(c["pass"] as? Bool, true, "\(c)")
+        }
+        XCTAssertGreaterThan(presenter.frames, 1000)
+        XCTAssertNotNil(layer.contents)
     }
 
     func testPrintCheckPasses() throws {

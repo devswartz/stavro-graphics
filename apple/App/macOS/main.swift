@@ -26,6 +26,11 @@
 // Letter and A4, reopened and measured; the Cmd+P preview flow) and prints
 // the JSON report; with a directory, also writes the PDFs, PNGs, recorded
 // draw ops and print-check.json there; exit 1 on any failure.
+//   ... --perf-check [dir]
+// runs the M10 performance suite in a window (the 100-page document, every
+// frame presented on the window's layer), judges it against the macOS app
+// budget and prints the JSON report; with a directory, also writes
+// m10-perf-macos-app.json there; exit 1 on a miss.
 //
 // In the window, Cmd+P opens the in-app print preview (zoom + - 0, A toggles
 // Letter/A4, Escape closes); the toolbar's Print... button hands the page PDF
@@ -148,6 +153,42 @@ if args.contains("--motion-check") {
         exit(0)
     } catch {
         FileHandle.standardError.write(Data("motion check failed: \(error)\n".utf8))
+        exit(1)
+    }
+}
+
+if let i = args.firstIndex(of: "--perf-check") {
+    let dir = i + 1 < args.count && !args[i + 1].hasPrefix("--") ? args[i + 1] : nil
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 1024, height: 768),
+        styleMask: [.titled, .closable, .resizable],
+        backing: .buffered, defer: false
+    )
+    window.title = "Stavro Graphics M0 (M10 perf check)"
+    let view = NSView(frame: NSRect(x: 0, y: 0, width: 1024, height: 768))
+    view.wantsLayer = true
+    view.layerContentsRedrawPolicy = .never
+    window.contentView = view
+    window.center()
+    window.makeKeyAndOrderFront(nil)
+    app.activate(ignoringOtherApps: true)
+    guard let layer = view.layer else {
+        FileHandle.standardError.write(Data("perf check failed: the view has no layer\n".utf8))
+        exit(1)
+    }
+    let presenter = LayerPerfPresenter(layer: layer) { size in
+        window.setContentSize(size)
+    }
+    do {
+        let report = try PerfCheck.run(dir: dir, scale: window.backingScaleFactor, presenter: presenter)
+        print(report)
+        if PerfCheck.passed(report) { exit(0) }
+        FileHandle.standardError.write(Data("perf check: a budget or check failed (\(presenter.frames) frames presented)\n".utf8))
+        exit(1)
+    } catch {
+        FileHandle.standardError.write(Data("perf check failed: \(error)\n".utf8))
         exit(1)
     }
 }

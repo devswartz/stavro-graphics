@@ -2098,6 +2098,7 @@ dependencies = [
 name = "stavro-graphics-ffi"
 version = "0.1.0"
 dependencies = [
+ "memory-stats",
  "serde_json",
  "stavro-graphics",
  "stavro-graphics-demo",

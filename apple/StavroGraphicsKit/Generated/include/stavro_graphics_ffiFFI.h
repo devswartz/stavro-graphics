@@ -243,6 +243,22 @@ typedef void (*UniffiForeignFutureCompleteVoid)(uint64_t, UniffiForeignFutureRes
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_PERF_PRESENTER_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_PERF_PRESENTER_METHOD0
+typedef void (*UniffiCallbackInterfacePerfPresenterMethod0)(uint64_t, RustBuffer, int8_t* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_PERF_PRESENTER
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_PERF_PRESENTER
+typedef struct UniffiVTableCallbackInterfacePerfPresenter {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfacePerfPresenterMethod0 _Nonnull present;
+} UniffiVTableCallbackInterfacePerfPresenter;
+
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_CLONE_CHARTENGINE
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_CLONE_CHARTENGINE
 uint64_t uniffi_stavro_graphics_ffi_fn_clone_chartengine(uint64_t handle, RustCallStatus *_Nonnull out_status
@@ -388,6 +404,11 @@ RustBuffer uniffi_stavro_graphics_ffi_fn_method_chartengine_viewport_summary(uin
 RustBuffer uniffi_stavro_graphics_ffi_fn_method_chartengine_zoom(uint64_t ptr, RustBuffer samples, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_INIT_CALLBACK_VTABLE_PERFPRESENTER
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_INIT_CALLBACK_VTABLE_PERFPRESENTER
+void uniffi_stavro_graphics_ffi_fn_init_callback_vtable_perfpresenter(const UniffiVTableCallbackInterfacePerfPresenter* _Nonnull vtable
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_BUNDLED_FONTS
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_BUNDLED_FONTS
 RustBuffer uniffi_stavro_graphics_ffi_fn_func_bundled_fonts(RustCallStatus *_Nonnull out_status
@@ -445,6 +466,11 @@ RustBuffer uniffi_stavro_graphics_ffi_fn_func_pen_palette(RustCallStatus *_Nonnu
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_PEN_WIDTHS
 RustBuffer uniffi_stavro_graphics_ffi_fn_func_pen_widths(RustCallStatus *_Nonnull out_status
     
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_PERF_CHECK
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_PERF_CHECK
+RustBuffer uniffi_stavro_graphics_ffi_fn_func_perf_check(RustBuffer dir, double device_scale, uint64_t presenter, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_PRINT_CHECK
@@ -806,6 +832,12 @@ uint16_t uniffi_stavro_graphics_ffi_checksum_func_pen_widths(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_PERF_CHECK
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_PERF_CHECK
+uint16_t uniffi_stavro_graphics_ffi_checksum_func_perf_check(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_PRINT_CHECK
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_PRINT_CHECK
 uint16_t uniffi_stavro_graphics_ffi_checksum_func_print_check(void
@@ -1007,6 +1039,12 @@ uint16_t uniffi_stavro_graphics_ffi_checksum_method_chartengine_zoom(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_CONSTRUCTOR_CHARTENGINE_NEW
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_CONSTRUCTOR_CHARTENGINE_NEW
 uint16_t uniffi_stavro_graphics_ffi_checksum_constructor_chartengine_new(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_PERFPRESENTER_PRESENT
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_PERFPRESENTER_PRESENT
+uint16_t uniffi_stavro_graphics_ffi_checksum_method_perfpresenter_present(void
     
 );
 #endif
