@@ -288,6 +288,8 @@ pub struct PaintCounts {
     pub shapes: u64,
     pub images: u64,
     pub layers: u64,
+    /// Mesh draws (each one textured mesh).
+    pub meshes: u64,
     /// Every painter call, including save, restore, transforms and clips.
     pub calls: u64,
 }
@@ -370,6 +372,10 @@ impl Painter for CountingPainter<'_> {
     fn save_layer(&mut self, layer: &Layer) {
         self.bump(|c| c.layers += 1);
         self.inner.save_layer(layer)
+    }
+    fn draw_mesh(&mut self, image: &Image, mesh: &crate::Mesh, opacity: f64) {
+        self.bump(|c| c.meshes += 1);
+        self.inner.draw_mesh(image, mesh, opacity)
     }
 }
 

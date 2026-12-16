@@ -5,7 +5,7 @@
 
 use crate::image::{pixel_size, Image, Layer, OffscreenError};
 use crate::{
-    Affine, FontId, Glyph, LaidOutLine, Paint, Painter, Path, Point, Rect, Rgba, ShapedGlyph,
+    Affine, FontId, Glyph, LaidOutLine, Mesh, Paint, Painter, Path, Point, Rect, Rgba, ShapedGlyph,
     ShapedRun, Stroke, TextError, TextLayout, TextMeasure, TextStyle, Transform,
 };
 
@@ -28,6 +28,8 @@ pub enum Op {
     Image(Image, Rect, Rect, f64),
     /// `save_layer`; the matching `Restore` ends it.
     SaveLayer(Layer),
+    /// `draw_mesh(image, mesh, opacity)`, recorded exactly.
+    Mesh(Image, Mesh, f64),
 }
 
 /// One clip in effect: the region and the map from its coordinates to the
@@ -159,6 +161,9 @@ impl Painter for RecordingPainter<'_> {
     fn save_layer(&mut self, layer: &Layer) {
         self.0.push(Op::SaveLayer(layer.clone()))
     }
+    fn draw_mesh(&mut self, image: &Image, mesh: &Mesh, opacity: f64) {
+        self.0.push(Op::Mesh(image.clone(), mesh.clone(), opacity))
+    }
 }
 
 /// The content of a recorded offscreen image: the ops its view drew, in
@@ -216,7 +221,8 @@ impl crate::Offscreen for Offscreen {
 /// `ops` with every recorded offscreen image replaced by the ops it holds,
 /// placed as the image draw places them: `src` mapped onto `dst`, clipped to
 /// `dst` and to the picture's extent, in a layer when `opacity` < 1.
-/// Images from other backends stay as they are. A test compares a cached
+/// Images from other backends, and every mesh draw (a deformation has no
+/// exact op equivalent), stay as they are. A test compares a cached
 /// pass with a direct one through [states] of the flattened ops.
 pub fn flatten(ops: &[Op]) -> Vec<Op> {
     let mut out = Vec::with_capacity(ops.len());

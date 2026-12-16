@@ -81,6 +81,25 @@ fn op(o: &Op) -> Value {
                 opacity
             ])
         }
+        // Mesh positions come from trigonometry, which differs in the last
+        // bits between platform maths libraries: diff.mjs compares the
+        // numbers of a mesh within a documented tolerance.
+        Op::Mesh(image, mesh, opacity) => {
+            let (w, h) = image.pixel_size();
+            json!([
+                "mesh",
+                w,
+                h,
+                image.scale(),
+                {
+                    "positions": mesh.positions.iter().map(|p| point(*p)).collect::<Vec<_>>(),
+                    "texcoords": mesh.texcoords.iter().map(|p| point(*p)).collect::<Vec<_>>(),
+                    "colors": mesh.colors,
+                    "indices": mesh.indices,
+                },
+                opacity
+            ])
+        }
         Op::SaveLayer(l) => json!(["save_layer", layer_json(l)]),
         Op::Text(f, size, glyphs, c) => json!([
             "text",

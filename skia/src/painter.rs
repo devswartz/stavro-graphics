@@ -6,14 +6,15 @@ use skia_safe::{
     canvas::{SaveLayerRec, SrcRectConstraint},
     dash_path_effect,
     font::Edging as FontEdging,
-    gradient, image_filters, paint, BlendMode, Canvas, ClipOp, Color, Color4f, FilterMode, Font,
-    FontHinting, Matrix, MipmapMode, Paint, PathBuilder, PathFillType, SamplingOptions,
-    TextBlobBuilder, TileMode,
+    gradient, image_filters, paint,
+    vertices::VertexMode,
+    BlendMode, Canvas, ClipOp, Color, Color4f, FilterMode, Font, FontHinting, Matrix, MipmapMode,
+    Paint, PathBuilder, PathFillType, SamplingOptions, TextBlobBuilder, TileMode, Vertices,
 };
 use stavro_graphics::path::{Cap, FillRule, Join, Verb};
 use stavro_graphics::{
-    Affine, Blend, FontId, Glyph, Image, Layer, Mask, Paint as PathPaint, Painter, Path, Point,
-    Rect, Rgba, Stroke, Transform,
+    Affine, Blend, FontId, Glyph, Image, Layer, Mask, MeshError, Paint as PathPaint, Painter, Path,
+    Point, Rect, Rgba, Stroke, Transform,
 };
 
 /// A drawing problem detected during a pass. Surfaces collect these; the
@@ -46,6 +47,9 @@ pub enum PaintError {
     /// negative shadow, or an invalid mask paint. The layer is still opened
     /// (so the matching restore balances) but composites plainly.
     InvalidLayer(&'static str),
+    /// A `draw_mesh` whose mesh fails [stavro_graphics::Mesh::validate];
+    /// not drawn.
+    InvalidMesh(MeshError),
 }
 
 impl std::fmt::Display for PaintError {
@@ -276,6 +280,18 @@ impl Drop for SkiaPainter<'_> {
         }
         self.canvas.restore_to_count(self.base);
     }
+}
+
+fn texcoord_bounds(mesh: &stavro_graphics::Mesh) -> Option<Rect> {
+    let first = mesh.texcoords.first()?;
+    let (mut x0, mut y0, mut x1, mut y1) = (first.0, first.1, first.0, first.1);
+    for p in &mesh.texcoords {
+        x0 = x0.min(p.0);
+        y0 = y0.min(p.1);
+        x1 = x1.max(p.0);
+        y1 = y1.max(p.1);
+    }
+    Some(Rect(x0, y0, x1 - x0, y1 - y0))
 }
 
 fn paint(color: Rgba) -> Paint {
@@ -529,6 +545,68 @@ impl Painter for SkiaPainter<'_> {
             sampling,
             &p,
         );
+    }
+
+    fn draw_mesh(&mut self, image: &Image, mesh: &stavro_graphics::Mesh, opacity: f64) {
+        if !self.finite("mesh opacity", &[opacity]) {
+            return;
+        }
+        if let Err(e) = mesh.validate() {
+            self.errors.push(PaintError::InvalidMesh(e));
+            return;
+        }
+        let Some(sk) = image.backend::<SkiaImage>() else {
+            self.errors.push(PaintError::ForeignImage);
+            return;
+        };
+        if mesh.is_empty() {
+            return;
+        }
+        let pt = |p: &Point| skia_safe::Point::new(p.0 as f32, p.1 as f32);
+        let positions: Vec<_> = mesh.positions.iter().map(pt).collect();
+        let texs: Vec<_> = mesh.texcoords.iter().map(pt).collect();
+        let colors: Vec<Color> = match &mesh.colors {
+            Some(c) => c
+                .iter()
+                .map(|&[r, g, b, a]| Color::from_argb(a, r, g, b))
+                .collect(),
+            None => vec![Color::WHITE; positions.len()],
+        };
+        let vertices = Vertices::new_copy(
+            VertexMode::Triangles,
+            &positions,
+            &texs,
+            &colors,
+            Some(&mesh.indices),
+        );
+        // Texture coordinates are logical units; the shader's pixels are
+        // `scale` per unit.
+        let k = (1. / image.scale()) as f32;
+        let local = Matrix::scale((k, k));
+        // Mipmaps when the mesh shows the texture smaller than its pixels.
+        let (Some(pb), Some(tb)) = (mesh.bounds(), texcoord_bounds(mesh)) else {
+            return;
+        };
+        let src_px = skia_safe::Rect::from_xywh(
+            0.,
+            0.,
+            (tb.2 * image.scale()).max(1e-6) as f32,
+            (tb.3 * image.scale()).max(1e-6) as f32,
+        );
+        let sampling = self.sampling(&src_px, &rect(pb));
+        let Some(shader) =
+            sk.image()
+                .to_shader((TileMode::Clamp, TileMode::Clamp), sampling, &local)
+        else {
+            self.errors.push(PaintError::ForeignImage);
+            return;
+        };
+        let mut p = Paint::default();
+        p.set_anti_alias(true);
+        p.set_shader(shader);
+        p.set_alpha_f(opacity.clamp(0., 1.) as f32);
+        self.canvas
+            .draw_vertices(&vertices, BlendMode::Modulate, &p);
     }
 
     fn transform(&mut self, t: Transform) {

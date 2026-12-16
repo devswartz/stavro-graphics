@@ -3,7 +3,8 @@
 //! [viewport] is an optional zoomable, scrollable page transform and [path]
 //! holds the vector types (paths, strokes, gradients, affine maps) the
 //! painter fills, strokes and clips with, and [image] holds images, layers
-//! and offscreen rendering, and [nest] places child views in a parent and
+//! and offscreen rendering, [mesh] holds textured triangle meshes that
+//! deform an image, and [nest] places child views in a parent and
 //! routes input to them.
 //!
 //! The host handles input and timing and owns a backend-specific Surface.
@@ -17,6 +18,7 @@ use std::time::Duration;
 
 pub mod anim;
 pub mod image;
+pub mod mesh;
 pub mod nest;
 pub mod path;
 pub mod pointer;
@@ -28,6 +30,7 @@ pub use image::{
     Blend, CountingPainter, Image, ImageId, Layer, Mask, Offscreen, OffscreenError, PaintCounts,
     Shadow,
 };
+pub use mesh::{Mesh, MeshError};
 pub use path::{
     Affine, Cap, Contour, Dash, FillRule, GradientStop, Join, Paint, Path, Stroke, Verb,
 };
@@ -148,6 +151,15 @@ pub trait Painter {
     /// with the layer's opacity, blend mode, mask and shadow. It also saves
     /// the transform and clip like [Painter::save].
     fn save_layer(&mut self, layer: &Layer);
+    /// Draw `image` through the triangles of `mesh` (see [mesh]): each
+    /// triangle shows the image region under its texture coordinates,
+    /// mapped linearly onto its positions, multiplied by the interpolated
+    /// vertex colours if any, with `opacity` from 0 through 1. Sampling is
+    /// bilinear like [Painter::draw_image]. An invalid mesh
+    /// ([Mesh::validate]) or another backend's image is reported by the
+    /// backend and not drawn. Every painter implements this: a backend that
+    /// cannot draw meshes must report that, never skip silently.
+    fn draw_mesh(&mut self, image: &Image, mesh: &Mesh, opacity: f64);
 }
 
 /// Each true flag requests work. False never cancels a pending request.
