@@ -488,8 +488,21 @@ pub fn check_fixtures(measure: &dyn stavro_graphics::TextMeasure) -> Result<Vec<
         let samples = parse_script(script)
             .map(|l| l.iter().filter(|l| matches!(l, Line::Pointer(..))).count())
             .unwrap_or(0);
+        // Raw vs smoothed lag of the first stroke (page units and ms).
+        let lag = r
+            .chart
+            .ink()
+            .strokes()
+            .first()
+            .map(crate::ink::smoothing_lag)
+            .map_or("null".to_owned(), |l| {
+                format!(
+                    "{{\"mean\": {:.3}, \"max\": {:.3}, \"mean_ms\": {:.3}}}",
+                    l.mean, l.max, l.mean_ms
+                )
+            });
         out.push(format!(
-            "{{\"replay\": {name:?}, \"pointer_samples\": {samples}, \"strokes\": {strokes}, \"match\": true}}"
+            "{{\"replay\": {name:?}, \"pointer_samples\": {samples}, \"strokes\": {strokes}, \"smoothing_lag\": {lag}, \"match\": true}}"
         ));
     }
     Ok(out)
