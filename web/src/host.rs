@@ -24,13 +24,7 @@ pub fn page_width(css_width: f64) -> f64 {
 }
 
 pub fn config(width: f64, lyric_size: f64) -> ChartConfig<'static> {
-    ChartConfig {
-        text_fonts: &bundled::TEXT_FALLBACK,
-        music_font: bundled::MUSIC,
-        smufl_metadata: bundled::BRAVURA_METADATA,
-        width,
-        lyric_size,
-    }
+    ChartConfig::bundled(width, lyric_size)
 }
 
 /// One input line from the page.
