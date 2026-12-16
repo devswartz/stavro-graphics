@@ -810,6 +810,11 @@ impl FixtureChart {
     pub fn board(&self) -> Option<&Board> {
         self.board.as_ref()
     }
+    /// Take the board out of the chart (the print sheet draws it on its
+    /// own page).
+    pub fn take_board(&mut self) -> Option<Board> {
+        self.board.take()
+    }
     pub fn board_mut(&mut self) -> Option<&mut Board> {
         self.board.as_mut()
     }

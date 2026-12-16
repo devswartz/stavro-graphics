@@ -4,6 +4,23 @@ use crate::{FontBook, PaintError, SkiaPainter};
 use skia_safe::{document, pdf, Document};
 use std::io::Write;
 
+/// Filtered layers (shadows, masks) are rasterized into the PDF at this
+/// resolution; vectors and text stay vector. 288 dpi is four device pixels
+/// per point: SkPDF scales pages by dpi/72, and only a power of two keeps a
+/// Letter page exactly 612 x 792 (200 dpi gives 792.00006, one extra pixel
+/// row in a 144 dpi raster); it also keeps a photo at or above its pixels.
+pub const RASTER_DPI: f32 = 288.;
+
+thread_local! {
+    /// The document settings. SkPDF borrows them for a document's whole
+    /// life, so each thread builds them once and keeps them (one small
+    /// allocation per thread that writes PDFs).
+    static METADATA: &'static pdf::Metadata<'static> = Box::leak(Box::new(pdf::Metadata {
+        raster_dpi: Some(RASTER_DPI),
+        ..Default::default()
+    }));
+}
+
 /// A PDF being written to `W`. Add pages, then [PdfDocument::finish].
 pub struct PdfDocument<'w> {
     doc: Option<Document<'w>>,
@@ -15,7 +32,7 @@ impl<'w> PdfDocument<'w> {
     /// the host keeps file errors visible; SkPDF's stream cannot report them.
     pub fn new(out: &'w mut impl Write) -> Self {
         Self {
-            doc: Some(pdf::new_document(out, None)),
+            doc: Some(pdf::new_document(out, Some(METADATA.with(|m| *m)))),
             errors: Vec::new(),
         }
     }
@@ -56,7 +73,7 @@ impl<'w> PdfPage<'_, 'w> {
     /// Borrow a painter. One logical unit is one point.
     pub fn painter<'a>(&'a mut self, fonts: &'a FontBook) -> SkiaPainter<'a> {
         let canvas = self.page.as_mut().expect("page is open").canvas();
-        SkiaPainter::new(canvas, fonts, &mut self.owner.errors, 1.)
+        SkiaPainter::new(canvas, fonts, &mut self.owner.errors, 1.).with_filter_masks()
     }
 }
 

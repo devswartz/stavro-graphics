@@ -90,24 +90,48 @@ fn the_validator_rejects_a_sheet_whose_regions_do_not_match() {
     assert!(log.contains("FAIL"), "{log}");
 }
 
-/// Page 2 carries the M4 gallery as vectors: two pages, no image XObject
-/// anywhere (SkPDF writes object dictionaries uncompressed), and gradients
-/// as PDF shadings.
+/// Page 2 carries the M4 gallery as vectors and page 3 the M5 image board:
+/// three pages, gradients as PDF shadings, and images with soft masks (SkPDF
+/// writes object dictionaries uncompressed). The validator checks per page
+/// that page 2 holds no image and page 3 its images and masks.
 #[test]
-fn the_m4_page_is_vector() {
+fn the_m4_page_is_vector_and_the_m5_page_has_masked_images() {
     let dir = scratch("export-vector");
     let (pdf, placements) = export(&dir);
     let bytes = std::fs::read(&pdf).unwrap();
     let has = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
-    assert!(has(b"/Count 2"), "two pages");
-    assert!(!has(b"/XObject"), "no image or form XObjects");
-    assert!(!has(b"/Subtype /Image"), "no images");
+    assert!(has(b"/Count 3"), "three pages");
     assert!(has(b"/Shading"), "gradients are PDF shadings");
+    assert!(has(b"/Subtype /Image"), "page 3 images");
+    assert!(has(b"/SMask"), "page 3 soft masks");
+    let out = validate(&pdf, &placements);
+    let log = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{log}");
+    assert!(log.contains("ok    page 2 has no images"), "{log}");
+    assert!(log.contains("ok    page 3 has soft masks"), "{log}");
     let text = std::fs::read_to_string(&placements).unwrap();
     assert!(
         text.contains("\"gallery\": [52.5, 35, 504, 717.5]"),
         "{text}"
     );
+    assert!(text.contains("\"board\": [18, 36, 576, 560]"), "{text}");
+}
+
+/// Positive control for page 3: a board region one inch off must fail.
+#[test]
+fn the_validator_rejects_a_misplaced_board() {
+    let dir = scratch("export-board-moved");
+    let (pdf, placements) = export(&dir);
+    let text = std::fs::read_to_string(&placements).unwrap();
+    std::fs::write(
+        &placements,
+        text.replace("\"board\": [18, 36,", "\"board\": [18, 108,"),
+    )
+    .unwrap();
+    let out = validate(&pdf, &placements);
+    let log = String::from_utf8_lossy(&out.stdout);
+    assert!(!out.status.success(), "{log}");
+    assert!(log.contains("FAIL  page 3"), "{log}");
 }
 
 /// Positive control for page 2: a gallery region one inch off must fail.

@@ -4,6 +4,7 @@
 //! It needs no display or GPU and no files next to the executable: the fonts
 //! are embedded by the Skia backend crate.
 
+use crate::board::BOARD;
 use crate::chart::{ChartConfig, FixtureChart, PRINT, PRINT_LYRIC_SIZE, SHEET};
 use crate::gallery::GALLERY;
 use stavro_graphics::{Affine, Painter};
@@ -21,9 +22,14 @@ pub const PRINT_WORD: &str = "lamp";
 pub const GALLERY_SCALE: f64 = 0.875;
 pub const GALLERY_ORIGIN: (f64, f64) = (52.5, 35.);
 
+/// Where page 3 places the M5 image board (points, one board unit per
+/// point). The origin is a whole number of pixels at 96 dpi, the scale of
+/// the board's reference capture.
+pub const BOARD_ORIGIN: (f64, f64) = (18., 36.);
+
 /// A finished print sheet: the PDF bytes, the two sample regions
 /// `(x, y, w, h)` in sheet points on page 1 (upper 100%, lower 125%), and
-/// the M4 path gallery's region on page 2.
+/// the M4 path gallery's region on page 2 and the M5 board's on page 3.
 pub struct PrintSheet {
     pub pdf: Vec<u8>,
     pub page: (f64, f64),
@@ -32,6 +38,7 @@ pub struct PrintSheet {
     pub lower: (f64, f64, f64, f64),
     pub gallery: (f64, f64, f64, f64),
     pub gallery_scale: f64,
+    pub board: (f64, f64, f64, f64),
 }
 
 impl PrintSheet {
@@ -39,7 +46,7 @@ impl PrintSheet {
     pub fn summary_json(&self, path: &str) -> String {
         let region = |r: (f64, f64, f64, f64)| format!("[{}, {}, {}, {}]", r.0, r.1, r.2, r.3);
         format!(
-            "{{\"pdf\": {path:?}, \"bytes\": {}, \"page\": [{}, {}], \"word\": {:?}, \"upper\": {}, \"lower\": {}, \"gallery\": {}, \"gallery_scale\": {}}}",
+            "{{\"pdf\": {path:?}, \"bytes\": {}, \"page\": [{}, {}], \"word\": {:?}, \"upper\": {}, \"lower\": {}, \"gallery\": {}, \"gallery_scale\": {}, \"board\": {}}}",
             self.pdf.len(),
             self.page.0,
             self.page.1,
@@ -47,22 +54,31 @@ impl PrintSheet {
             region(self.upper),
             region(self.lower),
             region(self.gallery),
-            self.gallery_scale
+            self.gallery_scale,
+            region(self.board)
         )
     }
 }
 
 /// Lay out the fixture at print width and draw both samples into one Letter
 /// page through a PDF Surface, then the M4 path gallery on page 2 (vector
-/// paths, no images). Fails on any paint error or an empty PDF.
+/// paths, no images) and the M5 image board on page 3 (the photo cropped,
+/// scaled, soft-masked and faded; translucent text; gradients; shadows;
+/// multiply annotations). Print draws the board's page directly, so its
+/// text stays vector text: the offscreen caches are a screen optimisation.
+/// Fails on any paint error or an empty PDF.
 pub fn print_sheet(book: &FontBook) -> Result<PrintSheet, String> {
-    let chart = FixtureChart::new(&ChartConfig::bundled(PRINT.1, PRINT_LYRIC_SIZE), book)
+    let mut chart = FixtureChart::new(&ChartConfig::bundled(PRINT.1, PRINT_LYRIC_SIZE), book)
         .map_err(|e| e.to_string())?;
     let [upper, lower] = chart.print_regions()?;
     let gallery = chart
         .gallery()
         .cloned()
         .ok_or("the chart has no M4 gallery")?;
+    let board = chart.take_board().ok_or("the chart has no M5 board")?;
+    if board.caches() != (None, None) {
+        return Err("the print board must draw directly".into());
+    }
 
     let mut bytes = Vec::new();
     {
@@ -81,6 +97,14 @@ pub fn print_sheet(book: &FontBook) -> Result<PrintSheet, String> {
                     .then(Affine::translate(GALLERY_ORIGIN.0, GALLERY_ORIGIN.1)),
             );
             gallery.render(&mut painter);
+            painter.restore();
+        }
+        if drawn.is_ok() {
+            let mut page = doc.page(SHEET.0, SHEET.1);
+            let mut painter = page.painter(book);
+            painter.save();
+            painter.concat(Affine::translate(BOARD_ORIGIN.0, BOARD_ORIGIN.1));
+            board.render(&mut painter);
             painter.restore();
         }
         drawn.and_then(|()| {
@@ -109,6 +133,7 @@ pub fn print_sheet(book: &FontBook) -> Result<PrintSheet, String> {
             GALLERY.1 * GALLERY_SCALE,
         ),
         gallery_scale: GALLERY_SCALE,
+        board: (BOARD_ORIGIN.0, BOARD_ORIGIN.1, BOARD.0, BOARD.1),
     })
 }
 

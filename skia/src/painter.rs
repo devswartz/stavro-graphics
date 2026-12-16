@@ -65,6 +65,9 @@ pub struct SkiaPainter<'a> {
     base: usize,
     /// One entry per open `save` / `save_layer`.
     stack: Vec<Entry>,
+    /// Apply layer masks as an image filter on the layer instead of a
+    /// `DstIn` pass over its pixels (see [SkiaPainter::with_filter_masks]).
+    filter_masks: bool,
 }
 
 /// What the matching `restore` must undo.
@@ -91,7 +94,54 @@ impl<'a> SkiaPainter<'a> {
             errors,
             base,
             stack: Vec::new(),
+            filter_masks: false,
         }
+    }
+
+    /// Masks become part of the layer's image filter (content `DstIn` the
+    /// mask, then the shadow). The PDF Surface uses this: SkPDF has no
+    /// layer pixels to blend a `DstIn` pass into, while it rasterizes a
+    /// filtered layer into an image with a soft mask (/SMask). Raster and
+    /// GPU surfaces keep the direct pass.
+    pub(crate) fn with_filter_masks(mut self) -> Self {
+        self.filter_masks = true;
+        self
+    }
+
+    /// The image filter that keeps the layer content where `mask` covers
+    /// it, in the coordinates current at `save_layer`. `None` (after
+    /// recording an error) for an invalid mask paint or a foreign image.
+    fn mask_filter(&mut self, mask: &Mask) -> Option<skia_safe::ImageFilter> {
+        let coverage = match mask {
+            Mask::Paint(p) => match sk_paint(p) {
+                Ok(p) => {
+                    let shader = p
+                        .shader()
+                        .unwrap_or_else(|| skia_safe::shaders::color(p.color()));
+                    image_filters::shader(shader, None)?
+                }
+                Err(e) => {
+                    self.errors.push(PaintError::InvalidPaint(e));
+                    return None;
+                }
+            },
+            Mask::Image { image, src, dst } => {
+                let errors = self.errors.len();
+                match self.image_rects(image, *src, *dst) {
+                    Some((sk, src_px, dst)) => {
+                        let sampling = self.sampling(&src_px, &dst);
+                        image_filters::image(sk, &src_px, &dst, sampling)?
+                    }
+                    // A foreign image (error recorded).
+                    None if self.errors.len() > errors => return None,
+                    // Nothing of the mask is visible: hide the whole layer.
+                    None => {
+                        image_filters::shader(skia_safe::shaders::color(Color::TRANSPARENT), None)?
+                    }
+                }
+            }
+        };
+        image_filters::blend(BlendMode::DstIn, None, coverage, None)
     }
 
     /// Undo the innermost save or layer (the caller checked there is one).
@@ -402,6 +452,16 @@ impl Painter for SkiaPainter<'_> {
             Blend::Multiply => BlendMode::Multiply,
             Blend::Screen => BlendMode::Screen,
         });
+        let mut mask = layer.mask.clone();
+        let mut input = None;
+        if self.filter_masks {
+            if let Some(m) = mask.take() {
+                input = self.mask_filter(&m);
+                if input.is_none() {
+                    problem.get_or_insert("invalid mask");
+                }
+            }
+        }
         if let Some(s) = &layer.shadow {
             if [s.offset.0, s.offset.1, s.blur]
                 .iter()
@@ -414,12 +474,15 @@ impl Painter for SkiaPainter<'_> {
                     (sigma, sigma),
                     color4f(s.color),
                     None,
-                    None,
+                    input.take(),
                     None,
                 ));
             } else {
                 problem = Some("shadow offset and blur must be finite, blur >= 0");
             }
+        }
+        if let Some(f) = input {
+            p.set_image_filter(f);
         }
         let bounds = layer
             .bounds
@@ -437,10 +500,10 @@ impl Painter for SkiaPainter<'_> {
         if let Some(e) = problem {
             self.errors.push(PaintError::InvalidLayer(e));
         }
-        if layer.mask.is_some() {
+        if mask.is_some() {
             self.canvas.save();
         }
-        self.stack.push(Entry::Layer(layer.mask.clone()));
+        self.stack.push(Entry::Layer(mask));
     }
 
     fn draw_image(&mut self, image: &Image, src: Rect, dst: Rect, opacity: f64) {

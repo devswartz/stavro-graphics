@@ -870,7 +870,10 @@ impl Board {
 
     fn page_panel(&self, p: &mut dyn Painter) {
         let page = self.page_rect();
-        // The moving layer: the page (cached or direct) with its shadow.
+        // The moving layer: the page (cached or direct) over its shadow. The
+        // page is opaque paper, so the shadow is cast by its rectangle alone:
+        // the page itself stays out of the shadow layer, which keeps its
+        // text vector in print (a PDF rasterizes filtered layers).
         p.save_layer(
             &Layer::default()
                 .shadow(Shadow {
@@ -880,8 +883,9 @@ impl Board {
                 })
                 .bounds(page),
         );
-        self.draw_page(p, page, true);
+        p.fill(page, PAPER);
         p.restore();
+        self.draw_page(p, page, true);
         // The thumbnail: the same images at 40%.
         p.save_layer(
             &Layer::default()
@@ -892,8 +896,9 @@ impl Board {
                 })
                 .bounds(THUMB),
         );
-        self.draw_page(p, THUMB, false);
+        p.fill(THUMB, PAPER);
         p.restore();
+        self.draw_page(p, THUMB, false);
         p.stroke_path(&Path::rect(THUMB), &Stroke::new(0.75), &PALE.into());
     }
 }
