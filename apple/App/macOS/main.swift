@@ -14,6 +14,9 @@
 //   ... --viewport-check
 // runs the M3 viewport checks headless and prints the JSON report; exit 1
 // on any failure.
+//   ... --paths-check / --images-check
+// run the M4 path and M5 image/offscreen checks headless and print the JSON
+// report; exit 1 on any failure.
 
 import AppKit
 import StavroGraphicsKit
@@ -52,6 +55,16 @@ if args.contains("--paths-check") {
         exit(0)
     } catch {
         FileHandle.standardError.write(Data("paths check failed: \(error)\n".utf8))
+        exit(1)
+    }
+}
+
+if args.contains("--images-check") {
+    do {
+        print(try ImagesCheck.run())
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data("images check failed: \(error)\n".utf8))
         exit(1)
     }
 }

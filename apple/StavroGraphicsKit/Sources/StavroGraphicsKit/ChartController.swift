@@ -322,6 +322,23 @@ public enum PathsCheck {
     }
 }
 
+/// The M5 image and offscreen checks (cached and direct pages agree at
+/// 1x, 1.25x and 2x, moving the cached page repeats no layout or painting,
+/// an annotation edit refreshes only its cache, a zoom re-renders once at
+/// rest, layer effects, the board's reference capture), run headless
+/// through the engine: the same checks every target runs.
+public enum ImagesCheck {
+    /// The JSON report; throws unless every check passed.
+    public static func run() throws -> String {
+        let report = try imagesCheck()
+        guard let data = report.data(using: .utf8),
+              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              json["pass"] as? Bool == true
+        else { throw EngineError.Layout(message: "images check failed: \(report)") }
+        return report
+    }
+}
+
 extension Frame {
     /// Wrap the opaque RGBA8 frame (top row first) without copying.
     public func makeCGImage() -> CGImage? {

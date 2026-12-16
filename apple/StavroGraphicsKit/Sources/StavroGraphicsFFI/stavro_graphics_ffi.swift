@@ -689,6 +689,13 @@ public protocol ChartEngineProtocol: AnyObject, Sendable {
     func motionSummary()  -> String
     
     /**
+     * The M5 offscreen pool's counters as JSON (`renders`,
+     * `surfaces_created`, `surfaces_reused`, `live_surfaces`): a host can
+     * show that moving the cached page renders nothing offscreen.
+     */
+    func offscreenSummary()  -> String
+    
+    /**
      * Move the page by a view-point delta (drag, pan gesture, scroll).
      */
     func pan(dx: Double, dy: Double, time: Double)  -> Reply
@@ -945,6 +952,20 @@ open func motionSummary() -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_stavro_graphics_ffi_fn_method_chartengine_motion_summary(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The M5 offscreen pool's counters as JSON (`renders`,
+     * `surfaces_created`, `surfaces_reused`, `live_surfaces`): a host can
+     * show that moving the cached page renders nothing offscreen.
+     */
+open func offscreenSummary() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_offscreen_summary(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -3100,6 +3121,21 @@ public func compareInk(expected: String, actual: String) -> String?  {
 })
 }
 /**
+ * Run the M5 image and offscreen checks headless: cached and directly
+ * rendered pages agree at 1x, 1.25x and 2x, moving the cached page repeats
+ * no layout or painting, an annotation edit refreshes only its cache, a
+ * zoom re-renders the caches once at rest, the layer effects (image mask,
+ * multiply, shadow, vignette) and the board's reference capture. Returns
+ * the JSON report; it carries `"pass": true` when every check held.
+ */
+public func imagesCheck()throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeEngineError_lift) {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_func_images_check(uniffiCallStatus
+    )
+})
+}
+/**
  * `stavro-graphics-ffi <version>`, for About boxes and smoke tests.
  */
 public func libraryVersion() -> String  {
@@ -3204,6 +3240,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_stavro_graphics_ffi_checksum_func_compare_ink() != 48308) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_stavro_graphics_ffi_checksum_func_images_check() != 54357) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_stavro_graphics_ffi_checksum_func_library_version() != 29291) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3247,6 +3286,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_motion_summary() != 6390) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_offscreen_summary() != 35113) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_pan() != 40557) {

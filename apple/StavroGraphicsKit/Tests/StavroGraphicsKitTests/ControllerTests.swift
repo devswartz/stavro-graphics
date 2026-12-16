@@ -78,6 +78,14 @@ final class ControllerTests: XCTestCase {
         XCTAssertEqual(glyphs["suffix_identical"] as? Bool, true)
     }
 
+    func testImagesCheckPassesThroughTheEngine() throws {
+        let report = try ImagesCheck.run()
+        let json = try JSONSerialization.jsonObject(with: Data(report.utf8)) as? [String: Any]
+        XCTAssertEqual(json?["pass"] as? Bool, true)
+        let moving = try XCTUnwrap(json?["moving"] as? [String: Any])
+        XCTAssertEqual(moving["page_renders_while_moving"] as? Int, 0)
+    }
+
     func testViewportCheckPassesThroughTheEngine() throws {
         let report = try ViewportCheck.run()
         let json = try JSONSerialization.jsonObject(with: Data(report.utf8)) as? [String: Any]

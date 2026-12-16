@@ -43,7 +43,7 @@ use stavro_graphics_demo::export;
 use stavro_graphics_demo::ink::{self, Control};
 use stavro_graphics_demo::pointers::PointerRouter;
 use stavro_graphics_demo::replay;
-use stavro_graphics_skia::{fonts::bundled, FontBook, RasterSurface};
+use stavro_graphics_skia::{fonts::bundled, FontBook, OffscreenPool, RasterSurface};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -410,6 +410,8 @@ struct Inner {
     view: (f64, f64),
     scale: f64,
     surface: Option<RasterSurface>,
+    /// M5: the board's page caches render into surfaces from this pool.
+    offscreen: OffscreenPool,
     router: PointerRouter,
     layouts: u64,
     renders: u64,
@@ -470,6 +472,7 @@ impl Inner {
             view: (width, height),
             scale,
             surface: None,
+            offscreen: OffscreenPool::new(),
             router: PointerRouter::new(graphics::Rect(0., 0., width, height)),
             layouts: 1,
             renders: 0,
@@ -511,6 +514,13 @@ impl Inner {
                 }
             })?);
         }
+        // M5: re-render stale offscreen caches first (usually nothing; only
+        // while the image board is in view).
+        self.chart
+            .refresh_caches(&mut self.offscreen.raster(&self.book), self.scale)
+            .map_err(|e| EngineError::Render {
+                message: format!("offscreen: {e}"),
+            })?;
         let surface = self.surface.as_mut().expect("surface was just created");
         surface.clear(BACKGROUND);
         {
@@ -891,6 +901,23 @@ impl ChartEngine {
             .unwrap_or_default()
     }
 
+    /// The M5 offscreen pool's counters as JSON (`renders`,
+    /// `surfaces_created`, `surfaces_reused`, `live_surfaces`): a host can
+    /// show that moving the cached page renders nothing offscreen.
+    pub fn offscreen_summary(&self) -> String {
+        self.call(|i| {
+            let s = i.offscreen.stats();
+            serde_json::json!({
+                "renders": s.renders,
+                "surfaces_created": s.surfaces_created,
+                "surfaces_reused": s.surfaces_reused,
+                "live_surfaces": s.live_surfaces,
+            })
+            .to_string()
+        })
+        .unwrap_or_default()
+    }
+
     /// A display-link frame at `time`.
     pub fn frame(&self, time: f64) -> Reply {
         self.input(move |i| i.dispatch(Event::Frame, time))
@@ -1022,6 +1049,22 @@ pub fn paths_check() -> Result<String, EngineError> {
         message: e.to_string(),
     })?;
     stavro_graphics_demo::paths_check::run(&book)
+        .map(|v| v.to_string())
+        .map_err(|message| EngineError::Layout { message })
+}
+
+/// Run the M5 image and offscreen checks headless: cached and directly
+/// rendered pages agree at 1x, 1.25x and 2x, moving the cached page repeats
+/// no layout or painting, an annotation edit refreshes only its cache, a
+/// zoom re-renders the caches once at rest, the layer effects (image mask,
+/// multiply, shadow, vignette) and the board's reference capture. Returns
+/// the JSON report; it carries `"pass": true` when every check held.
+#[uniffi::export]
+pub fn images_check() -> Result<String, EngineError> {
+    let book = bundled::book().map_err(|e| EngineError::Fonts {
+        message: e.to_string(),
+    })?;
+    stavro_graphics_demo::images_check::run(&book)
         .map(|v| v.to_string())
         .map_err(|message| EngineError::Layout { message })
 }

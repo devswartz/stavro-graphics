@@ -298,6 +298,11 @@ RustBuffer uniffi_stavro_graphics_ffi_fn_method_chartengine_key(uint64_t ptr, Ru
 RustBuffer uniffi_stavro_graphics_ffi_fn_method_chartengine_motion_summary(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_METHOD_CHARTENGINE_OFFSCREEN_SUMMARY
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_METHOD_CHARTENGINE_OFFSCREEN_SUMMARY
+RustBuffer uniffi_stavro_graphics_ffi_fn_method_chartengine_offscreen_summary(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_METHOD_CHARTENGINE_PAN
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_METHOD_CHARTENGINE_PAN
 RustBuffer uniffi_stavro_graphics_ffi_fn_method_chartengine_pan(uint64_t ptr, double dx, double dy, double time, RustCallStatus *_Nonnull out_status
@@ -377,6 +382,12 @@ RustBuffer uniffi_stavro_graphics_ffi_fn_func_bundled_fonts(RustCallStatus *_Non
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_COMPARE_INK
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_COMPARE_INK
 RustBuffer uniffi_stavro_graphics_ffi_fn_func_compare_ink(RustBuffer expected, RustBuffer actual, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_IMAGES_CHECK
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_IMAGES_CHECK
+RustBuffer uniffi_stavro_graphics_ffi_fn_func_images_check(RustCallStatus *_Nonnull out_status
+    
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_LIBRARY_VERSION
@@ -693,6 +704,12 @@ uint16_t uniffi_stavro_graphics_ffi_checksum_func_compare_ink(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_IMAGES_CHECK
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_IMAGES_CHECK
+uint16_t uniffi_stavro_graphics_ffi_checksum_func_images_check(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_LIBRARY_VERSION
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_LIBRARY_VERSION
 uint16_t uniffi_stavro_graphics_ffi_checksum_func_library_version(void
@@ -780,6 +797,12 @@ uint16_t uniffi_stavro_graphics_ffi_checksum_method_chartengine_key(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_CHARTENGINE_MOTION_SUMMARY
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_CHARTENGINE_MOTION_SUMMARY
 uint16_t uniffi_stavro_graphics_ffi_checksum_method_chartengine_motion_summary(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_CHARTENGINE_OFFSCREEN_SUMMARY
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_CHARTENGINE_OFFSCREEN_SUMMARY
+uint16_t uniffi_stavro_graphics_ffi_checksum_method_chartengine_offscreen_summary(void
     
 );
 #endif

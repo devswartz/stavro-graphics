@@ -663,3 +663,58 @@ fn five_magnify_samples_settle_exactly_then_scroll_fling_and_catch() {
     );
     assert!(!e.frame(t + 1.).wants_frame);
 }
+
+#[test]
+fn images_check_passes_through_the_ffi() {
+    let report = stavro_graphics_ffi::images_check().expect("images check");
+    let v: serde_json::Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(v["pass"], true, "{report}");
+    assert_eq!(v["moving"]["page_renders_while_moving"], 0, "{report}");
+    assert_eq!(v["idle"]["frames_requested_idle_2s"], 0, "{report}");
+}
+
+fn offscreen(e: &ChartEngine) -> serde_json::Value {
+    serde_json::from_str(&e.offscreen_summary()).unwrap()
+}
+
+/// M5 through the ffi as the Apple hosts drive it: the board's caches are
+/// rendered by the engine's own render call once the board is in view;
+/// sliding the cached page renders nothing offscreen; editing the
+/// annotation re-renders one cache into a recycled surface.
+#[test]
+fn the_engine_refreshes_the_board_caches_only_when_needed() {
+    let e = engine(PageWidth::MacWindow, 800., 600., 1.);
+    e.render().unwrap();
+    assert_eq!(offscreen(&e)["renders"], 0, "the board is out of view");
+    let mut t = 0.;
+    let mut settle = |e: &ChartEngine, t: &mut f64| {
+        for _ in 0..60 {
+            *t += 1. / 60.;
+            e.frame(*t);
+        }
+        e.render().unwrap();
+    };
+    e.key("g".into(), t);
+    settle(&e, &mut t);
+    e.key("j".into(), t);
+    settle(&e, &mut t);
+    let shown = offscreen(&e);
+    assert_eq!(shown["renders"], 2, "page and annotation caches: {shown}");
+    e.render().unwrap();
+    assert_eq!(offscreen(&e), shown, "a repeat frame renders nothing");
+    e.key("y".into(), t);
+    for _ in 0..30 {
+        t += 1. / 60.;
+        e.frame(t);
+        e.render().unwrap();
+    }
+    assert_eq!(offscreen(&e)["renders"], 2, "sliding the cached page");
+    e.key("w".into(), t);
+    e.render().unwrap();
+    let edited = offscreen(&e);
+    assert_eq!(
+        edited["renders"], 3,
+        "the edit re-renders one cache: {edited}"
+    );
+    assert_eq!(edited["surfaces_reused"], 1, "{edited}");
+}

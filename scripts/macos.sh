@@ -103,6 +103,8 @@ package() {
   "$app/Contents/MacOS/Stavro Graphics M0" --viewport-check
   # M4: the vector path checks, run through the app's own engine.
   "$app/Contents/MacOS/Stavro Graphics M0" --paths-check
+  # M5: the image and offscreen checks, run through the app's own engine.
+  "$app/Contents/MacOS/Stavro Graphics M0" --images-check
   (cd "$tmp" && "$app/Contents/MacOS/Stavro Graphics M0" --export-pdf "$pdf" >"$tmp/placements.json")
   validate "$pdf" "$tmp/placements.json"
   echo "Archive: $archive"
