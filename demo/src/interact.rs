@@ -53,6 +53,10 @@ pub struct NavCounts {
     pub started: u64,
     pub finished: u64,
     pub cancelled: u64,
+    /// When navigation last came to rest: the end time of the completion
+    /// that left the viewport with nothing running (a step's scheduled end,
+    /// or the cancel time), not the time of the frame that noticed it.
+    pub rested_at: Option<Duration>,
 }
 
 pub(crate) struct Interaction {
@@ -129,6 +133,11 @@ impl Interaction {
             }
             if Some(c.id) == self.fling {
                 self.fling = None;
+            }
+        }
+        if self.viewport.is_settled() {
+            if let Some(at) = done.iter().map(|c| c.at).max() {
+                self.counts.rested_at = Some(at);
             }
         }
     }

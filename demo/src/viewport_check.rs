@@ -193,6 +193,13 @@ fn five_zooms(
     );
     let settled = settled_at.ok_or(format!("{name}: never settled"))?;
     let due = ms(400);
+    // Rest is the last step's own completion time, exactly 200 ms after
+    // the last sample, whatever frame noticed it.
+    let rested = rig.chart.nav_counts().rested_at;
+    ensure!(
+        rested == Some(due),
+        "{name}: came to rest at {rested:?}, not exactly {due:?}"
+    );
     ensure!(settled >= due, "{name}: settled early at {settled:?}");
     // The first frame at or after 200 ms past the last input settles it.
     let first_due = frames.iter().find(|f| **f >= due).copied();
@@ -213,7 +220,8 @@ fn five_zooms(
             "scale_minus_1_61051": tx.scale - 1.61051,
             "anchor_drift": r9(drift),
             "cursor_page": [r3(back.0), r3(back.1)],
-            "settled_ms": r3(as_ms(settled)),
+            "settled_ms": as_ms(due),
+            "visible_frame_ms": r3(as_ms(settled)),
             "frames": rig.frames,
             "idle_frames": idle,
         }),
@@ -223,10 +231,11 @@ fn five_zooms(
 
 /// A pinch-like stream: fractional factors and a moving anchor every 7 ms
 /// for half a second (as a trackpad or touch pinch delivers them, several
-/// per frame), then nothing. The view settles exactly 200 ms after the
-/// last sample on every schedule, at the state the same requests reach
-/// when applied immediately in order.
-fn continuous(measure: &dyn TextMeasure, name: &str, hz: u64) -> Result<Value, String> {
+/// per frame), then nothing. On every schedule the view comes to rest
+/// (its last step completes) exactly 200 ms after the last sample, at the
+/// state the same requests reach when applied immediately in order; the
+/// rest is visible on the first frame at or after that instant.
+fn continuous(measure: &dyn TextMeasure, name: &str, frames: &[Duration]) -> Result<Value, String> {
     let samples: Vec<(Duration, f64, Point)> = (0..72u64)
         .map(|i| {
             let t = Duration::from_micros(7_000 * i + 300);
@@ -241,11 +250,10 @@ fn continuous(measure: &dyn TextMeasure, name: &str, hz: u64) -> Result<Value, S
         exact.zoom(*a, *f, *t)?;
     }
     let mut rig = Rig::new(measure)?;
-    let frames = steady(hz, 2);
     let mut next = 0;
     let mut settled_at = None;
     let mut finishes = None;
-    for &t in &frames {
+    for &t in frames {
         while next < samples.len() && samples[next].0 <= t {
             let (st, f, a) = samples[next];
             rig.zoom(a, f, st)?;
@@ -265,11 +273,16 @@ fn continuous(measure: &dyn TextMeasure, name: &str, hz: u64) -> Result<Value, S
     );
     let end = rig.chart.viewport().finishes_at();
     ensure!(end.is_none(), "{name}: still running at the end ({end:?})");
+    let rested = rig.chart.nav_counts().rested_at;
+    ensure!(
+        rested == Some(due),
+        "{name}: came to rest at {rested:?}, not exactly {due:?} (last sample + 200 ms)"
+    );
     let settled = settled_at.ok_or(format!("{name}: never settled"))?;
     let first_due = frames.iter().find(|f| **f >= due).copied();
     ensure!(
         Some(settled) == first_due,
-        "{name}: settled at {settled:?}; last sample + 200 ms is {due:?}"
+        "{name}: visible at {settled:?}; first frame at or after {due:?} is {first_due:?}"
     );
     ensure!(
         rig.last_wanted.is_some_and(|w| w < due),
@@ -284,9 +297,10 @@ fn continuous(measure: &dyn TextMeasure, name: &str, hz: u64) -> Result<Value, S
         "schedule": name,
         "samples": samples.len(),
         "last_sample_ms": r3(as_ms(last)),
-        "finishes_ms": r3(as_ms(due)),
-        "settled_ms": r3(as_ms(settled)),
-        "settle_after_last_ms": r3(as_ms(settled - last)),
+        "settled_ms": as_ms(due),
+        "settle_after_last_ms": as_ms(due - last),
+        "visible_frame_ms": r3(as_ms(settled)),
+        "visible_after_last_ms": r3(as_ms(settled - last)),
         "scale": r9(a.scale),
         "immediate_difference": err,
         "idle_frames": idle,
@@ -809,8 +823,15 @@ pub fn run(measure: &dyn TextMeasure) -> Result<Value, String> {
         five.push(report);
     }
     let mut cont = Vec::new();
-    for hz in [30u64, 60, 120, 144] {
-        cont.push(continuous(measure, &format!("{hz}Hz"), hz)?);
+    let mut late_long = late();
+    late_long.extend((60..120).map(|i| Duration::from_nanos(i * 1_000_000_000 / 60)));
+    let mut rates: Vec<(String, Vec<Duration>)> = [30u64, 60, 75, 90, 120, 144, 240]
+        .iter()
+        .map(|hz| (format!("{hz}Hz"), steady(*hz, 2)))
+        .collect();
+    rates.push(("late-frames".into(), late_long));
+    for (name, frames) in &rates {
+        cont.push(continuous(measure, name, frames)?);
     }
     Ok(json!({
         "schema": 1,
@@ -841,9 +862,22 @@ mod tests {
             assert_eq!(case["scale"].as_f64().unwrap(), 1.1 * 1.1 * 1.1 * 1.1 * 1.1);
             assert_eq!(case["idle_frames"], 0);
         }
-        for case in report["continuous"].as_array().unwrap() {
-            let after = case["settle_after_last_ms"].as_f64().unwrap();
-            assert!((200. ..200. + 1000. / 30.).contains(&after), "{case}");
+        for case in report["five_zooms"].as_array().unwrap() {
+            assert_eq!(case["settled_ms"].as_f64().unwrap(), 400., "{case}");
         }
+        let cont = report["continuous"].as_array().unwrap();
+        assert_eq!(cont.len(), 8);
+        for case in cont {
+            // Rest is exactly 200 ms after the last sample on every schedule;
+            // the frame that shows it is the first at or after that.
+            assert_eq!(
+                case["settle_after_last_ms"].as_f64().unwrap(),
+                200.,
+                "{case}"
+            );
+            let visible = case["visible_after_last_ms"].as_f64().unwrap();
+            assert!((200. ..200. + 1000. / 30.).contains(&visible), "{case}");
+        }
+        assert_eq!(cont.last().unwrap()["schedule"], "late-frames");
     }
 }

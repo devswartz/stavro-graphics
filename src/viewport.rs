@@ -493,30 +493,41 @@ mod tests {
 
     /// Run `inputs` (time, action) on a host delivering `frames`: inputs
     /// arrive with their own times before the first frame at or after them.
-    /// Returns the transform at every frame and the settle frame.
+    /// Returns the transform at every frame, the frame that first showed
+    /// the viewport at rest, and the rest time itself: the latest
+    /// completion time reported by that frame's `advance`.
     fn run(
         inputs: &[Input<'_>],
         frames: &[Duration],
         mut each: impl FnMut(&Viewport, Duration),
-    ) -> (Viewport, Vec<(Duration, Transform)>, Option<Duration>) {
+    ) -> Run {
         let mut v = Viewport::new(START);
         let mut next = 0;
         let mut out = Vec::new();
         let mut settled_at = None;
+        let mut rested_at = None;
         for &now in frames {
             while next < inputs.len() && inputs[next].0 <= now {
                 (inputs[next].1)(&mut v, inputs[next].0);
                 next += 1;
             }
-            v.advance(now);
+            let done = v.advance(now);
             each(&v, now);
             out.push((now, v.transform()));
             if next == inputs.len() && v.is_settled() && settled_at.is_none() {
                 settled_at = Some(now);
+                rested_at = done.iter().map(|c| c.at).max();
             }
         }
-        (v, out, settled_at)
+        (v, out, settled_at, rested_at)
     }
+
+    type Run = (
+        Viewport,
+        Vec<(Duration, Transform)>,
+        Option<Duration>,
+        Option<Duration>,
+    );
 
     fn five_zooms() -> Vec<Input<'static>> {
         (0..5)
@@ -536,7 +547,7 @@ mod tests {
         let mut shared: Vec<Vec<(Duration, Transform)>> = Vec::new();
         for hz in [30, 60, 120, 144] {
             let inputs = five_zooms();
-            let (v, out, at) = run(&inputs, &frames(hz, ms(600)), |v, _| {
+            let (v, out, at, rested) = run(&inputs, &frames(hz, ms(600)), |v, _| {
                 // The anchor invariant holds at every sample.
                 assert!(close(v.to_page(CURSOR), doc, 1e-9), "{hz} Hz");
             });
@@ -550,6 +561,7 @@ mod tests {
                 Some(first),
                 "{hz} Hz settles on the first frame at 400 ms"
             );
+            assert_eq!(rested, Some(ms(400)), "{hz} Hz rests at exactly 400 ms");
             shared.push(out);
         }
         // Frame-rate independent: 30 and 120 Hz share instants (every 4th).
@@ -601,8 +613,10 @@ mod tests {
         for schedule in [
             frames(30, ms(1500)),
             frames(60, ms(1500)),
+            frames(90, ms(1500)),
             frames(120, ms(1500)),
             frames(144, ms(1500)),
+            frames(240, ms(1500)),
             late,
         ] {
             let inputs: Vec<(Duration, Owned)> = samples
@@ -616,7 +630,7 @@ mod tests {
                 .collect();
             let refs: Vec<Input<'_>> = inputs.iter().map(|(t, b)| (*t, b.as_ref())).collect();
             let mut finish = None;
-            let (v, out, at) = run(&refs, &schedule, |v, _| {
+            let (v, out, at, rested) = run(&refs, &schedule, |v, _| {
                 if let Some(f) = v.finishes_at() {
                     finish = Some(f);
                 }
@@ -626,6 +640,9 @@ mod tests {
                 Some(last + ms(200)),
                 "settles 200 ms after the last sample"
             );
+            // The completion time is exactly 200 ms after the last sample;
+            // the first frame at or after it is the one that shows it.
+            assert_eq!(rested, Some(last + ms(200)), "rest time");
             let first = *schedule.iter().find(|f| **f >= last + ms(200)).unwrap();
             assert_eq!(at, Some(first));
             // At rest it equals the immediate, in-order application exactly.

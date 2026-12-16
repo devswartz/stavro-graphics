@@ -122,6 +122,8 @@ struct Host {
     /// Smoke mode: microseconds from an injected input event to its frame
     /// being presented (handler, redraw decision, CPU raster, present call).
     latency_us: Vec<u64>,
+    /// The `now` the last injected event was given.
+    injected_at: Duration,
     status: i32,
     error: Option<String>,
 }
@@ -155,6 +157,7 @@ impl Host {
             phase: Phase::Interactive,
             smoke,
             latency_us: Vec::new(),
+            injected_at: Duration::ZERO,
             status: 0,
             error: None,
         })
@@ -384,6 +387,7 @@ impl Host {
     fn inject(&mut self, event: Event<'_>) -> stavro_graphics::Reply {
         let began = Instant::now();
         let now = self.now();
+        self.injected_at = now;
         let reply = self.session.input(event, now);
         self.session.take_redraw();
         self.paint();
@@ -461,13 +465,14 @@ impl Host {
         let mut samples = 0u32;
         let mut keys = 0u32;
         let mut zoomed: Option<Duration> = None;
+        let mut zoom_rested: Option<Duration> = None;
         loop {
             while samples < 5 && self.now() - began >= Duration::from_millis(50) * samples {
-                last_sample = self.now();
                 self.inject(Event::Zoom {
                     anchor: cursor,
                     factor: 1.1,
                 });
+                last_sample = self.injected_at;
                 samples += 1;
             }
             if samples == 5 && zoomed.is_none() && !self.session.wants_frame() {
@@ -479,7 +484,15 @@ impl Host {
                         "zoom settled at {settled_at:?}, not the first frame at or after {due:?}"
                     ),
                 )?;
+                // The rest time is the last step's completion: exactly
+                // 200 ms after the last sample's own time.
+                let rested = self.session.chart().nav_counts().rested_at;
+                check(
+                    rested == Some(due),
+                    format!("zoom came to rest at {rested:?}, not exactly {due:?}"),
+                )?;
                 zoomed = Some(settled_at - last_sample);
+                zoom_rested = rested.map(|r| r - last_sample);
                 let t = self.session.chart().transform();
                 check(
                     t.scale == 1.1 * 1.1 * 1.1 * 1.1 * 1.1,
@@ -549,8 +562,9 @@ impl Host {
             )
         };
         self.navigation = Some(format!(
-            "{{\"navigation\": {{\"zoom_samples\": 5, \"scale\": {}, \"anchor_drift\": {worst_drift:e}, \"zoom_settle_after_last_ms\": {:.1}, \"scrolls\": 3, \"scrolled\": {scrolled}, \"frame_ms\": {}, \"frame_interval_ms\": {}}}}}",
+            "{{\"navigation\": {{\"zoom_samples\": 5, \"scale\": {}, \"anchor_drift\": {worst_drift:e}, \"zoom_rest_after_last_ms\": {:.3}, \"zoom_visible_after_last_ms\": {:.1}, \"scrolls\": 3, \"scrolled\": {scrolled}, \"frame_ms\": {}, \"frame_interval_ms\": {}}}}}",
             t.scale,
+            zoom_rested.unwrap_or_default().as_secs_f64() * 1000.,
             zoomed.unwrap_or_default().as_secs_f64() * 1000.,
             stats(&mut frames),
             stats(&mut intervals),
