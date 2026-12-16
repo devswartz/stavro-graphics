@@ -1,0 +1,15 @@
+# Candidate interface 1
+
+Use one context per host and share the opaque integer ID with the Lab core on the creating thread. Match sg_abi, sg_version and sg_commit before drawing. The identity strings are immutable, NUL terminated and valid while loaded. sg_create(1) returns a nonzero ID. Destroy exactly once. No callbacks or retained user pointers. Stop scheduling on teardown. Drop a pending batch to cancel before rendering.
+
+sg_input(id,n) reserves n writable bytes, maximum 32 MiB. Check for null, fill exactly those bytes and relinquish the pointer before any further SDK call. Call sg_font to copy the supplied TTF or OTF and get its context-local nonzero ID. Zero means invalid font, invalid context or exhausted capacity. sg_advance takes a Unicode scalar and em size and returns horizontal advance in 64ths of a point. Negative means invalid handle or font input. Simple scalar placement only. Complex shaping remains future work.
+
+Upload up to 8192 commands as little-endian groups of eight 32-bit words. Coordinates are signed. Sizes are unsigned. All dimensions except destination dimensions are expressed in 64ths of a point, with positive y down. RGBA uses red in the high byte. Each batch starts on opaque white.
+
+| Operation | Words |
+|---|---|
+| Fill rectangle or axis-aligned rule | 1, x, y, width, height, RGBA, 0, 0 |
+| Replace clip | 2, x, y, width, height, 0, 0, 0 |
+| Glyph | 3, x, baseline, em size, font ID, RGBA, Unicode scalar, 0 |
+
+Call sg_render(id,width,height,format) once per pass. Format 0 returns tightly packed RGBA8 in row order up to 4096 by 4096. Format 1 requires 612 by 792 and returns a one-page vector PDF. The host chooses the destination. The Painter borrow ends before finalization. Return 0 is success, −1 invalid or foreign-thread context, −2 invalid command or dimensions, −3 invalid font and −4 missing glyph. Output is read-only for sg_length bytes until another render or destruction. No SDK memory is freed by the caller. Copy browser views immediately and reacquire memory.buffer after calls that can allocate. Only use trusted bundled fonts and commands.

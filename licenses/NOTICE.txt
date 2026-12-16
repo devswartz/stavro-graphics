@@ -1,0 +1,4 @@
+Stavro Graphics is private software for Scott Schampers.
+ttf-parser 0.25.1 by Yevhenii Reizner, MIT license.
+ab_glyph_rasterizer 0.1.8 by Alex Butler, Apache 2.0.
+Rasterization includes contributions copyright 2015 Google Inc. and 2020 Alex Butler.

@@ -1,0 +1,22 @@
+#ifndef STAVRO_H
+#define STAVRO_H
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+typedef uint32_t SGContext;
+uint32_t sg_abi(void);
+const char *sg_version(void);
+const char *sg_commit(void);
+SGContext sg_create(uint32_t abi);
+int32_t sg_destroy(SGContext id);
+uint8_t *sg_input(SGContext id, uint32_t bytes);
+uint32_t sg_font(SGContext id);
+int32_t sg_advance(SGContext id, uint32_t font, uint32_t scalar, uint32_t size);
+int32_t sg_render(SGContext id, uint32_t width, uint32_t height, uint32_t format);
+const uint8_t *sg_output(SGContext id);
+uint32_t sg_length(SGContext id);
+#ifdef __cplusplus
+}
+#endif
+#endif

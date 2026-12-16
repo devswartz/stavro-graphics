@@ -1,3 +1,3 @@
 # M0 · Open
 
-M0.03 defines the comparison contract. M0.04 is next. No passing revision pair, package pin or verified build yet. The current release gate is closed. See [active task](development/CURRENT_TASK.md) for the next command and [blockers](development/KNOWN_ISSUES.md) for open checks.
+M0.04–06 are active. The safe renderer, C ABI and four candidate packages need verification. No passing pair or Lab pin yet. Check [current task](development/CURRENT_TASK.md) and [results](development/TEST_RESULTS.md).

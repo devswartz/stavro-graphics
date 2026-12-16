@@ -1,0 +1,9 @@
+[package]
+name = "stavro-drawing"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+ab_glyph_rasterizer = "=0.1.8"
+ttf-parser = { version = "=0.25.1", default-features = false, features = ["std", "variable-fonts"] }

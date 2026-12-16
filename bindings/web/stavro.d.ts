@@ -1,0 +1,15 @@
+export interface Graphics {
+  memory: WebAssembly.Memory;
+  sg_abi(): number;
+  sg_version(): number;
+  sg_commit(): number;
+  sg_create(abi: number): number;
+  sg_destroy(id: number): number;
+  sg_input(id: number, bytes: number): number;
+  sg_font(id: number): number;
+  sg_advance(id: number, font: number, scalar: number, size: number): number;
+  sg_render(id: number, width: number, height: number, format: number): number;
+  sg_output(id: number): number;
+  sg_length(id: number): number;
+}
+export function loadGraphics(url?: URL): Promise<Graphics>;

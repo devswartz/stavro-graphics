@@ -1,0 +1,334 @@
+#![forbid(unsafe_code)]
+//! One display list for screen and vector destinations. Units are 1/64 point.
+use ab_glyph_rasterizer::{point, Point, Rasterizer};
+use std::fmt::Write;
+use ttf_parser::{Face, OutlineBuilder};
+
+mod pdf;
+#[derive(Debug, PartialEq)]
+pub enum Error {
+    Invalid,
+    Font,
+    MissingGlyph,
+}
+type Result<T> = std::result::Result<T, Error>;
+pub type Command = [u32; 8];
+type Rect = [f32; 4];
+
+#[derive(Default)]
+pub struct Fonts(Vec<Vec<u8>>);
+impl Fonts {
+    pub fn insert(&mut self, bytes: &[u8]) -> Result<u32> {
+        if self.0.len() >= 16 || bytes.len() > 32 * 1024 * 1024 {
+            return Err(Error::Invalid);
+        }
+        Face::parse(bytes, 0).map_err(|_| Error::Font)?;
+        self.0.push(bytes.to_vec());
+        Ok(self.0.len() as u32)
+    }
+    fn face(&self, id: u32) -> Result<Face<'_>> {
+        let raw = self.0.get(id.wrapping_sub(1) as usize).ok_or(Error::Font)?;
+        Face::parse(raw, 0).map_err(|_| Error::Font)
+    }
+    pub fn advance(&self, id: u32, scalar: u32, size: u32) -> Result<u32> {
+        if !(1..=32768).contains(&size) {
+            return Err(Error::Invalid);
+        }
+        let f = self.face(id)?;
+        let g = f
+            .glyph_index(char::from_u32(scalar).ok_or(Error::Invalid)?)
+            .ok_or(Error::MissingGlyph)?;
+        let em = u32::from(f.units_per_em());
+        Ok((u32::from(f.glyph_hor_advance(g).ok_or(Error::MissingGlyph)?) * size + em / 2) / em)
+    }
+}
+
+pub enum Surface {
+    Pixels {
+        width: usize,
+        height: usize,
+        rgba: Vec<u8>,
+    },
+    Letter(String),
+}
+impl Surface {
+    pub fn new(width: usize, height: usize, vector: bool) -> Result<Self> {
+        if vector {
+            if (width, height) != (612, 792) {
+                return Err(Error::Invalid);
+            }
+            Ok(Self::Letter(String::new()))
+        } else if (1..=4096).contains(&width) && (1..=4096).contains(&height) {
+            Ok(Self::Pixels {
+                width,
+                height,
+                rgba: vec![255; width * height * 4],
+            })
+        } else {
+            Err(Error::Invalid)
+        }
+    }
+    pub fn finish(self) -> Vec<u8> {
+        match self {
+            Self::Letter(content) => pdf::document(content),
+            Self::Pixels { rgba, .. } => rgba,
+        }
+    }
+}
+
+pub struct Painter<'a> {
+    surface: &'a mut Surface,
+    fonts: &'a Fonts,
+    clip: Rect,
+}
+pub trait View {
+    fn draw(&self, p: &mut Painter<'_>) -> Result<()>;
+}
+impl View for [Command] {
+    fn draw(&self, p: &mut Painter<'_>) -> Result<()> {
+        for &[op, x, y, w, h, color, extra, reserved] in self {
+            if reserved != 0
+                || (x as i32).unsigned_abs() > 524288
+                || (y as i32).unsigned_abs() > 524288
+            {
+                return Err(Error::Invalid);
+            }
+            let (x, y) = (x as i32 as f32 / 64., y as i32 as f32 / 64.);
+            match op {
+                1 | 2 if w <= 524288 && h <= 524288 && extra == 0 => {
+                    let r = [x, y, x + w as f32 / 64., y + h as f32 / 64.];
+                    if op == 1 {
+                        p.fill(r, color, None)
+                    } else {
+                        p.clip = r;
+                    }
+                }
+                3 if (1..=32768).contains(&w) => p.glyph(x, y, w as f32 / 64., h, extra, color)?,
+                _ => return Err(Error::Invalid),
+            }
+        }
+        Ok(())
+    }
+}
+pub fn render(
+    view: &[Command],
+    fonts: &Fonts,
+    width: usize,
+    height: usize,
+    vector: bool,
+) -> Result<Vec<u8>> {
+    if view.is_empty() || view.len() > 8192 {
+        return Err(Error::Invalid);
+    }
+    let mut surface = Surface::new(width, height, vector)?;
+    view.draw(&mut Painter {
+        surface: &mut surface,
+        fonts,
+        clip: [0., 0., width as f32, height as f32],
+    })?;
+    Ok(surface.finish())
+}
+#[derive(Default)]
+struct Path {
+    segments: Vec<Segment>,
+    cursor: Point,
+    start: Point,
+    x: f32,
+    y: f32,
+    k: f32,
+}
+enum Segment {
+    M(Point),
+    L(Point, Point),
+    C(Point, Point, Point, Point),
+    Close(Point, Point),
+}
+impl Path {
+    fn pt(&self, x: f32, y: f32) -> Point {
+        point(self.x + x * self.k, self.y - y * self.k)
+    }
+}
+impl OutlineBuilder for Path {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.cursor = self.pt(x, y);
+        self.start = self.cursor;
+        self.segments.push(Segment::M(self.cursor))
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        let q = self.pt(x, y);
+        self.segments.push(Segment::L(self.cursor, q));
+        self.cursor = q;
+    }
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        let q = self.pt(x1, y1);
+        let b = self.pt(x, y);
+        let c = |a: Point| point((a.x + 2. * q.x) / 3., (a.y + 2. * q.y) / 3.);
+        self.segments
+            .push(Segment::C(self.cursor, c(self.cursor), c(b), b));
+        self.cursor = b;
+    }
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        let b = self.pt(x, y);
+        self.segments
+            .push(Segment::C(self.cursor, self.pt(x1, y1), self.pt(x2, y2), b));
+        self.cursor = b;
+    }
+    fn close(&mut self) {
+        self.segments.push(Segment::Close(self.cursor, self.start));
+        self.cursor = self.start;
+    }
+}
+impl Painter<'_> {
+    fn glyph(&mut self, x: f32, y: f32, size: f32, id: u32, scalar: u32, color: u32) -> Result<()> {
+        let font = self.fonts.face(id)?;
+        let ch = char::from_u32(scalar).ok_or(Error::Invalid)?;
+        let glyph = font.glyph_index(ch).ok_or(Error::MissingGlyph)?;
+        if ch.is_whitespace() {
+            return Ok(());
+        }
+        let k = size / font.units_per_em() as f32;
+        let mut path = Path {
+            x,
+            y,
+            k,
+            ..Path::default()
+        };
+        let b = font
+            .outline_glyph(glyph, &mut path)
+            .ok_or(Error::MissingGlyph)?;
+        let r = [
+            (x + k * b.x_min as f32).floor() - 1.,
+            (y - k * b.y_max as f32).floor() - 1.,
+            (x + k * b.x_max as f32).ceil() + 1.,
+            (y - k * b.y_min as f32).ceil() + 1.,
+        ];
+        if r[2] - r[0] > 2048. || r[3] - r[1] > 2048. {
+            return Err(Error::Invalid);
+        }
+        self.fill(r, color, Some(path));
+        Ok(())
+    }
+    fn fill(&mut self, r: Rect, color: u32, path: Option<Path>) {
+        let [x, y, right, bottom] = r;
+        let [l, t, h, v] = self.clip;
+        let [red, green, blue, a] = color.to_be_bytes();
+        match self.surface {
+            Surface::Letter(s) => {
+                let _ = writeln!(
+                    s,
+                    "q {l} {t} {} {} re W n /A{a} gs {:.6} {:.6} {:.6} rg",
+                    h - l,
+                    v - t,
+                    red as f32 / 255.,
+                    green as f32 / 255.,
+                    blue as f32 / 255.
+                );
+                if let Some(path) = path {
+                    for op in path.segments {
+                        let _ = match op {
+                            Segment::M(p) => writeln!(s, "{:.4} {:.4} m", p.x, p.y),
+                            Segment::L(_, p) => writeln!(s, "{:.4} {:.4} l", p.x, p.y),
+                            Segment::C(_, u, w, p) => writeln!(
+                                s,
+                                "{:.4} {:.4} {:.4} {:.4} {:.4} {:.4} c",
+                                u.x, u.y, w.x, w.y, p.x, p.y
+                            ),
+                            Segment::Close(..) => writeln!(s, "h"),
+                        };
+                    }
+                } else {
+                    let _ = writeln!(s, "{x} {y} {} {} re", right - x, bottom - y);
+                }
+                s.push_str("f Q\n")
+            }
+            Surface::Pixels {
+                width,
+                height,
+                rgba,
+            } => {
+                let mut blend = |i: usize, j: usize, coverage: f32| {
+                    if i >= *width || j >= *height {
+                        return;
+                    }
+                    let (cx, cy) = (i as f32 + 0.5, j as f32 + 0.5);
+                    if cx < l || cy < t || cx >= h || cy >= v {
+                        return;
+                    }
+                    let alpha = (a as f32 * coverage.clamp(0., 1.)).round() as u32;
+                    let offset = 4 * (j * *width + i);
+                    for (ch, src) in [red, green, blue].into_iter().enumerate() {
+                        let dst = &mut rgba[offset + ch];
+                        *dst =
+                            ((src as u32 * alpha + *dst as u32 * (255 - alpha) + 127) / 255) as u8;
+                    }
+                };
+                if let Some(path) = path {
+                    let mut mask = Rasterizer::new((right - x) as usize, (bottom - y) as usize);
+                    let local = |p: Point| point(p.x - x, p.y - y);
+                    for op in path.segments {
+                        match op {
+                            Segment::M(_) => (),
+                            Segment::L(a, b) | Segment::Close(a, b) => {
+                                mask.draw_line(local(a), local(b))
+                            }
+                            Segment::C(a, b, c, d) => {
+                                mask.draw_cubic(local(a), local(b), local(c), local(d))
+                            }
+                        }
+                    }
+                    mask.for_each_pixel_2d(|i, j, cov| {
+                        let (i, j) = (i as i32 + x as i32, j as i32 + y as i32);
+                        if i >= 0 && j >= 0 {
+                            blend(i as usize, j as usize, cov)
+                        }
+                    });
+                } else {
+                    for j in y.floor() as usize..(bottom.ceil() as usize).min(*height) {
+                        for i in x.floor() as usize..(right.ceil() as usize).min(*width) {
+                            let overlap =
+                                |i: usize, a: f32, b: f32| b.min(i as f32 + 1.) - a.max(i as f32);
+                            blend(i, j, overlap(i, x, right) * overlap(j, y, bottom))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const RED: Command = [1, 0, 0, 128, 128, 0xff000080, 0, 0];
+    #[test]
+    fn clip_and_opacity() {
+        let pixels = render(
+            &[[2, 64, 0, 64, 64, 0, 0, 0], RED],
+            &Fonts::default(),
+            2,
+            2,
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            pixels,
+            [255, 255, 255, 255, 255, 127, 127, 255, 255, 255, 255, 255, 255, 255, 255, 255]
+        );
+    }
+    #[test]
+    fn bad_inputs() {
+        let mut f = Fonts::default();
+        assert_eq!(f.insert(b"broken"), Err(Error::Font));
+        assert_eq!(render(&[RED], &f, 0, 1, false), Err(Error::Invalid));
+        assert_eq!(render(&[[9; 8]], &f, 1, 1, false), Err(Error::Invalid));
+        assert_eq!(render(&[RED], &f, 1, 1, true), Err(Error::Invalid));
+    }
+    #[test]
+    fn letter_vectors() {
+        let data =
+            String::from_utf8(render(&[RED], &Fonts::default(), 612, 792, true).unwrap()).unwrap();
+        assert!(
+            data.contains("0 0 2 2 re") && data.contains("612 792") && data.ends_with("%%EOF\n")
+        )
+    }
+}

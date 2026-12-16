@@ -7,3 +7,5 @@
 | Pending | All four builds and clean consumption | Actions | Unrun |
 
 These setup checks do not verify runtime behavior. No physical checks or runner costs recorded yet.
+
+M0.04–05. Rustfmt parsed and formatted the portable renderer and ABI. SHA-256 verified both dependency archives against Cargo.lock. Compilation and runtime tests pending Actions.

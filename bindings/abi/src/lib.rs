@@ -1,0 +1,149 @@
+//! The SDK owns every allocation. No caller pointer is dereferenced here.
+use stavro_drawing::{render, Command, Error, Fonts};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    ptr,
+    sync::atomic::{AtomicU32, Ordering},
+};
+const ABI: u32 = 1;
+static NEXT: AtomicU32 = AtomicU32::new(1);
+#[derive(Default)]
+struct Context {
+    fonts: Fonts,
+    input: Vec<u8>,
+    output: Vec<u8>,
+}
+thread_local! {static LIVE:RefCell<HashMap<u32,Context>>=RefCell::new(HashMap::new());}
+fn with<T>(id: u32, invalid: T, f: impl FnOnce(&mut Context) -> T) -> T {
+    LIVE.with(|m| m.borrow_mut().get_mut(&id).map_or(invalid, f))
+}
+#[no_mangle]
+pub extern "C" fn sg_abi() -> u32 {
+    ABI
+}
+#[no_mangle]
+pub extern "C" fn sg_version() -> *const u8 {
+    concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr()
+}
+#[no_mangle]
+pub extern "C" fn sg_commit() -> *const u8 {
+    concat!(env!("SG_REVISION"), "\0").as_ptr()
+}
+#[no_mangle]
+pub extern "C" fn sg_create(abi: u32) -> u32 {
+    if abi != ABI {
+        return 0;
+    }
+    let Ok(id) = NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+    else {
+        return 0;
+    };
+    LIVE.with(|m| {
+        m.borrow_mut().insert(id, Context::default());
+    });
+    id
+}
+#[no_mangle]
+pub extern "C" fn sg_destroy(id: u32) -> i32 {
+    LIVE.with(|m| {
+        if m.borrow_mut().remove(&id).is_some() {
+            0
+        } else {
+            -1
+        }
+    })
+}
+#[no_mangle]
+pub extern "C" fn sg_input(id: u32, bytes: u32) -> *mut u8 {
+    with(id, ptr::null_mut(), |ctx| {
+        ctx.input.clear();
+        if bytes == 0 || bytes > 32 * 1024 * 1024 {
+            return ptr::null_mut();
+        }
+        ctx.input.resize(bytes as usize, 0);
+        ctx.input.as_mut_ptr()
+    })
+}
+#[no_mangle]
+pub extern "C" fn sg_font(id: u32) -> u32 {
+    with(id, 0, |ctx| ctx.fonts.insert(&ctx.input).unwrap_or(0))
+}
+#[no_mangle]
+pub extern "C" fn sg_advance(id: u32, font: u32, ch: u32, size: u32) -> i32 {
+    with(id, -1, |ctx| {
+        ctx.fonts.advance(font, ch, size).map_or(-2, |v| v as i32)
+    })
+}
+#[no_mangle]
+pub extern "C" fn sg_render(id: u32, width: u32, height: u32, format: u32) -> i32 {
+    with(id, -1, |ctx| {
+        ctx.output.clear();
+        if format > 1 || ctx.input.len() % 32 != 0 || ctx.input.len() > 8192 * 32 {
+            return -2;
+        }
+        let ops: Vec<Command> = ctx
+            .input
+            .chunks_exact(32)
+            .map(|chunk| {
+                std::array::from_fn(|i| {
+                    let j = i * 4;
+                    u32::from_le_bytes([chunk[j], chunk[j + 1], chunk[j + 2], chunk[j + 3]])
+                })
+            })
+            .collect();
+        match render(
+            &ops,
+            &ctx.fonts,
+            width as usize,
+            height as usize,
+            format == 1,
+        ) {
+            Ok(data) => {
+                ctx.output = data;
+                0
+            }
+            Err(Error::Invalid) => -2,
+            Err(Error::Font) => -3,
+            Err(Error::MissingGlyph) => -4,
+        }
+    })
+}
+#[no_mangle]
+pub extern "C" fn sg_output(id: u32) -> *const u8 {
+    with(id, ptr::null(), |ctx| {
+        if ctx.output.is_empty() {
+            ptr::null()
+        } else {
+            ctx.output.as_ptr()
+        }
+    })
+}
+#[no_mangle]
+pub extern "C" fn sg_length(id: u32) -> u32 {
+    with(id, 0, |ctx| ctx.output.len() as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn lifetime() {
+        assert_eq!(sg_create(ABI + 1), 0);
+        let id = sg_create(ABI);
+        assert_ne!(id, 0);
+        assert!(sg_input(id, 0).is_null());
+        assert!(sg_input(id, u32::MAX).is_null());
+        assert!(!sg_input(id, 7).is_null());
+        assert_eq!(sg_render(id, 1, 1, 0), -2);
+        assert_eq!(sg_font(id), 0);
+        assert_eq!(
+            std::thread::spawn(move || sg_destroy(id)).join().unwrap(),
+            -1
+        );
+        assert_eq!(sg_destroy(id), 0);
+        assert_eq!(sg_destroy(id), -1);
+        assert!(sg_output(id).is_null());
+        assert_eq!(sg_render(id, 1, 1, 0), -1);
+    }
+}
