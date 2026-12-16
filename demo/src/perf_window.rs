@@ -79,17 +79,17 @@ impl WindowHost {
         let (Some(nw), Some(nh)) = (NonZeroU32::new(w), NonZeroU32::new(h)) else {
             return Err("empty window".into());
         };
-        self.surface
-            .resize(nw, nh)
-            .map_err(|e| format!("resize surface: {e}"))?;
-        let mut buffer = self
-            .surface
-            .buffer_mut()
-            .map_err(|e| format!("buffer: {e}"))?;
-        for (dst, px) in buffer.iter_mut().zip(pixels.data.as_chunks::<4>().0) {
-            *dst = (u32::from(px[0]) << 16) | (u32::from(px[1]) << 8) | u32::from(px[2]);
-        }
-        buffer.present().map_err(|e| format!("present: {e}"))
+        let surface = &mut self.surface;
+        drain_autoreleased(|| {
+            surface
+                .resize(nw, nh)
+                .map_err(|e| format!("resize surface: {e}"))?;
+            let mut buffer = surface.buffer_mut().map_err(|e| format!("buffer: {e}"))?;
+            for (dst, px) in buffer.iter_mut().zip(pixels.data.as_chunks::<4>().0) {
+                *dst = (u32::from(px[0]) << 16) | (u32::from(px[1]) << 8) | u32::from(px[2]);
+            }
+            buffer.present().map_err(|e| format!("present: {e}"))
+        })
     }
 }
 
@@ -136,6 +136,21 @@ impl PerfHost for WindowHost {
     fn offscreen_stats(&self) -> OffscreenStats {
         self.pool.stats()
     }
+}
+
+/// Run one present inside an autorelease pool on macOS. softbuffer's
+/// present makes a `CGImage` and a Core Animation transaction each frame;
+/// the suite runs inside one winit callback, so without a pool of its own
+/// they would live until the suite returned and show up as growth between
+/// runs (the macOS app does the same in `LayerPerfPresenter`).
+#[cfg(target_os = "macos")]
+fn drain_autoreleased<T>(f: impl FnOnce() -> T) -> T {
+    objc2::rc::autoreleasepool(|_| f())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn drain_autoreleased<T>(f: impl FnOnce() -> T) -> T {
+    f()
 }
 
 struct App {
