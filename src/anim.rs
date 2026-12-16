@@ -334,6 +334,22 @@ impl<T: Animatable> Track<T> {
         })
     }
 
+    /// One running contribution's presented share at `t` (read-only), or
+    /// `None` if it is not running. Lets a caller compose contributions
+    /// itself instead of summing them (see [crate::viewport]).
+    pub fn share_of(&self, id: AnimationId, t: Duration) -> Option<T> {
+        self.items.iter().find(|c| c.id == id).map(|c| c.share(t))
+    }
+
+    /// Where one running contribution comes to rest: its delta if it runs
+    /// forward, zero if it was reversed. `None` if it is not running.
+    pub fn heading_of(&self, id: AnimationId) -> Option<T> {
+        self.items.iter().find(|c| c.id == id).map(|c| match c.run {
+            Run::Forward { .. } => c.delta,
+            Run::Back { .. } => T::zero(),
+        })
+    }
+
     /// No contribution is running: the view needs no further frames for it.
     pub fn is_settled(&self) -> bool {
         self.items.is_empty()

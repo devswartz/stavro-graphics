@@ -1,5 +1,6 @@
 //! Stavro Graphics provides two portable traits, [View] and [Painter], and a
-//! portable text measurement trait, [TextMeasure].
+//! portable text measurement trait, [TextMeasure]. [anim] animates values
+//! and [viewport] is an optional zoomable, scrollable page transform.
 //!
 //! The host handles input and timing and owns a backend-specific Surface.
 //! The view borrows a painter for one render call. A backend implements
@@ -14,6 +15,7 @@ pub mod anim;
 pub mod pointer;
 pub mod recording;
 mod text;
+pub mod viewport;
 
 pub use pointer::{PointerId, PointerKind, PointerPhase, PointerSample, Tilt, VelocityTracker};
 
@@ -157,6 +159,21 @@ pub enum Event<'a> {
     Pan {
         delta: Point,
     },
+    /// A discrete scroll step (a mouse-wheel notch, a line or page step) by
+    /// `delta` view units. Positive y scrolls toward the end of the
+    /// document (the content moves up), as a wheel's delta. Continuous,
+    /// direct-manipulation scrolling (a trackpad's pixel deltas) is
+    /// [Event::Pan]. A view may ease scroll steps.
+    Scroll {
+        delta: Point,
+    },
+    /// The end of a pan gesture (the drag or two-finger scroll lifted) with
+    /// the release velocity in view units per second, in the direction of
+    /// [Event::Pan]. A view may continue the motion (inertial panning).
+    /// Hosts whose OS already sends momentum as more pans report zero.
+    PanEnd {
+        velocity: Point,
+    },
     /// One committed pointer sample (mouse, touch or pen). Coalesced
     /// samples are sent one by one, in order, each at its own time.
     Pointer(PointerSample),
@@ -188,6 +205,12 @@ pub trait View {
     fn on_pan(&mut self, _delta: Point, _now: Duration) -> Reply {
         Reply::default()
     }
+    fn on_scroll(&mut self, _delta: Point, _now: Duration) -> Reply {
+        Reply::default()
+    }
+    fn on_pan_end(&mut self, _velocity: Point, _now: Duration) -> Reply {
+        Reply::default()
+    }
     fn on_pointer(&mut self, _sample: PointerSample, _now: Duration) -> Reply {
         Reply::default()
     }
@@ -208,6 +231,8 @@ pub fn dispatch(view: &mut dyn View, event: Event<'_>, now: Duration) -> Reply {
         Event::Key(k) => view.on_key(k, now),
         Event::Zoom { anchor, factor } => view.on_zoom(anchor, factor, now),
         Event::Pan { delta } => view.on_pan(delta, now),
+        Event::Scroll { delta } => view.on_scroll(delta, now),
+        Event::PanEnd { velocity } => view.on_pan_end(velocity, now),
         Event::Pointer(sample) => view.on_pointer(sample, now),
         Event::Predicted { id, points } => view.on_predicted(id, points, now),
         Event::Frame => view.on_frame(now),
