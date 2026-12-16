@@ -308,15 +308,23 @@ pub struct Annotation {
     renders: Cell<u64>,
 }
 
+/// Snap a generated coordinate to 1/1024 unit. Trigonometry is not
+/// correctly rounded, so `sin` and `cos` may differ in the last bit between
+/// the native and wasm builds; snapping keeps the recorded ops (and the web
+/// parity dump) identical on every target. 1/1024 unit is far below a pixel.
+fn snap(v: f64) -> f64 {
+    (v * 1024.).round() / 1024.
+}
+
 /// A hand-drawn wobble: `n` points of `f(t)` for t in 0..=1, nudged by a
-/// smooth deterministic tremor.
+/// smooth deterministic tremor, snapped to the [snap] grid.
 fn hand(n: usize, seed: f64, f: impl Fn(f64) -> Point) -> Vec<Point> {
     (0..=n)
         .map(|i| {
             let t = i as f64 / n as f64;
             let Point(x, y) = f(t);
             let j = 0.7 * (t * 23. + seed).sin() + 0.4 * (t * 41. + 2. * seed).sin();
-            Point(x + 0.5 * j, y + j)
+            Point(snap(x + 0.5 * j), snap(y + j))
         })
         .collect()
 }
@@ -930,7 +938,7 @@ fn five_point_star(c: Point, r: f64, inner: f64) -> Path {
         .map(|i| {
             let a = -FRAC_PI_2 + f64::from(i) * PI / 5.;
             let k = if i % 2 == 0 { r } else { inner };
-            Point(c.0 + k * a.cos(), c.1 + k * a.sin())
+            Point(snap(c.0 + k * a.cos()), snap(c.1 + k * a.sin()))
         })
         .collect();
     Path::polygon(&pts)
