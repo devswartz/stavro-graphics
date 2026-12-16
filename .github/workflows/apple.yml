@@ -158,6 +158,13 @@ jobs:
           path: dist/macos/m8/
           if-no-files-found: error
 
+      - name: Upload the M9 comparison files (page PDFs and overlay sheets, PNGs at 72/144/300 dpi, preview capture, draw ops, print reports)
+        uses: actions/upload-artifact@v7
+        with:
+          name: m9-comparison-macos-arm64-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/macos/m9/
+          if-no-files-found: error
+
       - name: Upload the macOS app
         id: app
         uses: actions/upload-artifact@v7
