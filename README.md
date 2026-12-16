@@ -5,3 +5,7 @@ The SDK owns portable drawing, resource lifetimes and graphics adapters. Keep th
 Private development for Scott Schampers. M0 is open. No release is accepted.
 
 Read [status](STATUS.md), the [architecture decisions](docs/DECISIONS.md) and the [M0–M11 specification](docs/DIRECTIVE.md). This project builds on GitHub Actions. From the Actions tab select the four-target workflow and the candidate branch once the workflow is installed. Local compilation is outside the current plan.
+
+## Build and inspect a candidate
+
+See [ABI 1](docs/API.md). The SDK workflow sets SG_REVISION to the checkout SHA, installs Rust 1.89.0, runs `cargo test --workspace --locked`, and invokes `python3 scripts/candidate.py <windows|macos|linux|web>` on matching hosts. Select the SDK candidate workflow for diagnosis once installed on main. A trusted development push assembles all four archives and a digest manifest. A candidate prerelease does not indicate milestone acceptance.

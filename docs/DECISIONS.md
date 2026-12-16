@@ -4,3 +4,5 @@
 2. Prove the package boundary with a deterministic CPU drawing pass before choosing accelerated renderers. This permits byte-level comparison of the first picture. It does not establish GPU performance. Evaluate Skia and WebGL 2 as M0 expands.
 3. Keep application policy in Lab Rust. Pass resource IDs, draw batches and events across the public interface and share one SDK instance per host. Platform glue only presents the output. Use pinned private assets and a trusted transfer step isolated from consumer jobs.
 4. Require explicit approval for scope, access or billing changes. Local and remote branches must share the same commit IDs. No other implementation is part of the project.
+
+5. Host the same archives on a private GitHub prerelease and in a private GitHub Packages npm bundle. Give Lab Actions package read access only. This adds a transfer copy but keeps SDK repository access out of Lab. Use pinned actions and publish only for owner pushes to the designated development branch. Other runs are diagnostic.

@@ -1,0 +1,94 @@
+"""Package only an explicitly listed SDK payload. Never copy a checkout or target tree."""
+import hashlib, json, os, platform, shutil, subprocess, sys, tomllib, zipfile
+from pathlib import Path
+
+REPO = 'scott1717/stavro-graphics'
+PACKAGE = '@scott1717/stavro-graphics-sdk'
+TARGETS = {'windows':'x86_64-pc-windows-msvc', 'linux':'x86_64-unknown-linux-gnu',
+           'macos':'aarch64-apple-darwin', 'web':'wasm32-unknown-unknown'}
+OUT=Path('dist')
+def run(*args):
+    subprocess.run(args,check=True)
+def sha(p):
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+def build(name,version,rev):
+    target=TARGETS[name]
+    if name!='web' and ('host: '+target) not in subprocess.check_output(['rustc','-vV'],text=True):
+        raise ValueError('Wrong native architecture')
+    run('cargo','fmt','--all','--','--check')
+    run('cargo','test','--workspace','--locked')
+    if name=='web':
+        run('rustup','target','add',target)
+    run('cargo','build','-p','stavro','--locked','--release','--target',target)
+    base=Path('target')/target/'release'
+    dest=Path('build')/name
+    dest.mkdir(parents=True)
+    shutil.copytree('licenses',dest/'licenses')
+    shutil.copy2('docs/API.md',dest)
+    if name=='web':
+        shutil.copytree('bindings/web',dest,dirs_exist_ok=True)
+        shutil.copy2(base/'stavro.wasm',dest)
+    else:
+        include=dest/'include'
+        shutil.copytree('bindings/include',include)
+        if name=='windows':
+            for f in ['stavro.dll','stavro.pdb']:
+                shutil.copy2(base/f,dest)
+            shutil.copy2(base/'stavro.dll.lib',dest/'stavro.lib')
+        if name=='linux':
+            shutil.copy2(base/'libstavro.so',dest)
+            (dest/'dependencies.txt').write_bytes(subprocess.check_output(['ldd',dest/'libstavro.so']))
+        if name=='macos':
+            (include/'module.modulemap').write_text('module StavroC { header "stavro.h" export * }\n')
+            dylib=dest/'libstavro.dylib'
+            shutil.copy2(base/dylib.name,dylib)
+            run('install_name_tool','-id','@rpath/libstavro.dylib',dylib)
+            run('codesign','--force','--sign','-',dylib)
+            run('dsymutil',dylib,'-o',dest/'libstavro.dylib.dSYM')
+            run('xcodebuild','-create-xcframework','-library',dylib.resolve(),'-headers',include.resolve(),
+                '-output',(dest/'Stavro.xcframework').resolve())
+            shutil.copy2('bindings/swift/Stavro.swift',dest)
+    meta=dict(commit=rev,abi=1,version=version,target=target)
+    (dest/'identity.json').write_text(json.dumps(meta,indent=2)+'\n')
+    OUT.mkdir(exist_ok=True)
+    with zipfile.ZipFile(OUT/f'{name}.zip','w',zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(dest.rglob('*')):
+            if f.is_file(): z.write(f,f.relative_to(dest))
+
+def publish(version,rev):
+    payloads={}
+    tag='v'+version
+    for name,target in TARGETS.items():
+        p=OUT/f'{name}.zip'
+        with zipfile.ZipFile(p) as z:
+            meta=json.loads(z.read('identity.json'))
+            if meta!=dict(commit=rev,abi=1,version=version,target=target) or z.testzip():
+                raise ValueError(f'Archive identity mismatch for {name}')
+        url=f'https://github.com/{REPO}/releases/download/{tag}/{p.name}'
+        payloads[name]=dict(target=target,file=p.name,url=url,sha256=sha(p))
+    pin=dict(version=version,abi=1,commit=rev,package=PACKAGE,targets=payloads)
+    pinfile=OUT/'graphics-version.json'
+    pinfile.write_text(json.dumps(pin,indent=2)+'\n')
+    files=[pinfile,*sorted(OUT.glob('*.zip'))]
+    (OUT/'package.json').write_text(json.dumps(dict(name=PACKAGE,version=version,files=[p.name for p in files],
+        repository={'type':'git','url':f'git+https://github.com/{REPO}.git'},
+        publishConfig={'registry':'https://npm.pkg.github.com'})))
+    with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as report:
+        report.write(f'Candidate `{version}` from `{rev}` · ABI 1\n\n')
+        for n,m in payloads.items():
+            report.write(f"- [{n}]({m['url']}) · `{m['sha256']}`\n")
+    # Reject reruns with a reused version. Never overwrite an earlier release.
+    run('gh','release','create',tag,'--repo',REPO,'--target',rev,'--prerelease','--title',
+        'Stavro Graphics '+version,'--notes','Private M0 candidate. Acceptance pending.\n\n'+json.dumps(pin,indent=2),*files)
+    # Only the published SDK binaries and public headers travel through the npm registry.
+    config=Path(os.environ['RUNNER_TEMP'])/'stavro.npmrc'
+    config.write_text('//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}\n')
+    os.environ['NPM_CONFIG_USERCONFIG']=str(config)
+    subprocess.run(['npm','publish','--ignore-scripts','--registry=https://npm.pkg.github.com',
+                    '--tag','candidate'],cwd=OUT,check=True)
+if __name__=='__main__':
+    if os.environ.get('GITHUB_REPOSITORY')!=REPO:raise SystemExit('Wrong repository')
+    rev=os.environ['GITHUB_SHA']
+    version=tomllib.loads(Path('Cargo.toml').read_text())['workspace']['package']['version']
+    if sys.argv[1]=='publish': publish(version,rev)
+    else: build(sys.argv[1],version,rev)
