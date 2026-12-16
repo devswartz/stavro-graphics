@@ -86,11 +86,15 @@ fn bundled_faces_are_the_expected_families() {
     let b = book();
     assert_eq!(b.family_name(bundled::TEXT).as_deref(), Some("Noto Sans"));
     assert_eq!(
+        b.family_name(bundled::HEBREW).as_deref(),
+        Some("Noto Sans Hebrew")
+    );
+    assert_eq!(
         b.family_name(bundled::KOREAN).as_deref(),
         Some("Noto Sans KR")
     );
     assert_eq!(b.family_name(bundled::MUSIC).as_deref(), Some("Bravura"));
-    assert_eq!(b.family_name(FontId(5)), None);
+    assert_eq!(b.family_name(FontId(99)), None);
 }
 
 #[test]
@@ -157,13 +161,13 @@ fn shaping_applies_kerning_and_falls_back_only_within_bundled_faces() {
         b.layout(
             "x",
             TextStyle {
-                fonts: &[FontId(9)],
+                fonts: &[FontId(99)],
                 size: 19.
             },
             f64::INFINITY
         )
         .err(),
-        Some(TextError::UnknownFont(FontId(9)))
+        Some(TextError::UnknownFont(FontId(99)))
     );
     assert_eq!(
         b.layout("x", TextStyle { size: 0., ..TEXT }, 10.).err(),
