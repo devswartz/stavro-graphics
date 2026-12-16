@@ -1,0 +1,133 @@
+# M10 budgets
+
+Written and committed **before any M10 measuring code exists**. These numbers
+are the pass/fail line for [M10-ACCEPTANCE.md](M10-ACCEPTANCE.md). They are
+never loosened after a measurement: a target that misses one is reported as a
+**fail** with its cause and the work needed, and a later revision of this file
+may only tighten a budget or add a new row.
+
+## What is measured
+
+The M10 workload (`--perf-check`) runs a deterministic 100-page document
+(committed seed, generated in the demo, no binary assets beyond the existing
+M5 photo) through a recorded input script: scroll the whole document, zoom in
+and out at anchors, annotate, resize the window or canvas, and turn pages with
+the M7 curl, while M2/M3 animations run concurrently. The script runs **at
+least three times in one process**; annotations accumulate as document data.
+
+| Quantity | Definition |
+| --- | --- |
+| **Frame time** | Wall time from the start of a frame (input delivery and `frame(t)`) through cache refresh, `render`, and presentation of the pixels (softbuffer present on the desktop; `blit` on the web CPU path; a GL flush-and-sync on WebGL 2 so GPU work is counted, not deferred). Reported as median (typical), p95 and p99 (slow) and max over every frame of every run. |
+| **First input latency** | Wall time from injecting the first input of a gesture to presenting the frame that shows it, including any page layout or cache render it triggers (cold). |
+| **Steady input latency** | Median of the same quantity over the remaining inputs of each gesture (warm). |
+| **Peak memory** | Process RSS on the desktop and the macOS app (`memory-stats`); on the web, the wasm heap (`HEAPU8.buffer.byteLength`, which never shrinks) plus GPU resource bytes reported by Skia's `DirectContext` on WebGL 2. |
+| **Cache behaviour** | Page-cache hits, misses, evictions, live entries and bytes, and offscreen surfaces created/reused/live. |
+| **Idle** | Frames requested in the 2 s after the last repaint of the final run. |
+| **Growth** | The same memory, cache and GPU figures sampled at the end of each run. |
+
+## Reference hardware
+
+The budgets apply to the hosted GitHub runners the CI already uses. Each
+`--perf-check` report records the CPU model, logical core count and total RAM
+read at run time, so a runner image change is visible in the evidence.
+
+| Target | Reference | Renderer under test |
+| --- | --- | --- |
+| Windows | GitHub `windows-2025` (standard hosted, 4 vCPU, 16 GB) | CPU raster (Skia) into softbuffer, full-window present |
+| Linux | GitHub `ubuntu-24.04` (standard hosted, 4 vCPU, 16 GB) under Xvfb | CPU raster (Skia) into softbuffer |
+| macOS | GitHub `macos-15` (standard hosted, Apple silicon, 3 cores, 7 GB) | demo binary: CPU raster into softbuffer; app: CPU raster through the FFI |
+| Web (GL) | `ubuntu-24.04`, headless Chromium, WebGL 2 on SwiftShader (no GPU) | Skia Ganesh on WebGL 2 |
+| Web (CPU) | the same, `?renderer=cpu` | Skia raster in wasm, `putImageData` |
+| iPad, Devon's Mac and PC | Devon's devices | hands-on rows, **pending** |
+
+The desktop GPU (glutin) path is on an unmerged branch awaiting a decision on
+two unsafe calls; M10 does not use it, and the desktop budgets reflect the CPU
+renderer. SwiftShader is a software WebGL implementation, so the web GL
+numbers measure the GPU *code path* on a CPU; real hardware is a hands-on row.
+
+## Where the numbers come from
+
+Earlier milestones measured the same hosts on the same runners (medians from
+the accepted runs; Windows / macOS / Linux / web GL / web CPU):
+
+| Segment | Frame median (ms) | Slow frames (ms) | Latency first / steady (ms) | Memory |
+| --- | --- | --- | --- | --- |
+| M2 animation | 3.97 / 2.42 / 3.17 / 0.4 / 14.2 | — | — | RSS 33.6 / 108.9 / 34.7 MB; wasm 24.1 MB |
+| M5 board slide (images) | 15.55 / 14.44 / 11.50 / 2.5 / 68.5 | — | 5.06/5.57, 2.50/2.19, 4.47/3.80, 6.4/12.1, 28.9/71.7 | RSS 45.1 / 125.5 / 37.9 MB; wasm 48.9 MB |
+| M7 page turn | 18.41 / 24.91 / 16.28 / 1.1 / 68.6 | p95 19.29 / 33.35 / 17.20; max 33.1 / — / 35.3 / 29.4 / 116.6 | 7.51/18.41, 3.10/24.91, 6.14/16.56, 1.9/1.5, 17.7/68.7 | RSS 49.4 / 136.3 / 41.3 MB; wasm 76.9 MB |
+| M8 text | 3.83 / 2.10 / 3.64 / 0.8 / 14.1–52.8 | — | — | RSS 51.6 / 132.4 / 42.9 MB; wasm 71 MB |
+| M9 print preview | 17.49 / 24.15 / 14.68 / 4.1 / 106.1 | p95 23.68 / 38.37 / 17.79; max 23.9 / 41.4 / — / 70.6 / 125.3 | 22.84/17.25, 38.37/21.67, 17.19/14.41, 71.2/11.1, 108.2/119.4 | RSS 60.3 / 171.4 / 53.0 MB; wasm 105.9 / 108 MB |
+
+The heaviest earlier full-window segments (M7 turn, M9 preview) sit at 15–25 ms
+median on the desktop CPU path, which is the cost of rasterising and
+presenting a full window each frame. M10's document is far larger, but only
+visible pages are painted and settled pages come from a page cache, so a
+typical frame should cost no more than those segments; cold page renders,
+resizes and curl turns produce the slow frames. Memory adds a bounded page
+cache (below) and the document model to the M9 baseline.
+
+## Budgets
+
+### Frame time (ms)
+
+| Target | Typical (median) | Slow (p95) | Slow (p99) |
+| --- | --- | --- | --- |
+| Windows | ≤ 25 | ≤ 50 | ≤ 100 |
+| Linux | ≤ 25 | ≤ 50 | ≤ 100 |
+| macOS (demo binary) | ≤ 33 | ≤ 66 | ≤ 120 |
+| macOS app (FFI, CPU) | ≤ 33 | ≤ 66 | ≤ 120 |
+| Web GL (SwiftShader) | ≤ 16 | ≤ 50 | ≤ 100 |
+| Web CPU | ≤ 120 | ≤ 200 | ≤ 300 |
+
+Max is reported but not budgeted (a single runner preemption would decide it).
+
+### Input latency (ms)
+
+| Target | First (cold) | Steady (warm median) |
+| --- | --- | --- |
+| Windows | ≤ 100 | ≤ 33 |
+| Linux | ≤ 100 | ≤ 33 |
+| macOS (demo binary and app) | ≤ 120 | ≤ 50 |
+| Web GL | ≤ 150 | ≤ 33 |
+| Web CPU | ≤ 300 | ≤ 150 |
+
+### Peak memory
+
+The page cache has a fixed byte budget of **64 MiB** of page images on every
+target (RGBA8 at the device scale; one US Letter page at 1× is ≈ 1.9 MB, at 2×
+≈ 7.8 MB). Pages larger than a cap are drawn directly instead of cached, so a
+deep zoom cannot blow the budget.
+
+| Target | Peak | Basis |
+| --- | --- | --- |
+| Windows | RSS ≤ 192 MB | M9 60 MB + 64 MiB cache + document and layouts |
+| Linux | RSS ≤ 192 MB | M9 53 MB + the same |
+| macOS (demo binary and app) | RSS ≤ 320 MB | M9 171 MB + the same |
+| Web GL | wasm heap ≤ 256 MB; GPU resources ≤ 160 MB | M9 106 MB heap; Skia's GPU budget plus cached page textures |
+| Web CPU | wasm heap ≤ 288 MB | M9 108 MB + the cache held in the heap |
+
+### Growth, cache and idle (every target)
+
+- **Plateau**: across runs 2…N (run 1 warms caches), the cache's entries,
+  bytes and live offscreen surfaces are **identical** at the end of each run,
+  GPU resource count does not increase, and RSS / wasm heap grows by **≤ 8 MB**
+  between the end of run 2 and the end of run N (allocator noise; annotations
+  added by each run are a few KB).
+- **Cache bound**: cache bytes never exceed the 64 MiB budget; evictions occur
+  (the workload visits more pages than fit) and hits outnumber misses over the
+  whole workload.
+- **Culling**: off-screen pages are neither laid out nor painted; the recorded
+  frames paint at most the pages intersecting the viewport (plus one prefetch).
+- **Idle**: **0** frames requested in the 2 s after the last repaint.
+- **Recovery** (where the platform can lose resources): after a simulated loss
+  the document and every annotation render identically: recorded draw ops
+  equal and raster difference **0** against the pre-loss frame.
+- **Earlier milestones**: M0 parity max 0, M8 geometry byte-identical, M9
+  print ops identical; every earlier `--*-check` still passes.
+
+## Hands-on (pending, Devon's devices)
+
+Feel rows cannot be measured on a runner: 100-page scroll and page-turn feel
+on the iPad with Pencil and touch, a trackpad pinch on the Mac, and the GL web
+build on a real GPU. They are recorded as **pending** in the acceptance
+document with the same budgets as the nearest CI target where a number exists.
