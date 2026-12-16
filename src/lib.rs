@@ -3,7 +3,8 @@
 //! [viewport] is an optional zoomable, scrollable page transform and [path]
 //! holds the vector types (paths, strokes, gradients, affine maps) the
 //! painter fills, strokes and clips with, and [image] holds images, layers
-//! and offscreen rendering.
+//! and offscreen rendering, and [nest] places child views in a parent and
+//! routes input to them.
 //!
 //! The host handles input and timing and owns a backend-specific Surface.
 //! The view borrows a painter for one render call. A backend implements
@@ -16,6 +17,7 @@ use std::time::Duration;
 
 pub mod anim;
 pub mod image;
+pub mod nest;
 pub mod path;
 pub mod pointer;
 pub mod recording;

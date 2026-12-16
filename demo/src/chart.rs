@@ -4,6 +4,7 @@
 //! All geometry is in page units (logical points at 100%).
 
 use crate::board::{Board, BOARD};
+use crate::desk::{Desk, DESK};
 use crate::gallery::{Gallery, GALLERY};
 use crate::ink::{Control, Ink};
 use crate::interact::Interaction;
@@ -280,6 +281,9 @@ pub struct FixtureChart {
     /// The M5 images board, a card below the gallery (see
     /// [FixtureChart::board_placement]). Shown and hidden with the gallery.
     board: Option<Board>,
+    /// The M6 desk of nested views, a card below the board (see
+    /// [FixtureChart::desk_placement]). Shown and hidden with the gallery.
+    desk: Option<Desk>,
 }
 
 /// Gap between the page and the gallery card, in reference units.
@@ -397,6 +401,7 @@ impl FixtureChart {
             gallery: None,
             show_gallery: true,
             board: None,
+            desk: None,
         };
 
         let mut y = margin;
@@ -503,6 +508,12 @@ impl FixtureChart {
             &chart.music,
             photo,
             mask,
+        )?);
+        chart.desk = Some(Desk::new(
+            config.text_fonts,
+            measure,
+            &chart.staff,
+            &chart.music,
         )?);
         Ok(chart)
     }
@@ -748,6 +759,9 @@ impl FixtureChart {
         if self.board.is_some() {
             next.board = self.board.take();
         }
+        if self.desk.is_some() {
+            next.desk = self.desk.take();
+        }
         *self = next;
         Ok(())
     }
@@ -871,9 +885,107 @@ impl FixtureChart {
         let scale = self.board_pixel_scale(device_scale);
         let settled = self.state.viewport.is_settled();
         let shown = self.board_shown();
+        let desk_scale = self.desk_pixel_scale(device_scale);
+        let desk_shown = self.show_gallery && self.desk_shown();
+        if let Some(d) = self.desk.as_mut().filter(|_| desk_shown) {
+            d.refresh(offscreen, desk_scale, settled)?;
+        }
         match &mut self.board {
             Some(b) if self.show_gallery && shown => b.refresh(offscreen, scale, settled),
             _ => Ok(Default::default()),
+        }
+    }
+
+    /// The M6 desk of nested views.
+    pub fn desk(&self) -> Option<&Desk> {
+        self.desk.as_ref()
+    }
+    pub fn desk_mut(&mut self) -> Option<&mut Desk> {
+        self.desk.as_mut()
+    }
+
+    /// Where the desk card sits in page units, below the board at the same
+    /// scale: `(origin, page units per card unit)`.
+    pub fn desk_placement(&self) -> (Point, f64) {
+        let b = self.board_bounds();
+        (
+            Point(0., b.1 + b.3 + GALLERY_GAP * self.k),
+            self.width / DESK.0,
+        )
+    }
+
+    /// The desk card's bounds in page units.
+    pub fn desk_bounds(&self) -> Rect {
+        let (o, s) = self.desk_placement();
+        Rect(o.0, o.1, DESK.0 * s, DESK.1 * s)
+    }
+
+    /// True when the desk meets the visible page region (or the view size
+    /// is unknown).
+    pub fn desk_shown(&self) -> bool {
+        self.visible_page().is_none_or(|r| {
+            let b = self.desk_bounds();
+            b.0 <= r.0 + r.2 && r.0 <= b.0 + b.2 && b.1 <= r.1 + r.3 && r.1 <= b.1 + b.3
+        })
+    }
+
+    /// The desk placement as a matrix from card to page units.
+    pub fn desk_matrix(&self) -> Affine {
+        let (o, s) = self.desk_placement();
+        Affine::scale(s, s).then(Affine::translate(o.0, o.1))
+    }
+
+    /// Card units to view units under the displayed transform.
+    pub fn desk_to_view(&self) -> Affine {
+        self.desk_matrix()
+            .then(Affine::from(self.state.transform()))
+    }
+
+    /// Pixels per card unit for a host drawing at `device_scale` (target
+    /// zoom while a step runs).
+    pub fn desk_pixel_scale(&self, device_scale: f64) -> f64 {
+        device_scale * self.state.viewport.target().scale * self.desk_placement().1
+    }
+
+    /// Route one event into the desk (in view units). Returns the desk's
+    /// reply; unhandled input is the chart's.
+    fn desk_input(&mut self, event: stavro_graphics::Event<'_>, now: Duration) -> Reply {
+        use stavro_graphics::Event;
+        if !self.show_gallery {
+            return Reply::default();
+        }
+        let Some(inv) = self.desk_to_view().invert() else {
+            return Reply::default();
+        };
+        let mut pts = Vec::new();
+        let mapped = match event {
+            Event::Pointer(s) => Event::Pointer(PointerSample {
+                at: inv.apply(s.at),
+                ..s
+            }),
+            Event::Click(at) => Event::Click(inv.apply(at)),
+            Event::Zoom { anchor, factor } => Event::Zoom {
+                anchor: inv.apply(anchor),
+                factor,
+            },
+            Event::Predicted { id, points } => {
+                pts.extend(points.iter().map(|p| inv.apply(*p)));
+                Event::Predicted { id, points: &pts }
+            }
+            Event::Scroll { delta } => Event::Scroll {
+                delta: inv.apply_vector(delta),
+            },
+            Event::Pan { delta } => Event::Pan {
+                delta: inv.apply_vector(delta),
+            },
+            Event::PanEnd { velocity } => Event::PanEnd {
+                velocity: inv.apply_vector(velocity),
+            },
+            other => other,
+        };
+        match &mut self.desk {
+            Some(d) => d.input(mapped, now),
+            None => Reply::default(),
         }
     }
 
@@ -972,6 +1084,22 @@ impl FixtureChart {
         self.state.animating()
             || self.motion.animating()
             || self.board.as_ref().is_some_and(Board::animating)
+            || self.desk.as_ref().is_some_and(Desk::animating)
+    }
+
+    /// Clear the desk's focus; a redraw if it had one (the ring goes).
+    fn desk_unfocus(&mut self) -> Reply {
+        match &mut self.desk {
+            Some(d) if d.focus().is_some() => {
+                d.set_focus(None);
+                Reply {
+                    handled: true,
+                    redraw: true,
+                    ..Reply::default()
+                }
+            }
+            _ => Reply::default(),
+        }
     }
 
     fn word_at(&self, page: Point) -> Option<usize> {
@@ -1097,6 +1225,16 @@ impl View for FixtureChart {
                 p.restore();
             }
         }
+        // M6: the desk of nested views below the board, its own block.
+        if let (Some(d), true) = (&self.desk, self.show_gallery) {
+            if self.desk_shown() {
+                p.save();
+                p.transform(self.state.transform());
+                p.concat(self.desk_matrix());
+                d.render(p);
+                p.restore();
+            }
+        }
         p.save();
         p.transform(self.state.transform());
         p.fill(Rect(0., 0., self.width, self.height), PAPER);
@@ -1181,8 +1319,14 @@ impl View for FixtureChart {
                 ..Reply::default()
             };
         }
+        let r = self.desk_input(stavro_graphics::Event::Click(at), now);
+        if r.handled {
+            return r;
+        }
+        // A click anywhere else takes focus away from the desk's children.
+        let unfocus = self.desk_unfocus();
         let Some(hit) = self.word_at(self.state.transform().to_page(at)) else {
-            return Reply::default();
+            return unfocus;
         };
         if self.selected_word == Some(hit) {
             self.state.toggle(now)
@@ -1193,6 +1337,16 @@ impl View for FixtureChart {
     }
 
     fn on_key(&mut self, key: &str, now: Duration) -> Reply {
+        // A focused child of the desk takes keys first.
+        if self.desk.as_ref().is_some_and(|d| d.focus().is_some()) {
+            let r = self.desk_input(stavro_graphics::Event::Key(key), now);
+            if r.handled {
+                return r;
+            }
+            if key == "Escape" {
+                return self.desk_unfocus();
+            }
+        }
         let r = self.motion.key(key, now);
         if r.handled {
             return r;
@@ -1224,23 +1378,51 @@ impl View for FixtureChart {
                     _ => {}
                 }
             }
+            if let Some(d) = &mut self.desk {
+                match key.to_ascii_lowercase().as_str() {
+                    // Ease to the desk card at 100%.
+                    "d" => {
+                        let top = self.desk_placement().0 .1;
+                        return self.state.go_to(Point(0., top), now);
+                    }
+                    "f" => return d.toggle_slide(now),
+                    _ => {}
+                }
+            }
         }
         self.state.key(key, now)
     }
 
     fn on_zoom(&mut self, anchor: Point, factor: f64, now: Duration) -> Reply {
+        // A pinch or ctrl-wheel over the desk's chart zooms that chart.
+        let r = self.desk_input(stavro_graphics::Event::Zoom { anchor, factor }, now);
+        if r.handled {
+            return r;
+        }
         self.state.zoom(anchor, factor, now)
     }
 
     fn on_pan(&mut self, delta: Point, now: Duration) -> Reply {
+        let r = self.desk_input(stavro_graphics::Event::Pan { delta }, now);
+        if r.handled {
+            return r;
+        }
         self.state.pan(delta, now)
     }
 
     fn on_scroll(&mut self, delta: Point, now: Duration) -> Reply {
+        let r = self.desk_input(stavro_graphics::Event::Scroll { delta }, now);
+        if r.handled {
+            return r;
+        }
         self.state.scroll(delta, now)
     }
 
     fn on_pan_end(&mut self, velocity: Point, now: Duration) -> Reply {
+        let r = self.desk_input(stavro_graphics::Event::PanEnd { velocity }, now);
+        if r.handled {
+            return r;
+        }
         self.state.pan_end(velocity, now)
     }
 
@@ -1252,6 +1434,15 @@ impl View for FixtureChart {
         self.state.sync(now);
         if sample.phase == stavro_graphics::PointerPhase::Down {
             self.state.caught = self.state.catch(now);
+        }
+        // M6: a contact on (or captured by) a child of the desk is the
+        // child's; the desk answers only what one of its children handles.
+        let r = self.desk_input(stavro_graphics::Event::Pointer(sample), now);
+        if r.handled {
+            return r;
+        }
+        if sample.phase == stavro_graphics::PointerPhase::Down {
+            self.desk_unfocus();
         }
         // The tile takes mouse and touch contacts that land on it while
         // the Select tool is active (a pen always writes).
@@ -1266,6 +1457,10 @@ impl View for FixtureChart {
     /// Display-only: drawn after the open stroke, never committed.
     fn on_predicted(&mut self, id: PointerId, points: &[Point], now: Duration) -> Reply {
         self.state.sync(now);
+        let r = self.desk_input(stavro_graphics::Event::Predicted { id, points }, now);
+        if r.handled {
+            return r;
+        }
         self.ink.predict(id, points, self.state.transform())
     }
 
@@ -1273,6 +1468,9 @@ impl View for FixtureChart {
         let mut r = self.state.frame(now).merge(self.motion.frame(now));
         if let Some(b) = &mut self.board {
             r = r.merge(b.frame(now));
+        }
+        if let Some(d) = &mut self.desk {
+            r = r.merge(d.frame(now));
         }
         r
     }

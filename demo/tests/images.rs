@@ -30,6 +30,9 @@ fn images_check_passes() {
 fn cached_board_replaces_page_painting_with_one_image() {
     let book = bundled::book().unwrap();
     let mut chart = FixtureChart::new(&ChartConfig::bundled(768., 16.), &book).unwrap();
+    // The M6 desk below the board keeps caches of its own; this test
+    // counts the board's alone.
+    chart.desk_mut().unwrap().set_caching(false);
     let mut pool = OffscreenPool::new();
     chart.refresh_caches(&mut pool.raster(&book), 1.).unwrap();
     assert_eq!(pool.stats().renders, 2, "page and annotation");

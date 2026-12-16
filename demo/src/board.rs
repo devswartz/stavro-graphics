@@ -111,16 +111,16 @@ pub fn mask_pixels() -> Vec<u8> {
 }
 
 /// Lays text out once, at construction, and counts the layouts.
-struct Placer<'a> {
-    measure: &'a dyn TextMeasure,
-    fonts: &'a [FontId],
-    layouts: &'a mut u64,
+pub(crate) struct Placer<'a> {
+    pub(crate) measure: &'a dyn TextMeasure,
+    pub(crate) fonts: &'a [FontId],
+    pub(crate) layouts: &'a mut u64,
 }
 
 impl Placer<'_> {
     /// Lay `text` out at `size` in `width` and place its lines from `at`,
     /// `leading` apart; returns the baseline after the last line.
-    fn place(
+    pub(crate) fn place(
         &mut self,
         text: &str,
         size: f64,
@@ -209,6 +209,28 @@ impl NotePage {
         music: &[PlacedRun],
         layouts: &mut u64,
     ) -> Result<Self, TextError> {
+        Self::titled(
+            "Evening Hymn",
+            "a page cached once, drawn twice",
+            fonts,
+            measure,
+            staff,
+            music,
+            layouts,
+        )
+    }
+
+    /// The same page with its own title and subtitle (the M6 desk's chart
+    /// and second page).
+    pub(crate) fn titled(
+        title_text: &str,
+        subtitle_text: &str,
+        fonts: &[FontId],
+        measure: &dyn TextMeasure,
+        staff: &Staff,
+        music: &[PlacedRun],
+        layouts: &mut u64,
+    ) -> Result<Self, TextError> {
         let mut placer = Placer {
             measure,
             fonts,
@@ -216,7 +238,7 @@ impl NotePage {
         };
         let mut title = Vec::new();
         placer.place(
-            "Evening Hymn",
+            title_text,
             16.,
             Point(16., 32.),
             f64::INFINITY,
@@ -225,7 +247,7 @@ impl NotePage {
         )?;
         let mut subtitle = Vec::new();
         placer.place(
-            "a page cached once, drawn twice",
+            subtitle_text,
             8.,
             Point(16., 46.),
             f64::INFINITY,
@@ -312,7 +334,7 @@ pub struct Annotation {
 /// correctly rounded, so `sin` and `cos` may differ in the last bit between
 /// the native and wasm builds; snapping keeps the recorded ops (and the web
 /// parity dump) identical on every target. 1/1024 unit is far below a pixel.
-fn snap(v: f64) -> f64 {
+pub(crate) fn snap(v: f64) -> f64 {
     (v * 1024.).round() / 1024.
 }
 

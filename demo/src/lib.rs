@@ -11,6 +11,7 @@ use std::time::Duration;
 
 pub mod board;
 pub mod chart;
+pub mod desk;
 pub mod export;
 pub mod gallery;
 pub mod host;

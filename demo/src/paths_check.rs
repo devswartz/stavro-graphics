@@ -329,9 +329,9 @@ fn nested(book: &FontBook) -> Result<Value, String> {
 /// the chart's own block follow it).
 fn gallery_ops(ops: &[Op]) -> Result<&[Op], String> {
     match top_level_blocks(ops).as_slice() {
-        [gallery, _board, _chart] => Ok(&ops[gallery.clone()]),
+        [gallery, _board, _desk, _chart] => Ok(&ops[gallery.clone()]),
         other => Err(format!(
-            "expected gallery, board and chart blocks, got {}",
+            "expected gallery, board, desk and chart blocks, got {}",
             other.len()
         )),
     }
