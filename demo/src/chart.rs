@@ -10,6 +10,7 @@ use crate::gallery::{Gallery, GALLERY};
 use crate::ink::{Control, Ink};
 use crate::interact::Interaction;
 use crate::motion::Motion;
+use crate::text::{TextCard, TEXT_CARD};
 use chordsketch_chordpro::ast::{CommentStyle, DirectiveKind, Line};
 use stavro_graphics::{
     Affine, FontId, LaidOutLine, Painter, PlacedRun, Point, PointerId, PointerSample, Rect, Reply,
@@ -288,6 +289,9 @@ pub struct FixtureChart {
     /// The M7 book, a card below the desk (see
     /// [FixtureChart::book_placement]). Shown and hidden with the gallery.
     book: Option<BookCard>,
+    /// The M8 text card, below the book (see
+    /// [FixtureChart::text_placement]). Shown and hidden with the gallery.
+    text: Option<TextCard>,
 }
 
 /// Gap between the page and the gallery card, in reference units.
@@ -407,6 +411,7 @@ impl FixtureChart {
             board: None,
             desk: None,
             book: None,
+            text: None,
         };
 
         let mut y = margin;
@@ -526,6 +531,7 @@ impl FixtureChart {
             &chart.staff,
             &chart.music,
         )?);
+        chart.text = Some(TextCard::new(config.text_fonts, measure)?);
         Ok(chart)
     }
 
@@ -776,6 +782,11 @@ impl FixtureChart {
         if self.book.is_some() {
             next.book = self.book.take();
         }
+        // The text card keeps its edits, selection and undo history (its
+        // width does not depend on the page's).
+        if self.text.is_some() {
+            next.text = self.text.take();
+        }
         *self = next;
         Ok(())
     }
@@ -1015,6 +1026,89 @@ impl FixtureChart {
     /// zoom while a step runs).
     pub fn book_pixel_scale(&self, device_scale: f64) -> f64 {
         device_scale * self.state.viewport.target().scale * self.book_placement().1
+    }
+
+    /// The M8 text card.
+    pub fn text(&self) -> Option<&TextCard> {
+        self.text.as_ref()
+    }
+    pub fn text_mut(&mut self) -> Option<&mut TextCard> {
+        self.text.as_mut()
+    }
+
+    /// Give the text card the measure it re-lays out edits with (hosts
+    /// pass their font book). Without one the text is read-only.
+    pub fn set_text_measure(&mut self, measure: std::rc::Rc<dyn TextMeasure>) {
+        if let Some(t) = &mut self.text {
+            t.set_measure(measure);
+        }
+    }
+
+    /// True while the text card has keyboard focus: hosts then send typed
+    /// characters and Ctrl/Cmd shortcuts to the view instead of their own
+    /// ink shortcuts.
+    pub fn text_focused(&self) -> bool {
+        self.show_gallery && self.text.as_ref().is_some_and(TextCard::focused)
+    }
+
+    /// Where the text card sits in page units, below the book at the same
+    /// scale: `(origin, page units per card unit)`.
+    pub fn text_placement(&self) -> (Point, f64) {
+        let b = self.book_bounds();
+        (
+            Point(0., b.1 + b.3 + GALLERY_GAP * self.k),
+            self.width / TEXT_CARD.0,
+        )
+    }
+
+    /// The text card's bounds in page units.
+    pub fn text_bounds(&self) -> Rect {
+        let (o, s) = self.text_placement();
+        Rect(o.0, o.1, TEXT_CARD.0 * s, TEXT_CARD.1 * s)
+    }
+
+    /// True when the text card meets the visible page region (or the view
+    /// size is unknown).
+    pub fn text_shown(&self) -> bool {
+        self.visible_page().is_none_or(|r| {
+            let b = self.text_bounds();
+            b.0 <= r.0 + r.2 && r.0 <= b.0 + b.2 && b.1 <= r.1 + r.3 && r.1 <= b.1 + b.3
+        })
+    }
+
+    /// The text card placement as a matrix from card to page units.
+    pub fn text_matrix(&self) -> Affine {
+        let (o, s) = self.text_placement();
+        Affine::scale(s, s).then(Affine::translate(o.0, o.1))
+    }
+
+    /// Card units to view units under the displayed transform.
+    pub fn text_to_view(&self) -> Affine {
+        self.text_matrix()
+            .then(Affine::from(self.state.transform()))
+    }
+
+    /// Route one event into the text card (in view units).
+    fn text_input(&mut self, event: stavro_graphics::Event<'_>) -> Reply {
+        if !self.show_gallery {
+            return Reply::default();
+        }
+        let Some(inv) = self.text_to_view().invert() else {
+            return Reply::default();
+        };
+        let mut pts = Vec::new();
+        let mapped = map_event(inv, event, &mut pts);
+        match &mut self.text {
+            Some(t) => t.input(mapped),
+            None => Reply::default(),
+        }
+    }
+
+    fn text_unfocus(&mut self) -> Reply {
+        match &mut self.text {
+            Some(t) => t.unfocus(),
+            None => Reply::default(),
+        }
     }
 
     /// Route one event into the book (in view units). Returns the book's
@@ -1308,6 +1402,16 @@ impl View for FixtureChart {
                 p.restore();
             }
         }
+        // M8: the text card below the book, its own block.
+        if let (Some(t), true) = (&self.text, self.show_gallery) {
+            if self.text_shown() {
+                p.save();
+                p.transform(self.state.transform());
+                p.concat(self.text_matrix());
+                t.render(p);
+                p.restore();
+            }
+        }
         p.save();
         p.transform(self.state.transform());
         p.fill(Rect(0., 0., self.width, self.height), PAPER);
@@ -1396,20 +1500,38 @@ impl View for FixtureChart {
         if r.handled {
             return r;
         }
+        // M8: a tap in a text block places the caret; elsewhere it leaves
+        // the text.
+        let r = self.text_input(stavro_graphics::Event::Click(at));
+        if r.handled {
+            return r;
+        }
+        let leave = self.text_unfocus();
         // A click anywhere else takes focus away from the desk's children.
-        let unfocus = self.desk_unfocus();
+        let unfocus = self.desk_unfocus().merge(leave);
         let Some(hit) = self.word_at(self.state.transform().to_page(at)) else {
             return unfocus;
         };
-        if self.selected_word == Some(hit) {
+        let r = if self.selected_word == Some(hit) {
             self.state.toggle(now)
         } else {
             self.selected_word = Some(hit);
             self.state.reselect(now)
-        }
+        };
+        r.merge(Reply {
+            redraw: leave.redraw,
+            ..Reply::default()
+        })
     }
 
     fn on_key(&mut self, key: &str, now: Duration) -> Reply {
+        // M8: the focused text takes keys first (typing, arrows, Escape).
+        if self.text_focused() {
+            let r = self.text_input(stavro_graphics::Event::Key(key));
+            if r.handled {
+                return r;
+            }
+        }
         // A focused child of the desk takes keys first.
         if self.desk.as_ref().is_some_and(|d| d.focus().is_some()) {
             let r = self.desk_input(stavro_graphics::Event::Key(key), now);
@@ -1462,6 +1584,11 @@ impl View for FixtureChart {
                     _ => {}
                 }
             }
+            if self.text.is_some() && key == "8" {
+                // Ease to the text card at 100%.
+                let top = self.text_placement().0 .1;
+                return self.state.go_to(Point(0., top), now);
+            }
             if let Some(d) = &mut self.desk {
                 match key.to_ascii_lowercase().as_str() {
                     // Ease to the desk card at 100%.
@@ -1475,6 +1602,20 @@ impl View for FixtureChart {
             }
         }
         self.state.key(key, now)
+    }
+
+    /// Shift, Alt and Ctrl/Cmd combinations reach the focused text (selection
+    /// keys, undo, select all); the chart itself has none.
+    fn on_modified_key(
+        &mut self,
+        key: &str,
+        modifiers: stavro_graphics::Modifiers,
+        _now: Duration,
+    ) -> Reply {
+        if !self.text_focused() {
+            return Reply::default();
+        }
+        self.text_input(stavro_graphics::Event::ModifiedKey { key, modifiers })
     }
 
     fn on_zoom(&mut self, anchor: Point, factor: f64, now: Duration) -> Reply {
@@ -1533,14 +1674,26 @@ impl View for FixtureChart {
         if r.handled {
             return r;
         }
+        // M8: a mouse or pen press in a text block places the caret and
+        // drags a selection; a touch on the caret drags it.
+        let r = self.text_input(stavro_graphics::Event::Pointer(sample));
+        if r.handled {
+            return r;
+        }
+        let mut leave = Reply::default();
+        if sample.phase == stavro_graphics::PointerPhase::Down {
+            leave.redraw = self.text_unfocus().redraw;
+        }
         // The tile takes mouse and touch contacts that land on it while
         // the Select tool is active (a pen always writes).
         if self.ink.tool == crate::ink::Tool::Select || self.motion.dragging() {
             if let Some(r) = self.motion.pointer(sample, self.state.transform(), now) {
-                return r;
+                return r.merge(leave);
             }
         }
-        self.ink.pointer(sample, self.state.transform(), now)
+        self.ink
+            .pointer(sample, self.state.transform(), now)
+            .merge(leave)
     }
 
     /// Display-only: drawn after the open stroke, never committed.

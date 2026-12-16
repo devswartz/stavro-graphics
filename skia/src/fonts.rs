@@ -20,6 +20,7 @@ impl std::fmt::Display for FontError {
 
 impl std::error::Error for FontError {}
 
+#[derive(Clone)]
 pub(crate) struct Face {
     pub(crate) typeface: Typeface,
     /// Private family name registered with SkParagraph so a request names
@@ -30,6 +31,7 @@ pub(crate) struct Face {
 
 /// Faces loaded from bundled bytes, addressed by [FontId] (index order).
 /// Shared by text measurement and painting so both see the same glyph IDs.
+#[derive(Clone)]
 pub struct FontBook {
     pub(crate) faces: Vec<Face>,
     pub(crate) collection: FontCollection,
