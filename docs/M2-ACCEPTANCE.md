@@ -71,7 +71,7 @@ The view asks for frames only through `Reply::next_frame` while a contribution i
 - **S**: the winit window smoke run (`--smoke`). It replays the four fixtures through the window host's own input path on the script's clock. It then presses M five times on the **real clock**, 50 ms apart, with frames only while the view asks, and checks the exact +500 sum, 5 completions, capacity 0, and settling on the first frame after the last finish. It prints `animation.frame_ms` and `frame_interval_ms`, then the two idle seconds.
 - **SW**: the Swift package tests against the real engine. `testMotionCheckPassesThroughTheEngine` runs MC through the FFI. `testOverlappingMovesSettleAndStopFrames` drives `ChartController`'s key and tick at 60 Hz through `FramePacer`: exactly 500, settled within one frame after 400 ms, `onFramesNeeded(false)` fired, one display-link start.
 - **W**: the web CI run.
-  - Parity compares the motion fixture's summary between the wasm and native builds ("ink replay (page units)", max |Δ| 0).
+  - Parity compares the motion fixture's summary between the wasm and native builds ("ink replay (page units)", max Δ 0).
   - The browser run uses real Chromium keyboard and CDP mouse input at device pixel ratios 1 and 1.25:
     - Five M presses about 50 ms apart give exactly 500, active 0, capacity 0, 5 completions, and frames stop.
     - Five N presses return to exactly 0.
@@ -109,7 +109,7 @@ The view asks for frames only through `Reply::next_frame` while a contribution i
 
 | Item | Windows | macOS | Linux | Web | Evidence |
 |---|---|---|---|---|---|
-| M0 re-run | pass | pass | pass | pass (parity max |Δ| 0 in every category) | Same CI jobs |
+| M0 re-run | pass | pass | pass | pass (parity max Δ 0 in every category) | Same CI jobs |
 | M1 re-run (ink replays match) | pass | pass | pass | pass | R and S: pen, mouse and touch match; macOS app `replay pen/mouse/touch: ok`; W "ink replay (page units)" 0 |
 | Input replayed | pass (R, S) | pass (R, S, app `replay motion: ok`) | pass (R, S) | pass (W parity of `motion.txt`) | `assets/replay/motion.txt` |
 | Animation frame time | median 3.30 ms (p95 3.54, max 3.59; 21 frames) | median 1.88 ms (max 2.08; 4 frames, see below) | median 3.65 ms (p95 3.84, max 4.02; 21 frames) | median 15.9 ms at DPR 1 (30 frames), 23.4 ms at 1.25 (23 frames) | S `animation.frame_ms` (frame event, full CPU repaint and present); web `frame_ms` (queue drained to frame copied to the canvas, headless Chromium) |
