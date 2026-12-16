@@ -2,6 +2,7 @@
 
 use crate::{FontBook, PaintError, SkiaPainter};
 use skia_safe::{document, pdf, Document};
+use stavro_graphics::print::PageSize;
 use std::io::Write;
 
 /// Filtered layers (shadows, masks) are rasterized into the PDF at this
@@ -46,6 +47,13 @@ impl<'w> PdfDocument<'w> {
             owner: self,
             page: Some(page),
         }
+    }
+
+    /// Begin a page of a paper size (M9). Same as [PdfDocument::page] with
+    /// the paper's width and height in points, so the MediaBox is the
+    /// physical paper.
+    pub fn page_sized(&mut self, size: PageSize) -> PdfPage<'_, 'w> {
+        self.page(size.width, size.height)
     }
 
     /// Close the document, flushing it to the writer. Returns the paint

@@ -4,6 +4,7 @@ use crate::{FontBook, PaintError, SkiaPainter};
 use skia_safe::{
     surfaces, AlphaType, Color, ColorType, Data, EncodedImageFormat, Image, ImageInfo,
 };
+use stavro_graphics::print::{dots_per_metre, PageSize, POINTS_PER_INCH};
 use stavro_graphics::Rgba;
 
 /// An RGBA raster target of a fixed pixel size.
@@ -27,6 +28,15 @@ impl RasterSurface {
             device_scale,
             errors: Vec::new(),
         })
+    }
+
+    /// A raster of a whole `page` at `dpi` dots per inch (M9): one logical
+    /// unit is one point, so a view laid out in points draws at physical
+    /// size. Each side is rounded to whole pixels
+    /// ([PageSize::pixels_at]); `None` for a bad dpi or an oversized page.
+    pub fn page(page: PageSize, dpi: f64) -> Option<Self> {
+        let (w, h) = page.pixels_at(dpi)?;
+        Self::new(w, h, dpi / POINTS_PER_INCH)
     }
 
     pub fn width(&self) -> u32 {
@@ -76,6 +86,77 @@ impl RasterSurface {
             .encode(None, EncodedImageFormat::PNG, None)
             .map(|d| d.as_bytes().to_vec())
     }
+
+    /// Encode as PNG carrying its physical resolution: a `pHYs` chunk of
+    /// `dpi` in dots per metre, so image tools and printers place it at
+    /// actual size.
+    pub fn encode_png_at_dpi(&mut self, dpi: f64) -> Option<Vec<u8>> {
+        if !(dpi.is_finite() && dpi > 0.) {
+            return None;
+        }
+        with_phys(&self.encode_png()?, dots_per_metre(dpi))
+    }
+}
+
+/// Insert (or replace) the `pHYs` chunk of a PNG right after `IHDR`.
+fn with_phys(png: &[u8], per_metre: u32) -> Option<Vec<u8>> {
+    const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+    if !png.starts_with(SIGNATURE) {
+        return None;
+    }
+    let mut out = png[..8].to_vec();
+    let mut at = 8;
+    while at + 12 <= png.len() {
+        let len = u32::from_be_bytes(png[at..at + 4].try_into().ok()?) as usize;
+        let end = at.checked_add(12 + len).filter(|&e| e <= png.len())?;
+        let kind = &png[at + 4..at + 8];
+        if kind != b"pHYs" {
+            out.extend_from_slice(&png[at..end]);
+        }
+        if kind == b"IHDR" {
+            let mut body = b"pHYs".to_vec();
+            body.extend_from_slice(&per_metre.to_be_bytes());
+            body.extend_from_slice(&per_metre.to_be_bytes());
+            body.push(1); // unit: metre
+            out.extend_from_slice(&9u32.to_be_bytes());
+            out.extend_from_slice(&body);
+            out.extend_from_slice(&crc32(&body).to_be_bytes());
+        }
+        at = end;
+    }
+    (at == png.len()).then_some(out)
+}
+
+/// The PNG chunk CRC (ISO 3309, reflected polynomial 0xEDB88320).
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut c = !0u32;
+    for &b in bytes {
+        c ^= u32::from(b);
+        for _ in 0..8 {
+            c = if c & 1 != 0 {
+                0xEDB8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
+        }
+    }
+    !c
+}
+
+/// The physical resolution a PNG states in its `pHYs` chunk, in dots per
+/// inch `(x, y)`; `None` without one or when its unit is not the metre.
+pub fn png_dpi(png: &[u8]) -> Option<(f64, f64)> {
+    let mut at = 8;
+    while at + 12 <= png.len() {
+        let len = u32::from_be_bytes(png[at..at + 4].try_into().ok()?) as usize;
+        if &png[at + 4..at + 8] == b"pHYs" && len == 9 && at + 17 <= png.len() {
+            let x = u32::from_be_bytes(png[at + 8..at + 12].try_into().ok()?);
+            let y = u32::from_be_bytes(png[at + 12..at + 16].try_into().ok()?);
+            return (png[at + 16] == 1).then_some((f64::from(x) * 0.0254, f64::from(y) * 0.0254));
+        }
+        at = at.checked_add(12 + len)?;
+    }
+    None
 }
 
 /// Decode a PNG (or any format Skia's codecs read) into unpremultiplied
@@ -116,5 +197,32 @@ impl Pixels {
             self.data[i + 2],
             self.data[i + 3],
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crc_matches_the_png_spec() {
+        // The CRC of an IEND chunk's type is the well-known AE426082.
+        assert_eq!(crc32(b"IEND"), 0xAE42_6082);
+    }
+
+    #[test]
+    fn page_png_states_its_dpi() {
+        let mut s = RasterSurface::page(PageSize::LETTER, 72.).unwrap();
+        assert_eq!((s.width(), s.height()), (612, 792));
+        s.clear([255, 255, 255, 255]);
+        let png = s.encode_png_at_dpi(300.).unwrap();
+        let (x, y) = png_dpi(&png).unwrap();
+        assert!((x - 300.).abs() < 0.01 && (y - 300.).abs() < 0.01);
+        let back = decode_image(&png).unwrap();
+        assert_eq!((back.width, back.height), (612, 792));
+        // Re-stating replaces the chunk instead of adding a second one.
+        let again = with_phys(&png, dots_per_metre(144.)).unwrap();
+        assert_eq!(again.len(), png.len());
+        assert!((png_dpi(&again).unwrap().0 - 144.).abs() < 0.01);
     }
 }

@@ -39,5 +39,5 @@ pub use offscreen::{
 };
 pub use painter::{PaintError, SkiaPainter};
 pub use pdf::{PdfDocument, PdfPage};
-pub use raster::{decode_image, Pixels, RasterSurface};
+pub use raster::{decode_image, png_dpi, Pixels, RasterSurface};
 pub use skia_safe;

@@ -5,7 +5,8 @@
 //! painter fills, strokes and clips with, and [image] holds images, layers
 //! and offscreen rendering, [mesh] holds textured triangle meshes that
 //! deform an image, and [nest] places child views in a parent and
-//! routes input to them.
+//! routes input to them, and [print] holds physical page geometry (paper
+//! sizes in points, margins, pixels at a dpi) for print and export surfaces.
 //!
 //! The host handles input and timing and owns a backend-specific Surface.
 //! The view borrows a painter for one render call. A backend implements
@@ -23,6 +24,7 @@ pub mod nest;
 mod paragraph;
 pub mod path;
 pub mod pointer;
+pub mod print;
 pub mod recording;
 mod text;
 pub mod viewport;
