@@ -1,0 +1,193 @@
+//! `--perf-check` in the demo's real window: the M10 suite ([crate::perf_check])
+//! on a winit window presenting through softbuffer, the same CPU path the
+//! interactive window uses. The window is created at the workload's view
+//! size and every frame the suite asks for is rasterised at the window's
+//! scale factor into a surface kept between frames and copied to the window.
+//!
+//! - **Resize**: the window is asked for the new size (`request_inner_size`)
+//!   and the surface is recreated at it; the suite does not wait for the
+//!   window manager to confirm, so the timed frame is the host's own work.
+//! - **Loss**: the CPU path has no device to lose. The host drops its
+//!   softbuffer context and surface, its raster surface and the offscreen
+//!   pool, and recreates them, which is what a lost window surface costs.
+
+use crate::chart::FixtureChart;
+use crate::perf_check::{self, Loss, Memory, PerfHost, Target, BACKDROP, VIEW};
+use crate::window::TITLE;
+use serde_json::Value;
+use stavro_graphics::View;
+use stavro_graphics_skia::{
+    fonts::bundled, FontBook, OffscreenPool, OffscreenStats, Pixels, RasterSurface,
+};
+use std::num::NonZeroU32;
+use std::rc::Rc;
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::WindowEvent;
+use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::window::{Window, WindowId};
+
+type SoftSurface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
+
+struct WindowHost {
+    book: FontBook,
+    window: Rc<Window>,
+    surface: SoftSurface,
+    raster: Option<RasterSurface>,
+    pool: OffscreenPool,
+    size: (f64, f64),
+    scale: f64,
+    /// Window surfaces created (resizes and losses recreate them).
+    surfaces: u64,
+}
+
+fn soft_surface(window: &Rc<Window>) -> Result<SoftSurface, String> {
+    softbuffer::Context::new(window.clone())
+        .and_then(|ctx| softbuffer::Surface::new(&ctx, window.clone()))
+        .map_err(|e| format!("softbuffer: {e}"))
+}
+
+impl WindowHost {
+    fn px(&self) -> (u32, u32) {
+        (
+            ((self.size.0 * self.scale).round() as u32).max(1),
+            ((self.size.1 * self.scale).round() as u32).max(1),
+        )
+    }
+
+    fn draw(&mut self, chart: &mut FixtureChart) -> Result<(), String> {
+        chart
+            .refresh_caches(&mut self.pool.raster(&self.book), self.scale)
+            .map_err(|e| format!("offscreen: {e}"))?;
+        let (w, h) = self.px();
+        if !matches!(&self.raster, Some(r) if r.width() == w && r.height() == h) {
+            self.raster = None;
+            self.raster = Some(
+                RasterSurface::new(w, h, self.scale)
+                    .ok_or_else(|| format!("cannot allocate a {w} x {h} surface"))?,
+            );
+            self.surfaces += 1;
+        }
+        let raster = self.raster.as_mut().ok_or("no surface")?;
+        raster.clear(BACKDROP);
+        chart.render(&mut raster.painter(&self.book));
+        let errors = raster.take_errors();
+        if !errors.is_empty() {
+            return Err(format!("paint errors: {errors:?}"));
+        }
+        let pixels = raster.pixels();
+        let (Some(nw), Some(nh)) = (NonZeroU32::new(w), NonZeroU32::new(h)) else {
+            return Err("empty window".into());
+        };
+        self.surface
+            .resize(nw, nh)
+            .map_err(|e| format!("resize surface: {e}"))?;
+        let mut buffer = self
+            .surface
+            .buffer_mut()
+            .map_err(|e| format!("buffer: {e}"))?;
+        for (dst, px) in buffer.iter_mut().zip(pixels.data.as_chunks::<4>().0) {
+            *dst = (u32::from(px[0]) << 16) | (u32::from(px[1]) << 8) | u32::from(px[2]);
+        }
+        buffer.present().map_err(|e| format!("present: {e}"))
+    }
+}
+
+impl PerfHost for WindowHost {
+    fn target(&self) -> Option<Target> {
+        Target::native_demo()
+    }
+    fn description(&self) -> String {
+        format!(
+            "stavro-graphics-demo window (winit + softbuffer, Skia CPU raster, {})",
+            std::env::consts::OS
+        )
+    }
+    fn device_scale(&self) -> f64 {
+        self.scale
+    }
+    fn resize(&mut self, w: f64, h: f64) -> Result<(), String> {
+        if (w, h) != self.size {
+            let _ = self.window.request_inner_size(LogicalSize::new(w, h));
+        }
+        self.size = (w, h);
+        Ok(())
+    }
+    fn present(&mut self, chart: &mut FixtureChart) -> Result<(), String> {
+        self.draw(chart)
+    }
+    fn capture(&mut self, chart: &mut FixtureChart) -> Result<Pixels, String> {
+        self.draw(chart)?;
+        Ok(self.raster.as_mut().ok_or("no surface")?.pixels())
+    }
+    fn lose(&mut self) -> Result<Loss, String> {
+        self.raster = None;
+        self.pool = OffscreenPool::new();
+        self.surface = soft_surface(&self.window)?;
+        Ok(Loss::Recovered)
+    }
+    fn memory(&mut self) -> Memory {
+        Memory {
+            process_mb: memory_stats::memory_stats().map(|m| m.physical_mem as f64 / 1_048_576.),
+            gpu_bytes: None,
+            gpu_count: None,
+        }
+    }
+    fn offscreen_stats(&self) -> OffscreenStats {
+        self.pool.stats()
+    }
+}
+
+struct App {
+    report: Option<Result<Value, String>>,
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.report.is_some() {
+            return;
+        }
+        let run = || -> Result<Value, String> {
+            let book = bundled::book().map_err(|e| format!("bundled fonts: {e}"))?;
+            let attrs = Window::default_attributes()
+                .with_title(format!("{TITLE} (M10 perf check)"))
+                .with_inner_size(LogicalSize::new(VIEW.0, VIEW.1))
+                .with_resizable(true);
+            let window = Rc::new(
+                event_loop
+                    .create_window(attrs)
+                    .map_err(|e| format!("create window: {e}"))?,
+            );
+            let surface = soft_surface(&window)?;
+            let scale = window.scale_factor();
+            let mut host = WindowHost {
+                book: book.clone(),
+                window,
+                surface,
+                raster: None,
+                pool: OffscreenPool::new(),
+                size: VIEW,
+                scale,
+                surfaces: 0,
+            };
+            let mut v = perf_check::run(&mut host, &book, perf_check::RUNS)?;
+            v["window_surfaces_created"] = host.surfaces.into();
+            Ok(v)
+        };
+        self.report = Some(run());
+        event_loop.exit();
+    }
+
+    fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, _: WindowEvent) {}
+}
+
+/// Run the suite in a window; the report, or why it could not run.
+pub fn run() -> Result<Value, String> {
+    let event_loop = EventLoop::new().map_err(|e| format!("event loop: {e}"))?;
+    let mut app = App { report: None };
+    event_loop
+        .run_app(&mut app)
+        .map_err(|e| format!("event loop: {e}"))?;
+    app.report
+        .unwrap_or_else(|| Err("the window never opened".into()))
+}

@@ -108,6 +108,15 @@ usage: stavro-graphics-demo                  open the window
                                              write the page as a PNG at <dpi>
                                              (developer tool; the reference
                                              capture is letter 72)
+       stavro-graphics-demo --perf-check [dir]
+                                             run the M10 performance suite in a
+                                             window (the 100-page document:
+                                             scroll, zoom, annotate, resize, turn
+                                             pages, sparks, three runs, resource
+                                             loss and recovery, idle), judge it
+                                             against docs/M10-BUDGETS.md and print
+                                             the report (exit 1 on a miss); with
+                                             a dir, also save m10-perf-<os>.json
        stavro-graphics-demo --replay <file>  replay a file headless, print ink
        stavro-graphics-demo --replay-bless <dir>
                                              rewrite <dir>/*.ink.json from
@@ -171,6 +180,10 @@ fn main() -> ExitCode {
         [flag, dir] if flag == "--replay-bless" => replay_bless(dir),
         #[cfg(feature = "window")]
         [] => window_exit(false, None),
+        #[cfg(feature = "window")]
+        [flag] if flag == "--perf-check" => perf_check(None),
+        #[cfg(feature = "window")]
+        [flag, dir] if flag == "--perf-check" => perf_check(Some(dir)),
         #[cfg(feature = "window")]
         [flag] if flag == "--smoke" => window_exit(true, None),
         #[cfg(feature = "window")]
@@ -566,5 +579,34 @@ fn window_exit(smoke: bool, record: Option<std::path::PathBuf>) -> ExitCode {
             eprintln!("stavro-graphics-demo: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(feature = "window")]
+fn perf_check(dir: Option<&str>) -> ExitCode {
+    let report = match stavro_graphics_demo::perf_window::run() {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("stavro-graphics-demo: perf check failed: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let text = serde_json::to_string_pretty(&report).unwrap_or_default();
+    if let Some(dir) = dir {
+        let name = format!("m10-perf-{}.json", std::env::consts::OS);
+        let path = std::path::Path::new(dir).join(name);
+        if let Err(e) =
+            stavro_graphics_demo::export::write_file(&path, format!("{text}\n").as_bytes())
+        {
+            eprintln!("stavro-graphics-demo: {e}");
+            return ExitCode::FAILURE;
+        }
+    }
+    println!("{text}");
+    if report["pass"] == true {
+        ExitCode::SUCCESS
+    } else {
+        eprintln!("stavro-graphics-demo: perf check: a budget or check failed");
+        ExitCode::FAILURE
     }
 }

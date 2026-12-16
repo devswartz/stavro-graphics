@@ -28,6 +28,8 @@ pub mod nested_check;
 pub mod page;
 pub mod paths_check;
 pub mod perf_check;
+#[cfg(feature = "window")]
+pub mod perf_window;
 pub mod pointers;
 pub mod print_check;
 pub mod replay;
