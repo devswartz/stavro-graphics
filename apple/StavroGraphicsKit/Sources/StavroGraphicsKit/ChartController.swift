@@ -137,6 +137,24 @@ public final class ChartController {
         engine.setPointerFallback(on: on)
     }
 
+    // MARK: Rich text (M8)
+
+    /// The text card has keyboard focus: send keys with `textKey` and keep
+    /// the ink shortcuts out of the way.
+    public var textFocused: Bool { state()?.textFocused ?? false }
+
+    /// A key for the text card (see `TextKey`): a named editing key or the
+    /// typed characters, with its modifiers (`command` is Cmd).
+    @discardableResult
+    public func textKey(_ key: TextKey.Press, time: Double) -> Reply {
+        handle(engine.textKey(key: key.key, shift: key.shift, alt: key.alt, command: key.command, time: time))
+    }
+
+    /// The text card as JSON (see `ChartEngine.textSummary`).
+    public func textSummary() -> String {
+        engine.textSummary()
+    }
+
     /// A toolbar or menu ink control.
     @discardableResult
     public func control(_ control: InkControl) -> Reply {
@@ -372,6 +390,83 @@ public enum CurlCheck {
               json["pass"] as? Bool == true
         else { throw EngineError.Layout(message: "curl check failed: \(report)") }
         return report
+    }
+}
+
+/// The M8 rich text checks (layout and line breaks, caret round trips with
+/// affinity, motion, click/shift/drag selection across wrapped and
+/// mixed-direction lines, grapheme clusters and the caret inside a
+/// ligature at three zooms and three device scales, chords on syllables,
+/// editing and undo, idle, the reference capture), run headless through
+/// the engine: the same checks every target runs.
+public enum TextCheck {
+    /// The JSON report; throws unless every check passed.
+    public static func run() throws -> String {
+        let report = try textCheck()
+        guard let data = report.data(using: .utf8),
+              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              json["pass"] as? Bool == true
+        else { throw EngineError.Layout(message: "text check failed: \(report)") }
+        return report
+    }
+
+    /// The paragraph geometry JSON every target compares exactly.
+    public static func geometry() throws -> String {
+        try textGeometry()
+    }
+}
+
+/// M8: how a hardware key reaches the text card while it has focus, the
+/// same rules as the desktop and web hosts. Named editing keys keep their
+/// name (and their modifiers); a character with Cmd or Option is a modified
+/// key on its unmodified, lowercased character (Cmd+Z, Cmd+Shift+Z,
+/// Cmd+A); any other character is typed as is. Auto-repeat moves and
+/// deletes but never types, enters or escapes.
+public enum TextKey {
+    public struct Press: Equatable {
+        public var key: String
+        public var shift = false
+        public var alt = false
+        public var command = false
+
+        public init(key: String, shift: Bool = false, alt: Bool = false, command: Bool = false) {
+            self.key = key
+            self.shift = shift
+            self.alt = alt
+            self.command = command
+        }
+    }
+
+    /// The names the text card knows.
+    public static let named: Set<String> = [
+        "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End",
+        "Backspace", "Delete", "Enter", "Escape",
+    ]
+
+    /// What to send for one key: `name` is one of `named` (or nil),
+    /// `characters` the typed text with Shift applied, `unmodified` the
+    /// characters ignoring modifiers. Nil when the card should not see it
+    /// (the host swallows it while the card has focus).
+    public static func press(
+        name: String?, characters: String, unmodified: String,
+        shift: Bool, alt: Bool, command: Bool, control: Bool, isRepeat: Bool
+    ) -> Press? {
+        if control { return nil }
+        if let name {
+            guard named.contains(name) else { return nil }
+            if isRepeat, name == "Enter" || name == "Escape" { return nil }
+            return Press(key: name, shift: shift, alt: alt, command: command)
+        }
+        if alt || command {
+            let key = unmodified.lowercased()
+            guard key.count == 1, key != " ", !isRepeat || key == "z" else { return nil }
+            return Press(key: key, shift: shift, alt: alt, command: command)
+        }
+        // Typed text: no control characters, no repeats.
+        guard !isRepeat, !characters.isEmpty,
+              characters.unicodeScalars.allSatisfy({ $0.value >= 0x20 && $0.value != 0x7F && !(0xF700...0xF8FF).contains($0.value) })
+        else { return nil }
+        return Press(key: characters)
     }
 }
 

@@ -195,7 +195,11 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
         UInt64(UInt(bitPattern: ObjectIdentifier(touch).hashValue))
     }
 
-    private func sample(_ t: UITouch, id: UInt64, phase: PointerPhase) -> PointerSample {
+    /// `modifiers`: a hardware keyboard's modifiers with the touch (M8:
+    /// Shift extends a text selection).
+    private func sample(
+        _ t: UITouch, id: UInt64, phase: PointerPhase, modifiers: UIKeyModifierFlags = []
+    ) -> PointerSample {
         let p = t.preciseLocation(in: self)
         let pencil = t.type == .pencil
         return PointerSample(
@@ -205,7 +209,10 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
                 : nil,
             altitude: pencil ? Double(t.altitudeAngle) : nil,
             azimuth: pencil ? Double(t.azimuthAngle(in: self)) : nil,
-            eraser: false
+            eraser: false,
+            shift: modifiers.contains(.shift),
+            alt: modifiers.contains(.alternate),
+            command: modifiers.contains(.command)
         )
     }
 
@@ -213,13 +220,14 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
     /// samples (moves), the last one carrying `phase`.
     private func samples(_ touches: Set<UITouch>, _ event: UIEvent?, _ phase: PointerPhase) -> [PointerSample] {
         var out: [PointerSample] = []
+        let mods = event?.modifierFlags ?? []
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
             let id = Self.id(touch)
             let coalesced = phase == .down ? [] : (event?.coalescedTouches(for: touch) ?? [])
             for t in coalesced.dropLast() {
-                out.append(sample(t, id: id, phase: .move))
+                out.append(sample(t, id: id, phase: .move, modifiers: mods))
             }
-            out.append(sample(coalesced.last ?? touch, id: id, phase: phase))
+            out.append(sample(coalesced.last ?? touch, id: id, phase: phase, modifiers: mods))
         }
         return out
     }
@@ -257,7 +265,41 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
 
     // MARK: Hardware keyboard
 
+    /// The text card's view of a hardware key (see `TextKey`).
+    private func textPress(_ key: UIKey) -> TextKey.Press? {
+        let name: String? = switch key.keyCode {
+        case .keyboardLeftArrow: "ArrowLeft"
+        case .keyboardRightArrow: "ArrowRight"
+        case .keyboardUpArrow: "ArrowUp"
+        case .keyboardDownArrow: "ArrowDown"
+        case .keyboardHome: "Home"
+        case .keyboardEnd: "End"
+        case .keyboardDeleteOrBackspace: "Backspace"
+        case .keyboardDeleteForward: "Delete"
+        case .keyboardReturnOrEnter, .keypadEnter: "Enter"
+        case .keyboardEscape: "Escape"
+        default: nil
+        }
+        let flags = key.modifierFlags
+        return TextKey.press(
+            name: name, characters: key.characters, unmodified: key.charactersIgnoringModifiers,
+            shift: flags.contains(.shift), alt: flags.contains(.alternate), command: flags.contains(.command),
+            control: flags.contains(.control), isRepeat: false
+        )
+    }
+
     public override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        // M8: the text card takes every key while it has focus.
+        if controller.textFocused {
+            var any = false
+            for press in presses {
+                guard let key = press.key else { continue }
+                any = true
+                if let p = textPress(key) { controller.textKey(p, time: press.timestamp) }
+            }
+            if !any { super.pressesBegan(presses, with: event) }
+            return
+        }
         var handled = false
         for press in presses {
             guard let key = press.key else { continue }

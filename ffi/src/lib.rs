@@ -170,6 +170,14 @@ pub struct PointerSample {
     pub azimuth: Option<f64>,
     /// The pen's eraser end (Apple Pencil has none; Wacom tablets on macOS do).
     pub eraser: bool,
+    /// Keyboard modifiers held with the sample (M8: Shift extends a text
+    /// selection). `command` is Cmd on Apple platforms.
+    #[uniffi(default = false)]
+    pub shift: bool,
+    #[uniffi(default = false)]
+    pub alt: bool,
+    #[uniffi(default = false)]
+    pub command: bool,
 }
 
 impl PointerSample {
@@ -194,7 +202,11 @@ impl PointerSample {
             s.tilt = Some(graphics::Tilt { altitude, azimuth });
         }
         s.eraser = self.eraser;
-        s
+        s.with_modifiers(graphics::Modifiers {
+            shift: self.shift,
+            alt: self.alt,
+            command: self.command,
+        })
     }
 }
 
@@ -322,6 +334,9 @@ pub struct EngineState {
     pub layouts: u64,
     /// Frames rendered so far.
     pub renders: u64,
+    /// The M8 text card has keyboard focus: send keys with
+    /// [ChartEngine::text_key] and keep the ink shortcuts out of the way.
+    pub text_focused: bool,
 }
 
 /// A saved print sheet.
@@ -465,6 +480,8 @@ impl Inner {
                 }
             })?;
         chart.set_view(graphics::Rect(0., 0., width, height));
+        // M8: the text card measures with the same shaping it renders with.
+        chart.set_text_measure(std::rc::Rc::new(book.clone()));
         Ok(Self {
             book,
             chart,
@@ -636,6 +653,7 @@ impl Inner {
             active_pointers: self.router.active() as u32,
             layouts: self.layouts,
             renders: self.renders,
+            text_focused: self.chart.text_focused(),
         }
     }
 
@@ -745,6 +763,35 @@ impl ChartEngine {
     /// One unmodified key press (not auto-repeat). The demo uses "z".
     pub fn key(&self, key: String, time: f64) -> Reply {
         self.input(move |i| i.dispatch(Event::Key(&key), time))
+    }
+
+    /// A key for the M8 text card while it has focus
+    /// ([EngineState::text_focused]): named editing keys (`ArrowLeft`,
+    /// `ArrowRight`, `ArrowUp`, `ArrowDown`, `Home`, `End`, `Backspace`,
+    /// `Delete`, `Enter`, `Escape`), or the typed characters (`" "` for
+    /// space). With a modifier it is sent as a modified key (Shift+arrows
+    /// extend the selection, Cmd+Z / Cmd+Shift+Z undo and redo, Cmd+A
+    /// selects all). Hosts send auto-repeats of the named motion and
+    /// deletion keys; `handled` is false when the card did not take it.
+    pub fn text_key(&self, key: String, shift: bool, alt: bool, command: bool, time: f64) -> Reply {
+        self.input(move |i| {
+            let modifiers = graphics::Modifiers {
+                shift,
+                alt,
+                command,
+            };
+            let plain = graphics::Modifiers::default();
+            // Shift with a typed character is just its shifted form.
+            let event = if modifiers == plain || (key.chars().count() == 1 && !alt && !command) {
+                Event::Key(&key)
+            } else {
+                Event::ModifiedKey {
+                    key: &key,
+                    modifiers,
+                }
+            };
+            i.dispatch(event, time)
+        })
     }
 
     /// Pinch or magnify samples, dispatched in the given order.
@@ -916,6 +963,15 @@ impl ChartEngine {
             .to_string()
         })
         .unwrap_or_default()
+    }
+
+    /// The M8 text card as JSON for host tests: focus, caret and anchor
+    /// (offset and affinity), selection, the blocks' text, layouts, undo
+    /// depth, caret and selection boxes in view points, and probe points
+    /// (a click target and a drag across the right-to-left block).
+    pub fn text_summary(&self) -> String {
+        self.call(|i| stavro_graphics_demo::text_check::summary(&i.chart).to_string())
+            .unwrap_or_default()
     }
 
     /// A display-link frame at `time`.
@@ -1100,6 +1156,36 @@ pub fn curl_check() -> Result<String, EngineError> {
     })?;
     stavro_graphics_demo::curl_check::run(&book)
         .map(|v| v.to_string())
+        .map_err(|message| EngineError::Layout { message })
+}
+
+/// Run the M8 rich text checks headless: layout and line breaks, caret
+/// round trips between text and screen with affinity at ambiguous
+/// boundaries, left/right/home/end/up/down, click, shift and drag selection
+/// across wrapped lines and mixed-direction runs, grapheme clusters and the
+/// caret inside a ligature, all at zoom 100%, 125% and 161.051% and device
+/// scale 1, 1.25 and 2; chords on their syllables; editing and undo; idle;
+/// the reference capture. Returns the JSON report; it carries
+/// `"pass": true` when every check held.
+#[uniffi::export]
+pub fn text_check() -> Result<String, EngineError> {
+    let book = bundled::book().map_err(|e| EngineError::Fonts {
+        message: e.to_string(),
+    })?;
+    stavro_graphics_demo::text_check::run(&book)
+        .map(|v| v.to_string())
+        .map_err(|message| EngineError::Layout { message })
+}
+
+/// The M8 paragraph geometry (lines, glyphs, graphemes, carets, chords) as
+/// JSON, compared exactly with every other target.
+#[uniffi::export]
+pub fn text_geometry() -> Result<String, EngineError> {
+    let book = bundled::book().map_err(|e| EngineError::Fonts {
+        message: e.to_string(),
+    })?;
+    stavro_graphics_demo::text_check::geometry(&book)
+        .map(|v| format!("{v:#}"))
         .map_err(|message| EngineError::Layout { message })
 }
 

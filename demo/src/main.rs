@@ -356,6 +356,12 @@ fn text_check(dir: Option<&str>) -> ExitCode {
             for (name, bytes) in text_check::captures(&book)? {
                 write_file(&dir.join(name), &bytes)?;
             }
+            // The full paragraph geometry, compared exactly across targets.
+            let geometry = text_check::geometry(&book)?;
+            write_file(
+                &dir.join("m8-geometry.json"),
+                format!("{geometry:#}\n").as_bytes(),
+            )?;
         }
         let report = text_check::run(&book)?.to_string();
         if let Some(dir) = dir {

@@ -125,7 +125,10 @@ public final class ChartNSView: NSView {
         return PointerSample(
             id: 0, kind: pen ? .pen : .mouse, phase: phase, x: p.x, y: p.y, time: event.timestamp,
             pressure: pen ? Double(event.pressure) : nil, altitude: nil, azimuth: nil,
-            eraser: pen && penEraser
+            eraser: pen && penEraser,
+            shift: event.modifierFlags.contains(.shift),
+            alt: event.modifierFlags.contains(.option),
+            command: event.modifierFlags.contains(.command)
         )
     }
 
@@ -149,6 +152,14 @@ public final class ChartNSView: NSView {
     /// Cmd+Z / Cmd+Shift+Z / Cmd+Y reach the view here when no menu item
     /// claims them.
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // M8: while the text card has focus Cmd+Z / Cmd+Shift+Z / Cmd+A are
+        // its own (text undo, redo, select all), not the ink shortcuts.
+        if window?.firstResponder === self, event.modifierFlags.contains(.command), controller.textFocused {
+            if let press = textPress(event), controller.textKey(press, time: event.timestamp).handled {
+                return true
+            }
+            return super.performKeyEquivalent(with: event)
+        }
         guard window?.firstResponder === self,
               event.modifierFlags.intersection([.command, .control, .option]) == .command,
               let chars = event.charactersIgnoringModifiers?.lowercased()
@@ -159,7 +170,38 @@ public final class ChartNSView: NSView {
         return super.performKeyEquivalent(with: event)
     }
 
+    /// The text card's view of a key event (see `TextKey`).
+    private func textPress(_ event: NSEvent) -> TextKey.Press? {
+        let name: String? = switch event.specialKey {
+        case .leftArrow?: "ArrowLeft"
+        case .rightArrow?: "ArrowRight"
+        case .upArrow?: "ArrowUp"
+        case .downArrow?: "ArrowDown"
+        case .home?: "Home"
+        case .end?: "End"
+        case .delete?, .backspace?: "Backspace"
+        case .deleteForward?: "Delete"
+        case .carriageReturn?, .enter?, .newline?: "Enter"
+        case nil where event.keyCode == 53: "Escape"
+        case _?: "Unknown"
+        case nil: nil
+        }
+        let flags = event.modifierFlags
+        return TextKey.press(
+            name: name, characters: event.characters ?? "",
+            unmodified: event.charactersIgnoringModifiers ?? "",
+            shift: flags.contains(.shift), alt: flags.contains(.option), command: flags.contains(.command),
+            control: flags.contains(.control), isRepeat: event.isARepeat
+        )
+    }
+
     public override func keyDown(with event: NSEvent) {
+        // M8: the text card takes every key while it has focus; keys it
+        // does not know are swallowed rather than becoming ink shortcuts.
+        if controller.textFocused {
+            if let press = textPress(event) { controller.textKey(press, time: event.timestamp) }
+            return
+        }
         let mods = event.modifierFlags.intersection([.command, .control, .option])
         let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
         let arrow: String? = switch event.specialKey {

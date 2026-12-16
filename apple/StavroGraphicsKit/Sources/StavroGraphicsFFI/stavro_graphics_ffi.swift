@@ -765,6 +765,26 @@ public protocol ChartEngineProtocol: AnyObject, Sendable {
     func textElements()  -> [TextElement]
     
     /**
+     * A key for the M8 text card while it has focus
+     * ([EngineState::text_focused]): named editing keys (`ArrowLeft`,
+     * `ArrowRight`, `ArrowUp`, `ArrowDown`, `Home`, `End`, `Backspace`,
+     * `Delete`, `Enter`, `Escape`), or the typed characters (`" "` for
+     * space). With a modifier it is sent as a modified key (Shift+arrows
+     * extend the selection, Cmd+Z / Cmd+Shift+Z undo and redo, Cmd+A
+     * selects all). Hosts send auto-repeats of the named motion and
+     * deletion keys; `handled` is false when the card did not take it.
+     */
+    func textKey(key: String, shift: Bool, alt: Bool, command: Bool, time: Double)  -> Reply
+    
+    /**
+     * The M8 text card as JSON for host tests: focus, caret and anchor
+     * (offset and affinity), selection, the blocks' text, layouts, undo
+     * depth, caret and selection boxes in view points, and probe points
+     * (a click target and a drag across the right-to-left block).
+     */
+    func textSummary()  -> String
+    
+    /**
      * The M3 viewport as JSON (displayed and target transform, settled,
      * selected word, navigation counts).
      */
@@ -1145,6 +1165,45 @@ open func textElements() -> [TextElement]  {
 }
     
     /**
+     * A key for the M8 text card while it has focus
+     * ([EngineState::text_focused]): named editing keys (`ArrowLeft`,
+     * `ArrowRight`, `ArrowUp`, `ArrowDown`, `Home`, `End`, `Backspace`,
+     * `Delete`, `Enter`, `Escape`), or the typed characters (`" "` for
+     * space). With a modifier it is sent as a modified key (Shift+arrows
+     * extend the selection, Cmd+Z / Cmd+Shift+Z undo and redo, Cmd+A
+     * selects all). Hosts send auto-repeats of the named motion and
+     * deletion keys; `handled` is false when the card did not take it.
+     */
+open func textKey(key: String, shift: Bool, alt: Bool, command: Bool, time: Double) -> Reply  {
+    return try!  FfiConverterTypeReply_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_text_key(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(key),
+        FfiConverterBool.lower(shift),
+        FfiConverterBool.lower(alt),
+        FfiConverterBool.lower(command),
+        FfiConverterDouble.lower(time),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The M8 text card as JSON for host tests: focus, caret and anchor
+     * (offset and affinity), selection, the blocks' text, layouts, undo
+     * depth, caret and selection boxes in view points, and probe points
+     * (a click target and a drag across the right-to-left block).
+     */
+open func textSummary() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_text_summary(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * The M3 viewport as JSON (displayed and target transform, settled,
      * selected word, navigation counts).
      */
@@ -1321,6 +1380,11 @@ public struct EngineState: Equatable, Hashable {
      * Frames rendered so far.
      */
     public var renders: UInt64
+    /**
+     * The M8 text card has keyboard focus: send keys with
+     * [ChartEngine::text_key] and keep the ink shortcuts out of the way.
+     */
+    public var textFocused: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -1336,7 +1400,11 @@ public struct EngineState: Equatable, Hashable {
          */layouts: UInt64, 
         /**
          * Frames rendered so far.
-         */renders: UInt64) {
+         */renders: UInt64, 
+        /**
+         * The M8 text card has keyboard focus: send keys with
+         * [ChartEngine::text_key] and keep the ink shortcuts out of the way.
+         */textFocused: Bool) {
         self.zoom = zoom
         self.offsetX = offsetX
         self.offsetY = offsetY
@@ -1359,6 +1427,7 @@ public struct EngineState: Equatable, Hashable {
         self.activePointers = activePointers
         self.layouts = layouts
         self.renders = renders
+        self.textFocused = textFocused
     }
 
     
@@ -1398,7 +1467,8 @@ public struct FfiConverterTypeEngineState: FfiConverterRustBuffer {
                 canRedo: FfiConverterBool.read(from: &buf), 
                 activePointers: FfiConverterUInt32.read(from: &buf), 
                 layouts: FfiConverterUInt64.read(from: &buf), 
-                renders: FfiConverterUInt64.read(from: &buf)
+                renders: FfiConverterUInt64.read(from: &buf), 
+                textFocused: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -1425,6 +1495,7 @@ public struct FfiConverterTypeEngineState: FfiConverterRustBuffer {
         FfiConverterUInt32.write(value.activePointers, into: &buf)
         FfiConverterUInt64.write(value.layouts, into: &buf)
         FfiConverterUInt64.write(value.renders, into: &buf)
+        FfiConverterBool.write(value.textFocused, into: &buf)
     }
 }
 
@@ -1749,13 +1820,24 @@ public struct PointerSample: Equatable, Hashable {
      * The pen's eraser end (Apple Pencil has none; Wacom tablets on macOS do).
      */
     public var eraser: Bool
+    /**
+     * Keyboard modifiers held with the sample (M8: Shift extends a text
+     * selection). `command` is Cmd on Apple platforms.
+     */
+    public var shift: Bool
+    public var alt: Bool
+    public var command: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(id: UInt64, kind: PointerKind, phase: PointerPhase, x: Double, y: Double, time: Double, pressure: Double?, altitude: Double?, azimuth: Double?, 
         /**
          * The pen's eraser end (Apple Pencil has none; Wacom tablets on macOS do).
-         */eraser: Bool) {
+         */eraser: Bool, 
+        /**
+         * Keyboard modifiers held with the sample (M8: Shift extends a text
+         * selection). `command` is Cmd on Apple platforms.
+         */shift: Bool = false, alt: Bool = false, command: Bool = false) {
         self.id = id
         self.kind = kind
         self.phase = phase
@@ -1766,6 +1848,9 @@ public struct PointerSample: Equatable, Hashable {
         self.altitude = altitude
         self.azimuth = azimuth
         self.eraser = eraser
+        self.shift = shift
+        self.alt = alt
+        self.command = command
     }
 
     
@@ -1793,7 +1878,10 @@ public struct FfiConverterTypePointerSample: FfiConverterRustBuffer {
                 pressure: FfiConverterOptionDouble.read(from: &buf), 
                 altitude: FfiConverterOptionDouble.read(from: &buf), 
                 azimuth: FfiConverterOptionDouble.read(from: &buf), 
-                eraser: FfiConverterBool.read(from: &buf)
+                eraser: FfiConverterBool.read(from: &buf), 
+                shift: FfiConverterBool.read(from: &buf), 
+                alt: FfiConverterBool.read(from: &buf), 
+                command: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -1808,6 +1896,9 @@ public struct FfiConverterTypePointerSample: FfiConverterRustBuffer {
         FfiConverterOptionDouble.write(value.altitude, into: &buf)
         FfiConverterOptionDouble.write(value.azimuth, into: &buf)
         FfiConverterBool.write(value.eraser, into: &buf)
+        FfiConverterBool.write(value.shift, into: &buf)
+        FfiConverterBool.write(value.alt, into: &buf)
+        FfiConverterBool.write(value.command, into: &buf)
     }
 }
 
@@ -3237,6 +3328,34 @@ public func replayFixtures() -> [ReplayFixture]  {
 })
 }
 /**
+ * Run the M8 rich text checks headless: layout and line breaks, caret
+ * round trips between text and screen with affinity at ambiguous
+ * boundaries, left/right/home/end/up/down, click, shift and drag selection
+ * across wrapped lines and mixed-direction runs, grapheme clusters and the
+ * caret inside a ligature, all at zoom 100%, 125% and 161.051% and device
+ * scale 1, 1.25 and 2; chords on their syllables; editing and undo; idle;
+ * the reference capture. Returns the JSON report; it carries
+ * `"pass": true` when every check held.
+ */
+public func textCheck()throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeEngineError_lift) {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_func_text_check(uniffiCallStatus
+    )
+})
+}
+/**
+ * The M8 paragraph geometry (lines, glyphs, graphemes, carets, chords) as
+ * JSON, compared exactly with every other target.
+ */
+public func textGeometry()throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeEngineError_lift) {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_func_text_geometry(uniffiCallStatus
+    )
+})
+}
+/**
  * Run the M3 viewport checks headless on a controlled clock (five 10%
  * zooms at several frame rates and late frames, continuous input settling,
  * changing anchors, reversal, scrolling while zoomed, selection and
@@ -3297,6 +3416,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_func_replay_fixtures() != 31769) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_func_text_check() != 27520) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_func_text_geometry() != 44803) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_func_viewport_check() != 49287) {
@@ -3363,6 +3488,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_text_elements() != 43787) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_text_key() != 18365) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_text_summary() != 16439) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_viewport_summary() != 43559) {

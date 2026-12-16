@@ -17,6 +17,10 @@
 //   ... --paths-check / --images-check / --nested-check / --curl-check
 // run the M4 path, M5 image/offscreen, M6 nested-view and M7 page curl
 // checks headless and print the JSON report; exit 1 on any failure.
+//   ... --text-check [dir]
+// runs the M8 rich text checks headless and prints the JSON report; with a
+// directory, also writes text-check.json and m8-geometry.json there (the
+// paragraph geometry every target compares exactly); exit 1 on any failure.
 
 import AppKit
 import StavroGraphicsKit
@@ -85,6 +89,23 @@ if args.contains("--curl-check") {
         exit(0)
     } catch {
         FileHandle.standardError.write(Data("curl check failed: \(error)\n".utf8))
+        exit(1)
+    }
+}
+
+if let i = args.firstIndex(of: "--text-check") {
+    do {
+        let report = try TextCheck.run()
+        if i + 1 < args.count {
+            let dir = URL(fileURLWithPath: args[i + 1], isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data((report + "\n").utf8).write(to: dir.appendingPathComponent("text-check.json"))
+            try Data((TextCheck.geometry() + "\n").utf8).write(to: dir.appendingPathComponent("m8-geometry.json"))
+        }
+        print(report)
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data("text check failed: \(error)\n".utf8))
         exit(1)
     }
 }

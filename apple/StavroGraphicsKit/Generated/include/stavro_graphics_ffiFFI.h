@@ -363,6 +363,16 @@ RustBuffer uniffi_stavro_graphics_ffi_fn_method_chartengine_state(uint64_t ptr, 
 RustBuffer uniffi_stavro_graphics_ffi_fn_method_chartengine_text_elements(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_METHOD_CHARTENGINE_TEXT_KEY
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_METHOD_CHARTENGINE_TEXT_KEY
+RustBuffer uniffi_stavro_graphics_ffi_fn_method_chartengine_text_key(uint64_t ptr, RustBuffer key, int8_t shift, int8_t alt, int8_t command, double time, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_METHOD_CHARTENGINE_TEXT_SUMMARY
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_METHOD_CHARTENGINE_TEXT_SUMMARY
+RustBuffer uniffi_stavro_graphics_ffi_fn_method_chartengine_text_summary(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_METHOD_CHARTENGINE_VIEWPORT_SUMMARY
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_METHOD_CHARTENGINE_VIEWPORT_SUMMARY
 RustBuffer uniffi_stavro_graphics_ffi_fn_method_chartengine_viewport_summary(uint64_t ptr, RustCallStatus *_Nonnull out_status
@@ -435,6 +445,18 @@ RustBuffer uniffi_stavro_graphics_ffi_fn_func_pen_widths(RustCallStatus *_Nonnul
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_REPLAY_FIXTURES
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_REPLAY_FIXTURES
 RustBuffer uniffi_stavro_graphics_ffi_fn_func_replay_fixtures(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_TEXT_CHECK
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_TEXT_CHECK
+RustBuffer uniffi_stavro_graphics_ffi_fn_func_text_check(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_TEXT_GEOMETRY
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_TEXT_GEOMETRY
+RustBuffer uniffi_stavro_graphics_ffi_fn_func_text_geometry(RustCallStatus *_Nonnull out_status
     
 );
 #endif
@@ -770,6 +792,18 @@ uint16_t uniffi_stavro_graphics_ffi_checksum_func_replay_fixtures(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_TEXT_CHECK
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_TEXT_CHECK
+uint16_t uniffi_stavro_graphics_ffi_checksum_func_text_check(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_TEXT_GEOMETRY
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_TEXT_GEOMETRY
+uint16_t uniffi_stavro_graphics_ffi_checksum_func_text_geometry(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_VIEWPORT_CHECK
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_VIEWPORT_CHECK
 uint16_t uniffi_stavro_graphics_ffi_checksum_func_viewport_check(void
@@ -899,6 +933,18 @@ uint16_t uniffi_stavro_graphics_ffi_checksum_method_chartengine_state(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_CHARTENGINE_TEXT_ELEMENTS
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_CHARTENGINE_TEXT_ELEMENTS
 uint16_t uniffi_stavro_graphics_ffi_checksum_method_chartengine_text_elements(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_CHARTENGINE_TEXT_KEY
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_CHARTENGINE_TEXT_KEY
+uint16_t uniffi_stavro_graphics_ffi_checksum_method_chartengine_text_key(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_CHARTENGINE_TEXT_SUMMARY
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_CHARTENGINE_TEXT_SUMMARY
+uint16_t uniffi_stavro_graphics_ffi_checksum_method_chartengine_text_summary(void
     
 );
 #endif
