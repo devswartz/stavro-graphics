@@ -1,6 +1,14 @@
 //! M4 keeps the M0 page unchanged: the painter calls the chart records for
 //! the M0 content (its last balanced top-level save/restore block; the M4
-//! gallery card is drawn as an earlier block) hash to the values recorded on the M3 revision, before any M4 code.
+//! gallery card is drawn as an earlier block) hash to pinned values.
+//!
+//! Glyph advances come from each OS's font scaler, so the exact coordinates,
+//! and the hashes, differ by platform (M0 compares targets with tolerances).
+//! The Linux values were recorded on the M3 revision, before any M4 code;
+//! the M4 revision reproduces them, so the chart's block is unchanged. The
+//! Windows and macOS values were recorded by CI on that first M4 revision
+//! (`3a1cfa9`), whose chart code is the one Linux proved unchanged; from
+//! then on they catch any drift on those platforms too.
 
 use stavro_graphics::recording::{top_level_blocks, Op, Surface};
 use stavro_graphics::{dispatch, Event, Point, View};
@@ -61,13 +69,37 @@ fn m0_chart_ops_are_unchanged() {
         case(IPAD_PORTRAIT.1, 16., false),
         case(MAC_WINDOW.1, 16., true),
     ];
-    assert_eq!(got, EXPECTED);
+    assert_eq!(
+        got,
+        EXPECTED,
+        "M0 chart ops hashes on {}",
+        std::env::consts::OS
+    );
 }
 
-/// Recorded on 50b5ca3 (M3), before any M4 change.
+/// Linux: recorded on 50b5ca3 (M3), before any M4 change.
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 const EXPECTED: [u64; 4] = [
     0x56870a427f4bbe75,
     0xafdb99ce88ea6244,
     0x9e3367a2f3ebc359,
     0x64ac7ec0adbc2376,
+];
+
+/// Windows (x86_64): recorded by CI on 3a1cfa9.
+#[cfg(target_os = "windows")]
+const EXPECTED: [u64; 4] = [
+    13465681791626709456,
+    4236935261645903803,
+    13453405096557196074,
+    17186385103210220727,
+];
+
+/// macOS (arm64): recorded by CI on 3a1cfa9.
+#[cfg(target_os = "macos")]
+const EXPECTED: [u64; 4] = [
+    16456492247520781607,
+    3990742907200175310,
+    2926144744929184141,
+    4426057379357406332,
 ];
