@@ -41,7 +41,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential clang python3 pkg-config \
-            libfontconfig1-dev libfreetype-dev
+            libfontconfig1-dev libfreetype-dev poppler-utils
           for v in 20 19; do
             if sudo apt-get install -y --no-install-recommends "libclang-$v-dev"; then
               echo "LIBCLANG_PATH=/usr/lib/llvm-$v/lib" >> "$GITHUB_ENV"
@@ -122,6 +122,16 @@ jobs:
           path: |
             dist/web/parity/m8-*
             dist/web/parity/web-*-text.png
+          if-no-files-found: warn
+
+      - name: Upload the M9 comparison files (page PDFs and overlay sheets, PNGs, preview capture, draw ops, print reports, downloads)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: m9-comparison-web-${{ github.sha }}-r${{ github.run_attempt }}
+          path: |
+            dist/web/parity/m9/
+            dist/web/parity/web-*-print-preview.png
           if-no-files-found: warn
 
       - name: Summarise
