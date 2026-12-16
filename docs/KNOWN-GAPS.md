@@ -114,3 +114,45 @@ Logged, not fixed in M0.
   annotations in `assets/print/annotations.txt`, so every target draws the
   same strokes; ink drawn live in the app is not added to it (as with the
   M0 sheet above).
+- **No damage-region repaint (M10).** The ROADMAP's M10 row lists
+  damage-region repaint. M10 instead makes a full frame cheap: it culls
+  off-screen pages, draws settled pages from a byte-budget page cache, and
+  re-renders only the page a stroke commits to. Every host still rasterises
+  and presents the whole window each frame. Partial present (softbuffer's
+  damage rectangles, `setNeedsDisplayInRect`, a scissored GL pass) would be
+  a host-side addition and would need a dirty-rectangle reply from the view.
+- **The desktop GPU renderer is not merged (M10).** The winit host's glutin
+  and GL path is on an unmerged branch, waiting for a decision on two unsafe
+  calls. The desktop M10 budgets and results are for the CPU renderer into
+  softbuffer, and resource loss on the desktop is simulated by recreating
+  the softbuffer surface, raster target and offscreen pool.
+- **Apple resource loss is CPU-only (M10).** The Apple hosts render on the
+  CPU through the FFI (see above), so there is no GPU context to lose. The
+  app's `--perf-check` exercises the same purge-and-recreate path as the
+  desktop. A real Metal or GL context loss is untested until an Apple GPU
+  renderer exists. iOS memory warnings are not yet wired to
+  `DocView::purge`.
+- **Web GL performance is measured on SwiftShader (M10).** CI has no GPU,
+  so the WebGL 2 numbers measure the GPU code path running on the CPU.
+  Frame time includes a wait for the GPU per frame (Skia's sync plus a
+  one-pixel read, because WebGL's `finish` does not block), so GPU work is
+  counted rather than deferred. Pages for the page cache are rastered on the
+  CPU and uploaded as textures under WebGL; on a real GPU, rendering them
+  through Ganesh may be faster, which is unmeasured. Numbers on a real GPU and display are a
+  pending hands-on row in [M10-ACCEPTANCE.md](M10-ACCEPTANCE.md).
+- **The M10 suite runs on a controlled clock (M10).** `--perf-check` feeds
+  the view 60 Hz ticks and measures wall time around each frame and each
+  input. It does not wait for vsync or the compositor, so presentation
+  latency after the host hands the frame over is not included. During the
+  resize gesture, the window host resizes its surface buffers without
+  waiting for the window manager to apply the new outer size. On the web,
+  the canvas backing store is resized while its CSS box stays put.
+- **The 100-page document is the only paginated view (M10).** `DocView`
+  shows generated pages for measuring. It is not a document format or an
+  editor, and its ink is not saved between sessions.
+- **The page-turn shadow is simplified (M10).** To keep a 100-page turn
+  inside the frame budget, the curl's shadow over the page below is a few
+  translucent filled paths instead of the M7 gradient strip, and the
+  already-turned page's back is the page image mirrored, not a separate
+  render. The M7 book (`book.rs`) and its `--curl-check` keep the full
+  shadow; only the 100-page document uses the cheaper one.

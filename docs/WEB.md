@@ -154,6 +154,20 @@ Keys reach the text card only while the engine reports `text_focused` in its ink
 
 The browser's own print (`window.print()`, Ctrl+P's default) is deliberately not used: it would print the canvas at the browser's scaling, with its headers and margins, not the library's page. The downloads are the same PDF and PNG every other target writes.
 
+**Performance (M10, section 13)** runs the shared `--perf-check` suite (`demo/src/perf_check.rs`, see [M10-ACCEPTANCE.md](M10-ACCEPTANCE.md)) on each renderer, in a 1100 × 900 CSS px page at devicePixelRatio 1:
+
+- `stavro.requestPerfCheck()` pushes the `perf-check` hook. The wasm host (`web/src/web.rs`, `WebPerfHost`) then drives the 100-page document on a controlled 60 Hz clock and presents every frame on the page's real canvas. WebGL 2 sizes the canvas, renders through Ganesh, and waits for the GPU at the end of each frame (`GlSurface::finish`) so the GPU work is counted in the frame. The CPU renderer rasterises in wasm and blits through `stavro.perfBlit` (`putImageData`). The browser's own animation loop is held off while the suite runs.
+- **Resource loss.** WebGL 2 really loses its context: `stavro.loseContext()` calls `WEBGL_lose_context.loseContext()`, and the `webglcontextlost` handler calls `restoreContext()` on the next task. `webglcontextrestored` pushes `perf-resume`. The host abandons the old Skia context, builds a new `GlSurface` on the restored context and continues the suite. The frame after recovery must record the same draw ops and read back the same pixels as the frame before the loss. The CPU renderer has no context to lose, so it drops its raster target and offscreen pool and recreates them.
+- **Waiting for the GPU.** Skia's `flush_submit_and_sync_cpu` ends in `glFinish`, which Chromium's WebGL runs as a flush: it returns at once and the queued GPU work is billed to whichever later call waits (a shader status query, a capture). The first M10 runs therefore blamed a pinch or a turn for hundreds of ms of earlier frames' work. `GlSurface::finish` now also reads one pixel, which waits for every earlier command on any GL. The 4-byte read is for measuring and is not counted as a readback.
+- **Pages under WebGL.** Page images for the page cache are rastered on the CPU (an `OffscreenPool` in the wasm heap) and drawn as textures: each page is uploaded once per render and then drawn, scaled and curled on the GPU. Rendering a page's text and vector paths through Ganesh took over a second per page on SwiftShader. Skia's GPU resource cache is capped at 96 MiB (`GPU_CACHE_LIMIT`, Skia's default is 256 MiB), which keeps the 64 MiB of cached page textures plus glyph atlases and programs under the 160 MB GPU budget.
+- **Warm-up.** After creating a context (at start and after each recovery) the host draws `DocView::warm_up` once: a scaled cached page, a turned page's back and a lifted curl. The first use of those draws then lands in that frame, which the suite reports as the recovery frame, instead of the first frame of a pinch or a page drag.
+- Memory is the wasm heap (`HEAPU8.buffer.byteLength`, which never shrinks) plus, on WebGL 2, Skia's GPU resource bytes and count. `stavro.machine()` adds the user agent, `hardwareConcurrency`, `deviceMemory` and the `WEBGL_debug_renderer_info` renderer string. `run.mjs` adds the runner's CPU model, core count, RAM and OS.
+- The report is saved as `m10-perf-web-<renderer>.json`. `run.mjs` fails the run when:
+  - the suite misses any budget or check;
+  - WebGL 2 records fewer than three passing recoveries;
+  - two idle seconds after the suite make a `requestAnimationFrame` request or draw a frame;
+  - the page logs an error.
+
 ### Renderer parity (WebGL 2 against the CPU raster)
 
 The layout dump comes from the recorder, so it is the same for both renderers by construction. To check the pixels the two renderers make, `run.mjs` draws the same states on each, reads them back through the test-only `capture` hook and compares them pixel by pixel, at devicePixelRatio 1, 1.25 and 2: the chart, the selected word after the fade, and ink (a pen stroke with rising pressure and a highlighter stroke) at 125%. The canvases share their width; their heights can differ by the header's wrap (the status line names the renderer), so the rows both frames have are compared.
@@ -213,6 +227,7 @@ It uploads two artifacts:
 - **`stavro-graphics-web-parity-<sha>-r<attempt>`**: both dumps, `parity-report.json` and the screenshots.
 - **`m8-comparison-web-<sha>-r<attempt>`** (since M8): `m8-text-check-*.json`, `m8-geometry-web-*.json` and the text screenshots.
 - **`m9-comparison-web-<sha>-r<attempt>`** (since M9): the print suite's files from inside the wasm build (`m9-*.pdf`, `m9-*.png`, the page ops, `print-check.json`), `poppler-check.json` from `scripts/validate-print.py` and the print preview screenshots.
+- **`m10-comparison-web-<sha>-r<attempt>`** (since M10): `m10-perf-web-gl.json` and `m10-perf-web-cpu.json`, the performance reports with growth per run, recovery and idle. `scripts/perf-summary.py` prints their budget tables in the run summary.
 
 The run summary links both and prints the parity numbers.
 
