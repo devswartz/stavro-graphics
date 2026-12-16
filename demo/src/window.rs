@@ -119,6 +119,8 @@ struct Host {
     navigation: Option<String>,
     /// The M5 images segment's JSON line.
     images: Option<String>,
+    /// The M6 nested-views segment's JSON line.
+    nested: Option<String>,
     /// Offscreen surfaces for the view's caches (CPU raster here).
     offscreen: OffscreenPool,
     phase: Phase,
@@ -159,6 +161,7 @@ impl Host {
             animation: None,
             navigation: None,
             images: None,
+            nested: None,
             offscreen: OffscreenPool::new(),
             phase: Phase::Interactive,
             smoke,
@@ -446,7 +449,153 @@ impl Host {
         self.replay_fixtures()?;
         self.animate()?;
         self.navigate()?;
-        self.images()
+        self.images()?;
+        self.nested()
+    }
+
+    /// M6 on the real clock: D eases to the desk of nested views; a stroke
+    /// on the drawing (pointer Down, moves, Up, each presented) refreshes
+    /// only the drawing's cache; F slides the page 48 units over 400 ms
+    /// with frames at about 60 Hz, re-rendering no child and allocating no
+    /// surface; a drag captured by the drawing that leaves it reaches no
+    /// other child and ends cleanly when cancelled. Records frame times and
+    /// the segment's input latency (first and steady). The desk stays on
+    /// screen for the idle seconds that follow.
+    fn nested(&mut self) -> Result<(), String> {
+        use crate::desk::{Kid, SLIDE};
+        let check = |ok: bool, what: String| if ok { Ok(()) } else { Err(what) };
+        let lat_from = self.latency_us.len();
+        self.inject(Event::Key("d"));
+        self.run_frames()?;
+        let chart = self.session.chart();
+        let desk = chart.desk().ok_or("no desk")?;
+        check(chart.desk_shown(), "D did not show the desk".into())?;
+        // A point of a child in view units.
+        let at = |c: &FixtureChart, k: Kid, p: Point| -> Point {
+            let d = c.desk().expect("desk");
+            c.desk_to_view()
+                .apply(d.placement_in_card(k).to_parent.apply(p))
+        };
+        let start = at(chart, Kid::Pad, Point(40., 60.));
+        let unit = chart.desk_placement().1 * chart.viewport().transform().scale;
+        let before = desk.counters();
+        let pool = self.offscreen.stats();
+        let ptr = |id: u64, phase: PointerPhase, p: Point| {
+            PointerSample::new(PointerId(id), PointerKind::Mouse, phase, p)
+        };
+        self.inject(Event::Pointer(ptr(61, PointerPhase::Down, start)));
+        let mut p = start;
+        for _ in 0..6 {
+            p = Point(p.0 + 12. * unit, p.1 + 9. * unit);
+            self.inject(Event::Pointer(ptr(61, PointerPhase::Move, p)));
+        }
+        self.inject(Event::Pointer(ptr(61, PointerPhase::Up, p)));
+        let desk = self.session.chart().desk().ok_or("no desk")?;
+        let stroked = desk.counters();
+        let d = |a: [u64; 3], b: [u64; 3]| [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let stroke_refreshes = d(before.refreshes, stroked.refreshes);
+        check(
+            desk.kids.pad.strokes().len() == 1
+                && stroke_refreshes[0] == 0
+                && stroke_refreshes[1] >= 1
+                && stroke_refreshes[2] == 0
+                && self.offscreen.stats().surfaces_created == pool.surfaces_created,
+            format!("the stroke refreshed {stroke_refreshes:?} (chart, drawing, preview)"),
+        )?;
+        let pool = self.offscreen.stats();
+        let mut frames: Vec<u64> = Vec::new();
+        if !self.inject(Event::Key("f")).handled {
+            return Err("the desk ignored F".into());
+        }
+        let mut guard = 0;
+        while self.session.wants_frame() {
+            std::thread::sleep(FRAME_PERIOD);
+            let now = self.now();
+            let t = Instant::now();
+            self.session.frame(now);
+            self.session.take_redraw();
+            self.paint();
+            frames.push(t.elapsed().as_micros() as u64);
+            guard += 1;
+            if guard > 300 {
+                return Err("the desk slide never settled".into());
+            }
+        }
+        let desk = self.session.chart().desk().ok_or("no desk")?;
+        let slid = desk.counters();
+        let moved = self.offscreen.stats();
+        check(
+            desk.slide() == SLIDE,
+            format!("the desk slid to {}", desk.slide()),
+        )?;
+        check(
+            slid.refreshes == stroked.refreshes
+                && slid.layouts == stroked.layouts
+                && moved.renders == pool.renders
+                && moved.surfaces_created == pool.surfaces_created,
+            format!("the slide repainted cached children: {stroked:?} -> {slid:?}"),
+        )?;
+        let cached_draws = slid.cached_draws - stroked.cached_draws;
+        // A drag the drawing captures, carried over the chart, cancelled.
+        let chart = self.session.chart();
+        let from = at(chart, Kid::Pad, Point(20., 150.));
+        let over = at(chart, Kid::Chart, Point(150., 150.));
+        let pane = chart
+            .desk()
+            .ok_or("no desk")?
+            .kids
+            .chart
+            .viewport()
+            .target();
+        self.inject(Event::Pointer(ptr(62, PointerPhase::Down, from)));
+        self.inject(Event::Pointer(ptr(62, PointerPhase::Move, over)));
+        let held = self
+            .session
+            .chart()
+            .desk()
+            .ok_or("no desk")?
+            .captures()
+            .to_vec();
+        self.inject(Event::Pointer(ptr(62, PointerPhase::Cancel, over)));
+        let desk = self.session.chart().desk().ok_or("no desk")?;
+        check(
+            held.len() == 1 && held[0].1 == Kid::Pad,
+            format!("the drag was held by {held:?}"),
+        )?;
+        check(
+            desk.captures().is_empty()
+                && desk.kids.pad.open().is_none()
+                && desk.kids.pad.strokes().len() == 1
+                && desk.kids.chart.viewport().target() == pane,
+            "the cancelled drag did not end cleanly".into(),
+        )?;
+        frames.sort_unstable();
+        let ms = |v: &[u64], i: usize| v.get(i).map_or(0., |&u| u as f64 / 1000.);
+        let n = frames.len();
+        let first = ms(&self.latency_us, lat_from);
+        let mut steady = self
+            .latency_us
+            .get(lat_from + 1..)
+            .unwrap_or_default()
+            .to_vec();
+        steady.sort_unstable();
+        let m = steady.len();
+        self.nested = Some(format!(
+            "{{\"nested\": {{\"stroke_refreshed\": {{\"chart\": {}, \"pad\": {}, \"preview\": {}}}, \"slide_frames\": {n}, \"cached_draws\": {cached_draws}, \"refreshes_while_moving\": 0, \"offscreen_renders_while_moving\": {}, \"surfaces_created_while_moving\": {}, \"capture\": {{\"held_by\": \"pad\", \"captures_after_cancel\": 0}}, \"frame_ms\": {{\"frames\": {n}, \"min\": {:.2}, \"median\": {:.2}, \"p95\": {:.2}, \"max\": {:.2}}}, \"input_latency_ms\": {{\"first\": {first:.2}, \"steady\": {{\"samples\": {m}, \"min\": {:.2}, \"median\": {:.2}, \"max\": {:.2}}}}}}}}}",
+            stroke_refreshes[0],
+            stroke_refreshes[1],
+            stroke_refreshes[2],
+            moved.renders - pool.renders,
+            moved.surfaces_created - pool.surfaces_created,
+            ms(&frames, 0),
+            ms(&frames, n / 2),
+            ms(&frames, n.saturating_sub(1) * 95 / 100),
+            ms(&frames, n.saturating_sub(1)),
+            ms(&steady, 0),
+            ms(&steady, m / 2),
+            ms(&steady, m.saturating_sub(1)),
+        ));
+        Ok(())
     }
 
     /// M5 on the real clock: G then J ease to the image board; Y slides the
@@ -872,6 +1021,9 @@ impl Host {
             println!("{line}");
         }
         if let Some(line) = &self.images {
+            println!("{line}");
+        }
+        if let Some(line) = &self.nested {
             println!("{line}");
         }
         println!(

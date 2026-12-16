@@ -1,12 +1,12 @@
 //! M6: the nested-views check end to end on the CPU raster backend, plus
 //! the desk's parent move through public APIs only.
 
-use std::time::Duration;
 use stavro_graphics::Point;
 use stavro_graphics_demo::chart::{ChartConfig, FixtureChart};
 use stavro_graphics_demo::desk::{Kid, SLIDE, SLIDE_TIME};
 use stavro_graphics_demo::nested_check;
 use stavro_graphics_skia::fonts::bundled;
+use std::time::Duration;
 
 #[test]
 fn nested_check_passes() {
