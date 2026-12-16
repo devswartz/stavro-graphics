@@ -100,11 +100,11 @@ Each case records:
 **Tolerances**
 
 - **Exact:** text and line breaks, glyph and font IDs, colours (including the fade's alpha), op order and counts, chord line and byte offsets, codepoints, and the selected word.
-- **Exact (since M6):** all draw-op geometry, meaning every number in a recorded painter call: fill, line and clip rectangles, transforms, glyph positions, path points, image and layer rectangles, and the M6 desk's child placements. Any non-zero difference fails. Every category had been 0 since M0; M5 reached 0 by snapping the annotation's `sin`/`cos` points. The 0.01 tolerance was hiding one-ulp drift, so it is now gone for ops.
+- **Exact (since M6):** all draw-op geometry, meaning every number in a recorded painter call: fill, line and clip rectangles, transforms, glyph positions, path points, image and layer rectangles, the M6 desk's child placements, and (since M7) the book mid-turn: every mesh position, texture coordinate and colour and the ops inside each page picture it textures. Any non-zero difference fails. Every category had been 0 since M0; M5 reached 0 by snapping the annotation's `sin`/`cos` points. M7 keeps the curl exact the same way: the demo snaps every mesh vertex and every shading and shadow point to 1/1024. The 0.01 tolerance was hiding one-ulp drift, so it is now gone for ops.
 - **Within 0.01 logical units** (1/100 pt, far below a device pixel at any density): layout geometry outside the ops, namely baselines, chord anchors, word boxes, text bounds and the staff summary. These are 0 too.
 - The renderer pixel tolerances (WebGL 2 against the CPU raster, below) are unchanged.
 
-A negative control confirms the diff is live. It flags a 0.02 glyph shift, a changed glyph ID, a changed font ID and a changed line. It also flags a 1e-12 shift in a fill op, a 1e-12 shift in a desk stroke point and a 1e-9 shift in a desk placement. It accepts a 0.005 baseline shift.
+A negative control confirms the diff is live. It flags a 0.02 glyph shift, a changed glyph ID, a changed font ID and a changed line. It also flags a 1e-12 shift in a fill op, a 1e-12 shift in a desk stroke point and a 1e-9 shift in a desk placement. Since M7 it also flags a 1e-12 shift in a book mesh position, a shifted texture coordinate and a 1e-9 shift in an op of a book page picture. It accepts a 0.005 baseline shift.
 
 **Result (local and CI):** 13,829 values compared, including 1,638 positioned glyphs.
 
@@ -130,7 +130,7 @@ It also measures and prints, per ratio (and writes `web-metrics.json` into the p
 - **input latency**: `performance.now()` at the DOM event handler to the moment the resulting frame is on the canvas (submitted on WebGL, copied with `putImageData` on the CPU) (six real Playwright inputs: one click and five ctrl-wheel zooms). It excludes the browser's own compositing and the display scan-out, which headless Chromium cannot show. Hands-on latency on a real display is **pending**.
   - Only user input that produces a frame is counted: test hooks (`capture`, the check suites, summaries) and inputs that draw nothing are excluded. The metrics report `input_latency.first_ms` (the page's first such input, which may pay one-off warm-up costs) apart from `input_latency.steady_ms` (min, median and max of the rest), with every sample in order in `input_latency.samples_ms`; `input_latency_ms` keeps the combined statistics.
 
-The M1 ink checks (section 3 of `run.mjs`) and the idle check also run on both renderers. A page with `WebGL2RenderingContext` removed must fall back to the CPU and draw without errors.
+The M1 ink checks (section 3 of `run.mjs`) and the idle check also run on both renderers. So does the M7 page curl (section 10): `--curl-check` inside the wasm build, then a real mouse drag that turns a page over the spine while the grabbed point stays within 1 CSS px of the pointer, a pause that draws nothing, release, `A` back, 0 page renders and 0 GPU-to-CPU readbacks during the turn, and two idle seconds; renderer parity adds `book` and `curl` states. A page with `WebGL2RenderingContext` removed must fall back to the CPU and draw without errors.
 
 ### Renderer parity (WebGL 2 against the CPU raster)
 
