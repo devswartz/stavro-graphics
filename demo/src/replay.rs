@@ -359,7 +359,7 @@ pub fn ink_summary(chart: &FixtureChart) -> serde_json::Value {
         })
         .collect();
     let t = chart.transform();
-    serde_json::json!({
+    let mut summary = serde_json::json!({
         "tool": ink.tool.name(),
         "smoothing": ink.smoothing,
         "open": ink.open_stroke().is_some(),
@@ -367,6 +367,35 @@ pub fn ink_summary(chart: &FixtureChart) -> serde_json::Value {
         "can_undo": ink.can_undo(),
         "can_redo": ink.can_redo(),
         "strokes": strokes,
+    });
+    // The M2 motion tile, once a replay has shown it (the ink fixtures
+    // never do, so their expected files are unchanged).
+    if chart.motion().visible() {
+        summary["motion"] = motion_summary(chart.motion());
+    }
+    summary
+}
+
+/// The motion tile's state in page units: what the motion fixture compares.
+pub fn motion_summary(m: &crate::motion::Motion) -> serde_json::Value {
+    let p = m.position();
+    let s = m.settled_position();
+    let c = m.completions();
+    serde_json::json!({
+        "position": [r3(p.0 - m.home().0), r3(p.1 - m.home().1)],
+        "settled": [r3(s.0 - m.home().0), r3(s.1 - m.home().1)],
+        "scale": r3(m.scale()),
+        "opacity": r3(m.opacity()),
+        "color": m.color().map(r3),
+        "active": m.active(),
+        "capacity": m.capacity(),
+        "dragging": m.dragging(),
+        "release": format!("{:?}", m.release),
+        "started": m.started(),
+        "finished": c.finished,
+        "returned": c.returned,
+        "cancelled": c.cancelled,
+        "last_end_ms": m.last_end().map(|t| t.as_nanos() as f64 / 1e6),
     })
 }
 
@@ -378,7 +407,7 @@ pub const LYRIC_SIZE: f64 = 16.;
 
 /// The bundled fixtures: name, script, expected ink. Embedded so a packaged
 /// app can check them with no files beside it.
-pub const FIXTURES: [(&str, &str, &str); 3] = [
+pub const FIXTURES: [(&str, &str, &str); 4] = [
     (
         "pen",
         include_str!("../../assets/replay/pen.txt"),
@@ -393,6 +422,11 @@ pub const FIXTURES: [(&str, &str, &str); 3] = [
         "touch",
         include_str!("../../assets/replay/touch.txt"),
         include_str!("../../assets/replay/touch.ink.json"),
+    ),
+    (
+        "motion",
+        include_str!("../../assets/replay/motion.txt"),
+        include_str!("../../assets/replay/motion.ink.json"),
     ),
 ];
 

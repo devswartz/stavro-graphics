@@ -389,7 +389,7 @@ fn bundled_fonts_load_through_the_platform_font_manager() {
 #[test]
 fn bundled_replay_fixtures_match_through_the_engine() {
     let fixtures = replay_fixtures();
-    assert_eq!(fixtures.len(), 3);
+    assert_eq!(fixtures.len(), 4);
     for f in fixtures {
         let e = engine(PageWidth::Fixed { width: 768. }, 816., 640., 1.);
         e.replay(f.script.clone()).expect("replays");

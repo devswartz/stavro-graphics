@@ -1,0 +1,125 @@
+# M2 motion fixture: replayed on every target through its own input path.
+# View 816 x 640 at 100%; the tile rests at page (20, 91), view centre (68, 139).
+# 1. Five overlapping +100 moves at 0..200 ms, 60 Hz frames with a 250 ms stall.
+key m 0
+frame 0.0
+frame 16.667
+frame 33.333
+key m 50
+frame 50.0
+frame 66.667
+frame 83.333
+key m 100
+frame 100.0
+frame 116.667
+key m 150
+key m 200
+frame 366.667
+frame 383.333
+frame 400
+frame 416.667
+# 2. Reversed input: two -100 moves, the first reversed half-way (R).
+key n 500
+frame 500
+key n 550
+frame 550
+key r 600
+frame 600
+frame 650
+frame 700
+frame 750
+frame 800
+frame 850
+frame 900
+# 3. Scale, opacity and colour together; X cancels all three half-way.
+key b 1000
+key o 1000
+key c 1000
+frame 1000
+frame 1050
+frame 1100
+frame 1150
+key x 1150
+frame 1200
+frame 1300
+# 4. Drag 60 right, hold still 300 ms, release (no throw).
+pointer 1 mouse down 568 139 1400
+pointer 1 mouse move 574 139 1410
+pointer 1 mouse move 580 139 1420
+pointer 1 mouse move 586 139 1430
+pointer 1 mouse move 592 139 1440
+pointer 1 mouse move 598 139 1450
+pointer 1 mouse move 604 139 1460
+pointer 1 mouse move 610 139 1470
+pointer 1 mouse move 616 139 1480
+pointer 1 mouse move 622 139 1490
+pointer 1 mouse move 628 139 1500
+pointer 1 mouse up 628 139 1800
+# 5. Grab again and throw at 1000 units/s (eased release), catch it 100 ms later.
+pointer 1 mouse down 628 139 1900
+pointer 1 mouse move 638 139 1910
+pointer 1 mouse move 648 139 1920
+pointer 1 mouse move 658 139 1930
+pointer 1 mouse move 668 139 1940
+pointer 1 mouse up 668 139 1940
+frame 1940.0
+frame 1956.667
+frame 1973.333
+frame 1990.0
+frame 2006.667
+frame 2023.333
+pointer 1 mouse down 738 139 2040
+frame 2056.667
+pointer 1 mouse up 738 139 2100
+# 6. Velocity release (L): throw left at 1000 units/s, 30 Hz frames until it rests.
+key l 2150
+pointer 1 mouse down 737 139 2200
+pointer 1 mouse move 727 139 2210
+pointer 1 mouse move 717 139 2220
+pointer 1 mouse move 707 139 2230
+pointer 1 mouse move 697 139 2240
+pointer 1 mouse up 697 139 2240
+frame 2240.0
+frame 2273.333
+frame 2306.667
+frame 2340.0
+frame 2373.333
+frame 2406.667
+frame 2440.0
+frame 2473.333
+frame 2506.667
+frame 2540.0
+frame 2573.333
+frame 2606.667
+frame 2640.0
+frame 2673.333
+frame 2706.667
+frame 2740.0
+frame 2773.333
+frame 2806.667
+frame 2840.0
+frame 2873.333
+frame 2906.667
+frame 2940.0
+frame 2973.333
+frame 3006.667
+frame 3040.0
+frame 3073.333
+# 7. One more move, left mid-flight at 100 of its 200 ms (144 Hz frames).
+key m 3200
+frame 3200.0
+frame 3206.944
+frame 3213.889
+frame 3220.833
+frame 3227.778
+frame 3234.722
+frame 3241.667
+frame 3248.611
+frame 3255.556
+frame 3262.5
+frame 3269.444
+frame 3276.389
+frame 3283.333
+frame 3290.278
+frame 3297.222
+frame 3300

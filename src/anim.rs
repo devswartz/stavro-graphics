@@ -543,8 +543,9 @@ impl Fling {
             return None;
         }
         let secs = (speed / rest).ln() / rate;
-        // Whole microseconds, so the end time is an exact Duration.
-        let duration = Duration::from_micros((secs * 1e6).round().max(1.) as u64);
+        // Whole milliseconds: the end time is an exact Duration and does
+        // not depend on the last digits of a platform's `ln`.
+        let duration = Duration::from_millis((secs * 1e3).round().max(1.) as u64);
         let k = rate * duration.as_secs_f64();
         let travelled = -(-k).exp_m1() / rate;
         Some(Fling {
@@ -825,7 +826,8 @@ mod tests {
         // Speed at the end is `rest`.
         let h = 1e-6;
         let end = (f.easing.at(1.) - f.easing.at(1. - h)) / h / d;
-        assert!((f.delta.0.hypot(f.delta.1) * end - 20.).abs() < 1e-2);
+        // Within the whole-millisecond rounding of the duration.
+        assert!((f.delta.0.hypot(f.delta.1) * end - 20.).abs() < 0.1);
         assert!(Fling::new(Point(5., 0.), 5., 20.).is_none());
     }
 }

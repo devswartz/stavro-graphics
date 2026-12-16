@@ -1,0 +1,36 @@
+{
+  "can_redo": false,
+  "can_undo": false,
+  "motion": {
+    "active": 1,
+    "cancelled": 4,
+    "capacity": 4,
+    "color": [
+      128.5,
+      68.5,
+      136.5,
+      255.0
+    ],
+    "dragging": false,
+    "finished": 6,
+    "last_end_ms": 3022.0,
+    "opacity": 0.49,
+    "position": [
+      483.278,
+      0.0
+    ],
+    "release": "Velocity",
+    "returned": 2,
+    "scale": 1.443,
+    "settled": [
+      433.278,
+      0.0
+    ],
+    "started": 13
+  },
+  "open": false,
+  "smoothing": false,
+  "strokes": [],
+  "tool": "select",
+  "zoom": 1.0
+}
