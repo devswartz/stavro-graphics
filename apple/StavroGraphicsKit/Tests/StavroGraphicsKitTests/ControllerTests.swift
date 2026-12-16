@@ -135,12 +135,11 @@ final class ControllerTests: XCTestCase {
         c.pointer(Array(s.prefix(5)))
         c.predicted(id: 3, points: [CGPoint(x: 400, y: 400)], time: 1.05)
         c.pointer(Array(s.dropFirst(5)))
-        let with = try strokes(c)
         let d = try ChartController(page: .macWindow, size: CGSize(width: 800, height: 600), scale: 1)
         d.pointer(s)
+        XCTAssertEqual(try strokes(c).count, 1)
         XCTAssertEqual(
-            try JSONSerialization.data(withJSONObject: with),
-            try JSONSerialization.data(withJSONObject: try strokes(d)),
+            c.engine.inkSummary(), d.engine.inkSummary(),
             "the committed stroke is the same with and without predictions"
         )
         // Focus loss mid-stroke: nothing is committed.

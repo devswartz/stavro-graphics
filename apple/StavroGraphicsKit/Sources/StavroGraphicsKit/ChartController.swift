@@ -35,7 +35,7 @@ public final class ChartController {
     }
 
     /// Monotonic seconds, the same clock as event and display-link timestamps.
-    public static func now() -> Double { CACurrentMediaTime() }
+    public nonisolated static func now() -> Double { CACurrentMediaTime() }
 
     // MARK: Geometry
 
