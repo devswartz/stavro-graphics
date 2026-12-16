@@ -7,7 +7,9 @@
 #                               replay the ink fixtures, run the M2 motion, M3 viewport and M4
 #                               path checks (gallery capture + report to $STAVRO_M4, default
 #                               dist/linux/m4) and the M5 image checks (board capture + report
-#                               to $STAVRO_M5, default dist/linux/m5),
+#                               to $STAVRO_M5, default dist/linux/m5) and the M6 nested-view
+#                               checks (desk capture + report to $STAVRO_M6, default
+#                               dist/linux/m6),
 #                               then run the scripted window (--smoke) under a virtual display
 #                               and save its timings to $STAVRO_SMOKE
 # Prerequisites: Rust (rustup), a C/C++ toolchain, clang, and poppler-utils
@@ -25,6 +27,8 @@ m4_dir="${STAVRO_M4:-$root/dist/linux/m4}"
 case "$m4_dir" in /*) ;; *) m4_dir="$root/$m4_dir" ;; esac
 m5_dir="${STAVRO_M5:-$root/dist/linux/m5}"
 case "$m5_dir" in /*) ;; *) m5_dir="$root/$m5_dir" ;; esac
+m6_dir="${STAVRO_M6:-$root/dist/linux/m6}"
+case "$m6_dir" in /*) ;; *) m6_dir="$root/$m6_dir" ;; esac
 
 # Run the scripted window (input replay, two idle seconds, timings). Prints the
 # JSON line, writes it to $2, and fails if the app requested any idle frame.
@@ -87,6 +91,7 @@ Run it (no Rust, no build, no fonts to install):
     ./stavro-graphics-demo --viewport-check the M3 viewport checks, headless
     ./stavro-graphics-demo --paths-check    the M4 vector path checks, headless
     ./stavro-graphics-demo --images-check   the M5 image and offscreen checks, headless
+    ./stavro-graphics-demo --nested-check   the M6 nested-view checks, headless
 
 In the window: click a word to select it (200 ms fade), press Z to toggle
 100% / 125%. Viewport (M3): Ctrl + wheel or a pinch zooms about the pointer
@@ -96,6 +101,10 @@ the centre, 0 goes back to 100%, I switches eased / immediate.
 M4: G eases down to the vector path gallery under the page; 0 comes back.
 M5: then J eases to the image board below it; Y slides the cached page, W
 edits its annotation, U turns the page cache off and on.
+M6: then D eases to the desk of nested views: a zoomable chart (drag, wheel,
++ - 0 and arrows once clicked), a drawing area, a second page preview and a
+floating note (drag it, tap to recolour). F slides the page and its
+children; Escape clears focus.
 Motion tile (M2): M / N move it +100 / -100 (presses overlap), R reverses,
 X cancels, T redirects home, B scale, O opacity, C colour, L switches the
 release between eased and velocity; drag the tile and release to throw it.
@@ -123,6 +132,8 @@ RUNEOF
   (cd "$work/cwd" && "$work/extract/$name/stavro-graphics-demo" --paths-check "$m4_dir")
   # M5: the image and offscreen checks; saves the board capture and report.
   (cd "$work/cwd" && "$work/extract/$name/stavro-graphics-demo" --images-check "$m5_dir")
+  # M6: the nested-view checks; saves the desk capture and report.
+  (cd "$work/cwd" && "$work/extract/$name/stavro-graphics-demo" --nested-check "$m6_dir")
   case "$smoke_json" in /*) ;; *) smoke_json="$root/$smoke_json" ;; esac
   (cd "$work/cwd" && smoke "$work/extract/$name/stavro-graphics-demo" "$smoke_json")
   test -s "$archive" && test -s "$pdf"

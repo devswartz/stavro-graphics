@@ -76,6 +76,13 @@ jobs:
           path: dist/linux/m5/
           if-no-files-found: error
 
+      - name: Upload the M6 comparison files (desk capture, nested-view report)
+        uses: actions/upload-artifact@v7
+        with:
+          name: m6-comparison-linux-x86_64-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/linux/m6/
+          if-no-files-found: error
+
       # Keep the app archive and the printable PDF independently downloadable.
       - name: Upload the verified application
         id: demo
@@ -168,6 +175,13 @@ jobs:
         with:
           name: m5-comparison-${{ matrix.platform }}-${{ github.sha }}-r${{ github.run_attempt }}
           path: dist/${{ matrix.folder }}/m5/
+          if-no-files-found: error
+
+      - name: Upload the M6 comparison files (desk capture, nested-view report)
+        uses: actions/upload-artifact@v7
+        with:
+          name: m6-comparison-${{ matrix.platform }}-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/${{ matrix.folder }}/m6/
           if-no-files-found: error
 
       # Keep the app archive and the printable PDF independently downloadable.

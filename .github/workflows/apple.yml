@@ -137,6 +137,13 @@ jobs:
           path: dist/macos/m5/
           if-no-files-found: error
 
+      - name: Upload the M6 comparison files (desk capture, nested-view report)
+        uses: actions/upload-artifact@v7
+        with:
+          name: m6-comparison-macos-arm64-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/macos/m6/
+          if-no-files-found: error
+
       - name: Upload the macOS app
         id: app
         uses: actions/upload-artifact@v7
