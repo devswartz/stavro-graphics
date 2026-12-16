@@ -252,6 +252,14 @@
     requestPathsCheck() {
       return new Promise((resolve) => { summaryWaiters.push(resolve); push("paths-check"); });
     },
+    // Test hooks (M5): the shared image/offscreen suite, and the board's
+    // drawing and offscreen counters.
+    requestImagesCheck() {
+      return new Promise((resolve) => { summaryWaiters.push(resolve); push("images-check"); });
+    },
+    requestImages() {
+      return new Promise((resolve) => { summaryWaiters.push(resolve); push("images-summary"); });
+    },
     requestViewportCheck() {
       return new Promise((resolve) => { summaryWaiters.push(resolve); push("viewport-check"); });
     },

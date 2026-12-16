@@ -72,7 +72,7 @@ Costs: the wasm grows from 11.8 MB to 13.7 MB (4.7 MB gzipped), for Ganesh and i
 | Line or page wheel (a mouse notch, `deltaMode` 1 or 2) | `scroll dx dy t` (40/3 CSS px per line, so a 3-line notch is one 40 px arrow step; Shift turns vertical horizontal) | `Scroll`, eased by the demo |
 | Pixel wheel (trackpad two-finger scroll, smooth-scrolling mice) | `pan dx dy t` | `Pan`, immediate. Browsers expose no momentum phase, so a trackpad's own momentum arrives as more pixel pans |
 | Arrow keys (repeats allowed) | `key ArrowDown t` | `Key`, a 40 px eased scroll |
-| An unmodified printable key, no repeat or IME composition (Z toggles 100%/125%, + / - zoom, 0 home, I eased / immediate, G to the M4 gallery) | `key k t` | `Key` |
+| An unmodified printable key, no repeat or IME composition (Z toggles 100%/125%, + / - zoom, 0 home, I eased / immediate, G to the M4 gallery, J to the M5 image board, Y / W / U slide, edit and cache on it) | `key k t` | `Key` |
 | `ResizeObserver`, or a change in `devicePixelRatio` | `resize w h dpr` | the host re-wraps (width) or reallocates the surface (dpr) |
 
 Zoom samples are never merged; only consecutive `resize` lines collapse. `devicePixelRatio` changes the raster size only. The logical layout depends on the CSS width alone, and both the parity test (density cases) and a unit test check this.

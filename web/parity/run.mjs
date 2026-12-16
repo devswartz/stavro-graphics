@@ -29,6 +29,13 @@
 //    capture), G eases to the gallery and settles, its frame times, and no
 //    animation frame in 2 idle seconds. The gallery is also a state of the
 //    renderer parity comparison (4).
+// 8. Images (M5) on each renderer: the shared image/offscreen suite in
+//    wasm, then G and J ease to the image board, whose page caches render
+//    once; Y slides the cached page with no text layout, no page painting,
+//    no offscreen render and (WebGL 2) no readback; W edits the annotation
+//    and refreshes only its cache into a recycled surface; frame times,
+//    input latency and no animation frame in 2 idle seconds. The board is
+//    also a state of the renderer parity comparison (4).
 //
 // STAVRO_RENDERERS (default "gl cpu") picks the renderers; "gl" fails if the
 // page fell back to the CPU. Chromium gets SwiftShader for WebGL 2 unless
@@ -89,7 +96,9 @@ const EDGE_OFF_MAX = 0.005; // at most this fraction of edge pixels may be off
 // DPR 1 / 1.25 / 2 in CI). Its flat pixels must still match exactly, so a
 // moved, missing or wrongly filled shape still fails.
 const EDGE_OFF_MAX_PATHS = 0.01;
-const edgeOffMax = (state) => (state === "gallery" ? EDGE_OFF_MAX_PATHS : EDGE_OFF_MAX);
+// The M5 board adds a resampled photo and blurred shadows (GPU and CPU
+// filter them slightly differently), under the same budget as the gallery.
+const edgeOffMax = (state) => (state === "gallery" || state === "board" ? EDGE_OFF_MAX_PATHS : EDGE_OFF_MAX);
 
 // The canvases share a width; their heights can differ by the header's
 // wrap (the status line names the renderer), so the rows both frames have
@@ -172,6 +181,11 @@ async function rendererParity(lamp, ox, oy, scale) {
       await page.waitForFunction(() => !document.body.dataset.idle || document.body.dataset.error, null, { timeout: 5000 }).catch(() => {});
       await settle();
       f.gallery = await capture(page);
+      // M5: on to the image board below it (page caches, photo, layers).
+      await page.keyboard.press("j");
+      await page.waitForFunction(() => !document.body.dataset.idle || document.body.dataset.error, null, { timeout: 5000 }).catch(() => {});
+      await settle();
+      f.board = await capture(page);
       frames[renderer] = f;
       await context.close();
     }
@@ -477,7 +491,7 @@ try {
     if (shots) fs.writeFileSync(path.join(shots, "renderer-parity.json"), JSON.stringify(pixelReport, null, 2));
     if (shots) {
       const t = pixelReport.tolerance;
-      const lines = [`tolerance: flat max |d| <= ${t.flatMaxDelta}; at most ${t.edgeOffMax * 100}% of edge pixels over ${t.edgeTol} (${t.edgeOffMaxGallery * 100}% on the M4 gallery)`];
+      const lines = [`tolerance: flat max |d| <= ${t.flatMaxDelta}; at most ${t.edgeOffMax * 100}% of edge pixels over ${t.edgeTol} (${t.edgeOffMaxGallery * 100}% on the M4 gallery and the M5 board)`];
       for (const c of pixelReport.cases) lines.push(`dpr ${c.devicePixelRatio} ${c.state}: ${c.pass ? "pass" : "FAIL"}, ${c.differing}/${c.pixels} px differ, flat max |d| ${c.flatMaxDelta}, edge max |d| ${c.edgeMaxDelta}, edge mean |d| ${c.edgeMeanDelta}, edge over tol ${c.edgeOff}/${c.edge}`);
       fs.writeFileSync(path.join(shots, "renderer-parity.txt"), lines.join("\n") + "\n");
     }
@@ -829,6 +843,99 @@ try {
     };
     console.log("  paths metrics " + JSON.stringify(metrics[`paths-${renderer}-dpr${dpr}`]));
     check(i1.raf === i0.raf && i1.frames === i0.frames, `idle on the gallery: ${i1.raf - i0.raf} requestAnimationFrame requests and ${i1.frames - i0.frames} frames in ${IDLE_MS / 1000} s`);
+    check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
+    await context.close();
+  }
+
+  // 8. Images (M5) on each renderer.
+  for (const renderer of RENDERERS) for (const dpr of [1, 1.25]) {
+    console.log(`images (${renderer}) at devicePixelRatio ${dpr}`);
+    const context = await browser.newContext({ viewport: { width: 816, height: 900 }, deviceScaleFactor: dpr });
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      window.__raf = 0;
+      const orig = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (cb) => { window.__raf += 1; return orig(cb); };
+    });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    await page.goto(`${base}/index.html?renderer=${renderer}`);
+    await ready(page);
+    await checkRenderer(page, renderer);
+    const settle = () => page.waitForFunction(() => document.body.dataset.idle || document.body.dataset.error, null, { timeout: 30000 });
+    const counters = () => page.evaluate(() => ({ raf: window.__raf, frames: Number(document.body.dataset.frames), frameMs: window.stavro.metrics().frameMs.length }));
+    const press = async (key) => {
+      await page.keyboard.press(key);
+      await page.waitForFunction(() => !document.body.dataset.idle || document.body.dataset.error, null, { timeout: 5000 }).catch(() => {});
+      await settle();
+    };
+    const images = () => page.evaluate(() => window.stavro.requestImages());
+    await page.evaluate(() => document.getElementById("chart").focus());
+
+    const t0 = Date.now();
+    const suite = await page.evaluate(() => window.stavro.requestImagesCheck());
+    const suiteMs = Date.now() - t0;
+    check(suite.pass === true, `the shared image/offscreen suite passes in the browser (${suite.error || "pass"})`);
+    if (shots && dpr === 1) fs.writeFileSync(path.join(shots, `m5-images-check-${renderer}.json`), JSON.stringify(suite, null, 2));
+
+    await settle();
+    const s0 = await images();
+    check(s0.offscreen.renders === 0, `no offscreen render while the board is out of view (${s0.offscreen.renders})`);
+    await press("g");
+    await press("j");
+    const s1 = await images();
+    check(s1.board_shown && s1.board.cached && !s1.animating, `J brings the board into view with its page caches (renders ${s1.offscreen.renders})`);
+    check(s1.offscreen.renders === 2 && s1.offscreen.surfaces_created === 2, `the page and annotation caches render once each (${JSON.stringify(s1.offscreen)})`);
+    const c0 = await counters();
+    await press("y");
+    const c1 = await counters();
+    const s2 = await images();
+    const m = await page.evaluate(() => window.stavro.metrics());
+    const slideFrames = m.frameMs.slice(c0.frameMs);
+    check(s2.board.slide > s1.board.slide, `Y slides the cached page (${s1.board.slide} -> ${s2.board.slide})`);
+    check(c1.frames - c0.frames > 2, `the slide draws frames (${c1.frames - c0.frames})`);
+    check(
+      s2.board.layouts === s1.board.layouts && s2.board.page_renders === s1.board.page_renders && s2.board.annotation_renders === s1.board.annotation_renders,
+      `moving the cached page repeats no text layout or painting (${JSON.stringify(s1.board)} -> ${JSON.stringify(s2.board)})`,
+    );
+    check(s2.offscreen.renders === s1.offscreen.renders && s2.offscreen.surfaces_created === s1.offscreen.surfaces_created, `the slide renders nothing offscreen and allocates no surface`);
+    check(s2.board.cached_draws - s1.board.cached_draws >= c1.frames - c0.frames, `every slide frame draws the cached page (${s2.board.cached_draws - s1.board.cached_draws} draws, ${c1.frames - c0.frames} frames)`);
+    check(s2.readbacks === s1.readbacks && s2.readbacks === 0, `no GPU-to-CPU readback (${s2.readbacks})`);
+    await press("w");
+    const s3 = await images();
+    check(
+      s3.board.annotation_refreshes === s2.board.annotation_refreshes + 1 && s3.board.page_refreshes === s2.board.page_refreshes,
+      `editing the annotation refreshes it alone (${s2.board.annotation_refreshes} -> ${s3.board.annotation_refreshes} annotation, page ${s3.board.page_refreshes})`,
+    );
+    check(s3.offscreen.surfaces_created === s2.offscreen.surfaces_created && s3.offscreen.surfaces_reused === s2.offscreen.surfaces_reused + 1, `the edit re-renders into its recycled surface (${JSON.stringify(s3.offscreen)})`);
+    if (shots) await page.screenshot({ path: path.join(shots, `web-${renderer}-dpr${dpr}-board.png`) });
+
+    const i0 = await counters();
+    await page.waitForTimeout(IDLE_MS);
+    const i1 = await counters();
+    const m2 = await page.evaluate(() => window.stavro.metrics());
+    metrics[`images-${renderer}-dpr${dpr}`] = {
+      renderer,
+      devicePixelRatio: dpr,
+      suite_ms: suiteMs,
+      suite_reference: suite.reference,
+      cache_scale: s3.board.cache_scale,
+      slide_frames: c1.frames - c0.frames,
+      slide_frame_ms: stats(slideFrames),
+      offscreen: s3.offscreen,
+      readbacks: s3.readbacks,
+      gpu_resources: s3.gpu_resources,
+      // G, J, Y and W are this page's user input (the suite is a test hook).
+      input_latency: latency(m2.latencyMs, m2.latencyKinds),
+      idle_seconds: IDLE_MS / 1000,
+      idle_raf_requests: i1.raf - i0.raf,
+      idle_frames_drawn: i1.frames - i0.frames,
+      wasm_heap_mb: Math.round(m2.wasmHeapBytes / 1048.576) / 1000,
+      js_heap_mb: m2.jsHeapUsedBytes == null ? null : Math.round(m2.jsHeapUsedBytes / 1048.576) / 1000,
+    };
+    console.log("  images metrics " + JSON.stringify(metrics[`images-${renderer}-dpr${dpr}`]));
+    check(i1.raf === i0.raf && i1.frames === i0.frames, `idle on the board: ${i1.raf - i0.raf} requestAnimationFrame requests and ${i1.frames - i0.frames} frames in ${IDLE_MS / 1000} s`);
     check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
     await context.close();
   }

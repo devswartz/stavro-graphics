@@ -15,12 +15,20 @@
 //!   presents it when the frame callback returns. No pixels come back.
 //! - **CPU** (fallback, and `?renderer=cpu`): a `RasterSurface` whose RGBA
 //!   pixels the page copies to a 2D canvas with `putImageData`.
+//!
+//! M5: before each draw the board's page caches are refreshed (usually a
+//! no-op, and only while the board is in view). Under WebGL 2 they are
+//! render targets on the same context (`GlSurface::offscreen`), drawn back
+//! as textures with no readback; on the CPU path they are raster surfaces
+//! from an `OffscreenPool`.
 
 use emscripten_functions::emscripten::{
     get_now, pause_main_loop, run_script, run_script_string, set_main_loop,
 };
 use stavro_graphics::View;
-use stavro_graphics_skia::{GlSurface, PaintError, Pixels, RasterSurface};
+use stavro_graphics_skia::{
+    GlSurface, OffscreenPool, OffscreenStats, PaintError, Pixels, RasterSurface,
+};
 use stavro_graphics_web::host::Host;
 
 /// Canvas colour outside the page (the native apps use the same).
@@ -45,7 +53,17 @@ enum Renderer {
     /// WebGL 2 through Skia Ganesh.
     Gl(GlSurface),
     /// CPU raster copied with putImageData. `None` until the first frame.
-    Cpu(Option<RasterSurface>),
+    /// The pool holds the board's offscreen surfaces.
+    Cpu(Option<RasterSurface>, OffscreenPool),
+}
+
+impl Renderer {
+    fn offscreen_stats(&self) -> OffscreenStats {
+        match self {
+            Renderer::Gl(s) => s.offscreen_stats(),
+            Renderer::Cpu(_, pool) => pool.stats(),
+        }
+    }
 }
 
 struct Loop {
@@ -115,6 +133,63 @@ impl Loop {
                 run_script(format!("stavro.summary({v})"));
                 continue;
             }
+            if line == "images-check" {
+                // Test hook (M5): the shared image and offscreen suite
+                // (cached vs direct, moving, edit, zoom, layers, reference),
+                // run inside this wasm build with its CPU raster.
+                let v = match stavro_graphics_demo::images_check::run(&self.host.book) {
+                    Ok(v) => v,
+                    Err(e) => serde_json::json!({ "pass": false, "error": e }),
+                };
+                run_script(format!("stavro.summary({v})"));
+                continue;
+            }
+            if line == "images-summary" {
+                // Test hook (M5): the board's drawing counters and this
+                // renderer's offscreen counters, so a browser test can show
+                // that moving the cached page repeats no layout or painting
+                // and (WebGL) reads nothing back.
+                let chart = &self.host.chart;
+                let board = chart.board().map(|b| {
+                    let c = b.counters();
+                    serde_json::json!({
+                        "layouts": c.layouts,
+                        "page_renders": c.page_renders,
+                        "annotation_renders": c.annotation_renders,
+                        "cached_draws": c.cached_draws,
+                        "direct_draws": c.direct_draws,
+                        "page_refreshes": c.page_refreshes,
+                        "annotation_refreshes": c.annotation_refreshes,
+                        "cache_scale": b.cache_scale(),
+                        "cached": b.caches().0.is_some() && b.caches().1.is_some(),
+                        "slide": b.slide(),
+                        "page_rect": [b.page_rect().0, b.page_rect().1, b.page_rect().2, b.page_rect().3],
+                    })
+                });
+                let o = self.renderer.offscreen_stats();
+                let (readbacks, gpu_resources) = match &self.renderer {
+                    Renderer::Gl(s) => (s.readbacks(), s.gpu_resource_count()),
+                    Renderer::Cpu(..) => (0, 0),
+                };
+                let t = chart.viewport().transform();
+                let v = serde_json::json!({
+                    "renderer": if matches!(self.renderer, Renderer::Gl(_)) { "gl" } else { "cpu" },
+                    "board": board,
+                    "board_shown": chart.board_shown(),
+                    "offscreen": {
+                        "renders": o.renders,
+                        "surfaces_created": o.surfaces_created,
+                        "surfaces_reused": o.surfaces_reused,
+                        "live_surfaces": o.live_surfaces,
+                    },
+                    "readbacks": readbacks,
+                    "gpu_resources": gpu_resources,
+                    "transform": [t.offset.0, t.offset.1, t.scale],
+                    "animating": chart.animating(),
+                });
+                run_script(format!("stavro.summary({v})"));
+                continue;
+            }
             if line == "viewport-check" {
                 // Test hook (M3): the shared headless acceptance suite, run
                 // inside this wasm build on the controlled clock.
@@ -168,6 +243,10 @@ impl Loop {
                     run_script(format!("stavro.sizeCanvas({w}, {h})"));
                 }
                 surface.resize(w, h, dpr).map_err(|e| e.to_string())?;
+                self.host
+                    .chart
+                    .refresh_caches(&mut surface.offscreen(&self.host.book), dpr)
+                    .map_err(|e| format!("offscreen: {e}"))?;
                 surface.clear(BACKGROUND);
                 self.host
                     .chart
@@ -189,7 +268,11 @@ impl Loop {
                     surface.gpu_resource_bytes()
                 ));
             }
-            Renderer::Cpu(slot) => {
+            Renderer::Cpu(slot, pool) => {
+                self.host
+                    .chart
+                    .refresh_caches(&mut pool.raster(&self.host.book), dpr)
+                    .map_err(|e| format!("offscreen: {e}"))?;
                 if !matches!(slot, Some(s) if s.width() == w && s.height() == h) {
                     *slot = None;
                     *slot = Some(
@@ -258,7 +341,7 @@ pub fn run() {
                 }
             }
         }
-        _ => Renderer::Cpu(None),
+        _ => Renderer::Cpu(None, OffscreenPool::new()),
     };
     let page = host.chart.page_size();
     run_script(format!("stavro.ready({}, {})", page.0, page.1));

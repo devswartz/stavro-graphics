@@ -42,6 +42,16 @@ Logged, not fixed in M0.
   backing scale and swaps the layer contents. Fine for the fixture, too slow
   for long scores at 2x on large windows. A Metal `Surface` with damage
   regions is the fix.
+- **The PDF rasterizes filtered layers.** On the M5 page (page 3), a layer
+  with a soft mask or a shadow is written by SkPDF as an image with an
+  `/SMask`, at 288 dpi (`stavro_graphics_skia::pdf::RASTER_DPI`); text and
+  shapes outside such layers stay vector. The board keeps its page text
+  vector by casting the page's shadow from the paper rectangle alone. The
+  offscreen caches are never printed: print draws every view directly.
+- **Offscreen caches on Apple are CPU raster.** The Apple hosts render
+  through the CPU raster surface, so their board caches are raster images
+  too (no GPU, nothing to read back). WebGL 2 keeps its caches as textures
+  on the same context.
 - **Ink is not printed.** The PDF sheet is built from a fresh chart, so
   Pencil ink and the current zoom/pan are not part of the export; it always
   prints the fixed comparison sheet.
