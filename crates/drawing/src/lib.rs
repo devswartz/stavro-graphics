@@ -86,7 +86,8 @@ pub trait View {
 }
 impl View for [Command] {
     fn draw(&self, p: &mut Painter<'_>) -> Result<()> {
-        for &[op, x, y, w, h, color, extra, reserved] in self {
+        let mut commands = self.iter().peekable();
+        while let Some(&[op, x, y, w, h, color, extra, reserved]) = commands.next() {
             if reserved != 0
                 || (x as i32).unsigned_abs() > 524288
                 || (y as i32).unsigned_abs() > 524288
@@ -103,18 +104,32 @@ impl View for [Command] {
                         p.clip = r;
                     }
                 }
-                4 if (1..=8192).contains(&extra)
-                    && (w as i32).unsigned_abs() <= 524288
-                    && (h as i32).unsigned_abs() <= 524288 =>
-                {
-                    p.segment(
-                        x,
-                        y,
-                        w as i32 as f32 / 64.,
-                        h as i32 as f32 / 64.,
-                        extra as f32 / 128.,
-                        color,
-                    )?;
+                4 => {
+                    let mut parts = Vec::new();
+                    let mut edge = [op, 0, 0, w, h, color, extra, 0];
+                    let (mut sx, mut sy) = (x, y);
+                    loop {
+                        let [_, _, _, ex, ey, _, diameter, _] = edge;
+                        if !(1..=8192).contains(&diameter)
+                            || (ex as i32).unsigned_abs() > 524288
+                            || (ey as i32).unsigned_abs() > 524288
+                        {
+                            return Err(Error::Invalid);
+                        }
+                        let (u, v) = (ex as i32 as f32 / 64., ey as i32 as f32 / 64.);
+                        parts.push(Painter::segment(sx, sy, u, v, diameter as f32 / 128.)?);
+                        let Some(&&next) = commands.peek() else { break };
+                        if next[0] != 5 {
+                            break;
+                        }
+                        if next[1] != ex || next[2] != ey || next[5] != color || next[7] != 0 {
+                            return Err(Error::Invalid);
+                        }
+                        commands.next();
+                        edge = next;
+                        (sx, sy) = (u, v);
+                    }
+                    p.paint(parts[0].0, color, parts);
                 }
                 3 if (1..=32768).contains(&w) => p.glyph(x, y, w as f32 / 64., h, extra, color)?,
                 _ => return Err(Error::Invalid),
@@ -157,6 +172,24 @@ enum Segment {
     Close(Point, Point),
 }
 impl Path {
+    fn raster(self, [x, y, right, bottom]: Rect, mut emit: impl FnMut(usize, usize, f32)) {
+        let mut mask = Rasterizer::new((right - x) as usize, (bottom - y) as usize);
+        let local = |p: Point| point(p.x - x, p.y - y);
+        for op in self.segments {
+            match op {
+                Segment::M(_) => (),
+                Segment::L(a, b) | Segment::Close(a, b) => mask.draw_line(local(a), local(b)),
+                Segment::C(a, b, c, d) => mask.draw_cubic(local(a), local(b), local(c), local(d)),
+            }
+        }
+        mask.for_each_pixel_2d(|i, j, cov| {
+            let (i, j) = (i as i32 + x as i32, j as i32 + y as i32);
+            if i >= 0 && j >= 0 {
+                emit(i as usize, j as usize, cov)
+            }
+        });
+    }
+
     fn pt(&self, x: f32, y: f32) -> Point {
         point(self.x + x * self.k, self.y - y * self.k)
     }
@@ -193,7 +226,7 @@ impl OutlineBuilder for Path {
 }
 impl Painter<'_> {
     // One closed contour avoids a darker cap where a translucent line ends.
-    fn segment(&mut self, x: f32, y: f32, u: f32, v: f32, r: f32, color: u32) -> Result<()> {
+    fn segment(x: f32, y: f32, u: f32, v: f32, r: f32) -> Result<(Rect, Path)> {
         let (dx, dy) = (u - x, v - y);
         if dx.abs().max(dy.abs()) > 2048. {
             return Err(Error::Invalid);
@@ -225,8 +258,7 @@ impl Painter<'_> {
             (x.max(u) + r).ceil() + 1.,
             (y.max(v) + r).ceil() + 1.,
         ];
-        self.fill(bounds, color, Some(path));
-        Ok(())
+        Ok((bounds, path))
     }
     fn glyph(&mut self, x: f32, y: f32, size: f32, id: u32, scalar: u32, color: u32) -> Result<()> {
         let font = self.fonts.face(id)?;
@@ -258,6 +290,9 @@ impl Painter<'_> {
         Ok(())
     }
     fn fill(&mut self, r: Rect, color: u32, path: Option<Path>) {
+        self.paint(r, color, path.into_iter().map(|path| (r, path)).collect())
+    }
+    fn paint(&mut self, r: Rect, color: u32, parts: Vec<(Rect, Path)>) {
         let [x, y, right, bottom] = r;
         let [l, t, h, v] = self.clip;
         let [red, green, blue, a] = color.to_be_bytes();
@@ -272,8 +307,9 @@ impl Painter<'_> {
                     green as f32 / 255.,
                     blue as f32 / 255.
                 );
-                if let Some(path) = path {
-                    for op in path.segments {
+                // Same winding for every capsule, including reversals. Nonzero fill once.
+                if !parts.is_empty() {
+                    for op in parts.into_iter().flat_map(|(_, path)| path.segments) {
                         let _ = match op {
                             Segment::M(p) => writeln!(s, "{:.4} {:.4} m", p.x, p.y),
                             Segment::L(_, p) => writeln!(s, "{:.4} {:.4} l", p.x, p.y),
@@ -311,26 +347,41 @@ impl Painter<'_> {
                             ((src as u32 * alpha + *dst as u32 * (255 - alpha) + 127) / 255) as u8;
                     }
                 };
-                if let Some(path) = path {
-                    let mut mask = Rasterizer::new((right - x) as usize, (bottom - y) as usize);
-                    let local = |p: Point| point(p.x - x, p.y - y);
-                    for op in path.segments {
-                        match op {
-                            Segment::M(_) => (),
-                            Segment::L(a, b) | Segment::Close(a, b) => {
-                                mask.draw_line(local(a), local(b))
+                if parts.len() == 1 {
+                    let (rect, path) = parts.into_iter().next().unwrap();
+                    path.raster(rect, blend);
+                } else if !parts.is_empty() {
+                    // Resolve coverage before blending. Keep each segment's raster local,
+                    // and bound the single-channel union by the visible stroke extent.
+                    let (mut left, mut top, mut end, mut bottom) = (*width, *height, 0, 0);
+                    for &([x, y, u, v], _) in &parts {
+                        left = left.min(x as usize);
+                        top = top.min(y as usize);
+                        end = end.max((u as usize).min(*width));
+                        bottom = bottom.max((v as usize).min(*height));
+                    }
+                    if left >= end || top >= bottom {
+                        return;
+                    }
+                    let stride = end - left;
+                    let mut union = vec![0u8; stride * (bottom - top)];
+                    for (rect, path) in parts {
+                        path.raster(rect, |i, j, cov| {
+                            if i >= left && i < end && j >= top && j < bottom {
+                                let slot = &mut union[(j - top) * stride + i - left];
+                                *slot = (*slot).max((cov * 255.).round() as u8);
                             }
-                            Segment::C(a, b, c, d) => {
-                                mask.draw_cubic(local(a), local(b), local(c), local(d))
-                            }
+                        });
+                    }
+                    for (index, cov) in union.into_iter().enumerate() {
+                        if cov > 0 {
+                            blend(
+                                left + index % stride,
+                                top + index / stride,
+                                cov as f32 / 255.,
+                            )
                         }
                     }
-                    mask.for_each_pixel_2d(|i, j, cov| {
-                        let (i, j) = (i as i32 + x as i32, j as i32 + y as i32);
-                        if i >= 0 && j >= 0 {
-                            blend(i as usize, j as usize, cov)
-                        }
-                    });
                 } else {
                     for j in y.floor() as usize..(bottom.ceil() as usize).min(*height) {
                         for i in x.floor() as usize..(right.ceil() as usize).min(*width) {
@@ -414,17 +465,45 @@ mod translucent_contract {
     #[test]
     fn continuous_marker_has_one_opacity() {
         let segment = |x: u32, end: u32| [4, x * 64, 384, end * 64, 384, 0xf39b0050, 384, 0];
-        let batch = [
+        let mut batch = [
             segment(4, 15),
             segment(15, 16),
             segment(16, 26),
             segment(26, 9),
         ];
+        let old = render(&batch, &Fonts::default(), 32, 12, false).unwrap();
+        assert!(old[(6 * 32 + 15) * 4 + 2] < 175);
+        for edge in &mut batch[1..] {
+            edge[0] = 5;
+        }
         let pixels = render(&batch, &Fonts::default(), 32, 12, false).unwrap();
         let pixel = |x: usize| &pixels[(6 * 32 + x) * 4..(6 * 32 + x + 1) * 4];
         assert_eq!(pixel(5), &[251, 224, 175, 255]);
         for x in 6..26 {
             assert_eq!(pixel(x), pixel(5), "dark spot at x={x}");
         }
+        let pdf = render(&batch, &Fonts::default(), 612, 792, true).unwrap();
+        assert_eq!(String::from_utf8_lossy(&pdf).matches("/A80 gs").count(), 1);
+        let invalid = |list: &[Command]| {
+            assert_eq!(
+                render(list, &Fonts::default(), 32, 12, false),
+                Err(Error::Invalid)
+            )
+        };
+        invalid(&batch[1..]);
+        for field in [1, 2, 5, 7] {
+            let mut bad = batch;
+            bad[1][field] += 1;
+            invalid(&bad);
+        }
+        // Retracing the same fractional edge must also leave its antialiasing intact.
+        let mut edge = segment(4, 26);
+        edge[2] += 24;
+        edge[4] += 24;
+        let mut back = edge;
+        back[0] = 5;
+        back.swap(1, 3);
+        let raster = |cmds: &[Command]| render(cmds, &Fonts::default(), 32, 12, false).unwrap();
+        assert_eq!(raster(&[edge]), raster(&[edge, back]));
     }
 }

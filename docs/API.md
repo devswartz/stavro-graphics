@@ -17,3 +17,9 @@ Call sg_render(id,width,height,format) once per pass. Format 0 returns tightly p
 ### Round segments · 0.1.0-dev.0.2 and later
 
 Operation 4 accepts [4, x0, y0, x1, y1, RGBA, diameter, 0]. Signed endpoints are in 64ths of a point, each within ±8192 points. Limit each axis delta to 2048 points and diameter to 1–8192 units. Equal endpoints draw a dot. Each segment is a separate source-over fill with round caps in both destinations. Clip applies as usual. Check the pinned version before use. Older ABI 1 releases reject this additive command.
+
+### Continuous coverage · 0.1.0-dev.0.3 and later
+
+Operation 5 continues an immediately preceding 4 or 5. It uses the same fields and limits as 4. Its start must equal the preceding endpoint and its RGBA must be identical. A misplaced or disconnected continuation returns Invalid. A new 4 always begins a separate paint, even for an identical color and coordinate. This preserves existing batches.
+
+A run of 4 followed by zero or more 5 commands is one paint. The raster path takes the maximum per-pixel coverage of its capsules before applying opacity. Letter uses one nonzero fill of the consistently wound contours. Clip, color and opacity apply to the whole run. Use a fresh 4 after lifting a pointer.
