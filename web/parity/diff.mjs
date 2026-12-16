@@ -14,6 +14,9 @@
 //     and gradients, and the recorded page pictures. The curl's
 //     trigonometry differs in the last bits between maths libraries; the
 //     demo snaps every curl-derived number to 1/1024 unit, so they agree.
+//   - The M8 paragraph case is exact throughout: line ranges, glyph IDs
+//     and positions, grapheme boxes, every caret rectangle, chord
+//     anchors and the text card's draw ops (caret, selection rectangles).
 //   - Layout geometry outside the ops (baselines, anchors, word boxes,
 //     text bounds, staff): |desktop - web| <= 0.01 logical units (1/100 pt;
 //     far below one device pixel at any density).
@@ -31,6 +34,8 @@ const web = JSON.parse(fs.readFileSync(b, "utf8"));
 
 // Category of a numeric path, for the report.
 function category(p) {
+  if (/^\$\.paragraph\.geometry\./.test(p)) return "paragraph geometry (M8)";
+  if (/^\$\.paragraph\./.test(p)) return "paragraph draw ops (M8)";
   if (/^\$\.desk\./.test(p)) return "desk (M6: nested views)";
   if (/^\$\.book\.passes\[\d+\]\.ops\[\d+\]\[4\]\.positions/.test(p)) return "book mesh positions (M7)";
   if (/^\$\.book\./.test(p)) return "book (M7: page curl)";
@@ -61,6 +66,7 @@ const textOps = new Set();
 function exact(p) {
   return /\.ops\[/.test(p)
     || /^\$\.book\.pictures\[/.test(p)
+    || /^\$\.paragraph\./.test(p)
     || /\.placements\[/.test(p)
     || /\.(line|byte|codepoint)$/.test(p)
     || /\.pixels\[\d\]$/.test(p);

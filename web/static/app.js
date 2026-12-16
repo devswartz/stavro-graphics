@@ -40,7 +40,7 @@
     const r = canvas.getBoundingClientRect();
     return [Math.max(1, r.width), Math.max(1, r.height)];
   }
-  const HOOKS = new Set(["capture", "ink-summary", "motion-summary", "viewport-summary", "viewport-check", "curl-check", "curl-summary"]);
+  const HOOKS = new Set(["capture", "ink-summary", "motion-summary", "viewport-summary", "viewport-check", "curl-check", "curl-summary", "text-check", "text-geometry", "text-summary"]);
   function push(line) {
     if (line.startsWith("resize ") && queue.length && queue[queue.length - 1].startsWith("resize ")) {
       queue[queue.length - 1] = line; // consecutive resizes collapse to the last
@@ -276,6 +276,17 @@
     requestCurl() {
       return new Promise((resolve) => { summaryWaiters.push(resolve); push("curl-summary"); });
     },
+    // Test hooks (M8): the shared rich text suite, the full paragraph
+    // geometry, and the text card's caret, selection and probe points.
+    requestTextCheck() {
+      return new Promise((resolve) => { summaryWaiters.push(resolve); push("text-check"); });
+    },
+    requestTextGeometry() {
+      return new Promise((resolve) => { summaryWaiters.push(resolve); push("text-geometry"); });
+    },
+    requestText() {
+      return new Promise((resolve) => { summaryWaiters.push(resolve); push("text-summary"); });
+    },
     requestViewportCheck() {
       return new Promise((resolve) => { summaryWaiters.push(resolve); push("viewport-check"); });
     },
@@ -317,6 +328,12 @@
   // pointer capture on it, or it falls back to tap-to-select, drag-to-pan
   // with a fling on release, and two-finger pinch about the midpoint (M3:
   // the same shared router as every native host, so nothing pinches here).
+  // Modifiers (M8): `c` is the platform's command key, Cmd on Apple
+  // platforms and Ctrl elsewhere.
+  const APPLE = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
+  function modsOf(e) {
+    return (e.shiftKey ? "s" : "") + (e.altKey ? "a" : "") + ((APPLE ? e.metaKey : e.ctrlKey) ? "c" : "");
+  }
   const kindOf = (e) => (e.pointerType === "pen" ? "pen" : e.pointerType === "touch" ? "touch" : "mouse");
   const num = (v) => Math.round(v * 1000) / 1000;
   function sampleLine(e, phase, ev) {
@@ -329,6 +346,8 @@
       }
       if (ev.buttons & 32 || ev.button === 5) line += " eraser";
     }
+    const m = modsOf(e);
+    if (m) line += ` mods=${m}`;
     return line;
   }
   canvas.addEventListener("pointerdown", (e) => {
@@ -406,8 +425,35 @@
     }
     return null;
   }
+  // Text keys (M8), while the text card has focus: named editing keys and
+  // the space go by name and repeat while held; a character goes as typed
+  // (Shift already chose it); a held Alt or command key, or any modifier on
+  // a named key, makes it an `mkey` line. Ink shortcuts stand aside. IME
+  // composition is not handled (a documented M8 gap).
+  const TEXT_NAMED = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "Backspace", "Delete", "Enter", "Escape"]);
+  function textKey(e) {
+    const t = e.timeStamp;
+    const m = modsOf(e);
+    if (TEXT_NAMED.has(e.key) || e.key === " ") {
+      if (e.repeat && (e.key === "Enter" || e.key === "Escape")) return true;
+      const field = e.key === " " ? "Space" : e.key;
+      push(m && e.key !== " " ? `mkey ${field} ${m} ${t}` : `key ${field} ${t}`);
+      return true;
+    }
+    if ([...e.key].length !== 1) return false; // Shift, Tab, F1, ...
+    if (m.replace("s", "")) {
+      if (!e.repeat) push(`mkey ${e.key.toLowerCase()} ${m} ${t}`);
+      return true;
+    }
+    if (!e.repeat) push(`key ${e.key} ${t}`);
+    return true;
+  }
   canvas.addEventListener("keydown", (e) => {
     if (e.isComposing) return;
+    if (inkState && inkState.text_focused) {
+      if (textKey(e)) e.preventDefault();
+      return;
+    }
     // Held arrows repeat (each repeat is one more eased scroll step).
     if (e.key.startsWith("Arrow") && !(e.ctrlKey || e.metaKey || e.altKey)) {
       e.preventDefault();

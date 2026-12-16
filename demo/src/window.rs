@@ -31,8 +31,8 @@ use crate::pointers::PointerRouter;
 use crate::replay::{self, Line};
 use crate::toolbar::{self, Toolbar};
 use stavro_graphics::{
-    Event, Painter, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect, Transform,
-    View,
+    Event, Modifiers, Painter, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect,
+    Transform, View,
 };
 use stavro_graphics_skia::{fonts::bundled, FontBook, OffscreenPool, RasterSurface};
 use std::io::Write;
@@ -123,6 +123,8 @@ struct Host {
     nested: Option<String>,
     /// The M7 page curl segment's JSON line.
     curl: Option<String>,
+    /// The M8 text segment's JSON line.
+    text: Option<String>,
     /// Offscreen surfaces for the view's caches (CPU raster here).
     offscreen: OffscreenPool,
     phase: Phase,
@@ -146,6 +148,8 @@ impl Host {
             .map_err(|e| format!("chart: {e}"))?;
         let toolbar =
             Toolbar::new(&book, &bundled::TEXT_FALLBACK).map_err(|e| format!("toolbar: {e}"))?;
+        let mut session = session;
+        session.set_text_measure(Rc::new(book.clone()));
         Ok(Self {
             book,
             session,
@@ -165,6 +169,7 @@ impl Host {
             images: None,
             nested: None,
             curl: None,
+            text: None,
             offscreen: OffscreenPool::new(),
             phase: Phase::Interactive,
             smoke,
@@ -276,6 +281,9 @@ impl Host {
         let line = match event {
             Event::Click(at) => Line::Click(at, ms),
             Event::Key(k) => Line::Key(k.to_owned(), ms),
+            Event::ModifiedKey { key, modifiers } => {
+                Line::ModifiedKey(key.to_owned(), modifiers, ms)
+            }
             Event::Zoom { anchor, factor } => Line::Zoom(anchor, factor, ms),
             Event::Pan { delta } => Line::Pan(delta, ms),
             Event::Scroll { delta } => Line::Scroll(delta, ms),
@@ -319,6 +327,81 @@ impl Host {
                 true
             }
             None => false,
+        }
+    }
+
+    /// The portable modifiers held now. The command key is Cmd on macOS
+    /// and Ctrl elsewhere.
+    fn modifiers(&self) -> Modifiers {
+        Modifiers {
+            shift: self.mods.shift_key(),
+            alt: self.mods.alt_key(),
+            command: if cfg!(target_os = "macos") {
+                self.mods.super_key()
+            } else {
+                self.mods.control_key()
+            },
+        }
+    }
+
+    /// A key while the text card has focus. Named editing keys (and a
+    /// space) are sent by name and repeat while held; a character is sent
+    /// as typed (Shift already chose it); any held modifier other than
+    /// Shift on a character, or any on a named key, makes it a
+    /// [Event::ModifiedKey]. Typed characters come from the logical key, so
+    /// keyboard layouts apply; IME composition is not handled (M8 gap).
+    fn text_key(&mut self, key: &Key, repeat: bool) {
+        let m = self.modifiers();
+        let name = match key {
+            Key::Named(named) => match named {
+                NamedKey::ArrowUp => "ArrowUp",
+                NamedKey::ArrowDown => "ArrowDown",
+                NamedKey::ArrowLeft => "ArrowLeft",
+                NamedKey::ArrowRight => "ArrowRight",
+                NamedKey::Home => "Home",
+                NamedKey::End => "End",
+                NamedKey::Backspace => "Backspace",
+                NamedKey::Delete => "Delete",
+                NamedKey::Enter => "Enter",
+                NamedKey::Escape => "Escape",
+                NamedKey::Space => " ",
+                _ => return,
+            },
+            Key::Character(c) => {
+                if repeat && !(m.command || m.alt) {
+                    // A held letter types once (no auto-repeat of text).
+                    return;
+                }
+                let m = Modifiers { shift: false, ..m };
+                if m.any() {
+                    let key = c.to_lowercase();
+                    let modifiers = Modifiers {
+                        shift: self.mods.shift_key(),
+                        ..m
+                    };
+                    if !repeat {
+                        self.send(Event::ModifiedKey {
+                            key: &key,
+                            modifiers,
+                        });
+                    }
+                } else {
+                    self.send(Event::Key(c.as_str()));
+                }
+                return;
+            }
+            _ => return,
+        };
+        if repeat && matches!(name, "Enter" | "Escape") {
+            return;
+        }
+        if m.any() && name != " " {
+            self.send(Event::ModifiedKey {
+                key: name,
+                modifiers: m,
+            });
+        } else {
+            self.send(Event::Key(name));
         }
     }
 
@@ -454,7 +537,171 @@ impl Host {
         self.navigate()?;
         self.images()?;
         self.nested()?;
-        self.curl()
+        self.curl()?;
+        self.text()
+    }
+
+    /// One pointer sample through the host's capture rule, timed and
+    /// presented like [Host::inject].
+    fn route(&mut self, s: PointerSample) -> stavro_graphics::Reply {
+        let began = Instant::now();
+        let now = self.now();
+        self.injected_at = now;
+        let router = &mut self.router;
+        let reply = self.session.apply(|c| router.route(c, s, now));
+        self.session.take_redraw();
+        self.paint();
+        self.latency_us.push(began.elapsed().as_micros() as u64);
+        reply
+    }
+
+    /// M8 on the real clock: 8 eases to the text card; a click between
+    /// two characters places the caret there; arrows and Shift+Down move
+    /// and extend it; a mouse drag selects across the wrapped lines of the
+    /// right-to-left block; a typed letter re-lays out the paragraph and
+    /// Cmd/Ctrl+Z restores it; Escape leaves the text. Each input is
+    /// presented. Records frame times, input latency (first and steady)
+    /// and memory. The card stays on screen for the idle seconds.
+    fn text(&mut self) -> Result<(), String> {
+        let check = |ok: bool, what: String| if ok { Ok(()) } else { Err(what) };
+        self.inject(Event::Key("8"));
+        self.run_frames()?;
+        self.paint();
+        let lat_from = self.latency_us.len();
+        let mut frames: Vec<u64> = Vec::new();
+        let chart = self.session.chart();
+        check(chart.text_shown(), "8 did not show the text card".into())?;
+        let probes = crate::text_check::probes(chart)?;
+        let (target, click) = probes.click;
+        let ((from, drag0), (to, drag1)) = (probes.drag_from, probes.drag_to);
+        let card = chart.text().ok_or("no text card")?;
+        let original = card.blocks[0].doc.text.clone();
+        let mut timed = |h: &mut Self, f: &mut dyn FnMut(&mut Self) -> stavro_graphics::Reply| {
+            let t = Instant::now();
+            let r = f(h);
+            frames.push(t.elapsed().as_micros() as u64);
+            r
+        };
+        let mouse_at = |phase, p| mouse(phase, p).with_modifiers(Modifiers::NONE);
+        // Click between two characters.
+        timed(self, &mut |h| h.route(mouse_at(PointerPhase::Down, click)));
+        timed(self, &mut |h| h.route(mouse_at(PointerPhase::Up, click)));
+        let card = self.session.chart().text().ok_or("no text card")?;
+        check(
+            card.focus == Some(0)
+                && card.caret.offset == target.offset
+                && card.selection().is_empty(),
+            format!(
+                "the click placed {:?} in block {:?}, not {target:?}",
+                card.caret, card.focus
+            ),
+        )?;
+        for _ in 0..3 {
+            timed(self, &mut |h| h.inject(Event::Key("ArrowRight")));
+        }
+        timed(self, &mut |h| {
+            h.inject(Event::ModifiedKey {
+                key: "ArrowDown",
+                modifiers: Modifiers::SHIFT,
+            })
+        });
+        let card = self.session.chart().text().ok_or("no text card")?;
+        check(
+            card.caret.offset > target.offset && !card.selection().is_empty(),
+            "Shift+ArrowDown did not extend the selection".into(),
+        )?;
+        // Drag across the right-to-left block's wrapped lines, ~60 Hz.
+        timed(self, &mut |h| h.route(mouse_at(PointerPhase::Down, drag0)));
+        let steps = 12;
+        for i in 1..=steps {
+            std::thread::sleep(FRAME_PERIOD);
+            let f = i as f64 / steps as f64;
+            let p = Point(
+                drag0.0 + f * (drag1.0 - drag0.0),
+                drag0.1 + f * (drag1.1 - drag0.1),
+            );
+            let phase = if i == steps {
+                PointerPhase::Up
+            } else {
+                PointerPhase::Move
+            };
+            timed(self, &mut |h| h.route(mouse_at(phase, p)));
+        }
+        let card = self.session.chart().text().ok_or("no text card")?;
+        let sel = card.selection();
+        let rows = {
+            let mut tops: Vec<i64> = card
+                .selection_boxes()
+                .iter()
+                .map(|r| (r.1 * 64.).round() as i64)
+                .collect();
+            tops.dedup();
+            tops.len()
+        };
+        check(
+            card.focus == Some(1)
+                && sel == (from.offset.min(to.offset)..from.offset.max(to.offset))
+                && rows >= 3,
+            format!("the drag selected {sel:?} on {rows} row(s), not {from:?}..{to:?}"),
+        )?;
+        // Type into block 0, then undo.
+        timed(self, &mut |h| h.route(mouse_at(PointerPhase::Down, click)));
+        timed(self, &mut |h| h.route(mouse_at(PointerPhase::Up, click)));
+        let layouts = self.session.chart().text().ok_or("no text card")?.layouts;
+        timed(self, &mut |h| h.inject(Event::Key("x")));
+        let card = self.session.chart().text().ok_or("no text card")?;
+        check(
+            card.blocks[0].doc.text.len() == original.len() + 1 && card.layouts == layouts + 1,
+            "typing x did not insert and re-lay out once".into(),
+        )?;
+        timed(self, &mut |h| {
+            h.inject(Event::ModifiedKey {
+                key: "z",
+                modifiers: Modifiers {
+                    shift: false,
+                    alt: false,
+                    command: true,
+                },
+            })
+        });
+        let card = self.session.chart().text().ok_or("no text card")?;
+        check(
+            card.blocks[0].doc.text == original,
+            "undo did not restore the text".into(),
+        )?;
+        timed(self, &mut |h| h.inject(Event::Key("Escape")));
+        check(
+            !self.session.chart().text_focused(),
+            "Escape did not leave the text".into(),
+        )?;
+        frames.extend(self.frames_until_rest("the text segment")?);
+        frames.sort_unstable();
+        let ms = |v: &[u64], i: usize| v.get(i).map_or(0., |&u| u as f64 / 1000.);
+        let n = frames.len();
+        let first = ms(&self.latency_us, lat_from);
+        let mut steady = self
+            .latency_us
+            .get(lat_from + 1..)
+            .unwrap_or_default()
+            .to_vec();
+        steady.sort_unstable();
+        let m = steady.len();
+        let rss = memory_stats::memory_stats().map(|m| m.physical_mem as f64 / 1_048_576.);
+        self.text = Some(format!(
+            "{{\"text\": {{\"click_caret\": {}, \"drag_selection\": [{}, {}], \"drag_rows\": {rows}, \"typed_and_undone\": true, \"frame_ms\": {{\"frames\": {n}, \"min\": {:.2}, \"median\": {:.2}, \"p95\": {:.2}, \"max\": {:.2}}}, \"input_latency_ms\": {{\"first\": {first:.2}, \"steady\": {{\"samples\": {m}, \"min\": {:.2}, \"median\": {:.2}, \"max\": {:.2}}}}}, \"rss_mb\": {}}}}}",
+            target.offset,
+            sel.start,
+            sel.end,
+            ms(&frames, 0),
+            ms(&frames, n / 2),
+            ms(&frames, n.saturating_sub(1) * 95 / 100),
+            ms(&frames, n.saturating_sub(1)),
+            ms(&steady, 0),
+            ms(&steady, m / 2),
+            ms(&steady, m.saturating_sub(1)),
+            rss.map_or("null".into(), |m| format!("{m:.1}")),
+        ));
+        Ok(())
     }
 
     /// Frames until the session rests, at about 60 Hz on the real clock;
@@ -1150,6 +1397,9 @@ impl Host {
         if let Some(line) = &self.curl {
             println!("{line}");
         }
+        if let Some(line) = &self.text {
+            println!("{line}");
+        }
         println!(
             "{{\"host\": \"winit+softbuffer\", \"os\": {:?}, \"window_px\": [{}, {}], \"scale_factor\": {}, \
              \"inputs\": {}, \"draws\": {}, \"draw_ms\": {{\"min\": {min:.2}, \"median\": {median:.2}, \"max\": {max:.2}}}, \
@@ -1244,7 +1494,7 @@ impl ApplicationHandler for Host {
                 self.cursor = self.logical(position);
                 if self.mouse_down {
                     let at = self.view_point(self.cursor);
-                    self.pointer(mouse(PointerPhase::Move, at));
+                    self.pointer(mouse(PointerPhase::Move, at).with_modifiers(self.modifiers()));
                 }
             }
             WindowEvent::MouseInput {
@@ -1263,12 +1513,12 @@ impl ApplicationHandler for Host {
                 ElementState::Pressed => {
                     self.mouse_down = true;
                     let at = self.view_point(self.cursor);
-                    self.pointer(mouse(PointerPhase::Down, at));
+                    self.pointer(mouse(PointerPhase::Down, at).with_modifiers(self.modifiers()));
                 }
                 ElementState::Released => {
                     if std::mem::take(&mut self.mouse_down) {
                         let at = self.view_point(self.cursor);
-                        self.pointer(mouse(PointerPhase::Up, at));
+                        self.pointer(mouse(PointerPhase::Up, at).with_modifiers(self.modifiers()));
                     }
                 }
             },
@@ -1316,12 +1566,17 @@ impl ApplicationHandler for Host {
             }
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::KeyboardInput { event, .. } => {
-                let ctrl = self.mods.control_key() || self.mods.super_key();
-                let alt = self.mods.alt_key();
-                let plain = !(ctrl || alt || self.mods.shift_key());
                 if event.state != ElementState::Pressed {
                     return;
                 }
+                // M8: while the text card has focus, keys are text keys: the
+                // ink shortcuts stand aside and named keys repeat.
+                if self.session.chart().text_focused() {
+                    return self.text_key(&event.logical_key, event.repeat);
+                }
+                let ctrl = self.mods.control_key() || self.mods.super_key();
+                let alt = self.mods.alt_key();
+                let plain = !(ctrl || alt || self.mods.shift_key());
                 // Arrows scroll (M3); a held arrow repeats.
                 if let Key::Named(named) = &event.logical_key {
                     let arrow = match named {

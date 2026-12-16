@@ -109,6 +109,11 @@ package() {
   "$app/Contents/MacOS/Stavro Graphics M0" --nested-check
   # M7: the page curl checks, run through the app's own engine.
   "$app/Contents/MacOS/Stavro Graphics M0" --curl-check
+  # M8: the rich text checks, run through the app's own engine (ffi); its
+  # paragraph geometry goes beside the demo binary's for the exact diff.
+  m8_app_dir="${STAVRO_M8_APP:-$root/dist/macos/m8/app}"
+  case "$m8_app_dir" in /*) ;; *) m8_app_dir="$root/$m8_app_dir" ;; esac
+  "$app/Contents/MacOS/Stavro Graphics M0" --text-check "$m8_app_dir" >/dev/null
   (cd "$tmp" && "$app/Contents/MacOS/Stavro Graphics M0" --export-pdf "$pdf" >"$tmp/placements.json")
   validate "$pdf" "$tmp/placements.json"
   echo "Archive: $archive"
@@ -156,6 +161,14 @@ smoke() {
   m7_dir="${STAVRO_M7:-$root/dist/macos/m7}"
   case "$m7_dir" in /*) ;; *) m7_dir="$root/$m7_dir" ;; esac
   (cd "$tmp" && "$target_dir/release/stavro-graphics-demo" --curl-check "$m7_dir")
+  # M8: the rich text checks; saves the text captures, report and geometry.
+  m8_dir="${STAVRO_M8:-$root/dist/macos/m8}"
+  case "$m8_dir" in /*) ;; *) m8_dir="$root/$m8_dir" ;; esac
+  (cd "$tmp" && "$target_dir/release/stavro-graphics-demo" --text-check "$m8_dir")
+  # The app (ffi) and the demo binary must agree exactly on the geometry.
+  if [ -f "$m8_dir/app/m8-geometry.json" ]; then
+    cmp "$m8_dir/m8-geometry.json" "$m8_dir/app/m8-geometry.json"
+  fi
   # Fails (non-zero) if the script's checks fail (including the ink fixture
   # replay through the window) or the app requested any idle frame.
   (cd "$tmp" && "$target_dir/release/stavro-graphics-demo" --smoke) | tee "$smoke_json"

@@ -9,7 +9,7 @@
 //! once per frame. Predicted samples never become [PointerSample]s; a host
 //! that has them may offer them through [crate::Event::Predicted].
 
-use crate::Point;
+use crate::{Modifiers, Point};
 use std::time::Duration;
 
 /// Identifies one contact (one finger, the pen, the mouse) from its down to
@@ -62,6 +62,9 @@ pub struct PointerSample {
     pub tilt: Option<Tilt>,
     /// The pen's eraser end or eraser button, where the OS reports it.
     pub eraser: bool,
+    /// Modifier keys held (Shift+click extends a selection). Hosts without
+    /// a keyboard report none.
+    pub modifiers: Modifiers,
 }
 
 impl PointerSample {
@@ -75,7 +78,13 @@ impl PointerSample {
             pressure: None,
             tilt: None,
             eraser: false,
+            modifiers: Modifiers::NONE,
         }
+    }
+
+    pub fn with_modifiers(mut self, modifiers: Modifiers) -> Self {
+        self.modifiers = modifiers;
+        self
     }
 
     pub fn with_pressure(mut self, pressure: f64) -> Self {

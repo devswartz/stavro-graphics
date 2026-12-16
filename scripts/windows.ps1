@@ -30,6 +30,7 @@ $m4Dir = Resolve-Anchored $(if ($env:STAVRO_M4) { $env:STAVRO_M4 } else { 'dist/
 $m5Dir = Resolve-Anchored $(if ($env:STAVRO_M5) { $env:STAVRO_M5 } else { 'dist/windows/m5' })
 $m6Dir = Resolve-Anchored $(if ($env:STAVRO_M6) { $env:STAVRO_M6 } else { 'dist/windows/m6' })
 $m7Dir = Resolve-Anchored $(if ($env:STAVRO_M7) { $env:STAVRO_M7 } else { 'dist/windows/m7' })
+$m8Dir = Resolve-Anchored $(if ($env:STAVRO_M8) { $env:STAVRO_M8 } else { 'dist/windows/m8' })
 $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
 
 # Run a native command and fail visibly on a non-zero exit status.
@@ -136,6 +137,9 @@ function Invoke-Package {
     # M7: the page curl checks; saves the curl captures and report.
     Push-Location $work
     try { Invoke-Native $exe @('--curl-check', $m7Dir) } finally { Pop-Location }
+    # M8: the rich text checks; saves the text captures, report and geometry.
+    Push-Location $work
+    try { Invoke-Native $exe @('--text-check', $m8Dir) } finally { Pop-Location }
     if (-not ((Get-Item $archive).Length -gt 0 -and (Get-Item $pdf).Length -gt 0)) { throw 'empty archive or PDF' }
     Write-Host "Archive: $archive"
     Write-Host "PDF: $pdf"

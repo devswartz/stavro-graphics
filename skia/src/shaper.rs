@@ -3,10 +3,169 @@
 //! SkParagraph's (HarfBuzz and ICU).
 
 use crate::FontBook;
-use skia_safe::textlayout::{ParagraphBuilder, ParagraphStyle, TextStyle as SkTextStyle};
-use stavro_graphics::{
-    LaidOutLine, ShapedGlyph, ShapedRun, TextError, TextLayout, TextMeasure, TextStyle,
+use skia_safe::textlayout::{
+    ParagraphBuilder, ParagraphStyle, TextDirection, TextStyle as SkTextStyle,
 };
+use stavro_graphics::{
+    validate_spans, Cluster, Direction, LaidOutLine, Paragraph, ParagraphLine, ShapedGlyph,
+    ShapedRun, TextError, TextLayout, TextMeasure, TextSpan, TextStyle,
+};
+
+impl FontBook {
+    /// SkParagraph text style for a portable style: the faces' private
+    /// family names in fallback order and the size.
+    fn sk_style(&self, style: TextStyle<'_>) -> Result<SkTextStyle, TextError> {
+        let mut families = Vec::new();
+        for id in style.fonts {
+            families.push(
+                self.face(*id)
+                    .ok_or(TextError::UnknownFont(*id))?
+                    .alias
+                    .as_str(),
+            );
+        }
+        let mut ts = SkTextStyle::new();
+        ts.set_font_families(&families);
+        ts.set_font_size(style.size as f32);
+        Ok(ts)
+    }
+}
+
+/// Convert one visited run; `None` (with `error` set) on a missing glyph.
+fn shaped_glyphs(
+    text: &str,
+    info: &skia_safe::textlayout::paragraph::VisitorInfo,
+    baseline: f64,
+    error: &mut Option<TextError>,
+) -> Option<Vec<ShapedGlyph>> {
+    let origin = info.origin();
+    let starts = info.utf8_starts();
+    let mut glyphs = Vec::with_capacity(info.count());
+    for (i, (&id, pos)) in info.glyphs().iter().zip(info.positions()).enumerate() {
+        let cluster = starts[i] as usize;
+        if id == 0 {
+            let ch = text[cluster..].chars().next().unwrap_or('\u{FFFD}');
+            if !ch.is_control() {
+                *error = Some(TextError::MissingGlyph { ch, byte: cluster });
+                return None;
+            }
+            continue;
+        }
+        glyphs.push(ShapedGlyph {
+            id,
+            x: f64::from(origin.x + pos.x),
+            y: f64::from(origin.y + pos.y) - baseline,
+            cluster,
+        });
+    }
+    Some(glyphs)
+}
+
+/// Positions closer than this (logical units) are one breakpoint.
+const SAME_X: f64 = 0.004;
+
+/// Rebuild every x of a paragraph from whole font units, so every target
+/// reports the same numbers.
+///
+/// SkParagraph positions glyphs in `f32`, and the prebuilt Skia libraries
+/// for each OS do not agree in the last bits: on Windows each advance came
+/// out 3e-5 to 6e-5 units away from Linux and the error grew along the line
+/// (1.7e-3 units at its end). The true advance (and kerning or mark offset)
+/// of a glyph in an unhinted face is a whole number of font units scaled by
+/// `size / units_per_em`, and both OSes land within 0.007 units of it. So
+/// per line the distinct glyph and cluster edges are sorted, each gap
+/// between neighbours is rounded to whole units of the font of the glyph
+/// that starts it, and the edges are summed again in `f64` from an anchor
+/// (the start edge of the base direction: 0, or the right edge for a
+/// right-to-left base, snapped to 1/1024). Same integers, same order, same
+/// sums: the result is bit-identical on every IEEE target. Edges move by
+/// well under 0.01 units; line breaks and glyphs are SkParagraph's.
+fn snap_to_font_units(
+    lines: &mut [ParagraphLine],
+    clusters: &mut [Cluster],
+    base: Direction,
+    upem: impl Fn(stavro_graphics::FontId) -> Option<f64>,
+) {
+    for (index, line) in lines.iter_mut().enumerate() {
+        // (x, units per logical unit of the glyph starting there)
+        let mut starts: Vec<(f64, Option<f64>)> = Vec::new();
+        for run in &line.runs {
+            let scale = upem(run.font).map(|u| u / run.size);
+            for g in &run.glyphs {
+                starts.push((g.x, scale));
+            }
+        }
+        let mut edges: Vec<f64> = starts.iter().map(|(x, _)| *x).collect();
+        edges.push(line.left);
+        edges.push(line.left + line.width);
+        for c in clusters.iter().filter(|c| c.line == index) {
+            edges.push(c.x0);
+            edges.push(c.x1);
+        }
+        edges.retain(|x| x.is_finite());
+        edges.sort_by(f64::total_cmp);
+        edges.dedup_by(|b, a| (*b - *a).abs() < SAME_X);
+        if edges.len() < 2 || starts.is_empty() {
+            continue;
+        }
+        // Units per logical unit for the gap after each edge: the glyph
+        // starting there, else the glyph whose advance spans it.
+        starts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let fallback = starts.iter().find_map(|s| s.1);
+        let Some(fallback) = fallback else { continue };
+        let scale_at = |x: f64| -> f64 {
+            starts
+                .iter()
+                .rev()
+                .find(|(sx, s)| *sx < x + SAME_X && s.is_some())
+                .and_then(|(_, s)| *s)
+                .unwrap_or(fallback)
+        };
+        let units: Vec<f64> = edges
+            .windows(2)
+            .map(|w| {
+                let k = scale_at(w[0]);
+                ((w[1] - w[0]) * k).round() / k
+            })
+            .collect();
+        let anchor_old = match base {
+            Direction::Ltr => line.left,
+            Direction::Rtl => line.left + line.width,
+        };
+        let a = nearest(&edges, anchor_old);
+        let mut new = vec![0.; edges.len()];
+        new[a] = (anchor_old * 1024.).round() / 1024.;
+        for j in a + 1..edges.len() {
+            new[j] = new[j - 1] + units[j - 1];
+        }
+        for j in (0..a).rev() {
+            new[j] = new[j + 1] - units[j];
+        }
+        let map = |x: f64| new[nearest(&edges, x)];
+        let right = map(line.left + line.width);
+        line.left = map(line.left);
+        line.width = right - line.left;
+        for run in &mut line.runs {
+            for g in &mut run.glyphs {
+                g.x = map(g.x);
+            }
+        }
+        for c in clusters.iter_mut().filter(|c| c.line == index) {
+            c.x0 = map(c.x0);
+            c.x1 = map(c.x1);
+        }
+    }
+}
+
+/// Index of the sorted edge nearest to `x`.
+fn nearest(edges: &[f64], x: f64) -> usize {
+    let i = edges.partition_point(|e| *e < x);
+    match (i.checked_sub(1), edges.get(i)) {
+        (Some(l), Some(r)) if (x - edges[l]).abs() <= (r - x).abs() => l,
+        (Some(l), None) => l,
+        _ => i.min(edges.len() - 1),
+    }
+}
 
 impl TextMeasure for FontBook {
     fn layout(
@@ -22,18 +181,7 @@ impl TextMeasure for FontBook {
         {
             return Err(TextError::InvalidStyle);
         }
-        let mut families = Vec::new();
-        for id in style.fonts {
-            families.push(
-                self.face(*id)
-                    .ok_or(TextError::UnknownFont(*id))?
-                    .alias
-                    .as_str(),
-            );
-        }
-        let mut ts = SkTextStyle::new();
-        ts.set_font_families(&families);
-        ts.set_font_size(style.size as f32);
+        let ts = self.sk_style(style)?;
         let mut ps = ParagraphStyle::new();
         ps.set_text_style(&ts);
         ps.set_replace_tab_characters(true);
@@ -77,32 +225,15 @@ impl TextMeasure for FontBook {
                 error = Some(TextError::InvalidStyle);
                 return;
             };
-            let origin = info.origin();
             if out.runs.is_empty() {
                 // SkParagraph's painting baseline (what Paragraph::paint uses)
                 // can differ slightly from LineMetrics::baseline; glyphs are
                 // positioned relative to the painting one.
-                out.baseline = f64::from(origin.y);
+                out.baseline = f64::from(info.origin().y);
             }
-            let starts = info.utf8_starts();
-            let mut glyphs = Vec::with_capacity(info.count());
-            for (i, (&id, pos)) in info.glyphs().iter().zip(info.positions()).enumerate() {
-                let cluster = starts[i] as usize;
-                if id == 0 {
-                    let ch = text[cluster..].chars().next().unwrap_or('\u{FFFD}');
-                    if !ch.is_control() {
-                        error = Some(TextError::MissingGlyph { ch, byte: cluster });
-                        return;
-                    }
-                    continue;
-                }
-                glyphs.push(ShapedGlyph {
-                    id,
-                    x: f64::from(origin.x + pos.x),
-                    y: f64::from(origin.y + pos.y) - out.baseline,
-                    cluster,
-                });
-            }
+            let Some(glyphs) = shaped_glyphs(text, info, out.baseline, &mut error) else {
+                return;
+            };
             let size = f64::from(info.font().size());
             out.runs.push(ShapedRun { font, size, glyphs });
         });
@@ -135,5 +266,111 @@ impl TextMeasure for FontBook {
             width,
             height: f64::from(paragraph.height()),
         })
+    }
+
+    fn paragraph(
+        &self,
+        text: &str,
+        spans: &[TextSpan<'_>],
+        base: Direction,
+        max_width: f64,
+    ) -> Result<Paragraph, TextError> {
+        validate_spans(text, spans, max_width)?;
+        let first = match spans.first() {
+            Some(s) => self.sk_style(s.style)?,
+            None => SkTextStyle::new(),
+        };
+        let mut ps = ParagraphStyle::new();
+        ps.set_text_style(&first);
+        ps.set_replace_tab_characters(true);
+        ps.set_apply_rounding_hack(false);
+        ps.set_text_direction(match base {
+            Direction::Ltr => TextDirection::LTR,
+            Direction::Rtl => TextDirection::RTL,
+        });
+        let mut builder = ParagraphBuilder::new(&ps, self.collection.clone());
+        for span in spans {
+            builder.push_style(&self.sk_style(span.style)?);
+            builder.add_text(&text[span.range.clone()]);
+            builder.pop();
+        }
+        let mut paragraph = builder.build();
+        paragraph.layout(if max_width.is_finite() {
+            max_width as f32
+        } else {
+            f32::MAX
+        });
+
+        // Lines tile: each starts where the previous one ends.
+        let mut top = 0.;
+        let mut lines: Vec<ParagraphLine> = paragraph
+            .get_line_metrics()
+            .iter()
+            .map(|m| {
+                let line = ParagraphLine {
+                    range: 0..0,
+                    top,
+                    bottom: top + m.height,
+                    baseline: m.baseline,
+                    left: m.left,
+                    width: m.width,
+                    runs: Vec::new(),
+                };
+                top += m.height;
+                line
+            })
+            .collect();
+        let mut error = None;
+        paragraph.visit(|line, info| {
+            let Some(info) = info else { return };
+            if error.is_some() {
+                return;
+            }
+            let Some(out) = lines.get_mut(line) else {
+                return;
+            };
+            let Some(font) = self.id_of(&info.font().typeface()) else {
+                error = Some(TextError::InvalidStyle);
+                return;
+            };
+            if out.runs.is_empty() {
+                out.baseline = f64::from(info.origin().y);
+            }
+            let Some(glyphs) = shaped_glyphs(text, info, out.baseline, &mut error) else {
+                return;
+            };
+            let size = f64::from(info.font().size());
+            out.runs.push(ShapedRun { font, size, glyphs });
+        });
+        if let Some(e) = error {
+            return Err(e);
+        }
+
+        let mut clusters = Vec::new();
+        let mut i = 0;
+        while i < text.len() {
+            match paragraph.get_glyph_cluster_at(i) {
+                Some(c) if c.text_range.end > i => {
+                    let line = paragraph.get_line_number_at(i).unwrap_or(0);
+                    clusters.push(Cluster {
+                        range: c.text_range.start..c.text_range.end,
+                        line,
+                        x0: f64::from(c.bounds.left),
+                        x1: f64::from(c.bounds.right),
+                        rtl: c.position == TextDirection::RTL,
+                    });
+                    i = c.text_range.end;
+                }
+                _ => i += 1,
+            }
+        }
+        snap_to_font_units(&mut lines, &mut clusters, base, |id| {
+            self.face(id)
+                .and_then(|f| f.typeface.units_per_em())
+                .filter(|u| *u > 0)
+                .map(f64::from)
+        });
+        let colors = spans.iter().map(|s| (s.range.clone(), s.color)).collect();
+        Ok(Paragraph::new(text, base, lines, clusters, colors))
     }
 }

@@ -22,7 +22,7 @@ const TEXT: TextStyle<'static> = TextStyle {
 fn bundled_font_hashes_match_readme() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/fonts");
     let readme = std::fs::read_to_string(root.join("README.md")).unwrap();
-    let embedded: [(&str, &[u8]); 6] = [
+    let embedded: [(&str, &[u8]); 11] = [
         ("bravura/Bravura.otf", bundled::BRAVURA),
         ("bravura/Bravura.json", bundled::BRAVURA_METADATA.as_bytes()),
         ("noto-sans/NotoSans-Regular-subset.ttf", bundled::NOTO_SANS),
@@ -37,6 +37,26 @@ fn bundled_font_hashes_match_readme() {
         (
             "noto-sans/NotoSans-Italic-subset.ttf",
             bundled::NOTO_SANS_ITALIC,
+        ),
+        (
+            "noto-sans-hebrew/NotoSansHebrew-Regular-subset.ttf",
+            bundled::NOTO_SANS_HEBREW,
+        ),
+        (
+            "noto-sans-arabic/NotoSansArabic-Regular-subset.ttf",
+            bundled::NOTO_SANS_ARABIC,
+        ),
+        (
+            "noto-sans-devanagari/NotoSansDevanagari-Regular-subset.ttf",
+            bundled::NOTO_SANS_DEVANAGARI,
+        ),
+        (
+            "noto-emoji/NotoEmoji-Regular-subset.ttf",
+            bundled::NOTO_EMOJI,
+        ),
+        (
+            "noto-serif/NotoSerif-Regular-subset.ttf",
+            bundled::NOTO_SERIF,
         ),
     ];
     for ((path, bytes), (hpath, hash)) in embedded.iter().zip(bundled::HASHES) {
@@ -66,11 +86,15 @@ fn bundled_faces_are_the_expected_families() {
     let b = book();
     assert_eq!(b.family_name(bundled::TEXT).as_deref(), Some("Noto Sans"));
     assert_eq!(
+        b.family_name(bundled::HEBREW).as_deref(),
+        Some("Noto Sans Hebrew")
+    );
+    assert_eq!(
         b.family_name(bundled::KOREAN).as_deref(),
         Some("Noto Sans KR")
     );
     assert_eq!(b.family_name(bundled::MUSIC).as_deref(), Some("Bravura"));
-    assert_eq!(b.family_name(FontId(5)), None);
+    assert_eq!(b.family_name(FontId(99)), None);
 }
 
 #[test]
@@ -137,13 +161,13 @@ fn shaping_applies_kerning_and_falls_back_only_within_bundled_faces() {
         b.layout(
             "x",
             TextStyle {
-                fonts: &[FontId(9)],
+                fonts: &[FontId(99)],
                 size: 19.
             },
             f64::INFINITY
         )
         .err(),
-        Some(TextError::UnknownFont(FontId(9)))
+        Some(TextError::UnknownFont(FontId(99)))
     );
     assert_eq!(
         b.layout("x", TextStyle { size: 0., ..TEXT }, 10.).err(),

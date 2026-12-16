@@ -151,6 +151,13 @@ jobs:
           path: dist/macos/m7/
           if-no-files-found: error
 
+      - name: Upload the M8 comparison files (text captures, rich text report, paragraph geometry)
+        uses: actions/upload-artifact@v7
+        with:
+          name: m8-comparison-macos-arm64-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/macos/m8/
+          if-no-files-found: error
+
       - name: Upload the macOS app
         id: app
         uses: actions/upload-artifact@v7

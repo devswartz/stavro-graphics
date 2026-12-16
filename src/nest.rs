@@ -25,7 +25,7 @@
 //!   child, mapped into its coordinates, wherever they are (outside its
 //!   clip, over other children, outside the parent) until `Up` or
 //!   `Cancel`. The reply passes the capture on to the parent's host.
-//! - [Event::Key], [Event::Scroll], [Event::Pan] and [Event::PanEnd] carry
+//! - [Event::Key], [Event::ModifiedKey], [Event::Scroll], [Event::Pan] and [Event::PanEnd] carry
 //!   no position: they go to the focused child, deltas mapped by the
 //!   linear part of the placement.
 //! - [Event::Frame] goes to every child, in paint order, and the replies
@@ -321,8 +321,8 @@ impl<K: Copy + PartialEq> Router<K> {
                 Some((k, c)) => send(self, k, Event::Zoom { anchor: c, factor }),
                 None => Routed::none(),
             },
-            Event::Key(key) => match self.focus {
-                Some(k) if placement(k).is_some() => send(self, k, Event::Key(key)),
+            Event::Key(_) | Event::ModifiedKey { .. } => match self.focus {
+                Some(k) if placement(k).is_some() => send(self, k, event),
                 _ => Routed::none(),
             },
             Event::Scroll { delta } | Event::Pan { delta } | Event::PanEnd { velocity: delta } => {

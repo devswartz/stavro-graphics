@@ -20,6 +20,7 @@ pub mod anim;
 pub mod image;
 pub mod mesh;
 pub mod nest;
+mod paragraph;
 pub mod path;
 pub mod pointer;
 pub mod recording;
@@ -36,6 +37,10 @@ pub use path::{
 };
 pub use pointer::{PointerId, PointerKind, PointerPhase, PointerSample, Tilt, VelocityTracker};
 
+pub use paragraph::{
+    validate_spans, Affinity, Caret, CaretRect, Cluster, Direction, Grapheme, Motion, Paragraph,
+    ParagraphLine, TextSpan,
+};
 pub use text::{
     LaidOutLine, PlacedRun, ShapedGlyph, ShapedRun, TextError, TextLayout, TextMeasure, TextStyle,
 };
@@ -190,6 +195,32 @@ impl Reply {
     }
 }
 
+/// Modifier keys held during a key press or pointer sample, as far as the
+/// host knows them. `command` is Control on Windows and Linux and Command
+/// on Apple platforms (the platform's shortcut key).
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Modifiers {
+    pub shift: bool,
+    pub alt: bool,
+    pub command: bool,
+}
+
+impl Modifiers {
+    pub const NONE: Modifiers = Modifiers {
+        shift: false,
+        alt: false,
+        command: false,
+    };
+    pub const SHIFT: Modifiers = Modifiers {
+        shift: true,
+        alt: false,
+        command: false,
+    };
+    pub fn any(self) -> bool {
+        self.shift || self.alt || self.command
+    }
+}
+
 /// A deliberately small set of interactions. Native details remain in the host.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy)]
@@ -198,6 +229,15 @@ pub enum Event<'a> {
     Click(Point),
     /// One unmodified logical key press, excluding auto-repeat and text composition.
     Key(&'a str),
+    /// A key press with at least one modifier held (Shift+ArrowRight to
+    /// extend a selection). Hosts send the modified form instead of
+    /// [Event::Key], never both; keys the host keeps for itself (its own
+    /// shortcuts) are not sent. Navigation keys (arrows, Home, End) repeat
+    /// while held, as in a text editor.
+    ModifiedKey {
+        key: &'a str,
+        modifiers: Modifiers,
+    },
     /// Relative scale since the preceding sample. Preserve fractional factors
     /// and the logical anchor of each sample, including those between frames.
     Zoom {
@@ -249,6 +289,9 @@ pub trait View {
     fn on_key(&mut self, _key: &str, _now: Duration) -> Reply {
         Reply::default()
     }
+    fn on_modified_key(&mut self, _key: &str, _modifiers: Modifiers, _now: Duration) -> Reply {
+        Reply::default()
+    }
     fn on_zoom(&mut self, _anchor: Point, _factor: f64, _now: Duration) -> Reply {
         Reply::default()
     }
@@ -279,6 +322,7 @@ pub fn dispatch(view: &mut dyn View, event: Event<'_>, now: Duration) -> Reply {
     match event {
         Event::Click(p) => view.on_click(p, now),
         Event::Key(k) => view.on_key(k, now),
+        Event::ModifiedKey { key, modifiers } => view.on_modified_key(key, modifiers, now),
         Event::Zoom { anchor, factor } => view.on_zoom(anchor, factor, now),
         Event::Pan { delta } => view.on_pan(delta, now),
         Event::Scroll { delta } => view.on_scroll(delta, now),
@@ -364,6 +408,30 @@ mod tests {
             t,
         );
         assert_eq!(log.0, ["pointer Pen Down Some(0.25) @7", "pan -3 0.5 @7"]);
+    }
+
+    #[test]
+    fn modified_keys_default_to_unhandled_and_reach_the_view() {
+        struct Keys(Vec<(String, Modifiers)>);
+        impl View for Keys {
+            fn render(&self, _: &mut dyn Painter) {}
+            fn on_modified_key(&mut self, key: &str, m: Modifiers, _: Duration) -> Reply {
+                self.0.push((key.to_owned(), m));
+                Reply {
+                    handled: true,
+                    ..Reply::default()
+                }
+            }
+        }
+        let e = Event::ModifiedKey {
+            key: "ArrowRight",
+            modifiers: Modifiers::SHIFT,
+        };
+        assert_eq!(dispatch(&mut Static, e, Duration::ZERO), Reply::default());
+        let mut k = Keys(Vec::new());
+        assert!(dispatch(&mut k, e, Duration::ZERO).handled);
+        assert_eq!(k.0, [("ArrowRight".to_owned(), Modifiers::SHIFT)]);
+        assert!(Modifiers::SHIFT.any() && !Modifiers::NONE.any());
     }
 
     #[test]

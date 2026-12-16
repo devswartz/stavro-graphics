@@ -10,7 +10,10 @@
 //! call (glyph IDs and baseline positions, fills, lines, clips, transforms).
 //! The M6 desk case records the nested views after child input; the M7
 //! book case records the page curl mid-turn (front, then back showing),
-//! with the recorded page pictures its meshes sample.
+//! with the recorded page pictures its meshes sample. The M8 paragraph
+//! case holds the full text geometry (line breaks, glyphs, grapheme boxes,
+//! every caret rectangle, chords) and the text card's draw ops with a
+//! caret and with a selection across the wrapped right-to-left block.
 
 use crate::host::{config, Host, LYRIC_SIZE};
 use serde_json::{json, Value};
@@ -369,6 +372,39 @@ fn book_case(book: &FontBook) -> Result<Value, String> {
     }))
 }
 
+/// M8: the shared paragraph geometry and the text card's recorded passes:
+/// at rest, with a caret inside the ligature, and with a selection over
+/// the right-to-left block's wrapped lines.
+fn paragraph_case(book: &FontBook) -> Result<Value, String> {
+    use stavro_graphics::Caret;
+    let (_, width, lyric) = WIDTHS[1];
+    let mut chart = FixtureChart::new(&config(width, lyric), book).map_err(|e| e.to_string())?;
+    chart.set_text_measure(std::rc::Rc::new(book.clone()));
+    let probes = stavro_graphics_demo::text_check::probes(&chart)?;
+    let card = chart.text_mut().ok_or("no text card")?;
+    let mut passes = Vec::new();
+    let mut record = |card: &stavro_graphics_demo::text::TextCard, what: &str| {
+        let mut surface = Surface::default();
+        card.render(&mut surface.painter());
+        passes.push(json!({
+            "state": what,
+            "ops": surface.ops.iter().map(op).collect::<Vec<_>>(),
+        }));
+    };
+    record(card, "rest");
+    let ffi = card.blocks[0].doc.text.find("ffi").ok_or("no ffi")?;
+    card.place(0, Caret::downstream(ffi + 1));
+    record(card, "caret in ffi");
+    let (a, b) = (probes.drag_from.0.offset, probes.drag_to.0.offset);
+    card.select(1, a.min(b)..a.max(b));
+    record(card, "rtl selection");
+    Ok(json!({
+        "case": "m8-paragraph",
+        "geometry": stavro_graphics_demo::text_check::geometry(book)?,
+        "passes": passes,
+    }))
+}
+
 /// The whole dump: `target` names the build ("desktop" or "web").
 pub fn dump(book: &FontBook, target: &str) -> Result<Value, String> {
     let mut cases = Vec::new();
@@ -420,6 +456,7 @@ pub fn dump(book: &FontBook, target: &str) -> Result<Value, String> {
         "ink": ink,
         "desk": desk_case(book)?,
         "book": book_case(book)?,
+        "paragraph": paragraph_case(book)?,
     }))
 }
 

@@ -53,6 +53,17 @@
 //    render and (WebGL 2) no readback during the turns; frame times, input
 //    latency and no animation frame in 2 idle seconds. The book at rest and
 //    mid-curl are also states of the renderer parity comparison (4).
+// 11. Rich text (M8) on each renderer at devicePixelRatio 1, 1.25 and 2:
+//    the shared rich text suite in wasm and the full paragraph geometry
+//    (saved for the cross-target comparison), then 8 eases to the text
+//    card; a real mouse click between two characters places the caret
+//    there; arrows, Shift+ArrowDown, End (upstream at the wrap) and Home
+//    (downstream) through real key presses; a mouse drag selects across
+//    the wrapped right-to-left block; typing an ink-shortcut letter inserts
+//    it (the ink tool is unchanged) and Ctrl/Cmd+Z undoes it; Escape leaves
+//    the text; frame times, input latency and no animation frame in 2 idle
+//    seconds. The card at rest and with the drag selection are also states
+//    of the renderer parity comparison (4).
 //
 // STAVRO_RENDERERS (default "gl cpu") picks the renderers; "gl" fails if the
 // page fell back to the CPU. Chromium gets SwiftShader for WebGL 2 unless
@@ -117,7 +128,9 @@ const EDGE_OFF_MAX_PATHS = 0.01;
 // filter them slightly differently), under the same budget as the gallery.
 // The M6 desk holds a zoomed page, strokes and the preview's small type
 // under the same budget.
-const edgeOffMax = (state) => (["gallery", "board", "desk", "book", "curl"].includes(state) ? EDGE_OFF_MAX_PATHS : EDGE_OFF_MAX);
+// The M8 text card is small type in five scripts plus emoji outlines, all
+// glyph edges, under the same budget.
+const edgeOffMax = (state) => (["gallery", "board", "desk", "book", "curl", "text", "textsel"].includes(state) ? EDGE_OFF_MAX_PATHS : EDGE_OFF_MAX);
 
 // The canvases share a width; their heights can differ by the header's
 // wrap (the status line names the renderer), so the rows both frames have
@@ -224,6 +237,20 @@ async function rendererParity(lamp, ox, oy, scale) {
       await settle();
       f.curl = await capture(page);
       await page.mouse.up();
+      // M8: on to the text card below the book, at rest and with a real
+      // mouse selection across the wrapped right-to-left block.
+      await settle();
+      await page.keyboard.press("8");
+      await page.waitForFunction(() => !document.body.dataset.idle || document.body.dataset.error, null, { timeout: 5000 }).catch(() => {});
+      await settle();
+      f.text = await capture(page);
+      const tp = (await page.evaluate(() => window.stavro.requestText())).probes;
+      await page.mouse.move(css.x + tp.drag_from.at[0], css.y + tp.drag_from.at[1]);
+      await page.mouse.down();
+      await page.mouse.move(css.x + tp.drag_to.at[0], css.y + tp.drag_to.at[1], { steps: 6 });
+      await page.mouse.up();
+      await settle();
+      f.textsel = await capture(page);
       frames[renderer] = f;
       await context.close();
     }
@@ -1225,6 +1252,131 @@ try {
     };
     console.log("  curl metrics " + JSON.stringify(metrics[`curl-${renderer}-dpr${dpr}`]));
     check(i1.raf === i0.raf && i1.frames === i0.frames, `idle on the book: ${i1.raf - i0.raf} requestAnimationFrame requests and ${i1.frames - i0.frames} frames in ${IDLE_MS / 1000} s`);
+    check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
+    await context.close();
+  }
+  // 11. Rich text (M8) on each renderer.
+  for (const renderer of RENDERERS) for (const dpr of [1, 1.25, 2]) {
+    console.log(`rich text (${renderer}) at devicePixelRatio ${dpr}`);
+    const context = await browser.newContext({ viewport: { width: 816, height: 900 }, deviceScaleFactor: dpr });
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      window.__raf = 0;
+      const orig = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (cb) => { window.__raf += 1; return orig(cb); };
+    });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    await page.goto(`${base}/index.html?renderer=${renderer}`);
+    await ready(page);
+    await checkRenderer(page, renderer);
+    const settle = () => page.waitForFunction(() => document.body.dataset.idle || document.body.dataset.error, null, { timeout: 30000 });
+    const counters = () => page.evaluate(() => ({ raf: window.__raf, frames: Number(document.body.dataset.frames), frameMs: window.stavro.metrics().frameMs.length }));
+    const press = async (key) => {
+      await page.keyboard.press(key);
+      await page.waitForFunction(() => !document.body.dataset.idle || document.body.dataset.error, null, { timeout: 5000 }).catch(() => {});
+      await settle();
+    };
+    const text = () => page.evaluate(() => window.stavro.requestText());
+    await page.evaluate(() => document.getElementById("chart").focus());
+
+    const t0 = Date.now();
+    const suite = await page.evaluate(() => window.stavro.requestTextCheck());
+    const suiteMs = Date.now() - t0;
+    check(suite.pass === true, `the shared rich text suite passes in the browser (${suite.error || "pass"})`);
+    if (shots && dpr === 1) {
+      fs.writeFileSync(path.join(shots, `m8-text-check-${renderer}.json`), JSON.stringify(suite, null, 2));
+      const geometry = await page.evaluate(() => window.stavro.requestTextGeometry());
+      if (typeof geometry !== "string") throw new Error(`text-geometry hook failed: ${JSON.stringify(geometry)}`);
+      fs.writeFileSync(path.join(shots, `m8-geometry-web-${renderer}.json`), geometry);
+    }
+
+    await settle();
+    const c0 = await counters();
+    await press("8");
+    const s1 = await text();
+    check(s1.card && s1.shown && !s1.focused && !s1.animating, `8 brings the text card into view (${s1.shown}, focused ${s1.focused})`);
+    const css = await page.evaluate(() => document.getElementById("chart").getBoundingClientRect().toJSON());
+    const pr = s1.probes;
+    check(!pr.error, `the probe carets are known (${pr.error || "ok"})`);
+    const at = (p) => [css.x + p[0], css.y + p[1]];
+
+    // A real mouse click between two characters.
+    await page.mouse.click(...at(pr.click.at));
+    await settle();
+    const s2 = await text();
+    check(s2.focused && s2.focus === 0 && s2.caret[0] === pr.click.offset && s2.selection[0] === s2.selection[1], `a click between two characters places the caret there (${JSON.stringify(s2.caret)}, want ${pr.click.offset})`);
+    for (let i = 0; i < 3; i++) await press("ArrowRight");
+    const s3 = await text();
+    check(s3.caret[0] !== s2.caret[0] && s3.selection[0] === s3.selection[1], `ArrowRight moves the caret (${s2.caret[0]} -> ${s3.caret[0]})`);
+    await press("Shift+ArrowDown");
+    const s4 = await text();
+    check(s4.selection[1] > s4.selection[0] && s4.selection_boxes.length >= 2, `Shift+ArrowDown extends the selection to the next line (${JSON.stringify(s4.selection)}, ${s4.selection_boxes.length} boxes)`);
+    await press("ArrowUp");
+    await press("End");
+    const s5 = await text();
+    check(s5.caret[1] === "upstream" && s5.selection[0] === s5.selection[1], `End at a soft wrap lands upstream (${JSON.stringify(s5.caret)})`);
+    await press("Home");
+    const s6 = await text();
+    check(s6.caret[1] === "downstream" && s6.caret[0] < s5.caret[0], `Home lands downstream at the line start (${JSON.stringify(s6.caret)})`);
+
+    // A mouse drag across the wrapped right-to-left block.
+    await page.mouse.move(...at(pr.drag_from.at));
+    await page.mouse.down();
+    await page.mouse.move(...at(pr.drag_to.at), { steps: 10 });
+    await page.mouse.up();
+    await settle();
+    const s7 = await text();
+    const lo = Math.min(pr.drag_from.offset, pr.drag_to.offset);
+    const hi = Math.max(pr.drag_from.offset, pr.drag_to.offset);
+    const rows = new Set(s7.selection_boxes.map((r) => Math.round(r[1] * 64))).size;
+    check(s7.focus === 1 && s7.selection[0] === lo && s7.selection[1] === hi && rows >= 3, `a mouse drag selects across the wrapped right-to-left block (${JSON.stringify(s7.selection)} on ${rows} rows, want [${lo},${hi}])`);
+    if (shots) await page.screenshot({ path: path.join(shots, `web-${renderer}-dpr${dpr}-text.png`) });
+
+    // Typing an ink-shortcut letter inserts it; Ctrl/Cmd+Z undoes it.
+    await page.mouse.click(...at(pr.click.at));
+    await settle();
+    const tool = await page.evaluate(() => window.stavro.inkState().tool);
+    const before = (await text()).texts[0];
+    await press("p");
+    const s8 = await text();
+    const toolAfter = await page.evaluate(() => window.stavro.inkState().tool);
+    check(s8.texts[0].length === before.length + 1 && s8.texts[0].includes("p") && toolAfter === tool, `typing p inserts it and leaves the ink tool (${tool} -> ${toolAfter})`);
+    const apple = await page.evaluate(() => /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent));
+    await press(apple ? "Meta+z" : "Control+z");
+    const s9 = await text();
+    check(s9.texts[0] === before, "Ctrl/Cmd+Z restores the text");
+    await press("Escape");
+    const s10 = await text();
+    check(!s10.focused, "Escape leaves the text");
+    const c1 = await counters();
+    const m = await page.evaluate(() => window.stavro.metrics());
+    const textFrames = m.frameMs.slice(c0.frameMs);
+
+    const i0 = await counters();
+    await page.waitForTimeout(IDLE_MS);
+    const i1 = await counters();
+    const m2 = await page.evaluate(() => window.stavro.metrics());
+    metrics[`text-${renderer}-dpr${dpr}`] = {
+      renderer,
+      devicePixelRatio: dpr,
+      suite_ms: suiteMs,
+      suite_reference: suite.reference,
+      suite_layout: suite.layout,
+      frames: c1.frames - c0.frames,
+      frame_ms: stats(textFrames),
+      // 8, the clicks, the drag and the keys are this page's user input
+      // (the suite and summaries are test hooks).
+      input_latency: latency(m2.latencyMs, m2.latencyKinds),
+      idle_seconds: IDLE_MS / 1000,
+      idle_raf_requests: i1.raf - i0.raf,
+      idle_frames_drawn: i1.frames - i0.frames,
+      wasm_heap_mb: Math.round(m2.wasmHeapBytes / 1048.576) / 1000,
+      js_heap_mb: m2.jsHeapUsedBytes == null ? null : Math.round(m2.jsHeapUsedBytes / 1048.576) / 1000,
+    };
+    console.log("  text metrics " + JSON.stringify(metrics[`text-${renderer}-dpr${dpr}`]));
+    check(i1.raf === i0.raf && i1.frames === i0.frames, `idle on the text: ${i1.raf - i0.raf} requestAnimationFrame requests and ${i1.frames - i0.frames} frames in ${IDLE_MS / 1000} s`);
     check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
     await context.close();
   }

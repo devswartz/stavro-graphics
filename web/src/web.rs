@@ -350,6 +350,43 @@ impl Loop {
                 run_script(format!("stavro.summary({v})"));
                 continue;
             }
+            if line == "text-check" {
+                // Test hook (M8): the shared rich text suite (layout, caret
+                // round trip, affinity, motion, selection, graphemes, zoom
+                // and device scale, chords, editing, idle, reference), run
+                // inside this wasm build with its CPU raster.
+                let v = match stavro_graphics_demo::text_check::run(&self.host.book) {
+                    Ok(v) => v,
+                    Err(e) => serde_json::json!({ "pass": false, "error": e }),
+                };
+                run_script(format!("stavro.summary({v})"));
+                continue;
+            }
+            if line == "text-geometry" {
+                // Test hook (M8): the full paragraph geometry (lines, glyphs,
+                // graphemes, carets, chords) for the exact cross-target diff.
+                // Sent as the exact text (a JSON string) so the saved file
+                // is byte-identical to the native targets' m8-geometry.json.
+                let v = match stavro_graphics_demo::text_check::geometry_text(&self.host.book) {
+                    Ok(text) => serde_json::Value::String(text),
+                    Err(e) => serde_json::json!({ "pass": false, "error": e }),
+                };
+                run_script(format!("stavro.summary({v})"));
+                continue;
+            }
+            if line == "text-summary" {
+                // Test hook (M8): the text card's focus, caret, selection,
+                // text and boxes on the canvas, and the probe points (CSS
+                // px) for real browser input.
+                let mut v = stavro_graphics_demo::text_check::summary(&self.host.chart);
+                v["renderer"] = serde_json::json!(if matches!(self.renderer, Renderer::Gl(_)) {
+                    "gl"
+                } else {
+                    "cpu"
+                });
+                run_script(format!("stavro.summary({v})"));
+                continue;
+            }
             if line == "viewport-check" {
                 // Test hook (M3): the shared headless acceptance suite, run
                 // inside this wasm build on the controlled clock.

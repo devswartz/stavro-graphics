@@ -241,6 +241,9 @@ fn pencil_pressure_reaches_the_view_and_shows_in_the_rendered_stroke() {
             altitude: None,
             azimuth: None,
             eraser: false,
+            shift: false,
+            alt: false,
+            command: false,
         });
     }
     let r = e.pointer(samples);
@@ -445,6 +448,9 @@ fn line(
                 altitude: pressure.map(|_| 1.),
                 azimuth: pressure.map(|_| 0.5),
                 eraser: false,
+                shift: false,
+                alt: false,
+                command: false,
             }
         })
         .collect()
@@ -647,6 +653,9 @@ fn five_magnify_samples_settle_exactly_then_scroll_fling_and_catch() {
         altitude: None,
         azimuth: None,
         eraser: false,
+        shift: false,
+        alt: false,
+        command: false,
     };
     e.pointer(vec![touch(PointerPhase::Down, t)]);
     e.pointer(vec![touch(PointerPhase::Up, t + 0.05)]);
@@ -735,4 +744,122 @@ fn the_engine_refreshes_the_board_caches_only_when_needed() {
         "the edit re-renders one cache: {edited}"
     );
     assert_eq!(edited["surfaces_reused"], 1, "{edited}");
+}
+
+fn text(e: &ChartEngine) -> serde_json::Value {
+    serde_json::from_str(&e.text_summary()).unwrap()
+}
+
+fn mouse(at: &serde_json::Value, phase: PointerPhase, time: f64, shift: bool) -> PointerSample {
+    PointerSample {
+        id: 0,
+        kind: PointerKind::Mouse,
+        phase,
+        x: at[0].as_f64().unwrap(),
+        y: at[1].as_f64().unwrap(),
+        time,
+        pressure: None,
+        altitude: None,
+        azimuth: None,
+        eraser: false,
+        shift,
+        alt: false,
+        command: false,
+    }
+}
+
+/// M8 through the ffi as the Apple hosts drive it: 8 brings the text card
+/// into view; a click between two characters places the caret; text keys
+/// move it; Shift+click extends; End at a soft wrap is upstream; a drag
+/// selects across the right-to-left block; typing an ink-shortcut letter
+/// inserts it without touching the ink tool; Cmd+Z undoes; Escape leaves.
+#[test]
+fn text_card_through_the_ffi() {
+    let e = engine(PageWidth::MacWindow, 900., 700., 2.);
+    let mut t = 1.;
+    assert!(!state(&e).text_focused);
+    e.key("8".into(), t);
+    let (t2, _) = settle(&e, t);
+    t = t2;
+    let s = text(&e);
+    assert_eq!(s["shown"], true, "{s}");
+    let pr = s["probes"].clone();
+    assert!(pr.get("error").is_none(), "{pr}");
+    let click = &pr["click"]["at"];
+    e.pointer(vec![mouse(click, PointerPhase::Down, t, false)]);
+    e.pointer(vec![mouse(click, PointerPhase::Up, t + 0.05, false)]);
+    t += 0.1;
+    let s = text(&e);
+    assert!(state(&e).text_focused);
+    assert_eq!(s["caret"][0], pr["click"]["offset"], "{s}");
+    let before = s["texts"][0].as_str().unwrap().to_string();
+    for _ in 0..3 {
+        t += 0.05;
+        assert!(
+            e.text_key("ArrowRight".into(), false, false, false, t)
+                .handled
+        );
+    }
+    assert_ne!(text(&e)["caret"][0], s["caret"][0]);
+    t += 0.05;
+    e.text_key("End".into(), false, false, false, t);
+    assert_eq!(text(&e)["caret"][1], "upstream", "{}", text(&e));
+    t += 0.05;
+    e.text_key("ArrowDown".into(), true, false, false, t);
+    let s = text(&e);
+    assert!(
+        s["selection"][1].as_u64() > s["selection"][0].as_u64(),
+        "{s}"
+    );
+    // Shift+click extends from the anchor.
+    let to = &pr["drag_to"]["at"];
+    t += 0.1;
+    e.pointer(vec![mouse(click, PointerPhase::Down, t, false)]);
+    e.pointer(vec![mouse(click, PointerPhase::Up, t + 0.02, false)]);
+    let (from, to_b) = (pr["drag_from"].clone(), pr["drag_to"].clone());
+    t += 0.1;
+    e.pointer(vec![mouse(&from["at"], PointerPhase::Down, t, false)]);
+    e.pointer(vec![mouse(&from["at"], PointerPhase::Up, t + 0.02, false)]);
+    t += 0.1;
+    e.pointer(vec![mouse(to, PointerPhase::Down, t, true)]);
+    e.pointer(vec![mouse(to, PointerPhase::Up, t + 0.02, true)]);
+    let s = text(&e);
+    let (a, b) = (
+        from["offset"].as_u64().unwrap(),
+        to_b["offset"].as_u64().unwrap(),
+    );
+    assert_eq!(s["focus"], 1, "{s}");
+    assert_eq!(
+        s["selection"],
+        serde_json::json!([a.min(b), a.max(b)]),
+        "{s}"
+    );
+    // Typing p inserts it; the ink tool is unchanged.
+    t += 0.1;
+    e.pointer(vec![mouse(click, PointerPhase::Down, t, false)]);
+    e.pointer(vec![mouse(click, PointerPhase::Up, t + 0.02, false)]);
+    let tool = state(&e).tool;
+    t += 0.1;
+    assert!(e.text_key("p".into(), false, false, false, t).handled);
+    assert_eq!(
+        text(&e)["texts"][0].as_str().unwrap().len(),
+        before.len() + 1
+    );
+    assert_eq!(state(&e).tool, tool);
+    t += 0.05;
+    e.text_key("z".into(), false, false, true, t);
+    assert_eq!(text(&e)["texts"][0], before.as_str());
+    t += 0.05;
+    e.text_key("Escape".into(), false, false, false, t);
+    assert!(!state(&e).text_focused);
+}
+
+#[test]
+fn text_check_passes_through_the_ffi() {
+    let report = stavro_graphics_ffi::text_check().expect("text check");
+    let v: serde_json::Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(v["pass"], true, "{report}");
+    assert_eq!(v["idle"]["frames_requested_idle_2s"], 0, "{report}");
+    let g: serde_json::Value = serde_json::from_str(&text_geometry().unwrap()).unwrap();
+    assert_eq!(g["blocks"].as_array().unwrap().len(), 2);
 }

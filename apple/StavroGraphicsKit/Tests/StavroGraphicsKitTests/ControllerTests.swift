@@ -102,6 +102,88 @@ final class ControllerTests: XCTestCase {
         XCTAssertEqual(reuse["page_renders_during_turns"] as? Int, 0)
     }
 
+    func testTextCheckPassesThroughTheEngine() throws {
+        let report = try TextCheck.run()
+        let json = try JSONSerialization.jsonObject(with: Data(report.utf8)) as? [String: Any]
+        XCTAssertEqual(json?["pass"] as? Bool, true)
+        let idle = try XCTUnwrap(json?["idle"] as? [String: Any])
+        XCTAssertEqual(idle["frames_requested_idle_2s"] as? Int, 0)
+    }
+
+    func testTextKeyFollowsTheSharedRules() {
+        func p(_ name: String?, _ chars: String, shift: Bool = false, alt: Bool = false,
+               command: Bool = false, control: Bool = false, rep: Bool = false) -> TextKey.Press? {
+            TextKey.press(name: name, characters: chars, unmodified: chars.lowercased(), shift: shift, alt: alt,
+                          command: command, control: control, isRepeat: rep)
+        }
+        XCTAssertEqual(p("ArrowLeft", ""), TextKey.Press(key: "ArrowLeft"))
+        XCTAssertEqual(p("ArrowDown", "", shift: true), TextKey.Press(key: "ArrowDown", shift: true))
+        XCTAssertEqual(p("Backspace", "", rep: true), TextKey.Press(key: "Backspace"))
+        XCTAssertNil(p("Enter", "", rep: true))
+        XCTAssertNil(p("Unknown", ""))
+        XCTAssertEqual(p(nil, "P", shift: true), TextKey.Press(key: "P"))
+        XCTAssertEqual(p(nil, "Z", shift: true, command: true), TextKey.Press(key: "z", shift: true, command: true))
+        XCTAssertEqual(p(nil, " "), TextKey.Press(key: " "))
+        XCTAssertNil(p(nil, "a", rep: true))
+        XCTAssertNil(p(nil, "a", control: true))
+        XCTAssertNil(p(nil, "\u{1b}"))
+    }
+
+    /// The text card through the controller as the views drive it: 8, a
+    /// click on the probe, text keys (an ink-shortcut letter types), Cmd+Z,
+    /// Shift+click across the right-to-left block, Escape.
+    func testTextCardThroughTheController() throws {
+        let c = try ChartController(page: .macWindow, size: CGSize(width: 900, height: 700), scale: 2)
+        func summary() throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: Data(c.textSummary().utf8)) as? [String: Any])
+        }
+        func mouse(_ at: [Double], _ phase: PointerPhase, _ t: Double, shift: Bool = false) -> PointerSample {
+            PointerSample(id: 0, kind: .mouse, phase: phase, x: at[0], y: at[1], time: t, pressure: nil,
+                          altitude: nil, azimuth: nil, eraser: false, shift: shift)
+        }
+        var t = 1.0
+        c.key("8", time: t)
+        for _ in 0..<120 {
+            t += 1.0 / 60
+            if !c.engine.frame(time: t).wantsFrame { break }
+        }
+        let s0 = try summary()
+        XCTAssertEqual(s0["shown"] as? Bool, true)
+        let probes = try XCTUnwrap(s0["probes"] as? [String: Any])
+        let click = try XCTUnwrap(probes["click"] as? [String: Any])
+        let at = try XCTUnwrap(click["at"] as? [Double])
+        c.pointer([mouse(at, .down, t)])
+        c.pointer([mouse(at, .up, t + 0.02)])
+        XCTAssertTrue(c.textFocused)
+        let s1 = try summary()
+        XCTAssertEqual((s1["caret"] as? [Any])?.first as? Int, click["offset"] as? Int)
+        let before = try XCTUnwrap((s1["texts"] as? [String])?.first)
+        let tool = c.state()?.tool
+        t += 0.1
+        XCTAssertTrue(c.textKey(TextKey.Press(key: "p"), time: t).handled)
+        XCTAssertEqual((try summary()["texts"] as? [String])?.first?.count, before.count + 1)
+        XCTAssertEqual(c.state()?.tool, tool)
+        t += 0.1
+        c.textKey(TextKey.Press(key: "z", command: true), time: t)
+        XCTAssertEqual((try summary()["texts"] as? [String])?.first, before)
+        let from = try XCTUnwrap(probes["drag_from"] as? [String: Any])
+        let to = try XCTUnwrap(probes["drag_to"] as? [String: Any])
+        let a = try XCTUnwrap(from["offset"] as? Int), b = try XCTUnwrap(to["offset"] as? Int)
+        let fromAt = try XCTUnwrap(from["at"] as? [Double]), toAt = try XCTUnwrap(to["at"] as? [Double])
+        t += 0.1
+        c.pointer([mouse(fromAt, .down, t)])
+        c.pointer([mouse(fromAt, .up, t + 0.02)])
+        t += 0.1
+        c.pointer([mouse(toAt, .down, t, shift: true)])
+        c.pointer([mouse(toAt, .up, t + 0.02, shift: true)])
+        let s2 = try summary()
+        XCTAssertEqual(s2["focus"] as? Int, 1)
+        XCTAssertEqual(s2["selection"] as? [Int], [min(a, b), max(a, b)])
+        t += 0.1
+        c.textKey(TextKey.Press(key: "Escape"), time: t)
+        XCTAssertFalse(c.textFocused)
+    }
+
     func testViewportCheckPassesThroughTheEngine() throws {
         let report = try ViewportCheck.run()
         let json = try JSONSerialization.jsonObject(with: Data(report.utf8)) as? [String: Any]

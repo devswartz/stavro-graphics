@@ -33,6 +33,43 @@ Logged, not fixed in M0.
   copy and VoiceOver on exported PDFs; fix by passing the source text and
   clusters to SkPDF (or disabling these ligatures for PDF output). The
   validator avoids words that contain them.
+- **No IME composition (M8).** The text card takes committed characters
+  only: typed text arrives as finished characters (winit `Key::Character`,
+  the DOM `keydown` key, AppKit `characters`, UIKit `UIKey.characters`).
+  Marked (pre-edit) text from an input method (Japanese, Chinese, Korean
+  composition, the macOS accent popup, dictation) is not shown or
+  committed through the card. A real editor needs a composition range in
+  the app's storage and the platform text-input client (`NSTextInputClient`,
+  `UITextInput`, a hidden DOM `textarea`/`EditContext`, winit `Ime`).
+- **No hyphenation (M8).** The roadmap row mentions hyphenation; M8 breaks
+  lines at ICU line-break opportunities (UAX #14) only, through SkParagraph.
+  Hyphenation needs dictionaries per language and a soft-hyphen policy in
+  the `TextMeasure` facade. Korean `keep-all` (above) is the same kind of
+  policy.
+- **Text focus on the web is learnt one tick late (M8).** `app.js` routes
+  keys to the text card when the engine's last `ink_state` says the card
+  has focus. A key pressed within the same event-loop tick as the click
+  that focused the card can still be read as an ink shortcut. Real typing
+  is far slower; the browser tests wait for the frame.
+- **No on-screen keyboard on iPad (M8).** `ChartUIView` takes hardware
+  keyboard presses (`pressesBegan`) but does not adopt `UIKeyInput`, so
+  focusing the text card does not bring up the software keyboard. Caret
+  placement and selection by touch and Pencil work without it.
+- **No key repeat on iPad (M8).** UIKit's `pressesBegan` gives one press
+  per key; hardware key repeat for arrows and Backspace is not synthesised.
+  The Mac and the other hosts repeat named editing keys.
+- **Ctrl+letter is not typed on macOS (M8).** The shared Swift `TextKey`
+  rules drop Control combinations (they are Emacs bindings in Cocoa text
+  views, which the card does not implement); Cmd is the shortcut modifier.
+- **The paragraph's accessibility role is `Section` (M8).** The FFI maps
+  the demo's `Paragraph` text role to the existing Swift `Section` role, so
+  VoiceOver reads the text but not the caret or the selection. Text
+  accessibility (`UIAccessibilityReadingContent`, `NSAccessibility` text
+  ranges, ARIA on the web) is M11.
+- **Selection by long press and handles (M8).** Touch places the caret by
+  tap and drags it by starting on the caret; there is no long-press word
+  selection, loupe or pair of selection handles yet. Pencil follows the
+  pointer path (like the mouse).
 - **Selection switches abruptly.** Clicking a different word starts that
   word's highlight from zero and drops the previous one at once; only
   toggling the same word fades out.

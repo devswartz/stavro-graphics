@@ -27,6 +27,8 @@ pub mod nested_check;
 pub mod paths_check;
 pub mod pointers;
 pub mod replay;
+pub mod text;
+pub mod text_check;
 pub mod toolbar;
 pub mod viewport_check;
 #[cfg(feature = "window")]
