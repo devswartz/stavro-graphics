@@ -387,6 +387,42 @@ impl Loop {
                 run_script(format!("stavro.summary({v})"));
                 continue;
             }
+            if line == "print-check" {
+                // Test hook (M9): the shared print suite (the annotated page
+                // to PDF and PNG on Letter and A4, the PDFs reopened, the
+                // 100 mm rule, the preview capture and flow, idle), run
+                // inside this wasm build with its CPU raster and SkPDF.
+                // Every file goes to the page first, then the report.
+                let v = match stavro_graphics_demo::print_check::exports(&self.host.book) {
+                    Ok(ex) => {
+                        for (name, bytes) in &ex.files {
+                            send_file(name, bytes);
+                        }
+                        match stavro_graphics_demo::print_check::run(&self.host.book, &ex) {
+                            Ok(v) => v,
+                            Err(e) => serde_json::json!({ "pass": false, "error": e }),
+                        }
+                    }
+                    Err(e) => serde_json::json!({ "pass": false, "error": e }),
+                };
+                run_script(format!("stavro.summary({v})"));
+                continue;
+            }
+            if let Some(what) = line.strip_prefix("print-export ") {
+                // M9: the page as PDF or 300 dpi PNG, in the paper the
+                // print preview shows (the toolbar's Page PDF / Page PNG).
+                match self.export_page(what) {
+                    Ok((name, bytes)) => {
+                        send_file(&name, &bytes);
+                        run_script(format!(
+                            "stavro.exported({})",
+                            serde_json::Value::String(name)
+                        ));
+                    }
+                    Err(e) => fail(&e),
+                }
+                continue;
+            }
             if line == "viewport-check" {
                 // Test hook (M3): the shared headless acceptance suite, run
                 // inside this wasm build on the controlled clock.
@@ -497,6 +533,42 @@ impl Loop {
         }
         Ok(())
     }
+}
+
+impl Loop {
+    /// The annotated page in the preview's paper as `pdf` or `png`
+    /// (300 dpi): the file name and its bytes.
+    fn export_page(&self, what: &str) -> Result<(String, Vec<u8>), String> {
+        use stavro_graphics_demo::print_check;
+        let paper = self
+            .host
+            .chart
+            .page()
+            .map_or(stavro_graphics_demo::page::Paper::Letter, |p| p.paper());
+        let page = print_check::page(paper, &self.host.book)?;
+        let stem = format!("Stavro-Graphics-M9-{}-web", paper.name());
+        match what {
+            "pdf" => Ok((
+                format!("{stem}.pdf"),
+                print_check::page_pdf(&page, &self.host.book)?.bytes,
+            )),
+            "png" => Ok((
+                format!("{stem}-300dpi.png"),
+                print_check::page_png(&page, 300., &self.host.book)?.bytes,
+            )),
+            _ => Err(format!("unknown export {what:?} (pdf or png)")),
+        }
+    }
+}
+
+/// Hand an exported file to the page, which copies it before this returns.
+fn send_file(name: &str, bytes: &[u8]) {
+    let address = bytes.as_ptr() as usize;
+    let name = serde_json::Value::String(name.to_owned());
+    run_script(format!(
+        "stavro.printFile({name}, HEAPU8, {address}, {})",
+        bytes.len()
+    ));
 }
 
 /// Hand a test capture to the page, which copies it before this returns.

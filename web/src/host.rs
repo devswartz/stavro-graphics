@@ -129,6 +129,9 @@ impl Host {
             // M8: while the text card has focus the page sends keys as
             // text keys (no ink shortcuts).
             "text_focused": self.chart.text_focused(),
+            // M9: while the print preview is open it takes every key.
+            "preview_open": self.chart.preview().is_some(),
+            "paper": self.chart.page().map_or("letter", |p| p.paper().name()),
         })
         .to_string()
     }

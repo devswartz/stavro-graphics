@@ -40,7 +40,7 @@
     const r = canvas.getBoundingClientRect();
     return [Math.max(1, r.width), Math.max(1, r.height)];
   }
-  const HOOKS = new Set(["capture", "ink-summary", "motion-summary", "viewport-summary", "viewport-check", "curl-check", "curl-summary", "text-check", "text-geometry", "text-summary"]);
+  const HOOKS = new Set(["capture", "ink-summary", "motion-summary", "viewport-summary", "viewport-check", "curl-check", "curl-summary", "text-check", "text-geometry", "text-summary", "print-check"]);
   function push(line) {
     if (line.startsWith("resize ") && queue.length && queue[queue.length - 1].startsWith("resize ")) {
       queue[queue.length - 1] = line; // consecutive resizes collapse to the last
@@ -103,6 +103,28 @@
     b.addEventListener("click", () => {
       const l = b.dataset.line;
       push(`control ${l === "smooth" ? `smooth ${inkState && inkState.smoothing ? "off" : "on"}` : l} ${performance.now()}`);
+      canvas.focus();
+    });
+  }
+
+  // M9: page exports. The wasm build renders the annotated page to PDF or
+  // PNG (the same bytes the native targets write) and hands them here.
+  const exportWaiters = [];
+  const files = {};
+  for (const b of document.querySelectorAll("button[data-export]")) {
+    b.addEventListener("click", () => {
+      push(`print-export ${b.dataset.export}`);
+      exportWaiters.push((name, bytes) => {
+        const type = name.endsWith(".pdf") ? "application/pdf" : "image/png";
+        const url = URL.createObjectURL(new Blob([bytes], { type }));
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = name;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      });
       canvas.focus();
     });
   }
@@ -287,6 +309,31 @@
     requestText() {
       return new Promise((resolve) => { summaryWaiters.push(resolve); push("text-summary"); });
     },
+    // Test hooks (M9): the shared print suite. Every exported file (PDFs,
+    // PNGs, ops texts, the preview capture) arrives through printFile
+    // before the report; takeFiles() hands them to the test runner.
+    requestPrintCheck() {
+      return new Promise((resolve) => { summaryWaiters.push(resolve); push("print-check"); });
+    },
+    requestExport(what) {
+      return new Promise((resolve) => {
+        exportWaiters.push((name, bytes) => resolve({ name, bytes }));
+        push(`print-export ${what}`);
+      });
+    },
+    printFile(name, heap, address, length) {
+      files[name] = new Uint8Array(heap.buffer, address, length).slice();
+    },
+    exported(name) {
+      const w = exportWaiters.shift();
+      if (w) w(name, files[name]);
+      delete files[name];
+    },
+    takeFiles() {
+      const out = Object.assign({}, files);
+      for (const k of Object.keys(files)) delete files[k];
+      return out;
+    },
     requestViewportCheck() {
       return new Promise((resolve) => { summaryWaiters.push(resolve); push("viewport-check"); });
     },
@@ -450,6 +497,18 @@
   }
   canvas.addEventListener("keydown", (e) => {
     if (e.isComposing) return;
+    // M9: Ctrl+P (Cmd+P on Apple) opens and closes the in-app print
+    // preview instead of the browser's print dialog; while the preview is
+    // open it takes every key (+ - 0 zoom, A paper, Escape closes).
+    if ((APPLE ? e.metaKey : e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "p") {
+      e.preventDefault();
+      if (!e.repeat) push(`mkey p c ${e.timeStamp}`);
+      return;
+    }
+    if (inkState && inkState.preview_open) {
+      if (textKey(e)) e.preventDefault();
+      return;
+    }
     if (inkState && inkState.text_focused) {
       if (textKey(e)) e.preventDefault();
       return;

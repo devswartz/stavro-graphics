@@ -6,7 +6,8 @@
 #   ./scripts/web.sh package   test, then zip the site ($STAVRO_WEB_ZIP) and check the zip
 # Prerequisites: Rust with the wasm32-unknown-emscripten target, the Emscripten
 # SDK ($EMSDK_VERSION, activated: emcc on PATH), python3, clang, libclang 19+,
-# Node.js 20+ and npm. The first build compiles Skia from source for wasm
+# Node.js 20+, npm and poppler (pdfinfo, pdffonts, pdfimages, pdftotext,
+# pdftoppm) for the M9 print validation. The first build compiles Skia from source for wasm
 # (about 25 CPU-minutes); later builds reuse target/web. See docs/WEB.md.
 set -euo pipefail
 
@@ -63,6 +64,9 @@ parity() {
   fi
   node web/parity/run.mjs "$site" "$report/web.json" "$report"
   node web/parity/diff.mjs "$report/desktop.json" "$report/web.json" "$report/parity-report.json"
+  # M9: the files the wasm print suite exported in the browser, reopened and
+  # measured by the same poppler validator every native target runs.
+  python3 -I scripts/validate-print.py "$report/m9" "$report/m9/poppler-check.json"
 }
 
 package() {

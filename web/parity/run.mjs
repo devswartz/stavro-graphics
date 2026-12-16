@@ -1380,6 +1380,129 @@ try {
     check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
     await context.close();
   }
+  // 12. Printing (M9) on each renderer: the shared print suite inside the
+  // wasm build (its files saved for scripts/validate-print.py), then the
+  // real Ctrl/Cmd+P preview flow and the toolbar's page downloads.
+  const m9Ops = {};
+  for (const renderer of RENDERERS) {
+    console.log(`printing (${renderer})`);
+    const context = await browser.newContext({ viewport: { width: 1000, height: 900 }, deviceScaleFactor: 1, acceptDownloads: true });
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      window.__raf = 0;
+      window.__print = 0;
+      window.print = () => { window.__print += 1; };
+      const orig = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (cb) => { window.__raf += 1; return orig(cb); };
+    });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    await page.goto(`${base}/index.html?renderer=${renderer}`);
+    await ready(page);
+    await checkRenderer(page, renderer);
+    const settle = () => page.waitForFunction(() => document.body.dataset.idle || document.body.dataset.error, null, { timeout: 60000 });
+    const counters = () => page.evaluate(() => ({ raf: window.__raf, frames: Number(document.body.dataset.frames), frameMs: window.stavro.metrics().frameMs.length }));
+    const press = async (key) => {
+      await page.keyboard.press(key);
+      await page.waitForFunction(() => !document.body.dataset.idle || document.body.dataset.error, null, { timeout: 5000 }).catch(() => {});
+      await settle();
+    };
+    const ink = () => page.evaluate(() => window.stavro.inkState());
+    await page.evaluate(() => document.getElementById("chart").focus());
+
+    const t0 = Date.now();
+    const suite = await page.evaluate(() => window.stavro.requestPrintCheck());
+    const suiteMs = Date.now() - t0;
+    const files = await page.evaluate(() => {
+      const f = window.stavro.takeFiles();
+      const out = {};
+      for (const [k, v] of Object.entries(f)) {
+        let s = "";
+        for (let i = 0; i < v.length; i += 0x8000) s += String.fromCharCode.apply(null, v.subarray(i, i + 0x8000));
+        out[k] = btoa(s);
+      }
+      return out;
+    });
+    check(suite.pass === true, `the shared print suite passes in the browser (${suite.error || "pass"})`);
+    const names = Object.keys(files).sort();
+    check(names.includes("m9-letter.pdf") && names.includes("m9-a4.pdf") && names.includes("m9-letter-300dpi.png"), `the suite handed its files to the page (${names.join(", ")})`);
+    for (const p of ["letter", "a4"]) {
+      const ops = Buffer.from(files[`m9-page-ops-${p}.txt`] || "", "base64").toString("utf8");
+      if (m9Ops[p] === undefined) m9Ops[p] = ops;
+      check(ops.length > 0 && ops === m9Ops[p], `the ${p} page records the same drawing on every renderer (${ops.split("\n").length} lines)`);
+    }
+    if (shots && renderer === RENDERERS[0]) {
+      const dir = path.join(shots, "m9");
+      fs.mkdirSync(dir, { recursive: true });
+      for (const [k, v] of Object.entries(files)) fs.writeFileSync(path.join(dir, k), Buffer.from(v, "base64"));
+      fs.writeFileSync(path.join(dir, "print-check.json"), JSON.stringify(suite, null, 2) + "\n");
+    }
+
+    await settle();
+    const c0 = await counters();
+    const apple = await page.evaluate(() => /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent));
+    const cmdP = apple ? "Meta+p" : "Control+p";
+    await press(cmdP);
+    const p1 = await ink();
+    check(p1.preview_open && p1.paper === "letter", `${cmdP} opens the in-app print preview on Letter (${p1.preview_open}, ${p1.paper})`);
+    check(await page.evaluate(() => window.__print) === 0, "Ctrl/Cmd+P never reaches the browser's print");
+    if (shots) await page.screenshot({ path: path.join(shots, `web-${renderer}-print-preview.png`) });
+    await press("=");
+    await press("-");
+    await press("0");
+    await press("p");
+    check((await ink()).tool === p1.tool, "a key in the preview is the preview's, never an ink shortcut");
+    await press("a");
+    const p2 = await ink();
+    check(p2.preview_open && p2.paper === "a4", `A switches the preview to A4 (${p2.paper})`);
+    const downloads = {};
+    for (const what of ["pdf", "png"]) {
+      const [dl] = await Promise.all([
+        page.waitForEvent("download", { timeout: 30000 }),
+        page.click(`button[data-export="${what}"]`),
+      ]);
+      const file = await dl.path();
+      const head = fs.readFileSync(file).subarray(0, 4);
+      downloads[what] = { name: dl.suggestedFilename(), bytes: fs.statSync(file).size };
+      check(dl.suggestedFilename().includes("-a4-") && (what === "pdf" ? head.toString("latin1") === "%PDF" : head[1] === 0x50), `Page ${what.toUpperCase()} downloads the A4 page (${dl.suggestedFilename()}, ${downloads[what].bytes} bytes)`);
+      if (shots && renderer === RENDERERS[0]) fs.copyFileSync(file, path.join(shots, "m9", dl.suggestedFilename()));
+    }
+    await page.evaluate(() => document.getElementById("chart").focus());
+    await press("a");
+    await press("Escape");
+    const p3 = await ink();
+    check(!p3.preview_open && p3.paper === "letter", `Escape closes the preview (${p3.preview_open}, ${p3.paper})`);
+    await press(cmdP);
+    await press(cmdP);
+    check(!(await ink()).preview_open, `${cmdP} twice opens and closes it`);
+    const c1 = await counters();
+    const m = await page.evaluate(() => window.stavro.metrics());
+    const printFrames = m.frameMs.slice(c0.frameMs);
+
+    const i0 = await counters();
+    await page.waitForTimeout(IDLE_MS);
+    const i1 = await counters();
+    const m2 = await page.evaluate(() => window.stavro.metrics());
+    metrics[`print-${renderer}`] = {
+      renderer,
+      suite_ms: suiteMs,
+      export_ms: suite.export_ms,
+      downloads,
+      frames: c1.frames - c0.frames,
+      frame_ms: stats(printFrames),
+      input_latency: latency(m2.latencyMs, m2.latencyKinds),
+      idle_seconds: IDLE_MS / 1000,
+      idle_raf_requests: i1.raf - i0.raf,
+      idle_frames_drawn: i1.frames - i0.frames,
+      wasm_heap_mb: Math.round(m2.wasmHeapBytes / 1048.576) / 1000,
+      js_heap_mb: m2.jsHeapUsedBytes == null ? null : Math.round(m2.jsHeapUsedBytes / 1048.576) / 1000,
+    };
+    console.log("  print metrics " + JSON.stringify(metrics[`print-${renderer}`]));
+    check(i1.raf === i0.raf && i1.frames === i0.frames, `idle on the preview flow: ${i1.raf - i0.raf} requestAnimationFrame requests and ${i1.frames - i0.frames} frames in ${IDLE_MS / 1000} s`);
+    check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
+    await context.close();
+  }
   if (shots) fs.writeFileSync(path.join(shots, "web-metrics.json"), JSON.stringify(metrics, null, 2));
 } catch (e) {
   failed = true;
