@@ -12,7 +12,10 @@ use std::time::Duration;
 pub mod chart;
 pub mod export;
 pub mod host;
+pub mod ink;
 mod interact;
+pub mod pointers;
+pub mod replay;
 #[cfg(feature = "window")]
 pub mod window;
 use interact::Interaction;

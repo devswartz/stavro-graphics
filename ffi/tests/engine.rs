@@ -91,7 +91,8 @@ fn a_click_on_a_word_fades_in_over_200_ms_then_the_engine_goes_idle() {
         Reply {
             handled: true,
             repaint: true,
-            wants_frame: true
+            wants_frame: true,
+            capture: false,
         }
     );
     assert_eq!(state(&e).selected_word.as_deref(), Some("lamp"));
@@ -216,20 +217,25 @@ fn pencil_pressure_reaches_the_view_and_shows_in_the_rendered_stroke() {
     let mut samples = vec![];
     for i in 0..=20 {
         let phase = match i {
-            0 => StylusPhase::Began,
-            20 => StylusPhase::Ended,
-            _ => StylusPhase::Moved,
+            0 => PointerPhase::Down,
+            20 => PointerPhase::Up,
+            _ => PointerPhase::Move,
         };
-        samples.push(StylusSample {
+        samples.push(PointerSample {
+            id: 7,
+            kind: PointerKind::Pen,
+            phase,
             x: 100. + 20. * f64::from(i),
             y,
-            pressure: f64::from(i) / 20.,
-            phase,
             time: 5. + f64::from(i) * 0.004,
+            pressure: Some(f64::from(i) / 20.),
+            altitude: None,
+            azimuth: None,
+            eraser: false,
         });
     }
-    let r = e.stylus(samples);
-    assert!(r.handled && r.repaint && !r.wants_frame);
+    let r = e.pointer(samples);
+    assert!(r.handled && r.repaint && r.capture && !r.wants_frame);
     assert_eq!(state(&e).ink_strokes, 1);
     let f = e.render().unwrap();
     // Count pen-red pixels across the stroke at the light and heavy ends.

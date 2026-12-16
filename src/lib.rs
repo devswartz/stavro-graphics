@@ -10,8 +10,11 @@
 
 use std::time::Duration;
 
+pub mod pointer;
 pub mod recording;
 mod text;
+
+pub use pointer::{PointerId, PointerKind, PointerPhase, PointerSample, Tilt, VelocityTracker};
 
 pub use text::{
     LaidOutLine, PlacedRun, ShapedGlyph, ShapedRun, TextError, TextLayout, TextMeasure, TextStyle,
@@ -100,6 +103,10 @@ pub trait Painter {
     /// A backend reports an unknown font or an invalid glyph through its
     /// Surface rather than substituting another face.
     fn glyphs(&mut self, font: FontId, size: f64, glyphs: &[Glyph], color: Rgba);
+    /// A stroked polyline with round caps and round joins, drawn as one
+    /// shape: a translucent color covers each pixel once. A single point
+    /// draws a round dot of diameter `width`. An empty slice draws nothing.
+    fn polyline(&mut self, points: &[Point], width: f64, color: Rgba);
 }
 
 /// Each true flag requests work. False never cancels a pending request.
@@ -110,6 +117,24 @@ pub struct Reply {
     pub handled: bool,
     pub redraw: bool,
     pub next_frame: bool,
+    /// Meaningful on a [PointerPhase::Down]: the view claims this contact.
+    /// The host keeps delivering its samples, also outside the drawing
+    /// area, until up or cancel (web `setPointerCapture`, the OS's implicit
+    /// grab on desktop, UIKit's touch ownership) and runs none of its own
+    /// gestures (click, pan) for it.
+    pub capture: bool,
+}
+
+impl Reply {
+    /// Combine two replies: each requested flag survives.
+    pub fn merge(self, other: Reply) -> Reply {
+        Reply {
+            handled: self.handled || other.handled,
+            redraw: self.redraw || other.redraw,
+            next_frame: self.next_frame || other.next_frame,
+            capture: self.capture || other.capture,
+        }
+    }
 }
 
 /// A deliberately small set of interactions. Native details remain in the host.
@@ -131,31 +156,18 @@ pub enum Event<'a> {
     Pan {
         delta: Point,
     },
-    /// One stylus sample. Hosts with no stylus never send it.
-    Stylus(StylusSample),
+    /// One committed pointer sample (mouse, touch or pen). Coalesced
+    /// samples are sent one by one, in order, each at its own time.
+    Pointer(PointerSample),
+    /// Opt-in: the OS's predicted continuation of contact `id`, newest last,
+    /// in view coordinates. Display only; it replaces any earlier prediction
+    /// for the contact and is never part of the committed input. Hosts
+    /// without predictions never send it.
+    Predicted {
+        id: PointerId,
+        points: &'a [Point],
+    },
     Frame,
-}
-
-/// Where a stylus sample falls in its stroke.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StylusPhase {
-    Began,
-    Moved,
-    Ended,
-    /// The OS took the touch back (palm rejection, a system gesture). Drop
-    /// the stroke rather than ending it.
-    Cancelled,
-}
-
-/// One committed stylus sample in view coordinates. `pressure` is normalized
-/// to 0 through 1 (1 is the device's maximum force); a host whose device
-/// reports no force sends 1. Coalesced samples are sent in order as separate
-/// samples with their own timestamps. Predicted samples stay in the host.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct StylusSample {
-    pub at: Point,
-    pub pressure: f64,
-    pub phase: StylusPhase,
 }
 
 /// A view borrows a [Painter] for the duration of each render call.
@@ -175,7 +187,10 @@ pub trait View {
     fn on_pan(&mut self, _delta: Point, _now: Duration) -> Reply {
         Reply::default()
     }
-    fn on_stylus(&mut self, _sample: StylusSample, _now: Duration) -> Reply {
+    fn on_pointer(&mut self, _sample: PointerSample, _now: Duration) -> Reply {
+        Reply::default()
+    }
+    fn on_predicted(&mut self, _id: PointerId, _points: &[Point], _now: Duration) -> Reply {
         Reply::default()
     }
     fn on_frame(&mut self, _now: Duration) -> Reply {
@@ -192,7 +207,8 @@ pub fn dispatch(view: &mut dyn View, event: Event<'_>, now: Duration) -> Reply {
         Event::Key(k) => view.on_key(k, now),
         Event::Zoom { anchor, factor } => view.on_zoom(anchor, factor, now),
         Event::Pan { delta } => view.on_pan(delta, now),
-        Event::Stylus(sample) => view.on_stylus(sample, now),
+        Event::Pointer(sample) => view.on_pointer(sample, now),
+        Event::Predicted { id, points } => view.on_predicted(id, points, now),
         Event::Frame => view.on_frame(now),
     }
 }
@@ -215,9 +231,10 @@ mod tests {
                 .push(format!("pan {} {} @{}", d.0, d.1, now.as_micros()));
             Reply::default()
         }
-        fn on_stylus(&mut self, s: StylusSample, now: Duration) -> Reply {
+        fn on_pointer(&mut self, s: PointerSample, now: Duration) -> Reply {
             self.0.push(format!(
-                "stylus {:?} {} @{}",
+                "pointer {:?} {:?} {:?} @{}",
+                s.kind,
                 s.phase,
                 s.pressure,
                 now.as_micros()
@@ -227,12 +244,14 @@ mod tests {
     }
 
     #[test]
-    fn pan_and_stylus_default_to_unhandled_and_dispatch_in_order() {
-        let sample = StylusSample {
-            at: Point(1., 2.),
-            pressure: 0.25,
-            phase: StylusPhase::Began,
-        };
+    fn pan_and_pointer_default_to_unhandled_and_dispatch_in_order() {
+        let sample = PointerSample::new(
+            PointerId(1),
+            PointerKind::Pen,
+            PointerPhase::Down,
+            Point(1., 2.),
+        )
+        .with_pressure(0.25);
         let t = Duration::from_micros(7);
         assert_eq!(
             dispatch(
@@ -245,11 +264,22 @@ mod tests {
             Reply::default()
         );
         assert_eq!(
-            dispatch(&mut Static, Event::Stylus(sample), t),
+            dispatch(&mut Static, Event::Pointer(sample), t),
+            Reply::default()
+        );
+        assert_eq!(
+            dispatch(
+                &mut Static,
+                Event::Predicted {
+                    id: PointerId(1),
+                    points: &[Point(3., 3.)]
+                },
+                t
+            ),
             Reply::default()
         );
         let mut log = Log::default();
-        dispatch(&mut log, Event::Stylus(sample), t);
+        dispatch(&mut log, Event::Pointer(sample), t);
         dispatch(
             &mut log,
             Event::Pan {
@@ -257,6 +287,21 @@ mod tests {
             },
             t,
         );
-        assert_eq!(log.0, ["stylus Began 0.25 @7", "pan -3 0.5 @7"]);
+        assert_eq!(log.0, ["pointer Pen Down Some(0.25) @7", "pan -3 0.5 @7"]);
+    }
+
+    #[test]
+    fn merged_replies_keep_every_request() {
+        let a = Reply {
+            redraw: true,
+            ..Reply::default()
+        };
+        let b = Reply {
+            capture: true,
+            next_frame: true,
+            ..Reply::default()
+        };
+        let m = a.merge(b);
+        assert!(m.redraw && m.capture && m.next_frame && !m.handled);
     }
 }

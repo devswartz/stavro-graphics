@@ -35,11 +35,14 @@
 //! same clock.
 #![deny(unsafe_code)]
 
-use stavro_graphics::{self as graphics, dispatch, Event, Point};
+use stavro_graphics::{self as graphics, dispatch, Event, Point, PointerId};
 use stavro_graphics_demo::chart::{
     self as chart, ChartConfig, FixtureChart, IPAD_PORTRAIT, MAC_WINDOW,
 };
 use stavro_graphics_demo::export;
+use stavro_graphics_demo::ink::{self, Control};
+use stavro_graphics_demo::pointers::PointerRouter;
+use stavro_graphics_demo::replay;
 use stavro_graphics_skia::{fonts::bundled, FontBook, RasterSurface};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -74,11 +77,16 @@ pub enum PageWidth {
 /// request; false never cancels an earlier one. A host can coalesce
 /// repaints. While `wants_frame` is true the host drives display-link frames
 /// and calls [ChartEngine::frame]; when a frame reply says false it stops.
+/// `capture` is set when a pointer down started ink: UIKit and AppKit
+/// already deliver every later sample of that touch or drag to the view
+/// (implicit capture), so the host only has to keep sending them, also
+/// outside the view's bounds.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, uniffi::Record)]
 pub struct Reply {
     pub handled: bool,
     pub repaint: bool,
     pub wants_frame: bool,
+    pub capture: bool,
 }
 
 impl Reply {
@@ -87,6 +95,7 @@ impl Reply {
             handled: self.handled || other.handled,
             repaint: self.repaint || other.repaint,
             wants_frame: self.wants_frame || other.wants_frame,
+            capture: self.capture || other.capture,
         }
     }
 }
@@ -97,6 +106,7 @@ impl From<graphics::Reply> for Reply {
             handled: r.handled,
             repaint: r.redraw,
             wants_frame: r.next_frame,
+            capture: r.capture,
         }
     }
 }
@@ -126,23 +136,132 @@ pub struct ZoomSample {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum StylusPhase {
-    Began,
-    Moved,
-    Ended,
-    Cancelled,
+pub enum PointerKind {
+    Mouse,
+    Touch,
+    Pen,
 }
 
-/// One committed Apple Pencil sample. `pressure` is `UITouch.force /
-/// maximumPossibleForce` (0 through 1). Coalesced touches are sent as
-/// ordered samples; predicted touches stay in Swift.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PointerPhase {
+    Down,
+    Move,
+    Up,
+    Cancel,
+}
+
+/// One pointer sample in view points. Send coalesced samples (UIKit
+/// `coalescedTouches(for:)`, every AppKit drag event) in order, each with
+/// its own time. `id` stays the same for one contact from down to up.
+/// Optional fields are `nil` when the device does not report them:
+/// `pressure` is 0 through 1 (`UITouch.force / maximumPossibleForce`,
+/// `NSEvent.pressure` for tablet events); `altitude` and `azimuth` are
+/// radians (`altitudeAngle`, `azimuthAngle(in:)`).
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
-pub struct StylusSample {
+pub struct PointerSample {
+    pub id: u64,
+    pub kind: PointerKind,
+    pub phase: PointerPhase,
     pub x: f64,
     pub y: f64,
-    pub pressure: f64,
-    pub phase: StylusPhase,
     pub time: f64,
+    pub pressure: Option<f64>,
+    pub altitude: Option<f64>,
+    pub azimuth: Option<f64>,
+    /// The pen's eraser end (Apple Pencil has none; Wacom tablets on macOS do).
+    pub eraser: bool,
+}
+
+impl PointerSample {
+    fn portable(&self) -> graphics::PointerSample {
+        let mut s = graphics::PointerSample::new(
+            PointerId(self.id),
+            match self.kind {
+                PointerKind::Mouse => graphics::PointerKind::Mouse,
+                PointerKind::Touch => graphics::PointerKind::Touch,
+                PointerKind::Pen => graphics::PointerKind::Pen,
+            },
+            match self.phase {
+                PointerPhase::Down => graphics::PointerPhase::Down,
+                PointerPhase::Move => graphics::PointerPhase::Move,
+                PointerPhase::Up => graphics::PointerPhase::Up,
+                PointerPhase::Cancel => graphics::PointerPhase::Cancel,
+            },
+            Point(self.x, self.y),
+        );
+        s.pressure = self.pressure;
+        if let (Some(altitude), Some(azimuth)) = (self.altitude, self.azimuth) {
+            s.tilt = Some(graphics::Tilt { altitude, azimuth });
+        }
+        s.eraser = self.eraser;
+        s
+    }
+}
+
+/// A point in view points (predicted touches).
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct ViewPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum InkTool {
+    Select,
+    Pen,
+    Highlighter,
+    Eraser,
+}
+
+impl InkTool {
+    fn demo(self) -> ink::Tool {
+        match self {
+            InkTool::Select => ink::Tool::Select,
+            InkTool::Pen => ink::Tool::Pen,
+            InkTool::Highlighter => ink::Tool::Highlighter,
+            InkTool::Eraser => ink::Tool::Eraser,
+        }
+    }
+    fn from_demo(t: ink::Tool) -> Self {
+        match t {
+            ink::Tool::Select => InkTool::Select,
+            ink::Tool::Pen => InkTool::Pen,
+            ink::Tool::Highlighter => InkTool::Highlighter,
+            ink::Tool::Eraser => InkTool::Eraser,
+        }
+    }
+}
+
+/// A native control changed (toolbar, menu, shortcut).
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum InkControl {
+    Tool {
+        tool: InkTool,
+    },
+    /// Pen colour, 0 through 255 per channel.
+    Color {
+        r: u8,
+        g: u8,
+        b: u8,
+    },
+    /// Nominal width in page points for the current ink tool.
+    Width {
+        width: f64,
+    },
+    Smoothing {
+        on: bool,
+    },
+    Undo,
+    Redo,
+    Clear,
+}
+
+/// A pen colour offered by the controls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct InkColor {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
 }
 
 /// A rectangle in logical points.
@@ -191,6 +310,14 @@ pub struct EngineState {
     pub animating: bool,
     pub selected_word: Option<String>,
     pub ink_strokes: u32,
+    pub tool: InkTool,
+    pub pen_color: InkColor,
+    pub pen_width: f64,
+    pub smoothing: bool,
+    pub can_undo: bool,
+    pub can_redo: bool,
+    /// Contacts currently down.
+    pub active_pointers: u32,
     /// Chart layouts so far (1 after creation; +1 per re-wrap).
     pub layouts: u64,
     /// Frames rendered so far.
@@ -283,6 +410,7 @@ struct Inner {
     view: (f64, f64),
     scale: f64,
     surface: Option<RasterSurface>,
+    router: PointerRouter,
     layouts: u64,
     renders: u64,
 }
@@ -340,6 +468,7 @@ impl Inner {
             view: (width, height),
             scale,
             surface: None,
+            router: PointerRouter::new(graphics::Rect(0., 0., width, height)),
             layouts: 1,
             renders: 0,
         })
@@ -359,10 +488,12 @@ impl Inner {
         }
         self.view = (width, height);
         self.scale = scale;
+        self.router
+            .set_bounds(graphics::Rect(0., 0., width, height));
         Ok(Reply {
             handled: true,
             repaint: changed,
-            wants_frame: false,
+            ..Reply::default()
         })
     }
 
@@ -411,6 +542,28 @@ impl Inner {
         }
     }
 
+    fn pointer(&mut self, s: &PointerSample) -> Reply {
+        match time(s.time) {
+            Some(now) => self.router.route(&mut self.chart, s.portable(), now).into(),
+            None => Reply::default(),
+        }
+    }
+
+    fn replay(&mut self, script: &str) -> Result<Reply, EngineError> {
+        let fail = |message: String| EngineError::Layout { message };
+        let mut merged = Reply::default();
+        for line in replay::parse_script(script).map_err(fail)? {
+            let r = match line {
+                replay::Line::Resize { width, height, .. } => {
+                    self.resize(width, height, self.scale)?
+                }
+                line => replay::apply(&mut self.chart, &mut self.router, &line).into(),
+            };
+            merged = merged.merge(r);
+        }
+        Ok(merged)
+    }
+
     fn text_elements(&self) -> Vec<TextElement> {
         let t = self.chart.transform();
         let view = graphics::Rect(0., 0., self.view.0, self.view.1);
@@ -457,7 +610,17 @@ impl Inner {
             pixel_height,
             animating: self.chart.animating(),
             selected_word: self.chart.selected_word().map(|w| w.text.clone()),
-            ink_strokes: self.chart.ink().len() as u32,
+            ink_strokes: self.chart.ink().strokes().len() as u32,
+            tool: InkTool::from_demo(self.chart.ink().tool),
+            pen_color: {
+                let [r, g, b, _] = self.chart.ink().color;
+                InkColor { r, g, b }
+            },
+            pen_width: self.chart.ink().width,
+            smoothing: self.chart.ink().smoothing,
+            can_undo: self.chart.ink().can_undo(),
+            can_redo: self.chart.ink().can_redo(),
+            active_pointers: self.router.active() as u32,
             layouts: self.layouts,
             renders: self.renders,
         }
@@ -598,25 +761,79 @@ impl ChartEngine {
         })
     }
 
-    /// Committed stylus samples, dispatched in the given order.
-    pub fn stylus(&self, samples: Vec<StylusSample>) -> Reply {
+    /// Pointer samples (mouse, touch, pen), routed in the given order. A
+    /// down inside the view that the chart claims (ink) sets
+    /// [Reply::capture]; every later sample of that contact is drawn, also
+    /// outside the view. Unclaimed contacts fall back to click and drag-pan
+    /// unless [ChartEngine::set_pointer_fallback] turned that off.
+    pub fn pointer(&self, samples: Vec<PointerSample>) -> Reply {
         self.input(move |i| {
-            samples.iter().fold(Reply::default(), |r, s| {
-                r.merge(i.dispatch(
-                    Event::Stylus(graphics::StylusSample {
-                        at: Point(s.x, s.y),
-                        pressure: s.pressure,
-                        phase: match s.phase {
-                            StylusPhase::Began => graphics::StylusPhase::Began,
-                            StylusPhase::Moved => graphics::StylusPhase::Moved,
-                            StylusPhase::Ended => graphics::StylusPhase::Ended,
-                            StylusPhase::Cancelled => graphics::StylusPhase::Cancelled,
-                        },
-                    }),
-                    s.time,
-                ))
-            })
+            samples
+                .iter()
+                .fold(Reply::default(), |r, s| r.merge(i.pointer(s)))
         })
+    }
+
+    /// Predicted continuation of contact `id` (UIKit `predictedTouches`).
+    /// Drawn until the next sample, never committed to a stroke.
+    pub fn predicted(&self, id: u64, points: Vec<ViewPoint>, time: f64) -> Reply {
+        self.input(move |i| {
+            if !i.router.is_claimed(PointerId(id)) {
+                return Reply::default();
+            }
+            let pts: Vec<Point> = points.iter().map(|p| Point(p.x, p.y)).collect();
+            i.dispatch(
+                Event::Predicted {
+                    id: PointerId(id),
+                    points: &pts,
+                },
+                time,
+            )
+        })
+    }
+
+    /// Cancel every contact (the window lost key status, the app moved to
+    /// the background, `touchesCancelled`). Open strokes are dropped.
+    pub fn cancel_pointers(&self, time: f64) -> Reply {
+        self.input(move |i| match self::time(time) {
+            Some(now) => i.router.cancel_all(&mut i.chart, now).into(),
+            None => Reply::default(),
+        })
+    }
+
+    /// Tap-to-click and drag-to-pan for contacts the chart does not claim.
+    /// On by default (AppKit mouse); UIKit hosts turn it off and keep their
+    /// gesture recognizers.
+    pub fn set_pointer_fallback(&self, on: bool) {
+        let _ = self.call(move |i| {
+            let bounds = i.router.bounds();
+            i.router = PointerRouter::new(bounds).with_fallback(on);
+        });
+    }
+
+    /// Apply an ink control.
+    pub fn control(&self, control: InkControl) -> Reply {
+        let c = match control {
+            InkControl::Tool { tool } => Control::Tool(tool.demo()),
+            InkControl::Color { r, g, b } => Control::Color([r, g, b, 255]),
+            InkControl::Width { width } => Control::Width(width),
+            InkControl::Smoothing { on } => Control::Smoothing(on),
+            InkControl::Undo => Control::Undo,
+            InkControl::Redo => Control::Redo,
+            InkControl::Clear => Control::Clear,
+        };
+        self.input(move |i| i.chart.control(c).into())
+    }
+
+    /// Replay a recorded input script (the `assets/replay/*.txt` format).
+    pub fn replay(&self, script: String) -> Result<Reply, EngineError> {
+        self.call(move |i| i.replay(&script))?
+    }
+
+    /// The ink as the JSON every target compares after a replay.
+    pub fn ink_summary(&self) -> String {
+        self.call(|i| replay::ink_summary(&i.chart).to_string())
+            .unwrap_or_default()
     }
 
     /// A display-link frame at `time`.
@@ -659,6 +876,21 @@ pub fn bundled_fonts() -> Result<Vec<FontInfo>, EngineError> {
 }
 
 /// `stavro-graphics-ffi <version>`, for About boxes and smoke tests.
+/// Pen colours the controls offer.
+#[uniffi::export]
+pub fn pen_palette() -> Vec<InkColor> {
+    ink::PALETTE
+        .iter()
+        .map(|&[r, g, b, _]| InkColor { r, g, b })
+        .collect()
+}
+
+/// Widths the controls offer, in page points.
+#[uniffi::export]
+pub fn pen_widths() -> Vec<f64> {
+    ink::WIDTHS.to_vec()
+}
+
 #[uniffi::export]
 pub fn library_version() -> String {
     format!("stavro-graphics-ffi {}", env!("CARGO_PKG_VERSION"))

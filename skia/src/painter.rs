@@ -3,7 +3,7 @@
 use crate::FontBook;
 use skia_safe::{
     font::Edging as FontEdging, paint, Canvas, ClipOp, Color4f, Font, FontHinting, Paint,
-    TextBlobBuilder,
+    PathBuilder, TextBlobBuilder,
 };
 use stavro_graphics::{FontId, Glyph, Painter, Point, Rect, Rgba, Transform};
 
@@ -188,5 +188,28 @@ impl Painter for SkiaPainter<'_> {
         if let Some(blob) = builder.make() {
             self.canvas.draw_text_blob(&blob, (0., 0.), &paint(color));
         }
+    }
+
+    fn polyline(&mut self, points: &[Point], width: f64, color: Rgba) {
+        let Some(first) = points.first() else { return };
+        let coords: Vec<f64> = points.iter().flat_map(|p| [p.0, p.1]).collect();
+        if !self.finite("polyline", &coords) || !self.finite("polyline width", &[width]) {
+            return;
+        }
+        let mut b = PathBuilder::new();
+        b.move_to((first.0 as f32, first.1 as f32));
+        if points.len() == 1 {
+            // A zero-length segment with round caps is a dot.
+            b.line_to((first.0 as f32, first.1 as f32));
+        }
+        for p in &points[1..] {
+            b.line_to((p.0 as f32, p.1 as f32));
+        }
+        let mut p = paint(color);
+        p.set_style(paint::Style::Stroke);
+        p.set_stroke_width(width as f32);
+        p.set_stroke_cap(paint::Cap::Round);
+        p.set_stroke_join(paint::Join::Round);
+        self.canvas.draw_path(&b.detach(), &p);
     }
 }

@@ -3,10 +3,11 @@
 //! anchored to exact bytes of the lyric and one hand-placed two-note staff.
 //! All geometry is in page units (logical points at 100%).
 
+use crate::ink::{Control, Ink};
 use crate::interact::Interaction;
 use chordsketch_chordpro::ast::{CommentStyle, DirectiveKind, Line};
 use stavro_graphics::{
-    FontId, LaidOutLine, Painter, PlacedRun, Point, Rect, Reply, Rgba, StylusPhase, StylusSample,
+    FontId, LaidOutLine, Painter, PlacedRun, Point, PointerId, PointerSample, Rect, Reply, Rgba,
     TextError, TextMeasure, TextStyle, View,
 };
 use std::time::Duration;
@@ -39,9 +40,6 @@ const MUTED: [u8; 4] = [120, 104, 80, 255];
 const CHORD: [u8; 4] = [24, 84, 160, 255];
 const RULE: [u8; 4] = [147, 124, 92, 255];
 const HIGHLIGHT: [u8; 3] = [228, 161, 47];
-const PEN: [u8; 4] = [178, 34, 52, 255];
-/// Stroke width in page units at zero and at full pressure.
-const PEN_WIDTH: (f64, f64) = (0.5, 3.5);
 
 #[derive(Debug)]
 pub enum ChartError {
@@ -159,14 +157,6 @@ pub struct TextElement {
     pub bounds: Rect,
 }
 
-/// One committed stylus sample in page units.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct InkPoint {
-    pub at: Point,
-    /// 0 through 1, as delivered by the host.
-    pub pressure: f64,
-}
-
 /// Height of the swatch strip under the staff, in reference units.
 const SWATCH_HEIGHT: f64 = 28.;
 
@@ -274,9 +264,7 @@ pub struct FixtureChart {
     staff: Staff,
     text_elements: Vec<TextElement>,
     selected_word: Option<usize>,
-    /// Finished strokes, then the open one while `inking`.
-    ink: Vec<Vec<InkPoint>>,
-    inking: bool,
+    ink: Ink,
     state: Interaction,
 }
 
@@ -386,8 +374,7 @@ impl FixtureChart {
             },
             text_elements: Vec::new(),
             selected_word: None,
-            ink: Vec::new(),
-            inking: false,
+            ink: Ink::new(),
             state: Interaction::new(),
         };
 
@@ -712,7 +699,6 @@ impl FixtureChart {
         }
         next.selected_word = self.selected_word;
         next.ink = std::mem::take(&mut self.ink);
-        next.inking = self.inking;
         next.state = std::mem::replace(&mut self.state, Interaction::new());
         *self = next;
         Ok(())
@@ -723,9 +709,14 @@ impl FixtureChart {
         &self.text_elements
     }
 
-    /// Stylus strokes received so far, in page units.
-    pub fn ink(&self) -> &[Vec<InkPoint>] {
+    /// Strokes, tools and undo, in page units.
+    pub fn ink(&self) -> &Ink {
         &self.ink
+    }
+
+    /// Apply an ink control (tool, colour, width, smoothing, undo, redo, clear).
+    pub fn control(&mut self, c: Control) -> Reply {
+        self.ink.control(c)
     }
 
     /// Left page margin; text and staff start here.
@@ -854,6 +845,7 @@ impl View for FixtureChart {
         ));
         p.line(self.rule.0, self.rule.1, 1., RULE);
         p.restore();
+        self.ink.render_under(p);
         if let (Some(i), true) = (self.selected_word, self.state.opacity > 0.) {
             let [r, g, b] = HIGHLIGHT;
             let a = (96. * self.state.opacity).round() as u8;
@@ -893,13 +885,7 @@ impl View for FixtureChart {
         p.fill(s.quarter.stem, INK);
         p.fill(s.half.stem, INK);
         self.swatches.draw(p, INK);
-        for stroke in &self.ink {
-            for pair in stroke.windows(2) {
-                let pressure = (pair[0].pressure + pair[1].pressure) / 2.;
-                let width = PEN_WIDTH.0 + (PEN_WIDTH.1 - PEN_WIDTH.0) * pressure;
-                p.line(pair[0].at, pair[1].at, width, PEN);
-            }
-        }
+        self.ink.render_over(p);
         p.restore();
     }
 
@@ -927,37 +913,15 @@ impl View for FixtureChart {
         self.state.pan(delta, now)
     }
 
-    /// Ink in page units with the stroke width following pressure, so a
-    /// tester sees that pressure reached the view.
-    fn on_stylus(&mut self, sample: StylusSample, _now: Duration) -> Reply {
-        let at = self.state.transform.to_page(sample.at);
-        if !(at.0.is_finite() && at.1.is_finite() && sample.pressure.is_finite()) {
-            return Reply::default();
-        }
-        let point = InkPoint {
-            at,
-            pressure: sample.pressure.clamp(0., 1.),
-        };
-        match sample.phase {
-            StylusPhase::Began => {
-                self.ink.push(vec![point]);
-                self.inking = true;
-            }
-            StylusPhase::Moved | StylusPhase::Ended if self.inking => {
-                self.ink.last_mut().expect("open stroke").push(point);
-                self.inking = sample.phase == StylusPhase::Moved;
-            }
-            StylusPhase::Cancelled if self.inking => {
-                self.ink.pop();
-                self.inking = false;
-            }
-            _ => return Reply::default(),
-        }
-        Reply {
-            handled: true,
-            redraw: true,
-            next_frame: false,
-        }
+    /// Ink in page units, so strokes stay on the same page points at every
+    /// zoom. A contact that starts a stroke asks the host to capture it.
+    fn on_pointer(&mut self, sample: PointerSample, now: Duration) -> Reply {
+        self.ink.pointer(sample, self.state.transform, now)
+    }
+
+    /// Display-only: drawn after the open stroke, never committed.
+    fn on_predicted(&mut self, id: PointerId, points: &[Point], _now: Duration) -> Reply {
+        self.ink.predict(id, points, self.state.transform)
     }
 
     fn on_frame(&mut self, now: Duration) -> Reply {

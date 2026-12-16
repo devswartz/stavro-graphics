@@ -1,9 +1,12 @@
-//! Native-host input: the inputs the native Apple hosts add (pan and stylus), the
+//! Native-host input: the inputs the native Apple hosts add (pan and pen), the
 //! accessibility text elements and re-wrapping on resize. Public APIs only.
 #![forbid(unsafe_code)]
 
 use stavro_graphics::recording::{Op, Surface};
-use stavro_graphics::{dispatch, Event, Point, Rect, StylusPhase, StylusSample, Transform, View};
+use stavro_graphics::{
+    dispatch, Event, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect, Transform,
+    View,
+};
 use stavro_graphics_demo::chart::*;
 use stavro_graphics_skia::{fonts::bundled, FontBook};
 use std::time::Duration;
@@ -30,21 +33,19 @@ fn centre(r: Rect) -> Point {
     Point(r.0 + r.2 / 2., r.1 + r.3 / 2.)
 }
 
-fn stylus(at: Point, pressure: f64, phase: StylusPhase) -> Event<'static> {
-    Event::Stylus(StylusSample {
-        at,
-        pressure,
-        phase,
-    })
+fn stylus(at: Point, pressure: f64, phase: PointerPhase) -> Event<'static> {
+    Event::Pointer(
+        PointerSample::new(PointerId(1), PointerKind::Pen, phase, at).with_pressure(pressure),
+    )
 }
 
 const PEN: [u8; 4] = [178, 34, 52, 255];
 
-fn pen_lines(v: &dyn View) -> Vec<(Point, Point, f64)> {
+fn pen_lines(v: &dyn View) -> Vec<(Vec<Point>, f64)> {
     ops(v)
         .into_iter()
         .filter_map(|op| match op {
-            Op::Line(a, b, w, c) if c == PEN => Some((a, b, w)),
+            Op::Polyline(pts, w, c) if c == PEN => Some((pts, w)),
             _ => None,
         })
         .collect()
@@ -105,64 +106,72 @@ fn stylus_pressure_reaches_the_view_and_sets_the_stroke_width() {
     let mut c = chart(&book, IPAD_PORTRAIT.1);
     assert!(pen_lines(&c).is_empty());
     let samples = [
-        (Point(100., 300.), 0.0, StylusPhase::Began),
-        (Point(110., 302.), 0.5, StylusPhase::Moved),
-        (Point(120., 304.), 1.0, StylusPhase::Moved),
-        (Point(130., 306.), 1.0, StylusPhase::Ended),
+        (Point(100., 300.), 0.0, PointerPhase::Down),
+        (Point(110., 302.), 0.5, PointerPhase::Move),
+        (Point(120., 304.), 1.0, PointerPhase::Move),
+        (Point(130., 306.), 1.0, PointerPhase::Up),
     ];
     for (i, (at, p, phase)) in samples.into_iter().enumerate() {
         let r = dispatch(&mut c, stylus(at, p, phase), ms(i as u64 * 4));
         assert!(r.handled && r.redraw && !r.next_frame, "sample {i}");
     }
-    let ink = c.ink();
+    let ink = c.ink().strokes();
     assert_eq!(ink.len(), 1);
-    let pressures: Vec<f64> = ink[0].iter().map(|p| p.pressure).collect();
-    assert_eq!(pressures, [0.0, 0.5, 1.0, 1.0]);
+    let pressures: Vec<Option<f64>> = ink[0].points.iter().map(|p| p.pressure).collect();
+    assert_eq!(pressures, [Some(0.0), Some(0.5), Some(1.0), Some(1.0)]);
     // Stored in page units: the view is at the initial offset (24, 24).
-    assert_eq!(ink[0][0].at, c.transform().to_page(Point(100., 300.)));
-    // Width follows mean pressure of each segment: 0.5 + 3 * p.
-    let widths: Vec<f64> = pen_lines(&c).iter().map(|l| l.2).collect();
-    assert_eq!(widths, [0.5 + 3. * 0.25, 0.5 + 3. * 0.75, 3.5]);
+    assert_eq!(
+        ink[0].points[0].at,
+        c.transform().to_page(Point(100., 300.))
+    );
+    // Width follows mean pressure of each segment: 2 * (0.4 + 1.2 p).
+    let widths: Vec<f64> = pen_lines(&c).iter().map(|l| l.1).collect();
+    let expect = [0.25, 0.75, 1.].map(|p| 2. * (0.4 + 1.2 * p));
+    assert_eq!(widths.len(), 3);
+    for (w, e) in widths.iter().zip(expect) {
+        assert!((w - e).abs() < 1e-12, "{widths:?}");
+    }
     // A move with no open stroke is not handled; a cancel drops the stroke.
     assert!(
         !dispatch(
             &mut c,
-            stylus(Point(1., 1.), 0.3, StylusPhase::Moved),
+            stylus(Point(1., 1.), 0.3, PointerPhase::Move),
             ms(50)
         )
         .handled
     );
     dispatch(
         &mut c,
-        stylus(Point(1., 1.), 0.3, StylusPhase::Began),
+        stylus(Point(1., 1.), 0.3, PointerPhase::Down),
         ms(60),
     );
     dispatch(
         &mut c,
-        stylus(Point(2., 2.), 0.3, StylusPhase::Moved),
+        stylus(Point(2., 2.), 0.3, PointerPhase::Move),
         ms(61),
     );
-    assert_eq!(c.ink().len(), 2);
+    assert!(c.ink().open_stroke().is_some());
     assert!(
         dispatch(
             &mut c,
-            stylus(Point(3., 3.), 0.3, StylusPhase::Cancelled),
+            stylus(Point(3., 3.), 0.3, PointerPhase::Cancel),
             ms(62)
         )
         .handled
     );
-    assert_eq!(c.ink().len(), 1);
+    assert_eq!(c.ink().strokes().len(), 1);
+    assert!(c.ink().open_stroke().is_none());
     // Pressure outside 0..1 is clamped; NaN is rejected.
     dispatch(
         &mut c,
-        stylus(Point(5., 5.), 7., StylusPhase::Began),
+        stylus(Point(5., 5.), 7., PointerPhase::Down),
         ms(70),
     );
-    assert_eq!(c.ink()[1][0].pressure, 1.);
+    assert_eq!(c.ink().open_stroke().unwrap().points[0].pressure, Some(1.));
     assert!(
         !dispatch(
             &mut c,
-            stylus(Point(6., 6.), f64::NAN, StylusPhase::Moved),
+            stylus(Point(6., 6.), f64::NAN, PointerPhase::Move),
             ms(71)
         )
         .handled
@@ -175,12 +184,12 @@ fn ink_follows_zoom_because_it_is_stored_in_page_units() {
     let mut c = chart(&book, IPAD_PORTRAIT.1);
     dispatch(
         &mut c,
-        stylus(Point(100., 300.), 1., StylusPhase::Began),
+        stylus(Point(100., 300.), 1., PointerPhase::Down),
         ms(0),
     );
     dispatch(
         &mut c,
-        stylus(Point(200., 300.), 1., StylusPhase::Ended),
+        stylus(Point(200., 300.), 1., PointerPhase::Up),
         ms(1),
     );
     let before = pen_lines(&c);
@@ -252,10 +261,10 @@ fn rewrap_keeps_zoom_selection_and_ink() {
     dispatch(&mut c, Event::Key("z"), ms(1));
     dispatch(
         &mut c,
-        stylus(Point(50., 50.), 0.4, StylusPhase::Began),
+        stylus(Point(50., 50.), 0.4, PointerPhase::Down),
         ms(2),
     );
-    let (t, ink) = (c.transform(), c.ink().to_vec());
+    let (t, ink) = (c.transform(), c.ink().open_stroke().cloned());
     let lines_before = c
         .text_elements()
         .iter()
@@ -264,7 +273,7 @@ fn rewrap_keeps_zoom_selection_and_ink() {
     c.rewrap(&config(320.), &book).unwrap();
     assert_eq!(c.page_size().0, 320.);
     assert_eq!(c.transform(), t);
-    assert_eq!(c.ink(), &ink[..]);
+    assert_eq!(c.ink().open_stroke().cloned(), ink);
     assert_eq!(c.selected_word().unwrap().text, "lamp");
     assert!(c.animating(), "the fade that was running keeps running");
     let lines_after = c
@@ -277,7 +286,7 @@ fn rewrap_keeps_zoom_selection_and_ink() {
     assert!(
         dispatch(
             &mut c,
-            stylus(Point(60., 50.), 0.4, StylusPhase::Ended),
+            stylus(Point(60., 50.), 0.4, PointerPhase::Up),
             ms(3)
         )
         .handled

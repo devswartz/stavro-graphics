@@ -153,6 +153,7 @@ impl Host {
                     handled: true,
                     redraw,
                     next_frame: false,
+                    capture: false,
                 });
             }
             Input::Click(at, ms) => (Event::Click(at), ms),

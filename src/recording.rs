@@ -17,6 +17,7 @@ pub enum Op {
     Fill(Rect, Rgba),
     Line(Point, Point, f64, Rgba),
     Text(FontId, f64, Vec<Glyph>, Rgba),
+    Polyline(Vec<Point>, f64, Rgba),
 }
 
 /// A drawing destination that records operations.
@@ -56,6 +57,9 @@ impl Painter for RecordingPainter<'_> {
     }
     fn glyphs(&mut self, f: FontId, size: f64, g: &[Glyph], color: Rgba) {
         self.0.push(Op::Text(f, size, g.to_vec(), color))
+    }
+    fn polyline(&mut self, points: &[Point], width: f64, color: Rgba) {
+        self.0.push(Op::Polyline(points.to_vec(), width, color))
     }
 }
 

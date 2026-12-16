@@ -50,6 +50,7 @@ impl Interaction {
             handled: true,
             redraw: true,
             next_frame: true,
+            capture: false,
         }
     }
 
@@ -62,6 +63,7 @@ impl Interaction {
             handled: true,
             redraw: true,
             next_frame: true,
+            capture: false,
         }
     }
 
@@ -90,6 +92,7 @@ impl Interaction {
             handled: true,
             redraw: old != self.transform,
             next_frame: false,
+            capture: false,
         }
     }
 
@@ -104,6 +107,7 @@ impl Interaction {
             handled: true,
             redraw: old != self.transform,
             next_frame: false,
+            capture: false,
         }
     }
 
@@ -114,6 +118,7 @@ impl Interaction {
             handled: false,
             redraw,
             next_frame: self.fade.is_some(),
+            capture: false,
         }
     }
 

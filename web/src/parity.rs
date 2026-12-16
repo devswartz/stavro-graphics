@@ -47,6 +47,12 @@ fn op(o: &Op) -> Value {
         Op::Clip(r) => json!(["clip", r.0, r.1, r.2, r.3]),
         Op::Fill(r, c) => json!(["fill", r.0, r.1, r.2, r.3, c]),
         Op::Line(a, b, w, c) => json!(["line", a.0, a.1, b.0, b.1, w, c]),
+        Op::Polyline(pts, w, c) => json!([
+            "polyline",
+            pts.iter().map(|p| json!([p.0, p.1])).collect::<Vec<_>>(),
+            w,
+            c
+        ]),
         Op::Text(f, size, glyphs, c) => json!([
             "text",
             f.0,
