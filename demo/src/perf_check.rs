@@ -57,6 +57,10 @@ pub const SAMPLE_EVERY: u64 = 10;
 /// Allowed growth of process memory from the end of run 2 to the end of
 /// the last run (MB).
 pub const GROWTH_MB: f64 = 8.;
+/// macOS real-leak guard: the Core Animation region's resident size may
+/// not rise by more than this from the end of run 2 to the end of any later
+/// run (MB). A leaked layer holding a frame adds about 3 MB per run.
+pub const CORE_ANIMATION_FLAT_MB: f64 = 0.25;
 /// Idle is checked over this much controlled time after the last run.
 pub const IDLE: Duration = Duration::from_secs(2);
 /// Background outside the pages.
@@ -108,6 +112,17 @@ impl Target {
             "linux" => Some(Target::Linux),
             "macos" => Some(Target::MacosDemo),
             _ => None,
+        }
+    }
+
+    /// What the growth budget ([GROWTH_MB]) is judged on: the process's
+    /// physical footprint on macOS (departure 13 in `docs/M10-BUDGETS.md`:
+    /// RSS there also counts malloc pages freed and kept resident but
+    /// clean), process memory ([Self::memory_kind]) elsewhere.
+    pub fn growth_metric(self) -> &'static str {
+        match self {
+            Target::MacosDemo | Target::MacosApp => "phys_footprint",
+            _ => self.memory_kind(),
         }
     }
 
@@ -1028,19 +1043,24 @@ impl PerfRun {
                 _ => true,
             }
         });
-        let mem = |v: &Value| v["process_mb"].as_f64();
-        let grew = match (plateau.first().and_then(mem), plateau.last().and_then(mem)) {
-            (Some(a), Some(b)) => Some(b - a),
-            _ => None,
-        };
-        let footprint = |v: &Value| v["phys_footprint_mb"].as_f64();
-        let footprint_grew = match (
-            plateau.first().and_then(footprint),
-            plateau.last().and_then(footprint),
-        ) {
-            (Some(a), Some(b)) => Some(b - a),
-            _ => None,
-        };
+        let metric = host.target().map_or("process", Target::growth_metric);
+        let mg = memory_growth(metric, plateau);
+        let mut measured = json!({"runs": self.runs, "metric": metric, "growth_mb": mg.judged.map(round2),
+               "process_growth_mb": mg.process.map(round2),
+               "process_mb": plateau.iter().map(|v| v["process_mb"].clone()).collect::<Vec<_>>(),
+               "phys_footprint_growth_mb": mg.footprint.map(round2),
+               "phys_footprint_mb": plateau.iter().map(|v| v["phys_footprint_mb"].clone()).collect::<Vec<_>>(),
+               "cache_entries": plateau.iter().map(|v| v["cache_entries"].clone()).collect::<Vec<_>>(),
+               "cache_bytes": plateau.iter().map(|v| v["cache_bytes"].clone()).collect::<Vec<_>>(),
+               "live_surfaces": plateau.iter().map(|v| v["live_surfaces"].clone()).collect::<Vec<_>>(),
+               "gpu_count": plateau.iter().map(|v| v["gpu_count"].clone()).collect::<Vec<_>>()});
+        let mut budget = json!({"runs": ">= 3", "runs 2..N": "identical cache entries, bytes, live surfaces; GPU count not rising",
+               "metric": metric, "growth_mb_max": GROWTH_MB});
+        if metric == "phys_footprint" {
+            measured["core_animation_mb"] = json!(mg.core_animation);
+            measured["core_animation_rise_mb"] = json!(mg.core_animation_rise.map(round2));
+            budget["core_animation_rise_mb_max"] = json!(CORE_ANIMATION_FLAT_MB);
+        }
         check(
             "growth",
             self.runs >= 3
@@ -1048,16 +1068,9 @@ impl PerfRun {
                 && same("cache_bytes")
                 && same("live_surfaces")
                 && gpu_flat
-                && grew.is_none_or(|g| g <= GROWTH_MB),
-            json!({"runs": self.runs, "process_growth_mb": grew.map(round2),
-                   "process_mb": plateau.iter().map(|v| v["process_mb"].clone()).collect::<Vec<_>>(),
-                   "phys_footprint_growth_mb (reported, not judged)": footprint_grew.map(round2),
-                   "cache_entries": plateau.iter().map(|v| v["cache_entries"].clone()).collect::<Vec<_>>(),
-                   "cache_bytes": plateau.iter().map(|v| v["cache_bytes"].clone()).collect::<Vec<_>>(),
-                   "live_surfaces": plateau.iter().map(|v| v["live_surfaces"].clone()).collect::<Vec<_>>(),
-                   "gpu_count": plateau.iter().map(|v| v["gpu_count"].clone()).collect::<Vec<_>>()}),
-            json!({"runs": ">= 3", "runs 2..N": "identical cache entries, bytes, live surfaces; GPU count not rising",
-                   "process_growth_mb_max": GROWTH_MB}),
+                && mg.ok,
+            measured,
+            budget,
         );
         check(
             "recovery",
@@ -1208,6 +1221,65 @@ fn cpu_and_ram() -> (Option<String>, Option<f64>) {
     (cpu, ram)
 }
 
+/// The memory half of the growth check, over the end-of-run samples of runs
+/// 2..N. `metric` is [Target::growth_metric] (`"process"` unbudgeted).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MemoryGrowth {
+    /// Growth of the judged metric from the first to the last sample.
+    pub judged: Option<f64>,
+    pub process: Option<f64>,
+    pub footprint: Option<f64>,
+    /// The Core Animation region's resident MB per sample (macOS).
+    pub core_animation: Vec<Option<f64>>,
+    /// Its largest rise over the first sample.
+    pub core_animation_rise: Option<f64>,
+    /// Within [GROWTH_MB] (and, on macOS, the leak guard holds).
+    pub ok: bool,
+}
+
+pub fn memory_growth(metric: &str, plateau: &[Value]) -> MemoryGrowth {
+    let grew = |key: &str| match (
+        plateau.first().and_then(|v| v[key].as_f64()),
+        plateau.last().and_then(|v| v[key].as_f64()),
+    ) {
+        (Some(a), Some(b)) => Some(b - a),
+        _ => None,
+    };
+    let process = grew("process_mb");
+    let footprint = grew("phys_footprint_mb");
+    let core_animation: Vec<Option<f64>> = plateau
+        .iter()
+        .map(|v| v["vm"]["regions"]["CoreAnimation"]["resident_mb"].as_f64())
+        .collect();
+    let core_animation_rise = match core_animation.split_first() {
+        Some((Some(first), rest)) if rest.iter().all(Option::is_some) => {
+            Some(rest.iter().flatten().fold(0f64, |m, v| m.max(v - first)))
+        }
+        _ => None,
+    };
+    // macOS (departure 13 in docs/M10-BUDGETS.md): growth is judged on the
+    // physical footprint, a missing reading fails rather than passing
+    // unjudged, and the Core Animation region must stay flat (a leaked
+    // layer is real memory the footprint might hide behind churn).
+    let (judged, ok) = if metric == "phys_footprint" {
+        (
+            footprint,
+            footprint.is_some_and(|g| g <= GROWTH_MB)
+                && core_animation_rise.is_some_and(|r| r <= CORE_ANIMATION_FLAT_MB),
+        )
+    } else {
+        (process, process.is_none_or(|g| g <= GROWTH_MB))
+    };
+    MemoryGrowth {
+        judged,
+        process,
+        footprint,
+        core_animation,
+        core_animation_rise,
+        ok,
+    }
+}
+
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 fn cpu_and_ram() -> (Option<String>, Option<f64>) {
     (None, None)
@@ -1246,8 +1318,10 @@ pub fn skip_present() -> bool {
 /// process, outside every timed frame): the physical footprint (what
 /// Activity Monitor and jetsam use), resident and dirty size per region
 /// type, and per malloc zone the bytes allocated against the bytes it holds
-/// resident. Reported next to RSS; never judged. `None` elsewhere, when
-/// `STAVRO_PERF_VMMAP=0`, or when vmmap cannot run.
+/// resident. On the macOS targets the growth check judges the footprint
+/// and the Core Animation region ([Target::growth_metric]); a missing
+/// summary fails that check. `None` elsewhere, when `STAVRO_PERF_VMMAP=0`
+/// (diagnostic), or when vmmap cannot run.
 pub fn vm_summary() -> Option<Value> {
     if std::env::var("STAVRO_PERF_VMMAP").is_ok_and(|v| v == "0") {
         return None;
@@ -1529,6 +1603,48 @@ mod tests {
             host.surfaces >= 5,
             "resizes and losses recreate the surface"
         );
+    }
+
+    #[test]
+    fn macos_growth_is_judged_on_the_footprint_with_a_layer_guard() {
+        let run = |rss: f64, fp: Option<f64>, ca: Option<f64>| {
+            let vm = ca.map(|c| json!({"regions": {"CoreAnimation": {"resident_mb": c}}}));
+            json!({"process_mb": rss, "phys_footprint_mb": fp, "vm": vm})
+        };
+        // Medium-zone retention: RSS +13.9 MB, footprint +0.2 MB, layers flat.
+        let churn = [
+            run(244.08, Some(45.5), Some(3.08)),
+            run(257.95, Some(45.7), Some(3.08)),
+        ];
+        let m = memory_growth("phys_footprint", &churn);
+        assert!(m.ok);
+        assert!((m.judged.unwrap() - 0.2).abs() < 1e-9);
+        assert!((m.process.unwrap() - 13.87).abs() < 1e-9);
+        // The same samples judged as RSS (every other native target) fail.
+        assert!(!memory_growth("rss", &churn).ok);
+        // A leaked layer per run fails even with the footprint in budget.
+        let leak = [
+            run(260., Some(45.), Some(3.08)),
+            run(262., Some(48.), Some(6.08)),
+            run(264., Some(51.), Some(9.08)),
+        ];
+        let m = memory_growth("phys_footprint", &leak);
+        assert!(!m.ok);
+        assert_eq!(m.core_animation_rise, Some(6.));
+        // Footprint growth past the budget fails.
+        let grow = [
+            run(200., Some(40.), Some(3.08)),
+            run(201., Some(48.5), Some(3.08)),
+        ];
+        assert!(!memory_growth("phys_footprint", &grow).ok);
+        // No footprint or no layer reading on macOS fails visibly.
+        let blind = [run(200., None, Some(3.08)), run(201., None, Some(3.08))];
+        assert!(!memory_growth("phys_footprint", &blind).ok);
+        let no_ca = [run(200., Some(40.), None), run(201., Some(40.), None)];
+        assert!(!memory_growth("phys_footprint", &no_ca).ok);
+        // Elsewhere an unread process figure stays unjudged, as before.
+        let unread = [json!({}), json!({})];
+        assert!(memory_growth("process", &unread).ok);
     }
 
     #[test]

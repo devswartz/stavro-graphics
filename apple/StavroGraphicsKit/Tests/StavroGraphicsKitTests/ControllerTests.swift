@@ -411,9 +411,10 @@ final class ControllerTests: XCTestCase {
     /// The M10 suite through the FFI with frames presented on a layer. Its
     /// checks must hold; the budgets are judged in the app's own
     /// `--perf-check` run (a test bundle under XCTest is not the app). That
-    /// includes the growth check's process RSS figure, which here measures
-    /// the test runner and every earlier test in it: the plateau of the
-    /// caches and surfaces is asserted instead.
+    /// includes the growth check's memory figures (the physical footprint
+    /// and Core Animation region on macOS), which here measure the test
+    /// runner and every earlier test in it: the plateau of the caches and
+    /// surfaces is asserted instead.
     func testPerfCheckRunsThroughTheEngine() throws {
         let layer = CALayer()
         let presenter = LayerPerfPresenter(layer: layer)

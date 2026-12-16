@@ -1,12 +1,11 @@
-# M10 macOS memory diagnosis (temporary; docs/M10-ACCEPTANCE.md, growth).
-# Runs the perf suite for more repetitions with vmmap figures per run, with
-# and without presenting, and under `leaks`, for the demo window and the
-# AppKit app. Nothing here is judged: the budgeted runs are in apple.yml.
+# M10 macOS memory diagnosis (manual only; docs/M10-ACCEPTANCE.md, growth).
+# Runs the perf suite for more repetitions with vmmap figures per run, and
+# with libmalloc's medium zone off (the control of departure 13 in
+# docs/M10-BUDGETS.md), for the demo window and the AppKit app. Nothing here
+# is judged: the budgeted runs are in apple.yml.
 name: M10 macOS memory diagnosis
 
 "on":
-  push:
-    branches: ["casa/052ce9ee-**"]
   workflow_dispatch:
 
 permissions:

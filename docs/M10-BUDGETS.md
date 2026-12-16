@@ -112,7 +112,8 @@ deep zoom cannot blow the budget.
   bytes and live offscreen surfaces are **identical** at the end of each run,
   GPU resource count does not increase, and RSS / wasm heap grows by **≤ 8 MB**
   between the end of run 2 and the end of run N (allocator noise; annotations
-  added by each run are a few KB).
+  added by each run are a few KB). On macOS the 8 MB is judged on the
+  physical footprint, with a Core Animation leak guard (departure 13, below).
 - **Cache bound**: cache bytes never exceed the 64 MiB budget; evictions occur
   (the workload visits more pages than fit) and hits outnumber misses over the
   whole workload.
@@ -124,6 +125,34 @@ deep zoom cannot blow the budget.
   equal and raster difference **0** against the pre-loss frame.
 - **Earlier milestones**: M0 parity max 0, M8 geometry byte-identical, M9
   print ops identical; every earlier `--*-check` still passes.
+
+### Growth metric on macOS (departure 13, added after measurement)
+
+This changes **which figure** the 8 MB growth budget is judged on for the two
+macOS targets. It changes **no number**, and it was approved by the project
+manager after the evidence below; it is not a tightening.
+
+- **macOS demo and macOS app**: growth from the end of run 2 to the end of
+  run N is judged on the process's **physical footprint** (`phys_footprint`,
+  read with `vmmap -summary` on the suite's own pid at the end of each run,
+  outside every timed frame; the figure Activity Monitor and jetsam use).
+  Budget unchanged: **≤ 8 MB**. A missing footprint reading **fails** the
+  check. RSS is still sampled and reported for every run.
+- **Real-leak guard (macOS, judged)**: the resident size of the
+  `CoreAnimation` region at the end of runs 3…N may not exceed its size at
+  the end of run 2 by more than **0.25 MB**, and must be readable. A leaked
+  layer holding a frame adds about 3 MB per run. The cache and surface
+  plateau above still applies.
+- **Every other target** keeps its metric: RSS on Windows and Linux, the
+  wasm heap on the web.
+
+Why: on macOS, `resident_size` (RSS) also counts pages that libmalloc's
+medium zone has freed and keeps resident but **clean** (reusable). Across
+identical runs that figure moved by +0.64 to +13.87 MB between runs 2 and 3
+while the physical footprint moved by under 1 MB, and with the medium zone
+turned off (`MallocMediumZone=0`, diagnosis only) RSS growth fell to
++0.56 MB. Evidence, run ids and figures:
+[M10-ACCEPTANCE.md](M10-ACCEPTANCE.md), departure 13.
 
 ### Aggregation (added before the first measurement)
 
