@@ -466,23 +466,29 @@ public final class LayerPerfPresenter: PerfPresenter, @unchecked Sendable {
     }
 
     public func present(frame: Frame) -> Bool {
-        guard let image = frame.makeCGImage() else { return false }
-        let points = CGSize(
-            width: Double(frame.width) / frame.deviceScale,
-            height: Double(frame.height) / frame.deviceScale
-        )
-        if points != size {
-            size = points
-            onSize(points)
+        // The suite runs synchronously, so the run loop never drains the
+        // autorelease pool: without this one, every frame's autoreleased
+        // image and transaction objects lived until the suite returned
+        // (+20 MB per run in the growth check).
+        autoreleasepool {
+            guard let image = frame.makeCGImage() else { return false }
+            let points = CGSize(
+                width: Double(frame.width) / frame.deviceScale,
+                height: Double(frame.height) / frame.deviceScale
+            )
+            if points != size {
+                size = points
+                onSize(points)
+            }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.contentsScale = frame.deviceScale
+            layer.contents = image
+            CATransaction.commit()
+            CATransaction.flush()
+            frames += 1
+            return true
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.contentsScale = frame.deviceScale
-        layer.contents = image
-        CATransaction.commit()
-        CATransaction.flush()
-        frames += 1
-        return true
     }
 }
 
