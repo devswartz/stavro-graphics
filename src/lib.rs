@@ -6,7 +6,9 @@
 //! and offscreen rendering, [mesh] holds textured triangle meshes that
 //! deform an image, and [nest] places child views in a parent and
 //! routes input to them, and [print] holds physical page geometry (paper
-//! sizes in points, margins, pixels at a dpi) for print and export surfaces.
+//! sizes in points, margins, pixels at a dpi) for print and export surfaces,
+//! and [cache] holds a byte-budget LRU cache with hit, miss and eviction
+//! counters for rebuildable resources (rendered pages, layouts).
 //!
 //! The host handles input and timing and owns a backend-specific Surface.
 //! The view borrows a painter for one render call. A backend implements
@@ -18,6 +20,7 @@
 use std::time::Duration;
 
 pub mod anim;
+pub mod cache;
 pub mod image;
 pub mod mesh;
 pub mod nest;
