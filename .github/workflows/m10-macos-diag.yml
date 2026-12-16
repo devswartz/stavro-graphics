@@ -42,41 +42,47 @@ jobs:
       - name: Build the demo (release)
         run: cargo build --release --locked -p stavro-graphics-demo
 
-      - name: Demo window, 8 runs, presenting (default path)
+      # MallocMediumZone=0 is a diagnosis only (never in a judged run): it
+      # sends 32 KB..8 MB blocks to the large allocator, which returns them
+      # to the system on free, to confirm or rule out medium-zone retention.
+      - name: Demo window, 8 runs (default, then medium zone off)
         run: |
-          mkdir -p diag/demo
-          STAVRO_PERF_RUNS=8 ./target/release/stavro-graphics-demo --perf-check diag/demo >/dev/null || true
-          python3 -I scripts/perf-summary.py diag/demo/m10-perf-macos.json | tee -a "$GITHUB_STEP_SUMMARY" || true
+          for mode in default nomedium; do
+            mkdir -p "diag/demo-$mode"
+            if [ "$mode" = default ]; then
+              STAVRO_PERF_RUNS=8 ./target/release/stavro-graphics-demo --perf-check "diag/demo-$mode" >/dev/null || true
+            else
+              MallocMediumZone=0 STAVRO_PERF_RUNS=8 ./target/release/stavro-graphics-demo --perf-check "diag/demo-$mode" >/dev/null || true
+            fi
+            echo "#### demo, $mode" | tee -a "$GITHUB_STEP_SUMMARY"
+            python3 -I scripts/perf-summary.py "diag/demo-$mode/m10-perf-macos.json" | tee -a "$GITHUB_STEP_SUMMARY" || true
+          done
 
-      - name: Demo window, 8 runs, present skipped
+      - name: Demo window, 3 runs x 3 (the judged count)
         run: |
-          mkdir -p diag/demo-skip
-          STAVRO_PERF_RUNS=8 STAVRO_PERF_PRESENT=skip ./target/release/stavro-graphics-demo --perf-check diag/demo-skip >/dev/null || true
-          python3 -I scripts/perf-summary.py diag/demo-skip/m10-perf-macos.json | tee -a "$GITHUB_STEP_SUMMARY" || true
-
-      - name: Demo window under leaks (3 runs, malloc stack logging)
-        run: |
-          mkdir -p diag/leaks
-          MallocStackLogging=1 leaks --atExit -- ./target/release/stavro-graphics-demo --perf-check diag/leaks > diag/leaks/leaks.txt 2>&1 || true
-          { echo '```'; command grep -E "^Process|leaks for|total leaked|Physical footprint" diag/leaks/leaks.txt | head -20; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
-          python3 -I scripts/perf-summary.py diag/leaks/m10-perf-macos.json | tee -a "$GITHUB_STEP_SUMMARY" || true
+          for i in 1 2 3; do
+            mkdir -p "diag/demo3-$i"
+            ./target/release/stavro-graphics-demo --perf-check "diag/demo3-$i" >/dev/null || true
+            echo "#### demo, 3 runs, repeat $i" | tee -a "$GITHUB_STEP_SUMMARY"
+            python3 -I scripts/perf-summary.py "diag/demo3-$i/m10-perf-macos.json" | tee -a "$GITHUB_STEP_SUMMARY" || true
+          done
 
       - name: Build the macOS app
         run: |
           set -euo pipefail
           ./scripts/macos.sh build
 
-      - name: App, 8 runs, presenting (default path)
+      - name: App, 8 runs (default, then medium zone off), then 3 runs x 2
         run: |
           app="target/xcode/Build/Products/Release/Stavro Graphics M0.app/Contents/MacOS/Stavro Graphics M0"
-          for mode in default image skip; do
+          for mode in default nomedium r3-1 r3-2; do
             mkdir -p "diag/app-$mode"
-            if [ "$mode" = default ]; then
-              STAVRO_PERF_RUNS=8 "$app" --perf-check "diag/app-$mode" >/dev/null || true
-            else
-              STAVRO_PERF_RUNS=8 STAVRO_PERF_PRESENT=$mode "$app" --perf-check "diag/app-$mode" >/dev/null || true
-            fi
-            echo "#### app, present $mode" | tee -a "$GITHUB_STEP_SUMMARY"
+            case "$mode" in
+              default) STAVRO_PERF_RUNS=8 "$app" --perf-check "diag/app-$mode" >/dev/null || true ;;
+              nomedium) MallocMediumZone=0 STAVRO_PERF_RUNS=8 "$app" --perf-check "diag/app-$mode" >/dev/null || true ;;
+              *) "$app" --perf-check "diag/app-$mode" >/dev/null || true ;;
+            esac
+            echo "#### app, $mode" | tee -a "$GITHUB_STEP_SUMMARY"
             python3 -I scripts/perf-summary.py "diag/app-$mode/m10-perf-macos-app.json" | tee -a "$GITHUB_STEP_SUMMARY" || true
           done
 

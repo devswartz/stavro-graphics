@@ -8,8 +8,10 @@
 //!   and the surface is recreated at it; the suite does not wait for the
 //!   window manager to confirm, so the timed frame is the host's own work.
 //! - **Loss**: the CPU path has no device to lose. The host drops its
-//!   softbuffer context and surface, its raster surface and the offscreen
-//!   pool, and recreates them, which is what a lost window surface costs.
+//!   softbuffer context and surface (not on macOS, see
+//!   [RECREATE_WINDOW_SURFACE]), its raster surface, readback buffer and
+//!   the offscreen pool, and recreates them, which is what a lost window
+//!   surface costs.
 
 use crate::chart::FixtureChart;
 use crate::perf_check::{self, Loss, Memory, PerfHost, Target, BACKDROP, VIEW};
@@ -39,6 +41,8 @@ struct WindowHost {
     scale: f64,
     /// Window surfaces created (resizes and losses recreate them).
     surfaces: u64,
+    /// The frame's pixels, read back into one buffer kept between frames.
+    pixels: Vec<u8>,
 }
 
 fn soft_surface(window: &Rc<Window>) -> Result<SoftSurface, String> {
@@ -75,9 +79,10 @@ impl WindowHost {
         if !errors.is_empty() {
             return Err(format!("paint errors: {errors:?}"));
         }
-        let pixels = raster.pixels();
+        raster.read_rgba_into(&mut self.pixels);
+        let pixels = &self.pixels;
         if perf_check::skip_present() {
-            std::hint::black_box(&pixels.data);
+            std::hint::black_box(pixels);
             return Ok(());
         }
         let (Some(nw), Some(nh)) = (NonZeroU32::new(w), NonZeroU32::new(h)) else {
@@ -89,7 +94,7 @@ impl WindowHost {
                 .resize(nw, nh)
                 .map_err(|e| format!("resize surface: {e}"))?;
             let mut buffer = surface.buffer_mut().map_err(|e| format!("buffer: {e}"))?;
-            for (dst, px) in buffer.iter_mut().zip(pixels.data.as_chunks::<4>().0) {
+            for (dst, px) in buffer.iter_mut().zip(pixels.as_chunks::<4>().0) {
                 *dst = (u32::from(px[0]) << 16) | (u32::from(px[1]) << 8) | u32::from(px[2]);
             }
             buffer.present().map_err(|e| format!("present: {e}"))?;
@@ -134,7 +139,10 @@ impl PerfHost for WindowHost {
     fn lose(&mut self) -> Result<Loss, String> {
         self.raster = None;
         self.pool = OffscreenPool::new();
-        self.surface = soft_surface(&self.window)?;
+        self.pixels = Vec::new();
+        if RECREATE_WINDOW_SURFACE {
+            self.surface = soft_surface(&self.window)?;
+        }
         Ok(Loss::Recovered)
     }
     fn memory(&mut self) -> Memory {
@@ -148,6 +156,15 @@ impl PerfHost for WindowHost {
         self.pool.stats()
     }
 }
+
+/// Whether a loss recreates the softbuffer surface. Not on macOS: there
+/// softbuffer's surface adds a sublayer to the view's layer when created and
+/// never removes it when dropped, so every recreated surface left the old
+/// layer in the window holding its last frame (+3 MB of Core Animation
+/// memory per loss, one loss per run: the growth M10 measured). The macOS
+/// loss still drops and recreates the raster target, the readback buffer
+/// and the offscreen pool.
+const RECREATE_WINDOW_SURFACE: bool = !cfg!(target_os = "macos");
 
 /// Run one present inside an autorelease pool on macOS. softbuffer's
 /// present makes a `CGImage` and a Core Animation transaction each frame;
@@ -208,6 +225,7 @@ impl ApplicationHandler for App {
                 size: VIEW,
                 scale,
                 surfaces: 0,
+                pixels: Vec::new(),
             };
             let mut v = perf_check::run(&mut host, &book, perf_check::runs_from_env())?;
             v["window_surfaces_created"] = host.surfaces.into();

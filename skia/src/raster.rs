@@ -65,18 +65,26 @@ impl RasterSurface {
 
     /// Copy the pixels out as unpremultiplied RGBA.
     pub fn pixels(&mut self) -> Pixels {
-        let (w, h) = (self.surface.width(), self.surface.height());
-        let info = ImageInfo::new((w, h), ColorType::RGBA8888, AlphaType::Unpremul, None);
-        let mut data = vec![0u8; (w * h * 4) as usize];
-        let ok = self
-            .surface
-            .read_pixels(&info, &mut data, (w * 4) as usize, (0, 0));
-        assert!(ok, "reading back a CPU raster surface cannot fail");
+        let mut data = Vec::new();
+        self.read_rgba_into(&mut data);
         Pixels {
-            width: w as u32,
-            height: h as u32,
+            width: self.width(),
+            height: self.height(),
             data,
         }
+    }
+
+    /// Copy the pixels as unpremultiplied RGBA into `data`, resized to fit
+    /// (`width * height * 4` bytes, rows top first). A host presenting every
+    /// frame keeps one buffer instead of allocating a frame's worth each time.
+    pub fn read_rgba_into(&mut self, data: &mut Vec<u8>) {
+        let (w, h) = (self.surface.width(), self.surface.height());
+        let info = ImageInfo::new((w, h), ColorType::RGBA8888, AlphaType::Unpremul, None);
+        data.resize((w * h * 4) as usize, 0);
+        let ok = self
+            .surface
+            .read_pixels(&info, data, (w * 4) as usize, (0, 0));
+        assert!(ok, "reading back a CPU raster surface cannot fail");
     }
 
     /// Encode as PNG.
