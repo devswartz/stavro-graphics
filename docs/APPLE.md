@@ -32,12 +32,13 @@ match the scaffolding checksum for checksum.
 | `resize(viewWidth:viewHeight:deviceScale:) throws` | New view size in points and backing scale; may re-wrap. Keeps zoom, selection and ink. |
 | `render() throws -> Frame` | RGBA8 premultiplied pixels (`width`, `height`, `stride`, `rgba: Data`) at `deviceScale`. |
 | `click(x:y:time:) -> Reply` | Tap or click in view points. |
-| `key(key:time:) -> Reply` | `"z"` toggles zoom 100 % / 125 %; `"ArrowUp"` etc. scroll, `"+"` / `"-"` zoom about the centre, `"0"` goes home, `"i"` switches eased / immediate (M3). |
+| `key(key:time:) -> Reply` | `"z"` toggles zoom 100 % / 125 %; `"ArrowUp"` etc. scroll, `"+"` / `"-"` zoom about the centre, `"0"` goes home, `"i"` switches eased / immediate (M3), `"g"` eases to the M4 path gallery under the page. |
 | `zoom(samples:) -> Reply` | Ordered `ZoomSample(factor:focalX:focalY:time:)` steps (pinch, magnify, toolbar). |
 | `pan(dx:dy:time:) -> Reply` | Trackpad scroll or two-finger pan, view points, immediate. |
 | `scroll(dx:dy:time:) -> Reply` | A discrete scroll step (wheel notch), view points; the demo eases it (M3). |
 | `panEnd(vx:vy:time:) -> Reply` | A released pan's velocity (points/s); the demo continues it with inertia, and the next touch-down catches it (M3). |
 | `viewportSummary() -> String`, `viewportCheck() throws -> String` | The displayed viewport as JSON; the M3 acceptance suite (also `"Stavro Graphics M0" --viewport-check`). |
+| `pathsCheck() throws -> String` | The M4 vector path suite: joins, fill-rule holes, nested transform/clip restore, scaling, unchanged M0 glyphs, the gallery reference capture (also `"Stavro Graphics M0" --paths-check`). |
 | `stylus(samples:) -> Reply` | `StylusSample(x:y:pressure:phase:time:)` batches; pressure 0…1 reaches the view. |
 | `frame(time:) -> Reply` | One animation tick (the selection fade). |
 | `Reply` | `handled`, `repaint`, `wantsFrame`. The host runs a display link only while `wantsFrame` is true. |
@@ -124,7 +125,8 @@ macOS (`ChartNSView`, app in `apple/App/macOS`):
   sample eased about its own focal point), precise scroll pans at once and
   keeps macOS's own momentum (the native inertia; touching the trackpad
   stops it), a wheel notch scrolls by an eased step, arrow keys scroll,
-  + / - zoom, 0 goes home, I switches eased / immediate.
+  + / - zoom, 0 goes home, I switches eased / immediate, G eases to the M4
+  vector path gallery under the page.
 - Backing scale follows `viewDidChangeBackingProperties`.
 - Frames come from `NSView.displayLink` (macOS 14), which runs only while frames are requested.
 - Headless mode: `Stavro Graphics M0 --export-pdf <path>` prints the
@@ -135,7 +137,7 @@ iPad (`ChartUIView`, `ChartViewRepresentable`, app in `apple/App/iOS`):
 - A SwiftUI `NavigationStack` with a toolbar (zoom out, Z, zoom in, export through `.fileExporter`).
 - Gestures: tap, pinch with its focal point (eased per sample, M3), and two-finger or trackpad pan. Releasing a pan sends its `velocity(in:)` as `panEnd`, which glides; the next finger down catches it (the catching tap does not select).
 - Apple Pencil: `touches*` with coalesced touches; `force / maximumPossibleForce` becomes the pressure. Predicted touches stay in the host and are not sent.
-- Keys: hardware `Z`, arrows (scroll), + / - (zoom), 0 (home), I (eased / immediate).
+- Keys: hardware `Z`, arrows (scroll), + / - (zoom), 0 (home), I (eased / immediate), G (M4 gallery). Without a keyboard, scroll down past the page to reach the gallery.
 - Display scale is tracked with `registerForTraitChanges`.
 - Frames come from `CADisplayLink`, which runs only while needed.
 

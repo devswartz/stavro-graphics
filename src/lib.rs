@@ -1,6 +1,8 @@
 //! Stavro Graphics provides two portable traits, [View] and [Painter], and a
-//! portable text measurement trait, [TextMeasure]. [anim] animates values
-//! and [viewport] is an optional zoomable, scrollable page transform.
+//! portable text measurement trait, [TextMeasure]. [anim] animates values,
+//! [viewport] is an optional zoomable, scrollable page transform and [path]
+//! holds the vector types (paths, strokes, gradients, affine maps) the
+//! painter fills, strokes and clips with.
 //!
 //! The host handles input and timing and owns a backend-specific Surface.
 //! The view borrows a painter for one render call. A backend implements
@@ -12,11 +14,15 @@
 use std::time::Duration;
 
 pub mod anim;
+pub mod path;
 pub mod pointer;
 pub mod recording;
 mod text;
 pub mod viewport;
 
+pub use path::{
+    Affine, Cap, Contour, Dash, FillRule, GradientStop, Join, Paint, Path, Stroke, Verb,
+};
 pub use pointer::{PointerId, PointerKind, PointerPhase, PointerSample, Tilt, VelocityTracker};
 
 pub use text::{
@@ -110,6 +116,20 @@ pub trait Painter {
     /// shape: a translucent color covers each pixel once. A single point
     /// draws a round dot of diameter `width`. An empty slice draws nothing.
     fn polyline(&mut self, points: &[Point], width: f64, color: Rgba);
+    /// Compose a general affine map (rotation, skew, non-uniform scale)
+    /// with the current mapping, like [Painter::transform]: a child point p
+    /// maps to parent(m(p)). The existing clip stays fixed in the target.
+    /// A singular or non-finite map is reported by the backend and ignored.
+    fn concat(&mut self, m: Affine);
+    /// Intersect the existing clip with the path's interior (by its fill
+    /// rule) under the current transform, anti-aliased like a fill.
+    fn clip_path(&mut self, path: &Path);
+    /// Fill the path's interior by its fill rule. Open subpaths are closed
+    /// implicitly. One call draws the whole compound path as one shape.
+    fn fill_path(&mut self, path: &Path, paint: &Paint);
+    /// Outline the path with `stroke` (width, joins, caps, dashes), drawn
+    /// as one shape: overlaps and joins cover each pixel once.
+    fn stroke_path(&mut self, path: &Path, stroke: &Stroke, paint: &Paint);
 }
 
 /// Each true flag requests work. False never cancels a pending request.

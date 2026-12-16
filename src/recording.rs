@@ -3,8 +3,8 @@
 //! glyph IDs and real rendering come from a renderer backend.
 
 use crate::{
-    FontId, Glyph, LaidOutLine, Painter, Point, Rect, Rgba, ShapedGlyph, ShapedRun, TextError,
-    TextLayout, TextMeasure, TextStyle, Transform,
+    Affine, FontId, Glyph, LaidOutLine, Paint, Painter, Path, Point, Rect, Rgba, ShapedGlyph,
+    ShapedRun, Stroke, TextError, TextLayout, TextMeasure, TextStyle, Transform,
 };
 
 /// One recorded painter call.
@@ -18,6 +18,79 @@ pub enum Op {
     Line(Point, Point, f64, Rgba),
     Text(FontId, f64, Vec<Glyph>, Rgba),
     Polyline(Vec<Point>, f64, Rgba),
+    Concat(Affine),
+    ClipPath(Path),
+    FillPath(Path, Paint),
+    StrokePath(Path, Stroke, Paint),
+}
+
+/// One clip in effect: the region and the map from its coordinates to the
+/// target at the time it was set.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Clip {
+    Rect(Affine, Rect),
+    Path(Affine, Path),
+}
+
+/// The painter state after an op: the map from the current coordinates to
+/// the target, and every clip in effect, outermost first.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct State {
+    pub matrix: Affine,
+    pub clips: Vec<Clip>,
+}
+
+/// The index ranges of the top-level `save` ... `restore` blocks, in order
+/// (ops outside any block are not covered). A view that draws its parts as
+/// separate blocks can be checked part by part.
+pub fn top_level_blocks(ops: &[Op]) -> Vec<std::ops::Range<usize>> {
+    let mut out = Vec::new();
+    let (mut depth, mut start) = (0usize, 0);
+    for (i, op) in ops.iter().enumerate() {
+        match op {
+            Op::Save => {
+                if depth == 0 {
+                    start = i;
+                }
+                depth += 1;
+            }
+            Op::Restore if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    out.push(start..i + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Replay `ops` and return the state after each one (same length). A
+/// `restore` without a matching `save` leaves the state unchanged, as the
+/// renderers do. Composition is exact `f64` arithmetic, so a test can
+/// compare states bit for bit.
+pub fn states(ops: &[Op]) -> Vec<State> {
+    let mut stack: Vec<State> = Vec::new();
+    let mut cur = State::default();
+    ops.iter()
+        .map(|op| {
+            match op {
+                Op::Save => stack.push(cur.clone()),
+                Op::Restore => {
+                    if let Some(s) = stack.pop() {
+                        cur = s;
+                    }
+                }
+                Op::Map(t) => cur.matrix = Affine::from(*t).then(cur.matrix),
+                Op::Concat(m) => cur.matrix = m.then(cur.matrix),
+                Op::Clip(r) => cur.clips.push(Clip::Rect(cur.matrix, *r)),
+                Op::ClipPath(p) => cur.clips.push(Clip::Path(cur.matrix, p.clone())),
+                _ => {}
+            }
+            cur.clone()
+        })
+        .collect()
 }
 
 /// A drawing destination that records operations.
@@ -60,6 +133,19 @@ impl Painter for RecordingPainter<'_> {
     }
     fn polyline(&mut self, points: &[Point], width: f64, color: Rgba) {
         self.0.push(Op::Polyline(points.to_vec(), width, color))
+    }
+    fn concat(&mut self, m: Affine) {
+        self.0.push(Op::Concat(m))
+    }
+    fn clip_path(&mut self, path: &Path) {
+        self.0.push(Op::ClipPath(path.clone()))
+    }
+    fn fill_path(&mut self, path: &Path, paint: &Paint) {
+        self.0.push(Op::FillPath(path.clone(), paint.clone()))
+    }
+    fn stroke_path(&mut self, path: &Path, stroke: &Stroke, paint: &Paint) {
+        self.0
+            .push(Op::StrokePath(path.clone(), stroke.clone(), paint.clone()))
     }
 }
 
@@ -124,5 +210,76 @@ impl TextMeasure for MonospaceMeasure {
                 }],
             }],
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn top_level_blocks_splits_a_pass_into_its_parts() {
+        let mut s = Surface::default();
+        {
+            let mut p = s.painter();
+            p.fill(Rect(0., 0., 1., 1.), [0; 4]);
+            p.save();
+            p.save();
+            p.restore();
+            p.restore();
+            p.save();
+            p.fill(Rect(0., 0., 1., 1.), [0; 4]);
+            p.restore();
+        }
+        assert_eq!(top_level_blocks(&s.ops), vec![1..5, 5..8]);
+        // An unbalanced restore at the top level is ignored.
+        assert_eq!(
+            top_level_blocks(&[Op::Restore, Op::Save, Op::Restore]),
+            vec![1..3]
+        );
+    }
+
+    /// Nested save / translate / rotate / scale / clip blocks restore the
+    /// matrix and clip list bit for bit, at every depth.
+    #[test]
+    fn nested_transforms_and_clips_restore_exactly() {
+        let mut s = Surface::default();
+        {
+            let mut p = s.painter();
+            p.transform(Transform {
+                offset: Point(24., 24.),
+                scale: 1.25,
+            });
+            p.fill(Rect(0., 0., 1., 1.), [0; 4]);
+            p.save();
+            p.concat(Affine::translate(30.5, 12.25));
+            p.concat(Affine::rotate(0.7));
+            p.clip(Rect(-10., -10., 50., 40.));
+            p.fill(Rect(0., 0., 1., 1.), [0; 4]);
+            p.save();
+            p.concat(Affine::scale(1.7, 0.6));
+            p.concat(Affine::rotate(-1.9));
+            p.clip_path(&Path::circle(Point(0., 0.), 12.));
+            p.fill(Rect(0., 0., 1., 1.), [0; 4]);
+            p.restore();
+            p.fill(Rect(0., 0., 1., 1.), [0; 4]);
+            p.restore();
+            p.fill(Rect(0., 0., 1., 1.), [0; 4]);
+        }
+        let st = states(&s.ops);
+        let fills: Vec<&State> = s
+            .ops
+            .iter()
+            .zip(&st)
+            .filter(|(o, _)| matches!(o, Op::Fill(..)))
+            .map(|(_, s)| s)
+            .collect();
+        assert_eq!(fills.len(), 5);
+        assert_eq!(fills[0], fills[4]);
+        assert_eq!(fills[1], fills[3]);
+        assert_eq!(fills[0].clips.len(), 0);
+        assert_eq!(fills[1].clips.len(), 1);
+        assert_eq!(fills[2].clips.len(), 2);
+        assert_ne!(fills[1].matrix, fills[2].matrix);
     }
 }

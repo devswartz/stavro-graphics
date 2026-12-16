@@ -239,6 +239,21 @@ impl Interaction {
         }
     }
 
+    /// Ease (or jump, in immediate mode) to 100% with page point `page` at
+    /// the view's top-left content origin.
+    pub fn go_to(&mut self, page: Point, now: Duration) -> Reply {
+        self.sync(now);
+        self.navigated = true;
+        let target = Transform {
+            offset: Point(ORIGIN.0 - page.0, ORIGIN.1 - page.1),
+            scale: 1.,
+        };
+        let id = self
+            .viewport
+            .animate_to(target, now, self.duration(), EASING);
+        self.started(id)
+    }
+
     /// Relative zoom about `anchor` (view coordinates), clamped to the scale
     /// limits; eased unless immediate mode is on.
     pub fn zoom(&mut self, anchor: Point, factor: f64, now: Duration) -> Reply {

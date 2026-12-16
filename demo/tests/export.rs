@@ -90,6 +90,43 @@ fn the_validator_rejects_a_sheet_whose_regions_do_not_match() {
     assert!(log.contains("FAIL"), "{log}");
 }
 
+/// Page 2 carries the M4 gallery as vectors: two pages, no image XObject
+/// anywhere (SkPDF writes object dictionaries uncompressed), and gradients
+/// as PDF shadings.
+#[test]
+fn the_m4_page_is_vector() {
+    let dir = scratch("export-vector");
+    let (pdf, placements) = export(&dir);
+    let bytes = std::fs::read(&pdf).unwrap();
+    let has = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
+    assert!(has(b"/Count 2"), "two pages");
+    assert!(!has(b"/XObject"), "no image or form XObjects");
+    assert!(!has(b"/Subtype /Image"), "no images");
+    assert!(has(b"/Shading"), "gradients are PDF shadings");
+    let text = std::fs::read_to_string(&placements).unwrap();
+    assert!(
+        text.contains("\"gallery\": [52.5, 35, 504, 717.5]"),
+        "{text}"
+    );
+}
+
+/// Positive control for page 2: a gallery region one inch off must fail.
+#[test]
+fn the_validator_rejects_a_misplaced_gallery() {
+    let dir = scratch("export-gallery-moved");
+    let (pdf, placements) = export(&dir);
+    let text = std::fs::read_to_string(&placements).unwrap();
+    std::fs::write(
+        &placements,
+        text.replace("\"gallery\": [52.5, 35,", "\"gallery\": [52.5, 107,"),
+    )
+    .unwrap();
+    let out = validate(&pdf, &placements);
+    let log = String::from_utf8_lossy(&out.stdout);
+    assert!(!out.status.success(), "{log}");
+    assert!(log.contains("FAIL  page 2"), "{log}");
+}
+
 #[test]
 fn export_fails_visibly_when_the_file_cannot_be_written() {
     let dir = scratch("export-bad");

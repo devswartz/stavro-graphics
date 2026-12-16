@@ -4,7 +4,9 @@
 #   ./scripts/linux.sh export   write dist/linux/Stavro-Graphics-M0-linux.pdf and validate it
 #   ./scripts/linux.sh package  release build, tar.gz ($STAVRO_ARCHIVE), run the extracted binary
 #                               from an unrelated cwd, export + validate the PDF ($STAVRO_PDF),
-#                               replay the ink fixtures, run the M2 motion and M3 viewport checks,
+#                               replay the ink fixtures, run the M2 motion, M3 viewport and M4
+#                               path checks (gallery capture + report to $STAVRO_M4, default
+#                               dist/linux/m4),
 #                               then run the scripted window (--smoke) under a virtual display
 #                               and save its timings to $STAVRO_SMOKE
 # Prerequisites: Rust (rustup), a C/C++ toolchain, clang, and poppler-utils
@@ -18,6 +20,8 @@ cd "$root"
 
 pdf="${STAVRO_PDF:-$root/dist/linux/Stavro-Graphics-M0-linux.pdf}"
 smoke_json="${STAVRO_SMOKE:-$root/dist/linux/smoke.json}"
+m4_dir="${STAVRO_M4:-$root/dist/linux/m4}"
+case "$m4_dir" in /*) ;; *) m4_dir="$root/$m4_dir" ;; esac
 
 # Run the scripted window (input replay, two idle seconds, timings). Prints the
 # JSON line, writes it to $2, and fails if the app requested any idle frame.
@@ -78,12 +82,14 @@ Run it (no Rust, no build, no fonts to install):
     ./stavro-graphics-demo --export-pdf out.pdf    write the Letter print sheet
     ./stavro-graphics-demo --motion-check   the M2 animation checks, headless
     ./stavro-graphics-demo --viewport-check the M3 viewport checks, headless
+    ./stavro-graphics-demo --paths-check    the M4 vector path checks, headless
 
 In the window: click a word to select it (200 ms fade), press Z to toggle
 100% / 125%. Viewport (M3): Ctrl + wheel or a pinch zooms about the pointer
 (eased over 200 ms), a wheel notch or the arrow keys scroll, a trackpad or a
 drag pans and a flick keeps gliding (a touch catches it), + / - zoom about
 the centre, 0 goes back to 100%, I switches eased / immediate.
+M4: G eases down to the vector path gallery under the page; 0 comes back.
 Motion tile (M2): M / N move it +100 / -100 (presses overlap), R reverses,
 X cancels, T redirects home, B scale, O opacity, C colour, L switches the
 release between eased and velocity; drag the tile and release to throw it.
@@ -107,6 +113,8 @@ RUNEOF
   (cd "$work/cwd" && "$work/extract/$name/stavro-graphics-demo" --motion-check)
   # M3: the viewport acceptance checks (controlled clock), same binary.
   (cd "$work/cwd" && "$work/extract/$name/stavro-graphics-demo" --viewport-check)
+  # M4: the vector path checks; saves this runner's gallery capture and report.
+  (cd "$work/cwd" && "$work/extract/$name/stavro-graphics-demo" --paths-check "$m4_dir")
   case "$smoke_json" in /*) ;; *) smoke_json="$root/$smoke_json" ;; esac
   (cd "$work/cwd" && smoke "$work/extract/$name/stavro-graphics-demo" "$smoke_json")
   test -s "$archive" && test -s "$pdf"

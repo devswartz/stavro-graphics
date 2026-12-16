@@ -3,13 +3,14 @@
 //! anchored to exact bytes of the lyric and one hand-placed two-note staff.
 //! All geometry is in page units (logical points at 100%).
 
+use crate::gallery::{Gallery, GALLERY};
 use crate::ink::{Control, Ink};
 use crate::interact::Interaction;
 use crate::motion::Motion;
 use chordsketch_chordpro::ast::{CommentStyle, DirectiveKind, Line};
 use stavro_graphics::{
-    FontId, LaidOutLine, Painter, PlacedRun, Point, PointerId, PointerSample, Rect, Reply, Rgba,
-    TextError, TextMeasure, TextStyle, View,
+    Affine, FontId, LaidOutLine, Painter, PlacedRun, Point, PointerId, PointerSample, Rect, Reply,
+    Rgba, TextError, TextMeasure, TextStyle, View,
 };
 use std::time::Duration;
 
@@ -268,7 +269,14 @@ pub struct FixtureChart {
     ink: Ink,
     state: Interaction,
     motion: Motion,
+    /// The M4 path gallery, a card below the page (see [FixtureChart::gallery_placement]).
+    gallery: Option<Gallery>,
+    /// False on the print sheet, whose page 1 shows only the chart.
+    show_gallery: bool,
 }
+
+/// Gap between the page and the gallery card, in reference units.
+const GALLERY_GAP: f64 = 24.;
 
 fn line_bounds(origin: Point, line: &LaidOutLine) -> Rect {
     Rect(
@@ -379,6 +387,8 @@ impl FixtureChart {
             ink: Ink::new(),
             state: Interaction::new(),
             motion: Motion::new(Point(0., 0.)),
+            gallery: None,
+            show_gallery: true,
         };
 
         let mut y = margin;
@@ -467,6 +477,12 @@ impl FixtureChart {
         chart.height = below + SWATCH_HEIGHT * k + margin;
         // The M2 tile rests just under the title rule, hidden until used.
         chart.motion = Motion::new(Point(margin, chart.rule.0 .1 + 12. * k));
+        chart.gallery = Some(Gallery::new(
+            config.text_fonts,
+            measure,
+            &chart.staff,
+            &chart.music,
+        )?);
         Ok(chart)
     }
 
@@ -733,6 +749,37 @@ impl FixtureChart {
     pub fn page_size(&self) -> (f64, f64) {
         (self.width, self.height)
     }
+
+    /// The M4 gallery card.
+    pub fn gallery(&self) -> Option<&Gallery> {
+        self.gallery.as_ref()
+    }
+
+    /// Show or hide the gallery card below the page.
+    pub fn set_gallery_shown(&mut self, shown: bool) {
+        self.show_gallery = shown;
+    }
+
+    /// Where the gallery card sits in page units: gallery units map to page
+    /// units by `scale` then a move to `origin` (left edge, under the page).
+    pub fn gallery_placement(&self) -> (Point, f64) {
+        (
+            Point(0., self.height + GALLERY_GAP * self.k),
+            self.width / GALLERY.0,
+        )
+    }
+
+    /// The gallery card's bounds in page units.
+    pub fn gallery_bounds(&self) -> Rect {
+        let (o, s) = self.gallery_placement();
+        Rect(o.0, o.1, GALLERY.0 * s, GALLERY.1 * s)
+    }
+
+    /// The gallery placement as a matrix from gallery to page units.
+    pub fn gallery_matrix(&self) -> Affine {
+        let (o, s) = self.gallery_placement();
+        Affine::scale(s, s).then(Affine::translate(o.0, o.1))
+    }
     pub fn words(&self) -> &[Word] {
         &self.words
     }
@@ -849,6 +896,7 @@ impl FixtureChart {
             .and_then(|w| w.rects.first().copied())
             .ok_or_else(|| format!("print word {word:?} is not in the chart"))?;
         let [(upper, _), (lower, scale)] = print_placements(self.width, self.height)?;
+        self.show_gallery = false;
         self.state.place(stavro_graphics::Transform {
             offset: Point(upper.0, upper.1),
             scale: 1.,
@@ -924,6 +972,22 @@ pub fn print_placements(width: f64, height: f64) -> Result<[Placement; 2], Strin
 
 impl View for FixtureChart {
     fn render(&self, p: &mut dyn Painter) {
+        // M4: the gallery card below the page, drawn first so ink written
+        // over it stays on top. The chart's own block that follows is
+        // byte-identical to M0 (demo/tests/m0_ops.rs).
+        if let (Some(g), true) = (&self.gallery, self.show_gallery) {
+            let shown = self.visible_page().is_none_or(|r| {
+                let b = self.gallery_bounds();
+                b.0 <= r.0 + r.2 && r.0 <= b.0 + b.2 && b.1 <= r.1 + r.3 && r.1 <= b.1 + b.3
+            });
+            if shown {
+                p.save();
+                p.transform(self.state.transform());
+                p.concat(self.gallery_matrix());
+                g.render(p);
+                p.restore();
+            }
+        }
         p.save();
         p.transform(self.state.transform());
         p.fill(Rect(0., 0., self.width, self.height), PAPER);
@@ -1023,6 +1087,11 @@ impl View for FixtureChart {
         let r = self.motion.key(key, now);
         if r.handled {
             return r;
+        }
+        if key.eq_ignore_ascii_case("g") && self.show_gallery {
+            // Ease to the gallery card at 100%, its top at the view's top.
+            let top = self.gallery_placement().0 .1;
+            return self.state.go_to(Point(0., top), now);
         }
         self.state.key(key, now)
     }

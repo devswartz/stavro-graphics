@@ -104,6 +104,17 @@ impl Loop {
                 run_script(format!("stavro.summary({v})"));
                 continue;
             }
+            if line == "paths-check" {
+                // Test hook (M4): the shared vector path suite (joins, holes,
+                // nested restore, scaling, M0 glyphs, reference capture),
+                // run inside this wasm build with its CPU raster.
+                let v = match stavro_graphics_demo::paths_check::run(&self.host.book) {
+                    Ok(v) => v,
+                    Err(e) => serde_json::json!({ "pass": false, "error": e }),
+                };
+                run_script(format!("stavro.summary({v})"));
+                continue;
+            }
             if line == "viewport-check" {
                 // Test hook (M3): the shared headless acceptance suite, run
                 // inside this wasm build on the controlled clock.

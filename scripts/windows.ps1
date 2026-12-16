@@ -26,6 +26,7 @@ function Resolve-Anchored([string]$p) {
 
 $pdf = Resolve-Anchored $(if ($env:STAVRO_PDF) { $env:STAVRO_PDF } else { 'dist/windows/Stavro-Graphics-M0-windows.pdf' })
 $archive = Resolve-Anchored $(if ($env:STAVRO_ARCHIVE) { $env:STAVRO_ARCHIVE } else { 'dist/windows/stavro-graphics-demo-windows-x86_64.zip' })
+$m4Dir = Resolve-Anchored $(if ($env:STAVRO_M4) { $env:STAVRO_M4 } else { 'dist/windows/m4' })
 $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
 
 # Run a native command and fail visibly on a non-zero exit status.
@@ -120,6 +121,9 @@ function Invoke-Package {
     # M3: the viewport checks (controlled clock), run by the packaged exe.
     Push-Location $work
     try { Invoke-Native $exe @('--viewport-check') } finally { Pop-Location }
+    # M4: the vector path checks; saves this runner's gallery capture and report.
+    Push-Location $work
+    try { Invoke-Native $exe @('--paths-check', $m4Dir) } finally { Pop-Location }
     if (-not ((Get-Item $archive).Length -gt 0 -and (Get-Item $pdf).Length -gt 0)) { throw 'empty archive or PDF' }
     Write-Host "Archive: $archive"
     Write-Host "PDF: $pdf"

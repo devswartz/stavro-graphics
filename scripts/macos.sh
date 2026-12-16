@@ -101,6 +101,8 @@ package() {
   "$app/Contents/MacOS/Stavro Graphics M0" --motion-check
   # M3: the viewport checks, run through the app's own engine.
   "$app/Contents/MacOS/Stavro Graphics M0" --viewport-check
+  # M4: the vector path checks, run through the app's own engine.
+  "$app/Contents/MacOS/Stavro Graphics M0" --paths-check
   (cd "$tmp" && "$app/Contents/MacOS/Stavro Graphics M0" --export-pdf "$pdf" >"$tmp/placements.json")
   validate "$pdf" "$tmp/placements.json"
   echo "Archive: $archive"
@@ -132,6 +134,10 @@ smoke() {
   (cd "$tmp" && "$target_dir/release/stavro-graphics-demo" --replay-check)
   (cd "$tmp" && "$target_dir/release/stavro-graphics-demo" --motion-check)
   (cd "$tmp" && "$target_dir/release/stavro-graphics-demo" --viewport-check)
+  # M4: the vector path checks; saves this runner's gallery capture and report.
+  m4_dir="${STAVRO_M4:-$root/dist/macos/m4}"
+  case "$m4_dir" in /*) ;; *) m4_dir="$root/$m4_dir" ;; esac
+  (cd "$tmp" && "$target_dir/release/stavro-graphics-demo" --paths-check "$m4_dir")
   # Fails (non-zero) if the script's checks fail (including the ink fixture
   # replay through the window) or the app requested any idle frame.
   (cd "$tmp" && "$target_dir/release/stavro-graphics-demo" --smoke) | tee "$smoke_json"

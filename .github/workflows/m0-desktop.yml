@@ -62,6 +62,13 @@ jobs:
           test -s "$STAVRO_SMOKE"
           { printf '### Window smoke run · linux-x86_64\n\n```json\n'; cat "$STAVRO_SMOKE"; printf '```\n\n'; } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Upload the M4 comparison files (gallery capture, path report)
+        uses: actions/upload-artifact@v7
+        with:
+          name: m4-comparison-linux-x86_64-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/linux/m4/
+          if-no-files-found: error
+
       # Keep the app archive and the printable PDF independently downloadable.
       - name: Upload the verified application
         id: demo
@@ -141,6 +148,13 @@ jobs:
           ./target/release/stavro-graphics-demo.exe --replay-check
           ./target/release/stavro-graphics-demo.exe --smoke | tee dist/${{ matrix.folder }}/smoke.json
           { printf '### Window smoke run · %s\n\n```json\n' '${{ matrix.platform }}'; cat dist/${{ matrix.folder }}/smoke.json; printf '```\n\n'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the M4 comparison files (gallery capture, path report)
+        uses: actions/upload-artifact@v7
+        with:
+          name: m4-comparison-${{ matrix.platform }}-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/${{ matrix.folder }}/m4/
+          if-no-files-found: error
 
       # Keep the app archive and the printable PDF independently downloadable.
       - name: Upload the verified application

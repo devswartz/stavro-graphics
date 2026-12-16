@@ -70,6 +70,14 @@ final class ControllerTests: XCTestCase {
         XCTAssertFalse(c.pacer.running)
     }
 
+    func testPathsCheckPassesThroughTheEngine() throws {
+        let report = try PathsCheck.run()
+        let json = try JSONSerialization.jsonObject(with: Data(report.utf8)) as? [String: Any]
+        XCTAssertEqual(json?["pass"] as? Bool, true)
+        let glyphs = try XCTUnwrap(json?["m0_glyphs"] as? [String: Any])
+        XCTAssertEqual(glyphs["suffix_identical"] as? Bool, true)
+    }
+
     func testViewportCheckPassesThroughTheEngine() throws {
         let report = try ViewportCheck.run()
         let json = try JSONSerialization.jsonObject(with: Data(report.utf8)) as? [String: Any]

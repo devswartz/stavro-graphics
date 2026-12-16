@@ -1,8 +1,8 @@
 //! M4 keeps the M0 page unchanged: the painter calls the chart records for
-//! the M0 content (everything up to its first balanced top-level restore)
-//! hash to the values recorded on the M3 revision, before any M4 code.
+//! the M0 content (its last balanced top-level save/restore block; the M4
+//! gallery card is drawn as an earlier block) hash to the values recorded on the M3 revision, before any M4 code.
 
-use stavro_graphics::recording::{Op, Surface};
+use stavro_graphics::recording::{top_level_blocks, Op, Surface};
 use stavro_graphics::{dispatch, Event, Point, View};
 use stavro_graphics_demo::chart::{
     ChartConfig, FixtureChart, IPAD_PORTRAIT, MAC_WINDOW, PRINT, PRINT_LYRIC_SIZE,
@@ -22,22 +22,12 @@ fn fnv(ops: &[Op]) -> u64 {
     h
 }
 
-/// The ops of the first balanced top-level save/restore block.
+/// The ops of the last balanced top-level save/restore block (the chart's).
 fn m0_prefix(ops: &[Op]) -> &[Op] {
-    let mut depth = 0i32;
-    for (i, op) in ops.iter().enumerate() {
-        match op {
-            Op::Save => depth += 1,
-            Op::Restore => {
-                depth -= 1;
-                if depth == 0 {
-                    return &ops[..=i];
-                }
-            }
-            _ => {}
-        }
+    match top_level_blocks(ops).pop() {
+        Some(r) => &ops[r],
+        None => ops,
     }
-    ops
 }
 
 fn case(width: f64, lyric: f64, zoom: bool) -> u64 {
@@ -47,7 +37,12 @@ fn case(width: f64, lyric: f64, zoom: bool) -> u64 {
     if zoom {
         dispatch(&mut chart, Event::Key("z"), t0);
     }
-    let r = chart.words().iter().find(|w| w.text == "lamp").unwrap().rects[0];
+    let r = chart
+        .words()
+        .iter()
+        .find(|w| w.text == "lamp")
+        .unwrap()
+        .rects[0];
     let at = chart
         .transform()
         .to_view(Point(r.0 + r.2 / 2., r.1 + r.3 / 2.));

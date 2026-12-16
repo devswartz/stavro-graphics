@@ -123,6 +123,13 @@ jobs:
           test "$(head -c 5 "$STAVRO_PDF")" = '%PDF-'
           test "$(head -c 5 "$DEMO_PDF")" = '%PDF-'
 
+      - name: Upload the M4 comparison files (gallery capture, path report)
+        uses: actions/upload-artifact@v7
+        with:
+          name: m4-comparison-macos-arm64-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/macos/m4/
+          if-no-files-found: error
+
       - name: Upload the macOS app
         id: app
         uses: actions/upload-artifact@v7

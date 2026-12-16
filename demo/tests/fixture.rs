@@ -3,7 +3,7 @@
 //! Public APIs only; no window or GPU.
 #![forbid(unsafe_code)]
 
-use stavro_graphics::recording::{Op, Surface};
+use stavro_graphics::recording::{top_level_blocks, Op, Surface};
 use stavro_graphics::{
     dispatch, Event, FontId, Point, Rect, TextError, TextLayout, TextMeasure, TextStyle, View,
 };
@@ -21,10 +21,13 @@ fn chart(book: &FontBook, width: f64) -> FixtureChart {
     FixtureChart::new(&config(width, REFERENCE), book).expect("fixture lays out")
 }
 
+/// The chart's own ops: its last top-level save/restore block. The M4
+/// gallery card drawn before it has its own checks (`paths_check`).
 fn ops(v: &dyn View) -> Vec<Op> {
     let mut s = Surface::default();
     v.render(&mut s.painter());
-    s.ops
+    let chart = top_level_blocks(&s.ops).pop().unwrap_or(0..s.ops.len());
+    s.ops[chart].to_vec()
 }
 
 fn ms(n: u64) -> Duration {

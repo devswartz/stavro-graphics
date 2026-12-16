@@ -46,6 +46,16 @@ if args.contains("--replay-check") {
     }
 }
 
+if args.contains("--paths-check") {
+    do {
+        print(try PathsCheck.run())
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data("paths check failed: \(error)\n".utf8))
+        exit(1)
+    }
+}
+
 if args.contains("--viewport-check") {
     do {
         print(try ViewportCheck.run())

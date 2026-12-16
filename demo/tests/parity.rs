@@ -6,7 +6,7 @@
 //! and a missing tool fails it.
 #![forbid(unsafe_code)]
 
-use stavro_graphics::recording::{Op, Surface};
+use stavro_graphics::recording::{top_level_blocks, Op, Surface};
 use stavro_graphics::{Event, FontId, Point, Rect, View};
 use stavro_graphics_demo::chart::*;
 use stavro_graphics_demo::export::{print_sheet, PRINT_WORD};
@@ -23,10 +23,13 @@ fn chart(book: &FontBook, width: f64) -> FixtureChart {
     FixtureChart::new(&ChartConfig::bundled(width, 16.), book).expect("fixture lays out")
 }
 
+/// The chart's own ops: its last top-level save/restore block (the M4
+/// gallery card before it is checked by `paths_check`).
 fn ops(v: &dyn View) -> Vec<Op> {
     let mut s = Surface::default();
     v.render(&mut s.painter());
-    s.ops
+    let chart = top_level_blocks(&s.ops).pop().unwrap_or(0..s.ops.len());
+    s.ops[chart].to_vec()
 }
 
 fn raster(c: &FixtureChart, scale: f64, book: &FontBook) -> stavro_graphics_skia::Pixels {

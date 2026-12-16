@@ -11,11 +11,13 @@ use std::time::Duration;
 
 pub mod chart;
 pub mod export;
+pub mod gallery;
 pub mod host;
 pub mod ink;
 pub mod interact;
 pub mod motion;
 pub mod motion_check;
+pub mod paths_check;
 pub mod pointers;
 pub mod replay;
 pub mod toolbar;

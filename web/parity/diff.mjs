@@ -5,6 +5,8 @@
 // Tolerances (docs/WEB.md):
 //   - Text, line breaks, glyph IDs, font IDs, colours, op order and counts,
 //     the selected word: exact.
+//   - Path ops (M4): verbs, fill rules, joins, caps and gradient stops are
+//     compared like everything else; their points under the same tolerance.
 //   - Every coordinate, size and scale: |desktop - web| <= 0.01 logical
 //     units (1/100 pt; far below one device pixel at any density).
 // Prints the largest difference per category and exits 1 on any failure.
@@ -29,6 +31,7 @@ function category(p) {
   if (/\.staff\./.test(p)) return "staff lines";
   if (/\.words\[/.test(p)) return "word boxes";
   if (/\.text\[/.test(p)) return "text bounds";
+  if (/\.ops\[\d+\]\[1\]\.(path|paint|stroke)/.test(p)) return "paths (M4: verbs, paints, strokes)";
   if (/\.ops\[\d+\]\[3\]\[\d+\]\[[12]\]/.test(p)) return "glyph positions";
   if (/\.ops\[/.test(p)) return "draw ops (fill/line/clip/map)";
   return "page and transform";

@@ -12,7 +12,9 @@
 use crate::host::{config, Host, LYRIC_SIZE};
 use serde_json::{json, Value};
 use stavro_graphics::recording::{Op, Surface};
-use stavro_graphics::{dispatch, Event, Point, Rect, View};
+use stavro_graphics::{
+    dispatch, Event, GradientStop, Paint, Path, Point, Rect, Stroke, Verb, View,
+};
 use stavro_graphics_demo::chart::{
     FixtureChart, IPAD_PORTRAIT, MAC_WINDOW, PRINT, PRINT_LYRIC_SIZE,
 };
@@ -54,6 +56,15 @@ fn op(o: &Op) -> Value {
             w,
             c
         ]),
+        Op::Concat(m) => json!(["concat", m.a, m.b, m.c, m.d, m.e, m.f]),
+        Op::ClipPath(path) => json!(["clip_path", {"path": path_json(path)}]),
+        Op::FillPath(path, paint) => {
+            json!(["fill_path", {"path": path_json(path), "paint": paint_json(paint)}])
+        }
+        Op::StrokePath(path, stroke, paint) => json!([
+            "stroke_path",
+            {"path": path_json(path), "stroke": stroke_json(stroke), "paint": paint_json(paint)}
+        ]),
         Op::Text(f, size, glyphs, c) => json!([
             "text",
             f.0,
@@ -65,6 +76,57 @@ fn op(o: &Op) -> Value {
             c
         ]),
     }
+}
+
+/// A path as its fill rule and verbs (`M`, `L`, `Q`, `C`, `Z` with points).
+fn path_json(path: &Path) -> Value {
+    let verbs: Vec<Value> = path
+        .verbs
+        .iter()
+        .map(|v| match v {
+            Verb::Move(p) => json!(["M", point(*p)]),
+            Verb::Line(p) => json!(["L", point(*p)]),
+            Verb::Quad(c, p) => json!(["Q", point(*c), point(*p)]),
+            Verb::Cubic(a, b, p) => json!(["C", point(*a), point(*b), point(*p)]),
+            Verb::Close => json!(["Z"]),
+        })
+        .collect();
+    json!({"rule": format!("{:?}", path.fill_rule), "verbs": verbs})
+}
+
+fn paint_json(paint: &Paint) -> Value {
+    let stops = |s: &[GradientStop]| {
+        s.iter()
+            .map(|g| json!({"offset": g.offset, "color": g.color}))
+            .collect::<Vec<_>>()
+    };
+    match paint {
+        Paint::Solid(c) => json!({"solid": c}),
+        Paint::Linear {
+            start,
+            end,
+            stops: s,
+        } => {
+            json!({"linear": [point(*start), point(*end)], "stops": stops(s)})
+        }
+        Paint::Radial {
+            center,
+            radius,
+            stops: s,
+        } => {
+            json!({"radial": [point(*center), radius], "stops": stops(s)})
+        }
+    }
+}
+
+fn stroke_json(s: &Stroke) -> Value {
+    json!({
+        "width": s.width,
+        "join": format!("{:?}", s.join),
+        "miter_limit": s.miter_limit,
+        "cap": format!("{:?}", s.cap),
+        "dash": s.dash.as_ref().map(|d| json!({"intervals": d.intervals, "offset": d.offset})),
+    })
 }
 
 /// Geometry and one recorded render pass of `chart`.

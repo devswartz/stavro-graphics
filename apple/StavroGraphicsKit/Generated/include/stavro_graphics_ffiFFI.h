@@ -391,6 +391,12 @@ RustBuffer uniffi_stavro_graphics_ffi_fn_func_motion_check(RustCallStatus *_Nonn
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_PATHS_CHECK
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_PATHS_CHECK
+RustBuffer uniffi_stavro_graphics_ffi_fn_func_paths_check(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_PEN_PALETTE
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_PEN_PALETTE
 RustBuffer uniffi_stavro_graphics_ffi_fn_func_pen_palette(RustCallStatus *_Nonnull out_status
@@ -696,6 +702,12 @@ uint16_t uniffi_stavro_graphics_ffi_checksum_func_library_version(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_MOTION_CHECK
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_MOTION_CHECK
 uint16_t uniffi_stavro_graphics_ffi_checksum_func_motion_check(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_PATHS_CHECK
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_PATHS_CHECK
+uint16_t uniffi_stavro_graphics_ffi_checksum_func_paths_check(void
     
 );
 #endif

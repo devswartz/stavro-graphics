@@ -552,6 +552,17 @@ fn viewport_check_passes_through_the_ffi() {
     assert_eq!(v["pass"], true, "{report}");
 }
 
+#[test]
+fn paths_check_passes_through_the_ffi() {
+    let report = stavro_graphics_ffi::paths_check().expect("paths check");
+    let v: serde_json::Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(v["pass"], true, "{report}");
+    assert!(
+        v["reference"]["mean_abs_diff"].as_f64().unwrap() <= 1.0,
+        "{report}"
+    );
+}
+
 fn viewport(e: &ChartEngine) -> serde_json::Value {
     serde_json::from_str(&e.viewport_summary()).unwrap()
 }

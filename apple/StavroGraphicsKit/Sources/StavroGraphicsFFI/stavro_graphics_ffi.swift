@@ -3123,6 +3123,20 @@ public func motionCheck()throws  -> String  {
 })
 }
 /**
+ * Run the M4 vector path checks headless: joins meet at several scales,
+ * fill-rule holes stay open, nested transforms and clips restore, paths
+ * scale cleanly under the viewport, the M0 glyphs are unchanged, and the
+ * gallery matches its reference capture. Returns the JSON report; it
+ * carries `"pass": true` when every check held.
+ */
+public func pathsCheck()throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeEngineError_lift) {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_func_paths_check(uniffiCallStatus
+    )
+})
+}
+/**
  * Pen colours the controls offer.
  */
 public func penPalette() -> [InkColor]  {
@@ -3194,6 +3208,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_func_motion_check() != 4864) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_func_paths_check() != 53526) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_func_pen_palette() != 61462) {

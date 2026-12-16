@@ -1,7 +1,9 @@
 //! CPU raster Surface. Needs no GPU or window.
 
 use crate::{FontBook, PaintError, SkiaPainter};
-use skia_safe::{surfaces, AlphaType, Color, ColorType, EncodedImageFormat, ImageInfo};
+use skia_safe::{
+    surfaces, AlphaType, Color, ColorType, Data, EncodedImageFormat, Image, ImageInfo,
+};
 use stavro_graphics::Rgba;
 
 /// An RGBA raster target of a fixed pixel size.
@@ -74,6 +76,28 @@ impl RasterSurface {
             .encode(None, EncodedImageFormat::PNG, None)
             .map(|d| d.as_bytes().to_vec())
     }
+}
+
+/// Decode a PNG (or any format Skia's codecs read) into unpremultiplied
+/// RGBA8, e.g. a committed reference capture. `None` if it does not decode.
+pub fn decode_image(bytes: &[u8]) -> Option<Pixels> {
+    let image = Image::from_encoded(Data::new_copy(bytes))?;
+    let (w, h) = (image.width(), image.height());
+    let info = ImageInfo::new((w, h), ColorType::RGBA8888, AlphaType::Unpremul, None);
+    let mut data = vec![0u8; usize::try_from(w * h * 4).ok()?];
+    image
+        .read_pixels(
+            &info,
+            &mut data,
+            (w * 4) as usize,
+            (0, 0),
+            skia_safe::image::CachingHint::Disallow,
+        )
+        .then_some(Pixels {
+            width: w as u32,
+            height: h as u32,
+            data,
+        })
 }
 
 /// An RGBA8 unpremultiplied copy of a raster surface.

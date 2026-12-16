@@ -1011,6 +1011,21 @@ pub fn viewport_check() -> Result<String, EngineError> {
         .map_err(|message| EngineError::Layout { message })
 }
 
+/// Run the M4 vector path checks headless: joins meet at several scales,
+/// fill-rule holes stay open, nested transforms and clips restore, paths
+/// scale cleanly under the viewport, the M0 glyphs are unchanged, and the
+/// gallery matches its reference capture. Returns the JSON report; it
+/// carries `"pass": true` when every check held.
+#[uniffi::export]
+pub fn paths_check() -> Result<String, EngineError> {
+    let book = bundled::book().map_err(|e| EngineError::Fonts {
+        message: e.to_string(),
+    })?;
+    stavro_graphics_demo::paths_check::run(&book)
+        .map(|v| v.to_string())
+        .map_err(|message| EngineError::Layout { message })
+}
+
 /// `stavro-graphics-ffi <version>`, for About boxes and smoke tests.
 #[uniffi::export]
 pub fn library_version() -> String {

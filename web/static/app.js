@@ -249,6 +249,9 @@
     requestViewport() {
       return new Promise((resolve) => { summaryWaiters.push(resolve); push("viewport-summary"); });
     },
+    requestPathsCheck() {
+      return new Promise((resolve) => { summaryWaiters.push(resolve); push("paths-check"); });
+    },
     requestViewportCheck() {
       return new Promise((resolve) => { summaryWaiters.push(resolve); push("viewport-check"); });
     },

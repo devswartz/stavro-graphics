@@ -24,6 +24,11 @@
 //    ctrl-wheel zoom about a fixed cursor, exact 1.1^5, arrow scrolls while
 //    zoomed, a pixel-wheel pan, a touch pinch about its midpoint, a touch
 //    flick caught by a touch-down, and no animation frame in 2 idle seconds.
+// 7. Paths (M4) on each renderer: the shared vector path suite in wasm
+//    (joins, holes, nested restore, scaling, M0 glyphs, the reference
+//    capture), G eases to the gallery and settles, its frame times, and no
+//    animation frame in 2 idle seconds. The gallery is also a state of the
+//    renderer parity comparison (4).
 //
 // STAVRO_RENDERERS (default "gl cpu") picks the renderers; "gl" fails if the
 // page fell back to the CPU. Chromium gets SwiftShader for WebGL 2 unless
@@ -155,6 +160,11 @@ async function rendererParity(lamp, ox, oy, scale) {
       }, [ox + 80, oy + 200]);
       await settle();
       f.ink125 = await capture(page);
+      // M4: ease to the vector path gallery under the page.
+      await page.keyboard.press("g");
+      await page.waitForFunction(() => !document.body.dataset.idle || document.body.dataset.error, null, { timeout: 5000 }).catch(() => {});
+      await settle();
+      f.gallery = await capture(page);
       frames[renderer] = f;
       await context.close();
     }
@@ -748,6 +758,68 @@ try {
     };
     console.log("  viewport metrics " + JSON.stringify(metrics[`viewport-${renderer}-dpr${dpr}`]));
     check(i1.raf === i0.raf && i1.frames === i0.frames, `idle after navigation: ${i1.raf - i0.raf} requestAnimationFrame requests and ${i1.frames - i0.frames} frames in ${IDLE_MS / 1000} s`);
+    check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
+    await context.close();
+  }
+
+  // 7. Paths (M4) on each renderer.
+  for (const renderer of RENDERERS) for (const dpr of [1, 1.25]) {
+    console.log(`paths (${renderer}) at devicePixelRatio ${dpr}`);
+    const context = await browser.newContext({ viewport: { width: 816, height: 900 }, deviceScaleFactor: dpr });
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      window.__raf = 0;
+      const orig = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (cb) => { window.__raf += 1; return orig(cb); };
+    });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    await page.goto(`${base}/index.html?renderer=${renderer}`);
+    await ready(page);
+    await checkRenderer(page, renderer);
+    const settle = () => page.waitForFunction(() => document.body.dataset.idle || document.body.dataset.error, null, { timeout: 30000 });
+    const counters = () => page.evaluate(() => ({ raf: window.__raf, frames: Number(document.body.dataset.frames), frameMs: window.stavro.metrics().frameMs.length }));
+    await page.evaluate(() => document.getElementById("chart").focus());
+
+    const t0 = Date.now();
+    const suite = await page.evaluate(() => window.stavro.requestPathsCheck());
+    const suiteMs = Date.now() - t0;
+    check(suite.pass === true, `the shared vector path suite passes in the browser (${suite.error || "pass"})`);
+    if (shots && dpr === 1) fs.writeFileSync(path.join(shots, `m4-paths-check-${renderer}.json`), JSON.stringify(suite, null, 2));
+
+    await settle();
+    const before = await page.evaluate(() => window.stavro.requestViewport());
+    const c0 = await counters();
+    await page.keyboard.press("g");
+    await page.waitForFunction(() => !document.body.dataset.idle || document.body.dataset.error, null, { timeout: 5000 }).catch(() => {});
+    await settle();
+    const c1 = await counters();
+    const at = await page.evaluate(() => window.stavro.requestViewport());
+    check(at.scale === 1 && at.offset[1] < before.offset[1] - 500 && !at.animating, `G eases down to the gallery and settles (offset ${at.offset.map((x) => x.toFixed(1))})`);
+    const m = await page.evaluate(() => window.stavro.metrics());
+    const easeFrames = m.frameMs.slice(c0.frameMs);
+    check(c1.frames - c0.frames > 2, `the ease draws frames (${c1.frames - c0.frames})`);
+    if (shots) await page.screenshot({ path: path.join(shots, `web-${renderer}-dpr${dpr}-gallery.png`) });
+
+    const i0 = await counters();
+    await page.waitForTimeout(IDLE_MS);
+    const i1 = await counters();
+    metrics[`paths-${renderer}-dpr${dpr}`] = {
+      renderer,
+      devicePixelRatio: dpr,
+      suite_ms: suiteMs,
+      suite_reference: suite.reference,
+      gallery_ease_frames: c1.frames - c0.frames,
+      gallery_frame_ms: stats(easeFrames),
+      idle_seconds: IDLE_MS / 1000,
+      idle_raf_requests: i1.raf - i0.raf,
+      idle_frames_drawn: i1.frames - i0.frames,
+      wasm_heap_mb: Math.round(m.wasmHeapBytes / 1048.576) / 1000,
+      js_heap_mb: m.jsHeapUsedBytes == null ? null : Math.round(m.jsHeapUsedBytes / 1048.576) / 1000,
+    };
+    console.log("  paths metrics " + JSON.stringify(metrics[`paths-${renderer}-dpr${dpr}`]));
+    check(i1.raf === i0.raf && i1.frames === i0.frames, `idle on the gallery: ${i1.raf - i0.raf} requestAnimationFrame requests and ${i1.frames - i0.frames} frames in ${IDLE_MS / 1000} s`);
     check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
     await context.close();
   }

@@ -306,6 +306,22 @@ public enum ViewportCheck {
     }
 }
 
+/// The M4 vector path checks (joins, fill-rule holes, nested transforms
+/// and clips, clean scaling, unchanged M0 glyphs, the gallery's reference
+/// capture), run headless through the engine: the same checks every
+/// target runs.
+public enum PathsCheck {
+    /// The JSON report; throws unless every check passed.
+    public static func run() throws -> String {
+        let report = try pathsCheck()
+        guard let data = report.data(using: .utf8),
+              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              json["pass"] as? Bool == true
+        else { throw EngineError.Layout(message: "paths check failed: \(report)") }
+        return report
+    }
+}
+
 extension Frame {
     /// Wrap the opaque RGBA8 frame (top row first) without copying.
     public func makeCGImage() -> CGImage? {

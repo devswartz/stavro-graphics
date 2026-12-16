@@ -29,5 +29,5 @@ pub use fonts::{FontBook, FontError};
 pub use gl::{GlError, GlSurface};
 pub use painter::{PaintError, SkiaPainter};
 pub use pdf::{PdfDocument, PdfPage};
-pub use raster::{Pixels, RasterSurface};
+pub use raster::{decode_image, Pixels, RasterSurface};
 pub use skia_safe;
