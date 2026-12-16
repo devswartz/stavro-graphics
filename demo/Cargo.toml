@@ -5,10 +5,11 @@ edition = "2021"
 publish = false
 
 [features]
-# The native window host (winit + softbuffer, software rendering). The FFI
-# crate and the headless tests do not need it.
+# The native window host (winit; Skia Ganesh over GL on Windows and Linux,
+# softbuffer CPU raster as the fallback and on macOS). The FFI crate and
+# the headless tests do not need it.
 default = ["window"]
-window = ["dep:winit", "dep:softbuffer", "dep:memory-stats"]
+window = ["dep:winit", "dep:softbuffer", "dep:memory-stats", "stavro-graphics-skia/desktop-gl"]
 
 [dependencies]
 winit = { version = "0.30", optional = true }

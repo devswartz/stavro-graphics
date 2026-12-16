@@ -7,7 +7,8 @@
 # and poppler (pdfinfo, pdffonts, pdftotext, pdftoppm) on PATH for validation:
 #   choco install poppler -y        (on CI this script does it when $env:CI is "true")
 # Skia is downloaded as a prebuilt binary by skia-bindings on first build
-# (key jpegd-jpege-pdf-textlayout exists for x86_64-pc-windows-msvc).
+# (key ganesh-gl-jpegd-jpege-pdf-textlayout, with Ganesh GL for the window,
+# exists for x86_64-pc-windows-msvc).
 # Windows in M0 is CI plus PDF only: there is no WinUI host yet (docs/REVISIONS.md).
 param([Parameter(Position = 0)][string]$Command = '')
 

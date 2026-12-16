@@ -1,8 +1,15 @@
-//! The desktop window host: a thin winit + softbuffer shell around the same
+//! The desktop window host: a thin winit shell around the same
 //! `FixtureChart` the tests and the PDF use. It creates the window, turns OS
-//! input into portable events, draws with the CPU Skia surface (software
-//! rendering is enough for M0) and asks the OS for another frame only while
-//! the view says it needs one.
+//! input into portable events, draws and asks the OS for another frame only
+//! while the view says it needs one.
+//!
+//! Renderers (docs/DESKTOP-GPU.md): on Windows and Linux the window draws
+//! with Skia Ganesh over OpenGL (`GlWindow`: glutin context, `GlSurface`,
+//! offscreen caches as GPU render targets, nothing read back). The CPU path
+//! (Skia raster + softbuffer) is the fallback: `--renderer=cpu`, any GPU
+//! initialisation failure under the default `--renderer=auto`, and macOS.
+//! `--renderer=gpu` fails instead of falling back. The smoke output names the
+//! active renderer and why.
 //!
 //! `--smoke` replays a fixed input sequence through the same handlers, then
 //! the bundled ink fixtures (`assets/replay/`) through the same pointer
@@ -34,7 +41,11 @@ use stavro_graphics::{
     Event, Painter, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect, Transform,
     View,
 };
-use stavro_graphics_skia::{fonts::bundled, FontBook, OffscreenPool, RasterSurface};
+#[cfg(any(windows, target_os = "linux"))]
+use stavro_graphics_skia::GlWindow;
+use stavro_graphics_skia::{
+    fonts::bundled, FontBook, OffscreenPool, OffscreenStats, Pixels, RasterSurface,
+};
 use std::io::Write;
 use std::num::NonZeroU32;
 use std::rc::Rc;
@@ -59,12 +70,46 @@ const WHEEL_ZOOM_STEP: f64 = 1.1;
 const WHEEL_PAN_LINE: f64 = 24.;
 const FRAME_PERIOD: Duration = Duration::from_millis(16);
 
+/// Which renderer the window should use (`--renderer=auto|gpu|cpu`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Renderer {
+    /// GPU where this build has it, else (or if it fails) the CPU.
+    #[default]
+    Auto,
+    /// GPU or fail: no fallback (CI uses it to prove the GPU path ran).
+    Gpu,
+    /// The CPU raster + softbuffer path.
+    Cpu,
+}
+
+impl Renderer {
+    /// Parse the value of `--renderer=`.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "auto" => Some(Self::Auto),
+            "gpu" => Some(Self::Gpu),
+            "cpu" => Some(Self::Cpu),
+            _ => None,
+        }
+    }
+}
+
 /// Open the window and run until it closes (or, in smoke mode, until the
 /// scripted run ends). Returns the process exit status.
 pub fn run(smoke: bool, record: Option<std::path::PathBuf>) -> Result<i32, String> {
+    run_with(smoke, record, Renderer::Auto)
+}
+
+/// [run] with an explicit renderer choice.
+pub fn run_with(
+    smoke: bool,
+    record: Option<std::path::PathBuf>,
+    renderer: Renderer,
+) -> Result<i32, String> {
     let book = bundled::book().map_err(|e| format!("bundled fonts: {e}"))?;
     let event_loop = EventLoop::new().map_err(|e| format!("event loop: {e}"))?;
     let mut host = Host::new(book, smoke)?;
+    host.renderer = renderer;
     if let Some(path) = record {
         let file = std::fs::OpenOptions::new()
             .create(true)
@@ -81,7 +126,18 @@ pub fn run(smoke: bool, record: Option<std::path::PathBuf>) -> Result<i32, Strin
 
 struct Gfx {
     window: Rc<Window>,
-    surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
+    target: Target,
+}
+
+/// Where frames go. Each variant keeps its own `Rc` of the window, so the
+/// window outlives it whichever field drops first.
+enum Target {
+    /// Skia Ganesh over OpenGL (boxed: it holds the GL context and Skia's
+    /// GPU state).
+    #[cfg(any(windows, target_os = "linux"))]
+    Gpu(Box<GlWindow>),
+    /// Skia CPU raster, copied into a softbuffer buffer.
+    Cpu(softbuffer::Surface<Rc<Window>, Rc<Window>>),
 }
 
 enum Phase {
@@ -119,8 +175,19 @@ struct Host {
     navigation: Option<String>,
     /// The M5 images segment's JSON line.
     images: Option<String>,
-    /// Offscreen surfaces for the view's caches (CPU raster here).
+    /// Offscreen surfaces for the view's caches on the CPU path (the GPU
+    /// path uses the `GlSurface`'s own pool of render targets).
     offscreen: OffscreenPool,
+    /// The renderer asked for, the one running, and why (fallback reason).
+    renderer: Renderer,
+    active: &'static str,
+    renderer_why: Option<String>,
+    /// GPU details for the smoke report (platform, API, version).
+    gpu_info: Option<String>,
+    /// Smoke mode, GPU path: GPU-to-CPU readbacks before the test-only
+    /// renderer comparison (must be 0), and that comparison's JSON line.
+    interactive_readbacks: Option<u64>,
+    renderer_parity: Option<String>,
     phase: Phase,
     smoke: bool,
     /// Smoke mode: microseconds from an injected input event to its frame
@@ -160,6 +227,12 @@ impl Host {
             navigation: None,
             images: None,
             offscreen: OffscreenPool::new(),
+            renderer: Renderer::Auto,
+            active: "none",
+            renderer_why: None,
+            gpu_info: None,
+            interactive_readbacks: None,
+            renderer_parity: None,
             phase: Phase::Interactive,
             smoke,
             latency_us: Vec::new(),
@@ -181,7 +254,8 @@ impl Host {
         (logical_width - 2. * PAGE_ORIGIN).max(MIN_PAGE_WIDTH)
     }
 
-    /// Draw the view into a CPU surface at the window's density and present.
+    /// Draw the view at the window's density and present, on the GPU or
+    /// through the CPU raster.
     fn paint(&mut self) {
         let Some(gfx) = self.gfx.as_mut() else { return };
         let size = gfx.window.inner_size();
@@ -190,52 +264,37 @@ impl Host {
         };
         let began = Instant::now();
         let scale = gfx.window.scale_factor();
-        // M5: re-render stale offscreen caches first (usually nothing).
-        let mut offscreen = self.offscreen.raster(&self.book);
-        if let Err(e) = self.session.refresh_caches(&mut offscreen, scale) {
-            return self.fail(format!("offscreen: {e}"));
-        }
-        let Some(mut raster) = RasterSurface::new(size.width, size.height, scale) else {
-            return self.fail("could not create a raster surface".into());
+        let scene = Scene {
+            book: &self.book,
+            bounds: self.router.bounds(),
+            toolbar: &self.toolbar,
+            width: f64::from(size.width) / scale,
         };
-        raster.clear(BACKDROP);
-        {
-            let mut painter = raster.painter(&self.book);
-            // The chart's view sits below the toolbar strip.
-            painter.save();
-            painter.transform(Transform {
-                offset: Point(0., toolbar::HEIGHT),
-                scale: 1.,
-            });
-            painter.clip(self.router.bounds());
-            self.session.chart().render(&mut painter);
-            painter.restore();
-            let width = f64::from(size.width) / scale;
-            self.toolbar
-                .render(&mut painter, width, self.session.chart().ink());
-        }
-        let errors = raster.take_errors();
-        if !errors.is_empty() {
-            return self.fail(format!("paint errors: {errors:?}"));
-        }
-        let pixels = raster.pixels();
-        let presented: Result<(), String> = (|| {
-            gfx.surface
-                .resize(w, h)
-                .map_err(|e| format!("resize surface: {e}"))?;
-            let mut buffer = gfx
-                .surface
-                .buffer_mut()
-                .map_err(|e| format!("buffer: {e}"))?;
-            for (dst, px) in buffer.iter_mut().zip(pixels.data.as_chunks::<4>().0) {
-                *dst = (u32::from(px[0]) << 16) | (u32::from(px[1]) << 8) | u32::from(px[2]);
-            }
-            buffer.present().map_err(|e| format!("present: {e}"))
-        })();
+        let presented = match &mut gfx.target {
+            #[cfg(any(windows, target_os = "linux"))]
+            Target::Gpu(gl) => paint_gpu(gl, &scene, &mut self.session, scale, true).map(|_| ()),
+            Target::Cpu(surface) => paint_cpu(
+                surface,
+                &scene,
+                &mut self.session,
+                &mut self.offscreen,
+                (w, h),
+                scale,
+            ),
+        };
         if let Err(e) = presented {
             return self.fail(e);
         }
         self.session.drew(began.elapsed());
+    }
+
+    /// The offscreen pool the active renderer uses.
+    fn offscreen_stats(&self) -> OffscreenStats {
+        match self.gfx.as_ref().map(|g| &g.target) {
+            #[cfg(any(windows, target_os = "linux"))]
+            Some(Target::Gpu(gl)) => gl.surface_ref().offscreen_stats(),
+            _ => OffscreenPool::stats(&self.offscreen),
+        }
     }
 
     fn fail(&mut self, message: String) {
@@ -446,7 +505,8 @@ impl Host {
         self.replay_fixtures()?;
         self.animate()?;
         self.navigate()?;
-        self.images()
+        self.images()?;
+        self.renderer_parity()
     }
 
     /// M5 on the real clock: G then J ease to the image board; Y slides the
@@ -464,7 +524,7 @@ impl Host {
         self.run_frames()?;
         let board = self.session.chart().board().ok_or("no image board")?;
         let before = board.counters();
-        let pool = self.offscreen.stats();
+        let pool = self.offscreen_stats();
         check(
             board.caches().0.is_some() && board.caches().1.is_some(),
             "the board's caches were not rendered".into(),
@@ -489,7 +549,7 @@ impl Host {
         }
         let board = self.session.chart().board().ok_or("no image board")?;
         let after = board.counters();
-        let moved = self.offscreen.stats();
+        let moved = self.offscreen_stats();
         check(
             board.slide() == crate::board::SLIDE,
             format!("the page slid to {}", board.slide()),
@@ -515,7 +575,7 @@ impl Host {
             .board()
             .ok_or("no image board")?
             .counters();
-        let pool_edit = self.offscreen.stats();
+        let pool_edit = self.offscreen_stats();
         check(
             edited.annotation_refreshes == after.annotation_refreshes + 1
                 && edited.page_refreshes == after.page_refreshes
@@ -874,10 +934,36 @@ impl Host {
         if let Some(line) = &self.images {
             println!("{line}");
         }
+        if let Some(line) = &self.renderer_parity {
+            println!("{line}");
+        }
+        let (host, gpu_mb) = match self.gfx.as_ref().map(|g| &g.target) {
+            #[cfg(any(windows, target_os = "linux"))]
+            Some(Target::Gpu(gl)) => (
+                "winit+glutin",
+                format!(
+                    "{:.1}",
+                    gl.surface_ref().gpu_resource_bytes() as f64 / 1_048_576.
+                ),
+            ),
+            _ => ("winit+softbuffer", "null".to_string()),
+        };
         println!(
-            "{{\"host\": \"winit+softbuffer\", \"os\": {:?}, \"window_px\": [{}, {}], \"scale_factor\": {}, \
+            "{{\"renderer\": {:?}, \"renderer_requested\": {:?}, \"renderer_why\": {}, \"gpu\": {}, \"readbacks_interactive\": {}, \"gpu_resource_mb\": {gpu_mb}}}",
+            self.active,
+            format!("{:?}", self.renderer).to_lowercase(),
+            self.renderer_why
+                .as_ref()
+                .map_or("null".to_string(), |w| format!("{w:?}")),
+            self.gpu_info.as_deref().unwrap_or("null"),
+            self.interactive_readbacks
+                .map_or("null".to_string(), |n| n.to_string()),
+        );
+        println!(
+            "{{\"host\": \"{host}\", \"renderer\": \"{}\", \"os\": {:?}, \"window_px\": [{}, {}], \"scale_factor\": {}, \
              \"inputs\": {}, \"draws\": {}, \"draw_ms\": {{\"min\": {min:.2}, \"median\": {median:.2}, \"max\": {max:.2}}}, \
              \"input_latency_ms\": {{\"samples\": {}, \"min\": {lmin:.2}, \"median\": {lmed:.2}, \"max\": {lmax:.2}, \"first\": {first:.2}, \"steady\": {{\"min\": {smin:.2}, \"median\": {smed:.2}, \"max\": {smax:.2}}}}}, \"rss_mb\": {}, \"idle_seconds\": {IDLE_SECONDS}, \"idle_frames_requested\": {idle_frames}, \"idle_draws\": {idle_draws}}}",
+            self.active,
             std::env::consts::OS,
             size.width,
             size.height,
@@ -895,6 +981,377 @@ impl Host {
     }
 }
 
+impl Host {
+    /// Make the window and its frame target: the GPU (`GlWindow`) unless the
+    /// CPU was asked for, else (or when GPU set-up fails under `auto`) a
+    /// window drawn through softbuffer. Records the active renderer and why.
+    fn create_target(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        attrs: winit::window::WindowAttributes,
+    ) -> Result<(), String> {
+        let why = match self.renderer {
+            Renderer::Cpu => "--renderer=cpu".to_string(),
+            Renderer::Auto | Renderer::Gpu => match self.create_gpu(event_loop, attrs.clone()) {
+                Ok(()) => return Ok(()),
+                Err(e) if self.renderer == Renderer::Gpu => {
+                    return Err(format!("GPU renderer (--renderer=gpu): {e}"));
+                }
+                Err(e) => {
+                    eprintln!("stavro-graphics-demo: GPU renderer unavailable ({e}); using the CPU renderer");
+                    format!("GPU unavailable: {e}")
+                }
+            },
+        };
+        let window = Rc::new(
+            event_loop
+                .create_window(attrs)
+                .map_err(|e| format!("create window: {e}"))?,
+        );
+        let surface = softbuffer::Context::new(window.clone())
+            .and_then(|ctx| softbuffer::Surface::new(&ctx, window.clone()))
+            .map_err(|e| format!("softbuffer: {e}"))?;
+        self.gfx = Some(Gfx {
+            window,
+            target: Target::Cpu(surface),
+        });
+        self.active = "cpu";
+        self.renderer_why = Some(why);
+        Ok(())
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    fn create_gpu(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        attrs: winit::window::WindowAttributes,
+    ) -> Result<(), String> {
+        // The smoke run swaps without waiting for vertical sync, so its
+        // timings measure drawing rather than the display's refresh.
+        let gl = GlWindow::new(event_loop, attrs, !self.smoke)?;
+        let i = gl.info();
+        self.gpu_info = Some(format!(
+            "{{\"backend\": \"Skia Ganesh GL\", \"platform\": {:?}, \"api\": {:?}, \"version\": {:?}, \"samples\": {}, \"stencil_bits\": {}, \"vsync\": {}}}",
+            i.platform, i.api, i.version, i.samples, i.stencil_bits, i.vsync
+        ));
+        self.gfx = Some(Gfx {
+            window: gl.window().clone(),
+            target: Target::Gpu(Box::new(gl)),
+        });
+        self.active = "gpu";
+        Ok(())
+    }
+
+    #[cfg(not(any(windows, target_os = "linux")))]
+    fn create_gpu(
+        &mut self,
+        _: &ActiveEventLoop,
+        _: winit::window::WindowAttributes,
+    ) -> Result<(), String> {
+        Err("this build has no GPU window renderer (macOS: Metal is a later step)".into())
+    }
+
+    /// Smoke mode, GPU path only: draw the same states on the GPU and on
+    /// the CPU raster and compare the frames (the web's renderer parity
+    /// tolerances), and check the GPU's cached board against its direct
+    /// render. The frames are read back here and only here; the
+    /// interactive path before it must have made no readback.
+    #[cfg(any(windows, target_os = "linux"))]
+    fn renderer_parity(&mut self) -> Result<(), String> {
+        let readbacks = match self.gfx.as_ref().map(|g| &g.target) {
+            Some(Target::Gpu(gl)) => gl.surface_ref().readbacks(),
+            _ => return Ok(()),
+        };
+        self.interactive_readbacks = Some(readbacks);
+        if readbacks != 0 {
+            return Err(format!(
+                "{readbacks} GPU readback(s) on the interactive path"
+            ));
+        }
+        // The board after the M5 segment, its caches on (GPU textures).
+        let cached = self.gpu_capture()?;
+        // U: the board draws its page directly; the CPU raster can draw
+        // that state too (it has no GPU textures to sample).
+        self.inject(Event::Key("u"));
+        self.run_frames()?;
+        let board_gpu = self.gpu_capture()?;
+        let board_cpu = self.cpu_capture()?;
+        self.inject(Event::Key("u"));
+        self.run_frames()?;
+        // The M0 page at 100%.
+        self.inject(Event::Key("0"));
+        self.run_frames()?;
+        let page_gpu = self.gpu_capture()?;
+        let page_cpu = self.cpu_capture()?;
+        let page = compare_frames(&page_gpu, &page_cpu, EDGE_OFF_MAX);
+        let board = compare_frames(&board_gpu, &board_cpu, EDGE_OFF_MAX_BOARD);
+        let cache = compare_frames(&cached, &board_gpu, EDGE_OFF_MAX_BOARD);
+        let readbacks = match self.gfx.as_ref().map(|g| &g.target) {
+            Some(Target::Gpu(gl)) => gl.surface_ref().readbacks(),
+            _ => 0,
+        };
+        self.renderer_parity = Some(format!(
+            "{{\"renderer_parity\": {{\"page_gpu_vs_cpu\": {}, \"board_gpu_vs_cpu\": {}, \"board_cached_vs_direct_gpu\": {}, \"test_readbacks\": {readbacks}}}}}",
+            page.json(),
+            board.json(),
+            cache.json()
+        ));
+        for (name, r) in [("page", &page), ("board", &board), ("board cache", &cache)] {
+            if !r.pass {
+                return Err(format!("renderer parity: {name}: {}", r.json()));
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(not(any(windows, target_os = "linux")))]
+    fn renderer_parity(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Test only: draw the current state on the GPU, read it back, present.
+    #[cfg(any(windows, target_os = "linux"))]
+    fn gpu_capture(&mut self) -> Result<Pixels, String> {
+        let Some(gfx) = self.gfx.as_mut() else {
+            return Err("no window".into());
+        };
+        let Target::Gpu(gl) = &mut gfx.target else {
+            return Err("not on the GPU".into());
+        };
+        let size = gfx.window.inner_size();
+        let scale = gfx.window.scale_factor();
+        let scene = Scene {
+            book: &self.book,
+            bounds: self.router.bounds(),
+            toolbar: &self.toolbar,
+            width: f64::from(size.width) / scale,
+        };
+        paint_gpu(gl, &scene, &mut self.session, scale, false)?;
+        let pixels = gl.surface().pixels().ok_or("GPU readback failed")?;
+        gl.present()?;
+        Ok(pixels)
+    }
+
+    /// Test only: draw the current state with the CPU raster (no cache
+    /// refresh: the caller makes sure no GPU image is in view).
+    #[cfg(any(windows, target_os = "linux"))]
+    fn cpu_capture(&mut self) -> Result<Pixels, String> {
+        let Some(gfx) = self.gfx.as_ref() else {
+            return Err("no window".into());
+        };
+        let size = gfx.window.inner_size();
+        let scale = gfx.window.scale_factor();
+        let scene = Scene {
+            book: &self.book,
+            bounds: self.router.bounds(),
+            toolbar: &self.toolbar,
+            width: f64::from(size.width) / scale,
+        };
+        cpu_frame(&scene, &self.session, size.width, size.height, scale)
+    }
+}
+
+/// What one frame draws besides the chart's own state.
+struct Scene<'a> {
+    book: &'a FontBook,
+    /// The chart's view rectangle below the toolbar.
+    bounds: Rect,
+    toolbar: &'a Toolbar,
+    /// Window width in logical units.
+    width: f64,
+}
+
+impl Scene<'_> {
+    fn draw(&self, painter: &mut dyn Painter, session: &Session) {
+        // The chart's view sits below the toolbar strip.
+        painter.save();
+        painter.transform(Transform {
+            offset: Point(0., toolbar::HEIGHT),
+            scale: 1.,
+        });
+        painter.clip(self.bounds);
+        session.chart().render(painter);
+        painter.restore();
+        self.toolbar
+            .render(painter, self.width, session.chart().ink());
+    }
+}
+
+/// One frame on the GPU: refresh the offscreen caches as render targets of
+/// the window's context, draw, and (unless capturing) present.
+#[cfg(any(windows, target_os = "linux"))]
+fn paint_gpu(
+    gl: &mut GlWindow,
+    scene: &Scene<'_>,
+    session: &mut Session,
+    scale: f64,
+    present: bool,
+) -> Result<(), String> {
+    let size = gl.window().inner_size();
+    gl.resize(size.width, size.height, scale)?;
+    let surface = gl.surface();
+    // M5: re-render stale offscreen caches first (usually nothing).
+    let mut offscreen = surface.offscreen(scene.book);
+    session
+        .refresh_caches(&mut offscreen, scale)
+        .map_err(|e| format!("offscreen: {e}"))?;
+    surface.clear(BACKDROP);
+    scene.draw(&mut surface.painter(scene.book), session);
+    let errors = surface.take_errors();
+    if !errors.is_empty() {
+        return Err(format!("paint errors: {errors:?}"));
+    }
+    if present {
+        gl.present()?;
+    }
+    Ok(())
+}
+
+/// One frame on the CPU: refresh the caches as raster surfaces, draw, and
+/// copy the pixels into the window's softbuffer.
+fn paint_cpu(
+    surface: &mut softbuffer::Surface<Rc<Window>, Rc<Window>>,
+    scene: &Scene<'_>,
+    session: &mut Session,
+    pool: &mut OffscreenPool,
+    (w, h): (NonZeroU32, NonZeroU32),
+    scale: f64,
+) -> Result<(), String> {
+    // M5: re-render stale offscreen caches first (usually nothing).
+    let mut offscreen = pool.raster(scene.book);
+    session
+        .refresh_caches(&mut offscreen, scale)
+        .map_err(|e| format!("offscreen: {e}"))?;
+    let pixels = cpu_frame(scene, session, w.get(), h.get(), scale)?;
+    surface
+        .resize(w, h)
+        .map_err(|e| format!("resize surface: {e}"))?;
+    let mut buffer = surface.buffer_mut().map_err(|e| format!("buffer: {e}"))?;
+    for (dst, px) in buffer.iter_mut().zip(pixels.data.as_chunks::<4>().0) {
+        *dst = (u32::from(px[0]) << 16) | (u32::from(px[1]) << 8) | u32::from(px[2]);
+    }
+    buffer.present().map_err(|e| format!("present: {e}"))
+}
+
+fn cpu_frame(
+    scene: &Scene<'_>,
+    session: &Session,
+    width: u32,
+    height: u32,
+    scale: f64,
+) -> Result<Pixels, String> {
+    let mut raster =
+        RasterSurface::new(width, height, scale).ok_or("could not create a raster surface")?;
+    raster.clear(BACKDROP);
+    scene.draw(&mut raster.painter(scene.book), session);
+    let errors = raster.take_errors();
+    if !errors.is_empty() {
+        return Err(format!("paint errors: {errors:?}"));
+    }
+    Ok(raster.pixels())
+}
+
+// GPU against CPU tolerances, as in the web's renderer parity
+// (web/parity/run.mjs): both draw the same painter calls with Skia, and
+// Ganesh and the CPU rasterizer differ only in anti-aliasing coverage at
+// edges. A pixel is "flat" when its 3 x 3 neighbourhood in the reference
+// frame has one colour; flat pixels may differ by FLAT_TOL per channel, and
+// at most EDGE_OFF_MAX of the edge pixels may differ by more than EDGE_TOL.
+#[cfg(any(windows, target_os = "linux"))]
+const FLAT_TOL: u8 = 1;
+#[cfg(any(windows, target_os = "linux"))]
+const EDGE_TOL: u8 = 48;
+#[cfg(any(windows, target_os = "linux"))]
+const EDGE_OFF_MAX: f64 = 0.005;
+/// The board's resampled photo, shadows and curved paths (as on the web).
+#[cfg(any(windows, target_os = "linux"))]
+const EDGE_OFF_MAX_BOARD: f64 = 0.01;
+
+#[cfg(any(windows, target_os = "linux"))]
+struct FrameDiff {
+    size: (u32, u32),
+    differing: u64,
+    max_delta: u8,
+    flat_max_delta: u8,
+    edge: u64,
+    edge_off: u64,
+    edge_off_max: f64,
+    pass: bool,
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+impl FrameDiff {
+    fn edge_off_fraction(&self) -> f64 {
+        if self.edge == 0 {
+            0.
+        } else {
+            self.edge_off as f64 / self.edge as f64
+        }
+    }
+
+    fn json(&self) -> String {
+        format!(
+            "{{\"size\": [{}, {}], \"differing\": {}, \"max_delta\": {}, \"flat_max_delta\": {}, \"edge\": {}, \"edge_off\": {}, \"edge_off_fraction\": {:.5}, \"edge_off_max\": {}, \"pass\": {}}}",
+            self.size.0,
+            self.size.1,
+            self.differing,
+            self.max_delta,
+            self.flat_max_delta,
+            self.edge,
+            self.edge_off,
+            self.edge_off_fraction(),
+            self.edge_off_max,
+            self.pass
+        )
+    }
+}
+
+/// Compare `a` against the reference `b` (same size, RGBA).
+#[cfg(any(windows, target_os = "linux"))]
+fn compare_frames(a: &Pixels, b: &Pixels, edge_off_max: f64) -> FrameDiff {
+    let mut r = FrameDiff {
+        size: (b.width, b.height),
+        differing: 0,
+        max_delta: 0,
+        flat_max_delta: 0,
+        edge: 0,
+        edge_off: 0,
+        edge_off_max,
+        pass: false,
+    };
+    if (a.width, a.height) != (b.width, b.height) {
+        return r;
+    }
+    let (w, h) = (b.width as usize, b.height as usize);
+    let px = |x: usize, y: usize| &b.data[(y * w + x) * 4..(y * w + x) * 4 + 4];
+    for y in 0..h {
+        for x in 0..w {
+            let o = (y * w + x) * 4;
+            let d = (0..4)
+                .map(|t| a.data[o + t].abs_diff(b.data[o + t]))
+                .max()
+                .unwrap_or(0);
+            let c = px(x, y);
+            let flat = (y.saturating_sub(1)..=(y + 1).min(h - 1))
+                .all(|j| (x.saturating_sub(1)..=(x + 1).min(w - 1)).all(|i| px(i, j) == c));
+            if d > 0 {
+                r.differing += 1;
+            }
+            r.max_delta = r.max_delta.max(d);
+            if flat {
+                r.flat_max_delta = r.flat_max_delta.max(d);
+            } else {
+                r.edge += 1;
+                if d > EDGE_TOL {
+                    r.edge_off += 1;
+                }
+            }
+        }
+    }
+    r.pass = r.flat_max_delta <= FLAT_TOL && r.edge_off_fraction() <= edge_off_max;
+    r
+}
+
 impl ApplicationHandler for Host {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.gfx.is_some() {
@@ -903,21 +1360,9 @@ impl ApplicationHandler for Host {
         let attrs = Window::default_attributes()
             .with_title(TITLE)
             .with_inner_size(LogicalSize::new(1000., 700.));
-        let window = match event_loop.create_window(attrs) {
-            Ok(w) => Rc::new(w),
-            Err(e) => {
-                self.fail(format!("create window: {e}"));
-                return event_loop.exit();
-            }
-        };
-        let surface = softbuffer::Context::new(window.clone())
-            .and_then(|ctx| softbuffer::Surface::new(&ctx, window.clone()));
-        match surface {
-            Ok(surface) => self.gfx = Some(Gfx { window, surface }),
-            Err(e) => {
-                self.fail(format!("softbuffer: {e}"));
-                return event_loop.exit();
-            }
+        if let Err(e) = self.create_target(event_loop, attrs) {
+            self.fail(e);
+            return event_loop.exit();
         }
         self.resize_page();
         if self.smoke {

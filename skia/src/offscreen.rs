@@ -170,7 +170,7 @@ impl OffscreenPool {
         SkiaOffscreen {
             pool: self,
             fonts,
-            #[cfg(feature = "gl")]
+            #[cfg(any(feature = "gl", windows, target_os = "linux"))]
             context: None,
         }
     }
@@ -181,12 +181,12 @@ impl OffscreenPool {
 pub struct SkiaOffscreen<'a> {
     pool: &'a mut OffscreenPool,
     fonts: &'a FontBook,
-    #[cfg(feature = "gl")]
+    #[cfg(any(feature = "gl", windows, target_os = "linux"))]
     context: Option<&'a mut skia_safe::gpu::DirectContext>,
 }
 
 impl<'a> SkiaOffscreen<'a> {
-    #[cfg(feature = "gl")]
+    #[cfg(any(feature = "gl", windows, target_os = "linux"))]
     pub(crate) fn gl(
         pool: &'a mut OffscreenPool,
         fonts: &'a FontBook,
@@ -200,18 +200,18 @@ impl<'a> SkiaOffscreen<'a> {
     }
 
     fn gpu(&self) -> bool {
-        #[cfg(feature = "gl")]
+        #[cfg(any(feature = "gl", windows, target_os = "linux"))]
         {
             self.context.is_some()
         }
-        #[cfg(not(feature = "gl"))]
+        #[cfg(not(any(feature = "gl", windows, target_os = "linux")))]
         {
             false
         }
     }
 
     fn allocate(&mut self, w: i32, h: i32) -> Option<skia_safe::Surface> {
-        #[cfg(feature = "gl")]
+        #[cfg(any(feature = "gl", windows, target_os = "linux"))]
         if let Some(context) = self.context.as_deref_mut() {
             use skia_safe::gpu;
             let info = ImageInfo::new_n32_premul((w, h), None);

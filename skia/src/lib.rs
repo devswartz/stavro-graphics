@@ -9,20 +9,36 @@
 //! - [RasterSurface] and [PdfDocument]/[PdfPage] are concrete Surfaces. Each
 //!   lends a [SkiaPainter] for one draw pass and collects [PaintError]s that
 //!   the host must check before presenting or saving.
-//! - With the `gl` feature, [GlSurface] wraps the default framebuffer of the
-//!   current OpenGL / WebGL 2 context (Skia Ganesh). Only the web host enables
-//!   it; the desktop and Apple builds keep the prebuilt CPU-only Skia.
+//! - [GlSurface] wraps the default framebuffer of the current OpenGL /
+//!   WebGL 2 context (Skia Ganesh). It exists on Windows and Linux (whose
+//!   Skia build always has GL) and with the `gl` feature (the web host).
+//!   Apple builds keep the prebuilt CPU-only Skia.
+//! - With the `desktop-gl` feature on Windows and Linux, [GlWindow] creates a
+//!   winit window with a glutin OpenGL context around a [GlSurface]: the
+//!   desktop demo's GPU renderer.
 //!
 //! - [load_image] makes a portable [Image](stavro_graphics::Image) from PNG
 //!   or JPEG bytes; [OffscreenPool] lends a [SkiaOffscreen] that renders a
 //!   View into a raster surface (or, with `gl`, a GPU render target) and
 //!   returns its content as an image the painter can draw again.
 //!
-//! No first-party unsafe code: all FFI is inside `skia-safe`.
-#![forbid(unsafe_code)]
+//! No first-party unsafe code, except two glutin calls in the `desktop-gl`
+//! module (GL context and window surface creation; docs/DESKTOP-GPU.md).
+//! Without that feature the crate is `forbid(unsafe_code)`; with it, it is
+//! `deny(unsafe_code)` and only that one function allows it.
+#![cfg_attr(
+    not(all(feature = "desktop-gl", any(windows, target_os = "linux"))),
+    forbid(unsafe_code)
+)]
+#![cfg_attr(
+    all(feature = "desktop-gl", any(windows, target_os = "linux")),
+    deny(unsafe_code)
+)]
 
+#[cfg(all(feature = "desktop-gl", any(windows, target_os = "linux")))]
+mod desktop_gl;
 pub mod fonts;
-#[cfg(feature = "gl")]
+#[cfg(any(feature = "gl", windows, target_os = "linux"))]
 mod gl;
 mod offscreen;
 mod painter;
@@ -30,8 +46,10 @@ mod pdf;
 mod raster;
 mod shaper;
 
+#[cfg(all(feature = "desktop-gl", any(windows, target_os = "linux")))]
+pub use desktop_gl::{GlInfo, GlWindow};
 pub use fonts::{FontBook, FontError};
-#[cfg(feature = "gl")]
+#[cfg(any(feature = "gl", windows, target_os = "linux"))]
 pub use gl::{GlError, GlSurface};
 pub use offscreen::{
     image_from_rgba, image_pixels, load_image, OffscreenPool, OffscreenStats, SkiaImage,
