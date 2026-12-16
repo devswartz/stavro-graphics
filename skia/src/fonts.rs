@@ -110,11 +110,23 @@ pub mod bundled {
         include_bytes!("../../assets/fonts/noto-sans/NotoSans-Bold-subset.ttf");
     pub const NOTO_SANS_ITALIC: &[u8] =
         include_bytes!("../../assets/fonts/noto-sans/NotoSans-Italic-subset.ttf");
+    /// M8 faces: right-to-left and complex scripts, emoji and a serif.
+    pub const NOTO_SANS_HEBREW: &[u8] =
+        include_bytes!("../../assets/fonts/noto-sans-hebrew/NotoSansHebrew-Regular-subset.ttf");
+    pub const NOTO_SANS_ARABIC: &[u8] =
+        include_bytes!("../../assets/fonts/noto-sans-arabic/NotoSansArabic-Regular-subset.ttf");
+    pub const NOTO_SANS_DEVANAGARI: &[u8] = include_bytes!(
+        "../../assets/fonts/noto-sans-devanagari/NotoSansDevanagari-Regular-subset.ttf"
+    );
+    pub const NOTO_EMOJI: &[u8] =
+        include_bytes!("../../assets/fonts/noto-emoji/NotoEmoji-Regular-subset.ttf");
+    pub const NOTO_SERIF: &[u8] =
+        include_bytes!("../../assets/fonts/noto-serif/NotoSerif-Regular-subset.ttf");
     /// SMuFL metadata for Bravura (anchors, bounding boxes, engraving defaults).
     pub const BRAVURA_METADATA: &str = include_str!("../../assets/fonts/bravura/Bravura.json");
 
     /// SHA-256 of each bundled file, as recorded in `assets/fonts/README.md`.
-    pub const HASHES: [(&str, &str); 6] = [
+    pub const HASHES: [(&str, &str); 11] = [
         (
             "bravura/Bravura.otf",
             "cdf0f893ee1fdb64b7f6713d71ee0dcfc349c0ac01429a8e451b01a9e79f5f3b",
@@ -139,6 +151,26 @@ pub mod bundled {
             "noto-sans/NotoSans-Italic-subset.ttf",
             "4046d4b0bddbb1dd5326955b446c9a8124667fbac6616852af8417134b0993ed",
         ),
+        (
+            "noto-sans-hebrew/NotoSansHebrew-Regular-subset.ttf",
+            "16f04c16df019d24389f3ec02d20cb48a8efb0ad1bc8c7df1a72331cf2c00b3e",
+        ),
+        (
+            "noto-sans-arabic/NotoSansArabic-Regular-subset.ttf",
+            "39cf7d8dd937b763e280786db1bc9e297576488b72eca914731e08ba8052ec83",
+        ),
+        (
+            "noto-sans-devanagari/NotoSansDevanagari-Regular-subset.ttf",
+            "367ede7e976a162b5cf0fecb2eb0581edf46ad997e8368992dbc0be931122498",
+        ),
+        (
+            "noto-emoji/NotoEmoji-Regular-subset.ttf",
+            "dde0eeb81b1c144d114dfaba2228f27d0de6ecd7c688402ca8bd8ec349268c00",
+        ),
+        (
+            "noto-serif/NotoSerif-Regular-subset.ttf",
+            "7ceb3882a533b0c9b376cb450d1df6009cd6ea6dbe8ae57c193b44ea2bc10be9",
+        ),
     ];
 
     pub const TEXT: FontId = FontId(0);
@@ -153,6 +185,19 @@ pub mod bundled {
     /// here, so Korean in a styled paragraph uses its Regular face).
     pub const BOLD_FALLBACK: [FontId; 2] = [BOLD, KOREAN];
     pub const ITALIC_FALLBACK: [FontId; 2] = [ITALIC, KOREAN];
+    /// M8 scripts (appended so every earlier id holds).
+    pub const HEBREW: FontId = FontId(5);
+    pub const ARABIC: FontId = FontId(6);
+    pub const DEVANAGARI: FontId = FontId(7);
+    pub const EMOJI: FontId = FontId(8);
+    pub const SERIF: FontId = FontId(9);
+    /// Every script the bundle covers, Latin first: a span in this order
+    /// shapes Latin, Hangul, Hebrew, Arabic, Devanagari and emoji with
+    /// font fallback, never a system face.
+    pub const ALL_SCRIPTS: [FontId; 6] = [TEXT, KOREAN, HEBREW, ARABIC, DEVANAGARI, EMOJI];
+    /// The same with the serif face first.
+    pub const SERIF_ALL_SCRIPTS: [FontId; 7] =
+        [SERIF, TEXT, KOREAN, HEBREW, ARABIC, DEVANAGARI, EMOJI];
 
     /// Load the bundled faces with the ids above.
     pub fn book() -> Result<FontBook, FontError> {
@@ -162,6 +207,11 @@ pub mod bundled {
             ("Bravura", BRAVURA),
             ("Noto Sans Bold (subset)", NOTO_SANS_BOLD),
             ("Noto Sans Italic (subset)", NOTO_SANS_ITALIC),
+            ("Noto Sans Hebrew (subset)", NOTO_SANS_HEBREW),
+            ("Noto Sans Arabic (subset)", NOTO_SANS_ARABIC),
+            ("Noto Sans Devanagari (subset)", NOTO_SANS_DEVANAGARI),
+            ("Noto Emoji (subset)", NOTO_EMOJI),
+            ("Noto Serif (subset)", NOTO_SERIF),
         ])
     }
 }

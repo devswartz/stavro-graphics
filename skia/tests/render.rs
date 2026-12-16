@@ -22,7 +22,7 @@ const TEXT: TextStyle<'static> = TextStyle {
 fn bundled_font_hashes_match_readme() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/fonts");
     let readme = std::fs::read_to_string(root.join("README.md")).unwrap();
-    let embedded: [(&str, &[u8]); 6] = [
+    let embedded: [(&str, &[u8]); 11] = [
         ("bravura/Bravura.otf", bundled::BRAVURA),
         ("bravura/Bravura.json", bundled::BRAVURA_METADATA.as_bytes()),
         ("noto-sans/NotoSans-Regular-subset.ttf", bundled::NOTO_SANS),
@@ -37,6 +37,26 @@ fn bundled_font_hashes_match_readme() {
         (
             "noto-sans/NotoSans-Italic-subset.ttf",
             bundled::NOTO_SANS_ITALIC,
+        ),
+        (
+            "noto-sans-hebrew/NotoSansHebrew-Regular-subset.ttf",
+            bundled::NOTO_SANS_HEBREW,
+        ),
+        (
+            "noto-sans-arabic/NotoSansArabic-Regular-subset.ttf",
+            bundled::NOTO_SANS_ARABIC,
+        ),
+        (
+            "noto-sans-devanagari/NotoSansDevanagari-Regular-subset.ttf",
+            bundled::NOTO_SANS_DEVANAGARI,
+        ),
+        (
+            "noto-emoji/NotoEmoji-Regular-subset.ttf",
+            bundled::NOTO_EMOJI,
+        ),
+        (
+            "noto-serif/NotoSerif-Regular-subset.ttf",
+            bundled::NOTO_SERIF,
         ),
     ];
     for ((path, bytes), (hpath, hash)) in embedded.iter().zip(bundled::HASHES) {

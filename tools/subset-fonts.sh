@@ -27,3 +27,26 @@ pyftsubset "$work/ns-b.ttf" --layout-features='*' --unicodes="$latin" \
 pyftsubset "$work/it-i.ttf" --layout-features='*' --unicodes="$latin" \
   --output-file="$root/assets/fonts/noto-sans/NotoSans-Italic-subset.ttf"
 sha256sum "$root"/assets/fonts/*/*.ttf
+# M8 faces (google/fonts 99c71a05): Hebrew, Arabic, Devanagari, monochrome emoji, serif.
+gf8="$gf/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl"
+curl -sSfL -o "$work/he.ttf" "$gf8/notosanshebrew/NotoSansHebrew%5Bwdth,wght%5D.ttf"
+curl -sSfL -o "$work/ar.ttf" "$gf8/notosansarabic/NotoSansArabic%5Bwdth,wght%5D.ttf"
+curl -sSfL -o "$work/dv.ttf" "$gf8/notosansdevanagari/NotoSansDevanagari%5Bwdth,wght%5D.ttf"
+curl -sSfL -o "$work/em.ttf" "$gf8/notoemoji/NotoEmoji%5Bwght%5D.ttf"
+curl -sSfL -o "$work/se.ttf" "$gf8/notoserif/NotoSerif%5Bwdth,wght%5D.ttf"
+for f in he ar dv se; do
+  fonttools varLib.instancer -q --update-name-table -o "$work/$f-i.ttf" "$work/$f.ttf" wdth=100 wght=400
+done
+fonttools varLib.instancer -q --update-name-table -o "$work/em-i.ttf" "$work/em.ttf" wght=400
+fa="$root/assets/fonts"
+pyftsubset "$work/he-i.ttf" --layout-features='*' --unicodes="U+0020,U+00A0,U+0590-05FF,U+200C-200F,U+25CC,U+FB1D-FB4F" \
+  --output-file="$fa/noto-sans-hebrew/NotoSansHebrew-Regular-subset.ttf"
+pyftsubset "$work/ar-i.ttf" --layout-features='*' --unicodes="U+0020,U+00A0,U+0600-06FF,U+0750-077F,U+200C-200F,U+25CC,U+FB50-FDFF,U+FE70-FEFF" \
+  --output-file="$fa/noto-sans-arabic/NotoSansArabic-Regular-subset.ttf"
+pyftsubset "$work/dv-i.ttf" --layout-features='*' --unicodes="U+0020,U+00A0,U+0900-097F,U+200C-200D,U+25CC,U+A8E0-A8FF" \
+  --output-file="$fa/noto-sans-devanagari/NotoSansDevanagari-Regular-subset.ttf"
+pyftsubset "$work/em-i.ttf" --layout-features='*' --unicodes="U+0020,U+200D,U+FE0F,U+2764,U+1F3A4,U+1F3B5,U+1F3B6,U+1F3B8,U+1F3B9,U+1F3FB-1F3FF,U+1F44D,U+1F466-1F469,U+1F91D,U+1F9D1" \
+  --output-file="$fa/noto-emoji/NotoEmoji-Regular-subset.ttf"
+pyftsubset "$work/se-i.ttf" --layout-features='*' --unicodes="$latin" \
+  --output-file="$fa/noto-serif/NotoSerif-Regular-subset.ttf"
+sha256sum "$fa"/noto-*/*.ttf
