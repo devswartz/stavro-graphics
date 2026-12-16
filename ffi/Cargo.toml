@@ -20,3 +20,4 @@ uniffi = "=0.33.0"
 stavro-graphics = { path = ".." }
 stavro-graphics-skia = { path = "../skia" }
 stavro-graphics-demo = { path = "../demo", default-features = false }
+serde_json = "1"

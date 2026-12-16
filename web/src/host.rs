@@ -4,8 +4,10 @@
 //! `View` events and decides when the chart re-wraps. `devicePixelRatio`
 //! only scales the raster surface, so the logical layout never depends on it.
 
-use stavro_graphics::{dispatch, Event, Point, Reply};
+use stavro_graphics::{dispatch, Event, Rect, Reply};
 use stavro_graphics_demo::chart::{ChartConfig, FixtureChart};
+use stavro_graphics_demo::pointers::PointerRouter;
+use stavro_graphics_demo::replay;
 use stavro_graphics_skia::{fonts::bundled, FontBook};
 use std::time::Duration;
 
@@ -27,68 +29,14 @@ pub fn config(width: f64, lyric_size: f64) -> ChartConfig<'static> {
     ChartConfig::bundled(width, lyric_size)
 }
 
-/// One input line from the page.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Input {
-    /// `resize <css width> <css height> <devicePixelRatio>`
-    Resize { width: f64, height: f64, dpr: f64 },
-    /// `click <x> <y> <ms>`
-    Click(Point, f64),
-    /// `key <key> <ms>`
-    Key(String, f64),
-    /// `zoom <anchor x> <anchor y> <factor> <ms>`: one ctrl-wheel or pinch
-    /// sample with its own anchor and fractional factor.
-    Zoom(Point, f64, f64),
-    /// `pan <dx> <dy> <ms>`
-    Pan(Point, f64),
-}
-
-impl Input {
-    pub fn parse(line: &str) -> Result<Self, String> {
-        let mut it = line.split_whitespace();
-        let kind = it.next().ok_or("empty input line")?;
-        let rest: Vec<&str> = it.collect();
-        let num = |i: usize| -> Result<f64, String> {
-            let s = rest
-                .get(i)
-                .ok_or_else(|| format!("{line:?}: missing field"))?;
-            let v: f64 = s
-                .parse()
-                .map_err(|_| format!("{line:?}: bad number {s:?}"))?;
-            if v.is_finite() {
-                Ok(v)
-            } else {
-                Err(format!("{line:?}: non-finite {s:?}"))
-            }
-        };
-        let arity = |n: usize| {
-            if rest.len() == n {
-                Ok(())
-            } else {
-                Err(format!("{line:?}: expected {n} fields"))
-            }
-        };
-        match kind {
-            "resize" => arity(3).and_then(|()| {
-                Ok(Input::Resize {
-                    width: num(0)?,
-                    height: num(1)?,
-                    dpr: num(2)?,
-                })
-            }),
-            "click" => arity(3).and_then(|()| Ok(Input::Click(Point(num(0)?, num(1)?), num(2)?))),
-            "key" => arity(2).and_then(|()| Ok(Input::Key(rest[0].to_string(), num(1)?))),
-            "zoom" => {
-                arity(4).and_then(|()| Ok(Input::Zoom(Point(num(0)?, num(1)?), num(2)?, num(3)?)))
-            }
-            "pan" => arity(3).and_then(|()| Ok(Input::Pan(Point(num(0)?, num(1)?), num(2)?))),
-            other => Err(format!("unknown input {other:?}")),
-        }
-    }
-}
+/// One input line from the page: the shared replay format
+/// ([stavro_graphics_demo::replay]), so a recorded page session replays on
+/// every target. `resize` is handled here; the rest goes through
+/// [replay::apply] with this host's [PointerRouter].
+pub use stavro_graphics_demo::replay::Line as Input;
 
 fn time(ms: f64) -> Duration {
-    Duration::from_secs_f64(ms.max(0.) / 1000.)
+    replay::time(ms)
 }
 
 /// The chart, its fonts and the canvas geometry.
@@ -100,6 +48,8 @@ pub struct Host {
     pub dpr: f64,
     /// How many times the chart was laid out (1 after `new`).
     pub layouts: u32,
+    /// Capture bookkeeping for pointer lines; bounds are the canvas.
+    pub router: PointerRouter,
 }
 
 fn check(width: f64, height: f64, dpr: f64) -> Result<(), String> {
@@ -123,6 +73,7 @@ impl Host {
             css: (width, height),
             dpr: dpr.min(MAX_DPR),
             layouts: 1,
+            router: PointerRouter::new(Rect(0., 0., width, height)),
         })
     }
 
@@ -141,29 +92,38 @@ impl Host {
         }
         self.css = (width, height);
         self.dpr = dpr;
+        self.router.set_bounds(Rect(0., 0., width, height));
         Ok(changed)
     }
 
     /// Apply one input line in order.
     pub fn input(&mut self, line: &str) -> Result<Reply, String> {
-        let (event, ms) = match Input::parse(line)? {
+        match Input::parse(line)? {
             Input::Resize { width, height, dpr } => {
                 let redraw = self.resize(width, height, dpr)?;
-                return Ok(Reply {
+                Ok(Reply {
                     handled: true,
                     redraw,
-                    next_frame: false,
-                    capture: false,
-                });
+                    ..Reply::default()
+                })
             }
-            Input::Click(at, ms) => (Event::Click(at), ms),
-            Input::Zoom(anchor, factor, ms) => (Event::Zoom { anchor, factor }, ms),
-            Input::Pan(delta, ms) => (Event::Pan { delta }, ms),
-            Input::Key(key, ms) => {
-                return Ok(dispatch(&mut self.chart, Event::Key(&key), time(ms)));
-            }
-        };
-        Ok(dispatch(&mut self.chart, event, time(ms)))
+            other => Ok(replay::apply(&mut self.chart, &mut self.router, &other)),
+        }
+    }
+
+    /// The ink controls' state for the page's toolbar (JSON).
+    pub fn ink_state(&self) -> String {
+        let ink = self.chart.ink();
+        serde_json::json!({
+            "tool": ink.tool.name(),
+            "color": ink.color,
+            "width": ink.width,
+            "smoothing": ink.smoothing,
+            "can_undo": ink.can_undo(),
+            "can_redo": ink.can_redo(),
+            "pen_seen": ink.pen_seen(),
+        })
+        .to_string()
     }
 
     /// One display frame at `ms`.
@@ -181,6 +141,7 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use stavro_graphics::Point;
 
     #[test]
     fn parses_input_lines() {
@@ -192,6 +153,7 @@ mod tests {
         assert!(Input::parse("click 1 NaN 3").is_err());
         assert!(Input::parse("click 1 2").is_err());
         assert!(Input::parse("warp 1").is_err());
+        assert!(Input::parse("pointer 1 pen down 1 2 NaN").is_err());
         assert!(Input::parse("").is_err());
     }
 
@@ -240,5 +202,51 @@ mod tests {
         assert_eq!(host.chart.page_size().0, 1000.);
         assert!((host.chart.transform().scale - 1.125).abs() < 1e-9);
         assert!(host.chart.selected_word().is_some());
+    }
+}
+
+#[cfg(test)]
+mod ink_tests {
+    use super::*;
+
+    #[test]
+    fn pointer_lines_ink_with_capture_and_blur_cancels() {
+        let mut host = Host::new(816., 640., 2.).unwrap();
+        for l in [
+            "control pen 0",
+            "pointer 1 pen down 100 100 10 p=0.5",
+            "pointer 1 pen move 900 120 12 p=0.6",
+            "predict 1 12 950,130",
+            "pointer 1 pen move 140 120 14 p=0.7",
+            "pointer 1 pen up 140 120 16 p=0.7",
+            "pointer 2 touch down 100 300 20",
+            "pointer 2 touch move 160 300 22",
+            "blur 24",
+        ] {
+            host.input(l).unwrap();
+        }
+        let ink = host.chart.ink();
+        assert_eq!(ink.strokes().len(), 1);
+        assert_eq!(
+            ink.strokes()[0].points.len(),
+            3,
+            "captured outside the canvas"
+        );
+        assert!(ink.open_stroke().is_none(), "blur cancelled the touch");
+        assert!(host.ink_state().contains("\"can_undo\":true"));
+    }
+
+    #[test]
+    fn bundled_fixtures_match_through_the_web_host() {
+        for (name, script, expected) in replay::FIXTURES {
+            let mut host = Host::new(replay::VIEW.0, replay::VIEW.1, 1.).unwrap();
+            assert_eq!(host.chart.page_size().0, replay::PAGE_WIDTH, "{name}");
+            for l in replay::parse_script(script).unwrap() {
+                host.input(&l.to_string()).unwrap();
+            }
+            let want: serde_json::Value = serde_json::from_str(expected).unwrap();
+            replay::compare(&want, &replay::ink_summary(&host.chart), 1e-3)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
     }
 }

@@ -5,19 +5,32 @@ import UIKit
 /// UIKit host: a UIView that shows the engine's software-rendered frame as
 /// its layer contents and forwards native input as portable samples.
 ///
-/// - Finger tap selects a word; a hardware-keyboard Z toggles zoom.
+/// - Finger tap selects a word; a hardware-keyboard Z toggles zoom, and the
+///   shared ink shortcuts work from a hardware keyboard.
 /// - UIPinchGestureRecognizer sends one fractional sample per change, with
 ///   its own focal point and time (product of the steps = gesture scale).
-/// - One- or two-finger pan (and trackpad scroll) pans.
-/// - Apple Pencil draws ink: force / maximumPossibleForce is the pressure.
-///   Coalesced touches are sent as one ordered batch per event; predicted
-///   touches stay in Swift (not sent; predicted samples are M1 stylus and ink).
+/// - Pan (and trackpad scroll) pans: one or two fingers with the Select
+///   tool, two fingers with an ink tool (one finger draws then).
+/// - Every touch is also sent as pointer samples (M1): Apple Pencil is a pen
+///   with pressure (force / maximumPossibleForce), altitude and azimuth;
+///   a finger is a touch with no pressure (the ordinary path). The id is the
+///   UITouch's identity, stable from began to ended. Coalesced touches are
+///   sent as one ordered batch per event, each with its own timestamp;
+///   predicted touches go to the engine as display-only points. The engine
+///   decides what draws: a pencil always does, a finger only with an ink
+///   tool, and a finger after the pencil is treated as a resting palm.
+///   UIKit keeps delivering a touch to this view after it leaves the bounds,
+///   which is the capture the engine asks for. The engine's tap/pan fallback
+///   is off because the recognizers above already do that.
+/// - Resigning active (app switch, Control Center) cancels open strokes.
 /// - A CADisplayLink exists only while the engine wants frames.
 @MainActor
 public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
     public let controller: ChartController
     private var link: CADisplayLink?
     private var pinch = PinchTracker()
+    private var panRecognizer: UIPanGestureRecognizer?
+    private var tapRecognizer: UITapGestureRecognizer?
     private let errorLabel = UILabel()
     private lazy var accessibility = ChartAccessibility(view: self)
 
@@ -42,6 +55,9 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
             g.delegate = self
             addGestureRecognizer(g)
         }
+        panRecognizer = pan
+        tapRecognizer = tap
+        controller.setPointerFallback(false)
 
         errorLabel.textColor = .systemRed
         errorLabel.numberOfLines = 0
@@ -65,6 +81,27 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
             self?.errorLabel.text = message
             self?.errorLabel.isHidden = message == nil
         }
+        let previous = controller.onInkChanged
+        controller.onInkChanged = { [weak self] in
+            previous()
+            self?.inkToolChanged()
+        }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(resignedActive),
+            name: UIApplication.willResignActiveNotification, object: nil
+        )
+    }
+
+    /// With an ink tool one finger draws, so taps and one-finger pans are
+    /// left to the engine and pan needs two fingers.
+    private func inkToolChanged() {
+        let select = controller.tool == .select
+        panRecognizer?.minimumNumberOfTouches = select ? 1 : 2
+        tapRecognizer?.isEnabled = select
+    }
+
+    @objc private func resignedActive() {
+        controller.cancelPointers()
     }
 
     @available(*, unavailable)
@@ -142,40 +179,69 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
         if t != .zero { controller.pan(dx: t.x, dy: t.y, time: ChartController.now()) }
     }
 
-    // MARK: Apple Pencil
+    // MARK: Pointers (Apple Pencil and fingers)
 
-    private func samples(_ touches: Set<UITouch>, _ event: UIEvent?, _ phase: StylusPhase) -> [StylusSample] {
-        var out: [StylusSample] = []
-        for touch in touches where touch.type == .pencil {
-            let batch = phase == .moved ? (event?.coalescedTouches(for: touch) ?? [touch]) : [touch]
-            for t in batch {
-                let p = t.preciseLocation(in: self)
-                let pressure = PencilPressure.pressure(
-                    force: Double(t.force), maximumPossibleForce: Double(t.maximumPossibleForce)
-                )
-                out.append(StylusSample(x: p.x, y: p.y, pressure: pressure, phase: phase, time: t.timestamp))
+    private static func id(_ touch: UITouch) -> UInt64 {
+        UInt64(UInt(bitPattern: ObjectIdentifier(touch).hashValue))
+    }
+
+    private func sample(_ t: UITouch, id: UInt64, phase: PointerPhase) -> PointerSample {
+        let p = t.preciseLocation(in: self)
+        let pencil = t.type == .pencil
+        return PointerSample(
+            id: id, kind: pencil ? .pen : .touch, phase: phase, x: p.x, y: p.y, time: t.timestamp,
+            pressure: pencil
+                ? PencilPressure.pressure(force: Double(t.force), maximumPossibleForce: Double(t.maximumPossibleForce))
+                : nil,
+            altitude: pencil ? Double(t.altitudeAngle) : nil,
+            azimuth: pencil ? Double(t.azimuthAngle(in: self)) : nil,
+            eraser: false
+        )
+    }
+
+    /// One ordered batch for this event: for each touch its coalesced
+    /// samples (moves), the last one carrying `phase`.
+    private func samples(_ touches: Set<UITouch>, _ event: UIEvent?, _ phase: PointerPhase) -> [PointerSample] {
+        var out: [PointerSample] = []
+        for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
+            let id = Self.id(touch)
+            let coalesced = phase == .down ? [] : (event?.coalescedTouches(for: touch) ?? [])
+            for t in coalesced.dropLast() {
+                out.append(sample(t, id: id, phase: .move))
             }
+            out.append(sample(coalesced.last ?? touch, id: id, phase: phase))
         }
         return out
     }
 
+    private func sendPredictions(_ touches: Set<UITouch>, _ event: UIEvent?) {
+        for touch in touches {
+            let predicted = event?.predictedTouches(for: touch) ?? []
+            guard let last = predicted.last else { continue }
+            controller.predicted(
+                id: Self.id(touch), points: predicted.map { $0.preciseLocation(in: self) }, time: last.timestamp
+            )
+        }
+    }
+
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        controller.stylus(samples(touches, event, .began))
+        controller.pointer(samples(touches, event, .down))
         super.touchesBegan(touches, with: event)
     }
 
     public override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        controller.stylus(samples(touches, event, .moved))
+        controller.pointer(samples(touches, event, .move))
+        sendPredictions(touches, event)
         super.touchesMoved(touches, with: event)
     }
 
     public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        controller.stylus(samples(touches, event, .ended))
+        controller.pointer(samples(touches, event, .up))
         super.touchesEnded(touches, with: event)
     }
 
     public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        controller.stylus(samples(touches, event, .cancelled))
+        controller.pointer(samples(touches, event, .cancel))
         super.touchesCancelled(touches, with: event)
     }
 
@@ -184,10 +250,17 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
     public override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         var handled = false
         for press in presses {
-            guard let key = press.key, key.modifierFlags.intersection([.command, .control, .alternate]).isEmpty,
-                  key.charactersIgnoringModifiers.lowercased() == "z" else { continue }
-            controller.key("z", time: press.timestamp)
-            handled = true
+            guard let key = press.key else { continue }
+            let chars = key.charactersIgnoringModifiers.lowercased()
+            let command = key.modifierFlags.contains(.command)
+            let shift = key.modifierFlags.contains(.shift)
+            if key.modifierFlags.intersection([.command, .control, .alternate]).isEmpty, chars == "z" {
+                controller.key("z", time: press.timestamp)
+                handled = true
+            } else if key.modifierFlags.intersection([.control, .alternate]).isEmpty,
+                      controller.shortcut(chars, command: command, shift: shift).handled {
+                handled = true
+            }
         }
         if !handled { super.pressesBegan(presses, with: event) }
     }

@@ -28,6 +28,9 @@ struct ContentView: View {
                 .navigationTitle("Stavro Graphics M0")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
+                    ToolbarItemGroup(placement: .topBarLeading) {
+                        InkControls(model: model)
+                    }
                     ToolbarItemGroup(placement: .primaryAction) {
                         Button { model.zoomOut() } label: { Label("Zoom Out", systemImage: "minus.magnifyingglass") }
                         Button { model.toggleZoom() } label: { Label("Zoom (Z)", systemImage: "1.magnifyingglass") }
@@ -50,6 +53,59 @@ struct ContentView: View {
                     defaultFilename: "Stavro-Graphics-M0-ipad"
                 ) { _ in exported = nil }
         }
+    }
+}
+
+/// Native ink controls: tool, colour, width, smoothing, undo, redo, clear.
+/// Apple Pencil always draws; a finger draws only with an ink tool.
+struct InkControls: View {
+    @ObservedObject var model: ChartModel
+
+    private static let tools: [(InkTool, String, String)] = [
+        (.select, "Select", "hand.point.up.left"),
+        (.pen, "Pen", "pencil.tip"),
+        (.highlighter, "Highlighter", "highlighter"),
+        (.eraser, "Eraser", "eraser"),
+    ]
+
+    var body: some View {
+        Picker("Tool", selection: Binding(get: { model.tool }, set: { model.setTool($0) })) {
+            ForEach(Self.tools.indices, id: \.self) { i in
+                Label(Self.tools[i].1, systemImage: Self.tools[i].2).tag(Self.tools[i].0)
+            }
+        }
+        .pickerStyle(.segmented)
+        Menu {
+            ForEach(Array(model.palette.enumerated()), id: \.offset) { i, c in
+                Button { model.setColor(c) } label: {
+                    Label("Colour \(i + 1)", systemImage: model.color == c ? "checkmark.circle.fill" : "circle.fill")
+                }
+                .tint(swatch(c))
+            }
+        } label: {
+            Label("Colour", systemImage: "circle.fill").foregroundStyle(model.color.map(swatch) ?? .primary)
+        }
+        Menu {
+            ForEach(model.widths, id: \.self) { w in
+                Button { model.setWidth(w) } label: {
+                    Label(String(format: "%g pt", w), systemImage: model.width == w ? "checkmark" : "lineweight")
+                }
+            }
+        } label: {
+            Label("Width", systemImage: "lineweight")
+        }
+        Toggle(isOn: Binding(get: { model.smoothing }, set: { model.setSmoothing($0) })) {
+            Label("Smoothing", systemImage: "scribble.variable")
+        }
+        Button { model.undo() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
+            .disabled(!model.canUndo)
+        Button { model.redo() } label: { Label("Redo", systemImage: "arrow.uturn.forward") }
+            .disabled(!model.canRedo)
+        Button(role: .destructive) { model.clearInk() } label: { Label("Clear", systemImage: "trash") }
+    }
+
+    private func swatch(_ c: InkColor) -> Color {
+        Color(red: Double(c.r) / 255, green: Double(c.g) / 255, blue: Double(c.b) / 255)
     }
 }
 

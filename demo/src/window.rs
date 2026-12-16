@@ -26,7 +26,7 @@
 use crate::chart::{ChartConfig, FixtureChart, Word, PRINT_LYRIC_SIZE};
 use crate::export::PRINT_WORD;
 use crate::host::Session;
-use crate::ink::{Control, Tool, PALETTE, WIDTHS};
+use crate::ink::Control;
 use crate::pointers::PointerRouter;
 use crate::replay::{self, Line};
 use crate::toolbar::{self, Toolbar};
@@ -288,33 +288,13 @@ impl Host {
 
     /// Keyboard shortcuts for the ink controls. Returns true if used.
     fn ink_key(&mut self, key: &str, ctrl: bool, shift: bool) -> bool {
-        let ink = self.session.chart().ink();
-        let c = match (key.to_ascii_lowercase().as_str(), ctrl) {
-            ("z", true) if shift => Control::Redo,
-            ("z", true) => Control::Undo,
-            ("y", true) => Control::Redo,
-            (_, true) => return false,
-            ("v", _) => Control::Tool(Tool::Select),
-            ("p", _) => Control::Tool(Tool::Pen),
-            ("h", _) => Control::Tool(Tool::Highlighter),
-            ("e", _) => Control::Tool(Tool::Eraser),
-            ("s", _) => Control::Smoothing(!ink.smoothing),
-            ("[", _) | ("]", _) => {
-                let i = WIDTHS.iter().position(|w| *w == ink.width).unwrap_or(1);
-                let j = if key == "[" {
-                    i.saturating_sub(1)
-                } else {
-                    (i + 1).min(WIDTHS.len() - 1)
-                };
-                Control::Width(WIDTHS[j])
+        match crate::ink::shortcut(self.session.chart().ink(), key, ctrl, shift) {
+            Some(c) => {
+                self.control(c);
+                true
             }
-            (d, _) if d.len() == 1 && ("1"..="4").contains(&d) => {
-                Control::Color(PALETTE[d.parse::<usize>().unwrap_or(1) - 1])
-            }
-            _ => return false,
-        };
-        self.control(c);
-        true
+            None => false,
+        }
     }
 
     fn request_redraw(&self) {

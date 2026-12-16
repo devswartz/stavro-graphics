@@ -16,6 +16,7 @@ use stavro_graphics::{dispatch, Event, Point, Rect, View};
 use stavro_graphics_demo::chart::{
     FixtureChart, IPAD_PORTRAIT, MAC_WINDOW, PRINT, PRINT_LYRIC_SIZE,
 };
+use stavro_graphics_demo::replay;
 use stavro_graphics_skia::FontBook;
 use std::time::Duration;
 
@@ -145,12 +146,28 @@ pub fn dump(book: &FontBook, target: &str) -> Result<Value, String> {
             "chart": snapshot(&host.chart),
         }));
     }
+    // Ink: every bundled replay fixture through the web host's own input
+    // path, checked against its expected file here and compared with the
+    // desktop dump by diff.mjs.
+    let mut ink = Vec::new();
+    for (name, script, expected) in replay::FIXTURES {
+        let mut host = Host::new(replay::VIEW.0, replay::VIEW.1, 1.)?;
+        for line in replay::parse_script(script)? {
+            host.input(&line.to_string())?;
+        }
+        let got = replay::ink_summary(&host.chart);
+        let want: Value =
+            serde_json::from_str(expected).map_err(|e| format!("{name}.ink.json: {e}"))?;
+        replay::compare(&want, &got, 1e-3).map_err(|e| format!("replay {name}: {e}"))?;
+        ink.push(json!({ "case": name, "ink": got }));
+    }
     Ok(json!({
         "schema": 1,
         "target": target,
         "word": WORD,
         "cases": cases,
         "density": density,
+        "ink": ink,
     }))
 }
 

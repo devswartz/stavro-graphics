@@ -21,6 +21,7 @@ const web = JSON.parse(fs.readFileSync(b, "utf8"));
 
 // Category of a numeric path, for the report.
 function category(p) {
+  if (/^\$?\.?ink\[/.test(p) || /\.ink\[/.test(p)) return "ink replay (page units)";
   if (/\.lines\[\d+\]\.baselines/.test(p)) return "baselines";
   if (/\.chords\[\d+\]\.at/.test(p)) return "chord anchors";
   if (/\.staff\.(quarter|half)\.origin/.test(p)) return "notehead origins";

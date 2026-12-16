@@ -635,3 +635,32 @@ impl Ink {
         }
     }
 }
+
+/// The ink keyboard shortcuts every desktop host shares: V P H E pick the
+/// tool, 1-4 a colour, `[` `]` step the width, S toggles smoothing, and
+/// `command` (Ctrl, or Cmd on macOS) + Z / Shift+Z / Y undo and redo.
+/// `None` when `key` is not an ink shortcut.
+pub fn shortcut(ink: &Ink, key: &str, command: bool, shift: bool) -> Option<Control> {
+    Some(match (key.to_ascii_lowercase().as_str(), command) {
+        ("z", true) if shift => Control::Redo,
+        ("z", true) => Control::Undo,
+        ("y", true) => Control::Redo,
+        (_, true) => return None,
+        ("v", _) => Control::Tool(Tool::Select),
+        ("p", _) => Control::Tool(Tool::Pen),
+        ("h", _) => Control::Tool(Tool::Highlighter),
+        ("e", _) => Control::Tool(Tool::Eraser),
+        ("s", _) => Control::Smoothing(!ink.smoothing),
+        (k @ ("[" | "]"), _) => {
+            let i = WIDTHS.iter().position(|w| *w == ink.width).unwrap_or(1);
+            let j = if k == "[" {
+                i.saturating_sub(1)
+            } else {
+                (i + 1).min(WIDTHS.len() - 1)
+            };
+            Control::Width(WIDTHS[j])
+        }
+        (d @ ("1" | "2" | "3" | "4"), _) => Control::Color(PALETTE[d.parse::<usize>().ok()? - 1]),
+        _ => return None,
+    })
+}

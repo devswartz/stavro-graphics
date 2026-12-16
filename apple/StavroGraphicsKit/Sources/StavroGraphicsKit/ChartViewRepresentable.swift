@@ -8,6 +8,14 @@ public final class ChartModel: ObservableObject {
     public let controller: ChartController?
     @Published public private(set) var error: String?
     @Published public private(set) var zoomPercent = 100
+    @Published public private(set) var tool: InkTool = .select
+    @Published public private(set) var color: InkColor?
+    @Published public private(set) var width: Double = 2
+    @Published public private(set) var smoothing = false
+    @Published public private(set) var canUndo = false
+    @Published public private(set) var canRedo = false
+    public let palette = penPalette()
+    public let widths = penWidths()
 
     public init(page: PageWidth) {
         do {
@@ -16,6 +24,27 @@ public final class ChartModel: ObservableObject {
             controller = nil
             self.error = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
         }
+        // Set before the view exists; ChartUIView chains its own handler.
+        controller?.onInkChanged = { [weak self] in self?.refreshInk() }
+        refreshInk()
+    }
+
+    public func setTool(_ t: InkTool) { controller?.control(.tool(tool: t)) }
+    public func setColor(_ c: InkColor) { controller?.control(.color(r: c.r, g: c.g, b: c.b)) }
+    public func setWidth(_ w: Double) { controller?.control(.width(width: w)) }
+    public func setSmoothing(_ on: Bool) { controller?.control(.smoothing(on: on)) }
+    public func undo() { controller?.control(.undo) }
+    public func redo() { controller?.control(.redo) }
+    public func clearInk() { controller?.control(.clear) }
+
+    private func refreshInk() {
+        guard let s = controller?.state() else { return }
+        tool = s.tool
+        color = s.penColor
+        width = s.penWidth
+        smoothing = s.smoothing
+        canUndo = s.canUndo
+        canRedo = s.canRedo
     }
 
     public func zoomIn() { controller?.zoomIn(); refresh() }

@@ -5,7 +5,19 @@ import QuartzCore
 /// AppKit host: an NSView that shows the engine's software-rendered frame as
 /// its layer contents and forwards native input as portable samples.
 ///
-/// - Mouse click selects a word; Z toggles zoom.
+/// - Mouse and tablet input are pointer samples (M1), pointer id 0. A mouse
+///   is the ordinary path (no pressure): with the Select tool a click
+///   selects a word and a drag pans, with an ink tool it draws. A tablet pen
+///   (NSEvent subtype .tabletPoint) is a pen with `NSEvent.pressure`, and
+///   its eraser end (from tabletProximity) erases. Tilt is not sent: AppKit
+///   reports it as an x/y vector, not altitude/azimuth, and M1 does not use
+///   it. Every drag event is sent; the app turns off AppKit's mouse
+///   coalescing so a fast curve arrives at the device rate. AppKit keeps
+///   sending drags to this view outside its bounds until the button lifts,
+///   which is the capture the engine asks for.
+/// - Z toggles zoom; V P H E, 1-4, [ ], S and Cmd+Z / Cmd+Shift+Z / Cmd+Y
+///   are the shared ink shortcuts.
+/// - The window resigning key cancels open strokes.
 /// - Trackpad magnify sends its fractional factor and focal point per event.
 /// - Scroll (trackpad or wheel) pans.
 /// - Backing-scale changes (moving between displays) re-render at the new
@@ -18,6 +30,8 @@ public final class ChartNSView: NSView {
     private var link: CADisplayLink?
     private let errorLabel = NSTextField(wrappingLabelWithString: "")
     private lazy var accessibility = ChartAccessibility(view: self)
+    private var penEraser = false
+    private var resignObserver: NSObjectProtocol?
 
     public init(controller: ChartController) {
         self.controller = controller
@@ -77,6 +91,14 @@ public final class ChartNSView: NSView {
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+        resignObserver = window.map { w in
+            NotificationCenter.default.addObserver(
+                forName: NSWindow.didResignKeyNotification, object: w, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { _ = self?.controller.cancelPointers() }
+            }
+        }
         if window == nil {
             controller.detach()
         } else {
@@ -92,15 +114,56 @@ public final class ChartNSView: NSView {
         convert(event.locationInWindow, from: nil) // flipped: origin top-left
     }
 
+    private func sample(_ event: NSEvent, _ phase: PointerPhase) -> PointerSample {
+        let p = point(event)
+        let pen = event.subtype == .tabletPoint
+        return PointerSample(
+            id: 0, kind: pen ? .pen : .mouse, phase: phase, x: p.x, y: p.y, time: event.timestamp,
+            pressure: pen ? Double(event.pressure) : nil, altitude: nil, azimuth: nil,
+            eraser: pen && penEraser
+        )
+    }
+
     public override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        controller.click(at: point(event), time: event.timestamp)
+        controller.pointer([sample(event, .down)])
+    }
+
+    public override func mouseDragged(with event: NSEvent) {
+        controller.pointer([sample(event, .move)])
+    }
+
+    public override func mouseUp(with event: NSEvent) {
+        controller.pointer([sample(event, .up)])
+    }
+
+    public override func tabletProximity(with event: NSEvent) {
+        penEraser = event.isEnteringProximity && event.pointingDeviceType == .eraser
+    }
+
+    /// Cmd+Z / Cmd+Shift+Z / Cmd+Y reach the view here when no menu item
+    /// claims them.
+    public override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard window?.firstResponder === self,
+              event.modifierFlags.intersection([.command, .control, .option]) == .command,
+              let chars = event.charactersIgnoringModifiers?.lowercased()
+        else { return super.performKeyEquivalent(with: event) }
+        if controller.shortcut(chars, command: true, shift: event.modifierFlags.contains(.shift)).handled {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
     }
 
     public override func keyDown(with event: NSEvent) {
         let mods = event.modifierFlags.intersection([.command, .control, .option])
-        if mods.isEmpty, event.charactersIgnoringModifiers?.lowercased() == "z" {
+        let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if mods.isEmpty, chars == "z" {
             controller.key("z", time: event.timestamp)
+        } else if event.modifierFlags.intersection([.control, .option]).isEmpty,
+                  controller.shortcut(
+                      chars, command: mods.contains(.command), shift: event.modifierFlags.contains(.shift)
+                  ).handled {
+            return
         } else {
             super.keyDown(with: event)
         }

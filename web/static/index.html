@@ -10,6 +10,11 @@
   header { padding: 6px 12px; display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap; }
   header h1 { font-size: 15px; margin: 0; }
   #status.error { color: #b22234; font-weight: 600; }
+  #toolbar { display: flex; gap: 4px; padding: 4px 12px; flex-wrap: wrap; align-items: center; }
+  #toolbar button { font: inherit; padding: 3px 8px; border: 1px solid #9a968f; background: #f6f5f2; border-radius: 4px; }
+  #toolbar button[aria-pressed="true"] { background: #20272f; color: #fff; }
+  #toolbar .swatch { width: 26px; height: 22px; }
+  #toolbar .sep { width: 10px; }
   #chart { flex: 1; width: 100%; min-height: 0; display: block; touch-action: none; outline: none; }
 </style>
 </head>
@@ -17,8 +22,28 @@
 <header>
   <h1>Stavro Graphics M0</h1>
   <span id="status">Loading…</span>
-  <span>Click or tap a word to select it · ctrl-wheel or pinch to zoom · Z toggles 100%/125% · scroll or drag to pan</span>
+  <span>Write with a pen, mouse or finger · Select tool: click a word, drag to pan · ctrl-wheel or pinch to zoom · Z toggles 100%/125%</span>
 </header>
+<div id="toolbar" role="toolbar" aria-label="Ink">
+  <button data-line="select" data-key="v" aria-pressed="true" title="Select (V)">Select</button>
+  <button data-line="pen" data-key="p" aria-pressed="false" title="Pen (P)">Pen</button>
+  <button data-line="highlighter" data-key="h" aria-pressed="false" title="Highlighter (H)">Highlighter</button>
+  <button data-line="eraser" data-key="e" aria-pressed="false" title="Eraser (E)">Eraser</button>
+  <span class="sep"></span>
+  <button class="swatch" data-line="color 178,34,52" data-key="1" aria-pressed="true" title="Red (1)" style="background:#b22234"></button>
+  <button class="swatch" data-line="color 24,84,160" data-key="2" aria-pressed="false" title="Blue (2)" style="background:#1854a0"></button>
+  <button class="swatch" data-line="color 32,39,47" data-key="3" aria-pressed="false" title="Ink (3)" style="background:#20272f"></button>
+  <button class="swatch" data-line="color 40,140,70" data-key="4" aria-pressed="false" title="Green (4)" style="background:#288c46"></button>
+  <span class="sep"></span>
+  <button data-line="width 1" aria-pressed="false" title="Thin ([)">Thin</button>
+  <button data-line="width 2" aria-pressed="true" title="Medium">Medium</button>
+  <button data-line="width 4" aria-pressed="false" title="Thick (])">Thick</button>
+  <button data-line="smooth" aria-pressed="false" title="Smoothing (S)">Smooth</button>
+  <span class="sep"></span>
+  <button data-line="undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
+  <button data-line="redo" title="Redo (Ctrl+Y)" disabled>Redo</button>
+  <button data-line="clear" title="Clear">Clear</button>
+</div>
 <canvas id="chart" tabindex="0" aria-label="Stavro Graphics M0 chart"></canvas>
 <script src="app.js"></script>
 <script src="stavro-graphics-web.js"></script>

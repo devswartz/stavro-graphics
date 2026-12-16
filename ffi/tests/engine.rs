@@ -385,3 +385,146 @@ fn bundled_fonts_load_through_the_platform_font_manager() {
     assert!(fonts.iter().all(|f| f.glyphs > 10));
     assert!(library_version().starts_with("stavro-graphics-ffi 0."));
 }
+
+#[test]
+fn bundled_replay_fixtures_match_through_the_engine() {
+    let fixtures = replay_fixtures();
+    assert_eq!(fixtures.len(), 3);
+    for f in fixtures {
+        let e = engine(PageWidth::Fixed { width: 768. }, 816., 640., 1.);
+        e.replay(f.script.clone()).expect("replays");
+        let got = e.ink_summary();
+        assert_eq!(
+            compare_ink(f.expected.clone(), got.clone()),
+            None,
+            "{}",
+            f.name
+        );
+        assert!(compare_ink(f.expected, "{\"strokes\":[]}".into()).is_some());
+    }
+    assert!(compare_ink("{".into(), "{}".into()).is_some());
+}
+
+fn strokes(e: &ChartEngine) -> Vec<serde_json::Value> {
+    let v: serde_json::Value = serde_json::from_str(&e.ink_summary()).unwrap();
+    v["strokes"].as_array().unwrap().clone()
+}
+
+fn line(
+    id: u64,
+    kind: PointerKind,
+    a: (f64, f64),
+    b: (f64, f64),
+    t0: f64,
+    pressure: Option<f64>,
+) -> Vec<PointerSample> {
+    (0..=10)
+        .map(|i| {
+            let f = i as f64 / 10.;
+            PointerSample {
+                id,
+                kind,
+                phase: match i {
+                    0 => PointerPhase::Down,
+                    10 => PointerPhase::Up,
+                    _ => PointerPhase::Move,
+                },
+                x: a.0 + (b.0 - a.0) * f,
+                y: a.1 + (b.1 - a.1) * f,
+                time: t0 + f * 0.1,
+                pressure: pressure.map(|p| p * f + 0.1),
+                altitude: pressure.map(|_| 1.),
+                azimuth: pressure.map(|_| 0.5),
+                eraser: false,
+            }
+        })
+        .collect()
+}
+
+/// The same paths the Swift ControllerTests drive (pen vs mouse/finger,
+/// predictions, cancel, shortcuts).
+#[test]
+fn pen_and_no_pen_paths_predictions_cancel_and_shortcuts() {
+    let e = engine(PageWidth::MacWindow, 800., 600., 1.);
+    e.set_pointer_fallback(false);
+    let s = line(
+        7,
+        PointerKind::Pen,
+        (100., 100.),
+        (900., 120.),
+        1.,
+        Some(0.8),
+    );
+    assert!(e.pointer(s[..1].to_vec()).capture, "a pen always writes");
+    e.pointer(s[1..].to_vec());
+    assert_eq!(strokes(&e).len(), 1);
+    assert!(state(&e).can_undo);
+    assert_eq!(state(&e).active_pointers, 0);
+
+    let e = engine(PageWidth::MacWindow, 800., 600., 1.);
+    e.pointer(line(
+        0,
+        PointerKind::Mouse,
+        (100., 100.),
+        (200., 100.),
+        1.,
+        None,
+    ));
+    assert_eq!(strokes(&e).len(), 0, "Select: the mouse does not ink");
+    e.control(InkControl::Tool { tool: InkTool::Pen });
+    e.pointer(line(
+        0,
+        PointerKind::Mouse,
+        (100., 200.),
+        (200., 200.),
+        2.,
+        None,
+    ));
+    e.pointer(line(
+        5,
+        PointerKind::Touch,
+        (100., 300.),
+        (200., 300.),
+        3.,
+        None,
+    ));
+    assert_eq!(strokes(&e).len(), 2);
+    e.control(InkControl::Undo);
+    assert_eq!(strokes(&e).len(), 1);
+    assert!(state(&e).can_redo);
+
+    let s = line(
+        3,
+        PointerKind::Pen,
+        (100., 100.),
+        (300., 100.),
+        1.,
+        Some(0.5),
+    );
+    let a = engine(PageWidth::MacWindow, 800., 600., 1.);
+    a.pointer(s[..5].to_vec());
+    a.predicted(3, vec![ViewPoint { x: 400., y: 400. }], 1.05);
+    a.pointer(s[5..].to_vec());
+    let b = engine(PageWidth::MacWindow, 800., 600., 1.);
+    b.pointer(s.clone());
+    assert_eq!(strokes(&a), strokes(&b));
+    let c = line(
+        4,
+        PointerKind::Pen,
+        (100., 300.),
+        (300., 300.),
+        3.,
+        Some(0.5),
+    );
+    a.pointer(c[..4].to_vec());
+    a.cancel_pointers(3.1);
+    assert_eq!(strokes(&a).len(), 1);
+    assert_eq!(state(&a).active_pointers, 0);
+
+    let e = engine(PageWidth::MacWindow, 800., 600., 1.);
+    assert!(e.shortcut("p".into(), false, false).handled);
+    assert_eq!(state(&e).tool, InkTool::Pen);
+    assert!(e.shortcut("]".into(), false, false).handled);
+    assert_eq!(Some(&state(&e).pen_width), pen_widths().last());
+    assert!(!e.shortcut("q".into(), false, false).handled);
+}

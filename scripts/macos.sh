@@ -95,6 +95,8 @@ package() {
   tar -C "$(dirname "$app")" -czf "$archive" "$(basename "$app")"
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT
+  # M1: the bundled ink recordings, replayed through the app's own engine.
+  "$app/Contents/MacOS/Stavro Graphics M0" --replay-check
   (cd "$tmp" && "$app/Contents/MacOS/Stavro Graphics M0" --export-pdf "$pdf" >"$tmp/placements.json")
   validate "$pdf" "$tmp/placements.json"
   echo "Archive: $archive"
@@ -122,7 +124,10 @@ smoke() {
   target_dir="${CARGO_TARGET_DIR:-$root/target}"
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT
-  # Fails (non-zero) if the script's checks fail or the app requested any idle frame.
+  # The bundled ink fixtures, replayed headless.
+  (cd "$tmp" && "$target_dir/release/stavro-graphics-demo" --replay-check)
+  # Fails (non-zero) if the script's checks fail (including the ink fixture
+  # replay through the window) or the app requested any idle frame.
   (cd "$tmp" && "$target_dir/release/stavro-graphics-demo" --smoke) | tee "$smoke_json"
   test -s "$smoke_json"
 }

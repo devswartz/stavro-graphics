@@ -1,4 +1,4 @@
-// Stavro Graphics M0 web page glue. The Rust host (web/src/web.rs) owns the
+// Stavro Graphics web page glue (M0 chart, M1 ink). The Rust host (web/src/web.rs) owns the
 // view, layout and drawing; this file only queues input as text lines (CSS
 // pixels, performance.now() milliseconds) and copies finished frames to the
 // canvas. Line formats are parsed by web/src/host.rs.
@@ -16,6 +16,11 @@
   // stavro.metrics). They only record; nothing here schedules frames.
   const pendingInputs = []; // performance.now() of input not yet presented
   const latencyMs = []; // input event -> its frame copied to the canvas
+  let pendingInk = null; // performance.now() of the first pointer sample not yet presented
+  const inkLatencyMs = []; // pointer sample -> its frame copied to the canvas
+  let pointerLines = 0;
+  let coalescedExtra = 0; // samples that arrived only through getCoalescedEvents()
+  let predictedLines = 0;
   const frameMs = []; // input drained -> frame copied (handle + raster + copy)
   let tickAt = 0;
   let wasmHeapBytes = 0;
@@ -31,6 +36,10 @@
       queue.push(line);
     }
     if (!line.startsWith("resize ")) pendingInputs.push(performance.now());
+    if (line.startsWith("pointer ")) {
+      pointerLines += 1;
+      if (pendingInk === null) pendingInk = performance.now();
+    }
     delete document.body.dataset.idle;
     if (resume) {
       const r = resume;
@@ -46,6 +55,17 @@
     if (!failed && page) {
       status.textContent = `Renderer: CPU Skia raster (wasm) · page ${page[0]} pt · devicePixelRatio ${devicePixelRatio} · ${frames} frames`;
     }
+  }
+
+  let inkState = null;
+  const summaryWaiters = [];
+  const toolbar = document.getElementById("toolbar");
+  for (const b of toolbar.querySelectorAll("button[data-line]")) {
+    b.addEventListener("click", () => {
+      const l = b.dataset.line;
+      push(`control ${l === "smooth" ? `smooth ${inkState && inkState.smoothing ? "off" : "on"}` : l} ${performance.now()}`);
+      canvas.focus();
+    });
   }
 
   window.stavro = {
@@ -84,6 +104,8 @@
       frameMs.push(done - tickAt);
       if (pendingInputs.length) latencyMs.push(done - pendingInputs[0]);
       pendingInputs.length = 0;
+      if (pendingInk !== null) inkLatencyMs.push(done - pendingInk);
+      pendingInk = null;
       frames += 1;
       wasmHeapBytes = heap.buffer.byteLength;
       document.body.dataset.frames = String(frames);
@@ -95,9 +117,42 @@
         frames,
         frameMs: frameMs.slice(),
         latencyMs: latencyMs.slice(),
+        inkLatencyMs: inkLatencyMs.slice(),
+        pointerLines,
+        coalescedExtra,
+        predictedLines,
         wasmHeapBytes,
         jsHeapUsedBytes: m ? m.usedJSHeapSize : null,
       };
+    },
+    // The Rust host reports the ink controls' state after each change.
+    ink(state) {
+      inkState = state;
+      for (const b of toolbar.querySelectorAll("button[data-line]")) {
+        const [kind, value] = b.dataset.line.split(" ");
+        let on = false;
+        if (kind === "select" || kind === "pen" || kind === "highlighter" || kind === "eraser") on = state.tool === kind;
+        else if (kind === "color") on = value === state.color.slice(0, 3).join(",");
+        else if (kind === "width") on = Number(value) === state.width;
+        else if (kind === "smooth") on = state.smoothing;
+        if (b.hasAttribute("aria-pressed")) b.setAttribute("aria-pressed", String(on));
+        if (kind === "undo") b.disabled = !state.can_undo;
+        if (kind === "redo") b.disabled = !state.can_redo;
+      }
+      document.body.dataset.tool = state.tool;
+    },
+    inkState() { return inkState; },
+    // Test hook: queue a request for the committed ink (replay summary).
+    requestSummary() {
+      return new Promise((resolve) => { summaryWaiters.push(resolve); push("ink-summary"); });
+    },
+    summary(v) {
+      const w = summaryWaiters.shift();
+      if (w) w(v);
+    },
+    // Queue raw replay lines (tests and recorded sessions).
+    replay(text) {
+      for (const l of text.split("\n").map((x) => x.trim())) if (l && !l.startsWith("#")) push(l);
     },
     fail(message) {
       failed = true;
@@ -120,55 +175,78 @@
       "change", () => { resized(); watchRatio(); }, { once: true });
   })();
 
-  // Pointer: a tap or click selects, one-finger drag pans, two fingers pinch.
-  const pointers = new Map(); // id -> { start, last }
-  let moved = false;
+  // Pointer: every sample goes to the Rust host as a `pointer` line with its
+  // id, device, timestamp, pressure (pens only: a mouse reports a fixed 0.5
+  // and most touch screens a fixed value), tilt and eraser button. Moves
+  // expand getCoalescedEvents() so every sample between two frames arrives
+  // in order; getPredictedEvents() feeds the display-only predicted tail.
+  // The host's router decides: the view claims a contact (ink) and we keep
+  // pointer capture on it, or it falls back to tap-to-select and drag-to-pan.
+  // Two touch contacts also pinch-zoom here, as before.
+  const touches = new Map(); // touch pointerId -> last point
   let pinch = null;
   function pinchState() {
-    const [a, b] = [...pointers.values()].map((p) => p.last);
+    const [a, b] = [...touches.values()];
     return { d: Math.hypot(a[0] - b[0], a[1] - b[1]), m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] };
+  }
+  const kindOf = (e) => (e.pointerType === "pen" ? "pen" : e.pointerType === "touch" ? "touch" : "mouse");
+  const num = (v) => Math.round(v * 1000) / 1000;
+  function sampleLine(e, phase, ev) {
+    const [x, y] = local(ev);
+    let line = `pointer ${e.pointerId} ${kindOf(e)} ${phase} ${num(x)} ${num(y)} ${num(ev.timeStamp)}`;
+    if (e.pointerType === "pen") {
+      if (phase !== "up" && phase !== "cancel" && ev.pressure > 0) line += ` p=${num(ev.pressure)}`;
+      if (typeof ev.altitudeAngle === "number" && typeof ev.azimuthAngle === "number") {
+        line += ` tilt=${num(ev.altitudeAngle)},${num(ev.azimuthAngle)}`;
+      }
+      if (ev.buttons & 32 || ev.button === 5) line += " eraser";
+    }
+    return line;
   }
   canvas.addEventListener("pointerdown", (e) => {
     canvas.focus();
+    if (e.pointerType === "mouse" && e.button !== 0) return;
     canvas.setPointerCapture(e.pointerId);
-    const p = local(e);
-    pointers.set(e.pointerId, { start: p, last: p });
-    moved = pointers.size > 1;
-    pinch = pointers.size === 2 ? pinchState() : null;
+    push(sampleLine(e, "down", e));
+    if (e.pointerType === "touch") {
+      touches.set(e.pointerId, local(e));
+      pinch = touches.size === 2 ? pinchState() : null;
+    }
   });
   canvas.addEventListener("pointermove", (e) => {
-    const rec = pointers.get(e.pointerId);
-    if (!rec) return;
-    const p = local(e);
-    if (pointers.size === 1 && !moved) {
-      if (Math.hypot(p[0] - rec.start[0], p[1] - rec.start[1]) <= 4) return; // still a tap
-      moved = true;
+    if (!canvas.hasPointerCapture(e.pointerId)) return; // hover
+    const all = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+    const samples = all.length ? all : [e];
+    coalescedExtra += samples.length - 1;
+    for (const c of samples) push(sampleLine(e, "move", c));
+    const predicted = e.getPredictedEvents ? e.getPredictedEvents() : [];
+    if (predicted.length) {
+      predictedLines += 1;
+      push(`predict ${e.pointerId} ${num(e.timeStamp)} ` + predicted.map((p) => local(p).map(num).join(",")).join(" "));
     }
-    const prev = rec.last;
-    rec.last = p;
-    if (pointers.size === 2 && pinch) {
-      const next = pinchState();
-      if (pinch.d > 0 && next.d > 0 && next.d !== pinch.d) {
-        push(`zoom ${next.m[0]} ${next.m[1]} ${next.d / pinch.d} ${e.timeStamp}`);
+    if (e.pointerType === "touch" && touches.has(e.pointerId)) {
+      touches.set(e.pointerId, local(e));
+      if (touches.size === 2 && pinch) {
+        const next = pinchState();
+        if (pinch.d > 0 && next.d > 0 && next.d !== pinch.d) {
+          push(`zoom ${next.m[0]} ${next.m[1]} ${next.d / pinch.d} ${e.timeStamp}`);
+        }
+        push(`pan ${next.m[0] - pinch.m[0]} ${next.m[1] - pinch.m[1]} ${e.timeStamp}`);
+        pinch = next;
       }
-      push(`pan ${next.m[0] - pinch.m[0]} ${next.m[1] - pinch.m[1]} ${e.timeStamp}`);
-      pinch = next;
-    } else if (pointers.size === 1) {
-      push(`pan ${p[0] - prev[0]} ${p[1] - prev[1]} ${e.timeStamp}`);
     }
   });
-  function lift(e, cancelled) {
-    if (!pointers.has(e.pointerId)) return;
-    const p = local(e);
-    if (!cancelled && !moved && pointers.size === 1 && e.button === 0) {
-      push(`click ${p[0]} ${p[1]} ${e.timeStamp}`);
-    }
-    pointers.delete(e.pointerId);
-    pinch = pointers.size === 2 ? pinchState() : null;
-    if (pointers.size === 0) moved = false;
+  function lift(e, phase) {
+    if (e.pointerType === "mouse" && e.button !== 0 && phase === "up") return;
+    push(sampleLine(e, phase, e));
+    touches.delete(e.pointerId);
+    pinch = touches.size === 2 ? pinchState() : null;
   }
-  canvas.addEventListener("pointerup", (e) => lift(e, false));
-  canvas.addEventListener("pointercancel", (e) => lift(e, true));
+  canvas.addEventListener("pointerup", (e) => lift(e, "up"));
+  canvas.addEventListener("pointercancel", (e) => lift(e, "cancel"));
+  // Focus loss cancels every captured contact: no stroke is left open.
+  window.addEventListener("blur", () => { touches.clear(); pinch = null; push(`blur ${performance.now()}`); });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) push(`blur ${performance.now()}`); });
 
   // Wheel: ctrl-wheel (and trackpad pinch, which browsers report as
   // ctrl-wheel with fractional deltas) zooms about the pointer with the exact
@@ -185,8 +263,37 @@
   }, { passive: false });
 
   // Keys: one unmodified printable key press, no auto-repeat or composition.
+  // Ink shortcuts: V P H E tools, 1-4 colours, [ ] width, S smoothing,
+  // Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z or Ctrl+Y redo.
+  const TOOLS = { v: "select", p: "pen", h: "highlighter", e: "eraser" };
+  function shortcut(e) {
+    const k = e.key.toLowerCase();
+    if (e.ctrlKey || e.metaKey) {
+      if (k === "z") return e.shiftKey ? "redo" : "undo";
+      if (k === "y") return "redo";
+      return null;
+    }
+    if (e.altKey || e.shiftKey) return null;
+    if (TOOLS[k]) return TOOLS[k];
+    if (k === "s" && inkState) return `smooth ${inkState.smoothing ? "off" : "on"}`;
+    const b = toolbar.querySelector(`button[data-key="${k}"]`);
+    if (b) return b.dataset.line;
+    if ((k === "[" || k === "]") && inkState) {
+      const widths = [...toolbar.querySelectorAll("button[data-line^='width ']")].map((x) => Number(x.dataset.line.split(" ")[1]));
+      const i = Math.max(0, widths.indexOf(inkState.width));
+      return `width ${widths[Math.min(widths.length - 1, Math.max(0, i + (k === "]" ? 1 : -1)))]}`;
+    }
+    return null;
+  }
   canvas.addEventListener("keydown", (e) => {
-    if (e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.repeat || e.isComposing) return;
+    const c = shortcut(e);
+    if (c) {
+      e.preventDefault();
+      push(`control ${c} ${e.timeStamp}`);
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key.length !== 1 || /\s/.test(e.key)) return;
     push(`key ${e.key} ${e.timeStamp}`);
   });

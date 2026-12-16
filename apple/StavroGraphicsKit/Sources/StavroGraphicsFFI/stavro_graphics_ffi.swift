@@ -487,6 +487,22 @@ fileprivate final class UniffiHandleMap<T>: @unchecked Sendable {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterUInt8: FfiConverterPrimitive {
+    typealias FfiType = UInt8
+    typealias SwiftType = UInt8
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt8 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: UInt8, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
     typealias FfiType = UInt32
     typealias SwiftType = UInt32
@@ -629,9 +645,20 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 public protocol ChartEngineProtocol: AnyObject, Sendable {
     
     /**
+     * Cancel every contact (the window lost key status, the app moved to
+     * the background, `touchesCancelled`). Open strokes are dropped.
+     */
+    func cancelPointers(time: Double)  -> Reply
+    
+    /**
      * One completed primary click or tap at a view point.
      */
     func click(x: Double, y: Double, time: Double)  -> Reply
+    
+    /**
+     * Apply an ink control.
+     */
+    func control(control: InkControl)  -> Reply
     
     /**
      * Write the Letter print sheet (100% above, 125% with a selected word
@@ -646,6 +673,11 @@ public protocol ChartEngineProtocol: AnyObject, Sendable {
     func frame(time: Double)  -> Reply
     
     /**
+     * The ink as the JSON every target compares after a replay.
+     */
+    func inkSummary()  -> String
+    
+    /**
      * One unmodified key press (not auto-repeat). The demo uses "z".
      */
     func key(key: String, time: Double)  -> Reply
@@ -656,9 +688,29 @@ public protocol ChartEngineProtocol: AnyObject, Sendable {
     func pan(dx: Double, dy: Double, time: Double)  -> Reply
     
     /**
+     * Pointer samples (mouse, touch, pen), routed in the given order. A
+     * down inside the view that the chart claims (ink) sets
+     * [Reply::capture]; every later sample of that contact is drawn, also
+     * outside the view. Unclaimed contacts fall back to click and drag-pan
+     * unless [ChartEngine::set_pointer_fallback] turned that off.
+     */
+    func pointer(samples: [PointerSample])  -> Reply
+    
+    /**
+     * Predicted continuation of contact `id` (UIKit `predictedTouches`).
+     * Drawn until the next sample, never committed to a stroke.
+     */
+    func predicted(id: UInt64, points: [ViewPoint], time: Double)  -> Reply
+    
+    /**
      * Render the current state to an RGBA frame at the view's pixel size.
      */
     func render() throws  -> Frame
+    
+    /**
+     * Replay a recorded input script (the `assets/replay/\*.txt` format).
+     */
+    func replay(script: String) throws  -> Reply
     
     /**
      * The view's size or backing scale changed. Document zoom and pan are
@@ -666,12 +718,21 @@ public protocol ChartEngineProtocol: AnyObject, Sendable {
      */
     func resize(viewWidth: Double, viewHeight: Double, deviceScale: Double) throws  -> Reply
     
-    func state() throws  -> EngineState
+    /**
+     * Tap-to-click and drag-to-pan for contacts the chart does not claim.
+     * On by default (AppKit mouse); UIKit hosts turn it off and keep their
+     * gesture recognizers.
+     */
+    func setPointerFallback(on: Bool) 
     
     /**
-     * Committed stylus samples, dispatched in the given order.
+     * The shared ink keyboard shortcuts (V P H E, 1-4, `[` `]`, S, and
+     * Cmd+Z / Cmd+Shift+Z / Cmd+Y). `handled` is false when `key` is not
+     * one, so the host can pass the event on.
      */
-    func stylus(samples: [StylusSample])  -> Reply
+    func shortcut(key: String, command: Bool, shift: Bool)  -> Reply
+    
+    func state() throws  -> EngineState
     
     /**
      * Chart text with view-point bounds, in reading order (accessibility).
@@ -757,6 +818,20 @@ public convenience init(page: PageWidth, viewWidth: Double, viewHeight: Double, 
 
     
     /**
+     * Cancel every contact (the window lost key status, the app moved to
+     * the background, `touchesCancelled`). Open strokes are dropped.
+     */
+open func cancelPointers(time: Double) -> Reply  {
+    return try!  FfiConverterTypeReply_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_cancel_pointers(
+            self.uniffiCloneHandle(),
+        FfiConverterDouble.lower(time),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * One completed primary click or tap at a view point.
      */
 open func click(x: Double, y: Double, time: Double) -> Reply  {
@@ -767,6 +842,19 @@ open func click(x: Double, y: Double, time: Double) -> Reply  {
         FfiConverterDouble.lower(x),
         FfiConverterDouble.lower(y),
         FfiConverterDouble.lower(time),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Apply an ink control.
+     */
+open func control(control: InkControl) -> Reply  {
+    return try!  FfiConverterTypeReply_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_control(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeInkControl_lower(control),uniffiCallStatus
     )
 })
 }
@@ -795,6 +883,18 @@ open func frame(time: Double) -> Reply  {
     uniffi_stavro_graphics_ffi_fn_method_chartengine_frame(
             self.uniffiCloneHandle(),
         FfiConverterDouble.lower(time),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The ink as the JSON every target compares after a replay.
+     */
+open func inkSummary() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_ink_summary(
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -829,6 +929,39 @@ open func pan(dx: Double, dy: Double, time: Double) -> Reply  {
 }
     
     /**
+     * Pointer samples (mouse, touch, pen), routed in the given order. A
+     * down inside the view that the chart claims (ink) sets
+     * [Reply::capture]; every later sample of that contact is drawn, also
+     * outside the view. Unclaimed contacts fall back to click and drag-pan
+     * unless [ChartEngine::set_pointer_fallback] turned that off.
+     */
+open func pointer(samples: [PointerSample]) -> Reply  {
+    return try!  FfiConverterTypeReply_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_pointer(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceTypePointerSample.lower(samples),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Predicted continuation of contact `id` (UIKit `predictedTouches`).
+     * Drawn until the next sample, never committed to a stroke.
+     */
+open func predicted(id: UInt64, points: [ViewPoint], time: Double) -> Reply  {
+    return try!  FfiConverterTypeReply_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_predicted(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(id),
+        FfiConverterSequenceTypeViewPoint.lower(points),
+        FfiConverterDouble.lower(time),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * Render the current state to an RGBA frame at the view's pixel size.
      */
 open func render()throws  -> Frame  {
@@ -836,6 +969,19 @@ open func render()throws  -> Frame  {
         uniffiCallStatus in
     uniffi_stavro_graphics_ffi_fn_method_chartengine_render(
             self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Replay a recorded input script (the `assets/replay/\*.txt` format).
+     */
+open func replay(script: String)throws  -> Reply  {
+    return try  FfiConverterTypeReply_lift(try rustCallWithError(FfiConverterTypeEngineError_lift) {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_replay(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(script),uniffiCallStatus
     )
 })
 }
@@ -856,24 +1002,42 @@ open func resize(viewWidth: Double, viewHeight: Double, deviceScale: Double)thro
 })
 }
     
+    /**
+     * Tap-to-click and drag-to-pan for contacts the chart does not claim.
+     * On by default (AppKit mouse); UIKit hosts turn it off and keep their
+     * gesture recognizers.
+     */
+open func setPointerFallback(on: Bool)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_set_pointer_fallback(
+            self.uniffiCloneHandle(),
+        FfiConverterBool.lower(on),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * The shared ink keyboard shortcuts (V P H E, 1-4, `[` `]`, S, and
+     * Cmd+Z / Cmd+Shift+Z / Cmd+Y). `handled` is false when `key` is not
+     * one, so the host can pass the event on.
+     */
+open func shortcut(key: String, command: Bool, shift: Bool) -> Reply  {
+    return try!  FfiConverterTypeReply_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_shortcut(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(key),
+        FfiConverterBool.lower(command),
+        FfiConverterBool.lower(shift),uniffiCallStatus
+    )
+})
+}
+    
 open func state()throws  -> EngineState  {
     return try  FfiConverterTypeEngineState_lift(try rustCallWithError(FfiConverterTypeEngineError_lift) {
         uniffiCallStatus in
     uniffi_stavro_graphics_ffi_fn_method_chartengine_state(
             self.uniffiCloneHandle(),uniffiCallStatus
-    )
-})
-}
-    
-    /**
-     * Committed stylus samples, dispatched in the given order.
-     */
-open func stylus(samples: [StylusSample]) -> Reply  {
-    return try!  FfiConverterTypeReply_lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_stavro_graphics_ffi_fn_method_chartengine_stylus(
-            self.uniffiCloneHandle(),
-        FfiConverterSequenceTypeStylusSample.lower(samples),uniffiCallStatus
     )
 })
 }
@@ -1036,6 +1200,16 @@ public struct EngineState: Equatable, Hashable {
     public var animating: Bool
     public var selectedWord: String?
     public var inkStrokes: UInt32
+    public var tool: InkTool
+    public var penColor: InkColor
+    public var penWidth: Double
+    public var smoothing: Bool
+    public var canUndo: Bool
+    public var canRedo: Bool
+    /**
+     * Contacts currently down.
+     */
+    public var activePointers: UInt32
     /**
      * Chart layouts so far (1 after creation; +1 per re-wrap).
      */
@@ -1050,7 +1224,10 @@ public struct EngineState: Equatable, Hashable {
     public init(zoom: Double, offsetX: Double, offsetY: Double, pageWidth: Double, pageHeight: Double, viewWidth: Double, viewHeight: Double, deviceScale: Double, pixelWidth: UInt32, pixelHeight: UInt32, 
         /**
          * True while the highlight fade runs (the host should be driving frames).
-         */animating: Bool, selectedWord: String?, inkStrokes: UInt32, 
+         */animating: Bool, selectedWord: String?, inkStrokes: UInt32, tool: InkTool, penColor: InkColor, penWidth: Double, smoothing: Bool, canUndo: Bool, canRedo: Bool, 
+        /**
+         * Contacts currently down.
+         */activePointers: UInt32, 
         /**
          * Chart layouts so far (1 after creation; +1 per re-wrap).
          */layouts: UInt64, 
@@ -1070,6 +1247,13 @@ public struct EngineState: Equatable, Hashable {
         self.animating = animating
         self.selectedWord = selectedWord
         self.inkStrokes = inkStrokes
+        self.tool = tool
+        self.penColor = penColor
+        self.penWidth = penWidth
+        self.smoothing = smoothing
+        self.canUndo = canUndo
+        self.canRedo = canRedo
+        self.activePointers = activePointers
         self.layouts = layouts
         self.renders = renders
     }
@@ -1103,6 +1287,13 @@ public struct FfiConverterTypeEngineState: FfiConverterRustBuffer {
                 animating: FfiConverterBool.read(from: &buf), 
                 selectedWord: FfiConverterOptionString.read(from: &buf), 
                 inkStrokes: FfiConverterUInt32.read(from: &buf), 
+                tool: FfiConverterTypeInkTool.read(from: &buf), 
+                penColor: FfiConverterTypeInkColor.read(from: &buf), 
+                penWidth: FfiConverterDouble.read(from: &buf), 
+                smoothing: FfiConverterBool.read(from: &buf), 
+                canUndo: FfiConverterBool.read(from: &buf), 
+                canRedo: FfiConverterBool.read(from: &buf), 
+                activePointers: FfiConverterUInt32.read(from: &buf), 
                 layouts: FfiConverterUInt64.read(from: &buf), 
                 renders: FfiConverterUInt64.read(from: &buf)
         )
@@ -1122,6 +1313,13 @@ public struct FfiConverterTypeEngineState: FfiConverterRustBuffer {
         FfiConverterBool.write(value.animating, into: &buf)
         FfiConverterOptionString.write(value.selectedWord, into: &buf)
         FfiConverterUInt32.write(value.inkStrokes, into: &buf)
+        FfiConverterTypeInkTool.write(value.tool, into: &buf)
+        FfiConverterTypeInkColor.write(value.penColor, into: &buf)
+        FfiConverterDouble.write(value.penWidth, into: &buf)
+        FfiConverterBool.write(value.smoothing, into: &buf)
+        FfiConverterBool.write(value.canUndo, into: &buf)
+        FfiConverterBool.write(value.canRedo, into: &buf)
+        FfiConverterUInt32.write(value.activePointers, into: &buf)
         FfiConverterUInt64.write(value.layouts, into: &buf)
         FfiConverterUInt64.write(value.renders, into: &buf)
     }
@@ -1276,6 +1474,67 @@ public func FfiConverterTypeFrame_lift(_ buf: RustBuffer) throws -> Frame {
 
 
 /**
+ * A pen colour offered by the controls.
+ */
+public struct InkColor: Equatable, Hashable {
+    public var r: UInt8
+    public var g: UInt8
+    public var b: UInt8
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(r: UInt8, g: UInt8, b: UInt8) {
+        self.r = r
+        self.g = g
+        self.b = b
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension InkColor: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeInkColor: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> InkColor {
+        return
+            try InkColor(
+                r: FfiConverterUInt8.read(from: &buf), 
+                g: FfiConverterUInt8.read(from: &buf), 
+                b: FfiConverterUInt8.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: InkColor, into buf: inout [UInt8]) {
+        FfiConverterUInt8.write(value.r, into: &buf)
+        FfiConverterUInt8.write(value.g, into: &buf)
+        FfiConverterUInt8.write(value.b, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeInkColor_lift(_ buf: RustBuffer) throws -> InkColor {
+    return try FfiConverterTypeInkColor.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeInkColor_lower(_ value: InkColor) -> RustBuffer {
+    return FfiConverterTypeInkColor.lower(value)
+}
+
+
+/**
  * A saved print sheet.
  */
 public struct PdfExport: Equatable, Hashable {
@@ -1365,22 +1624,202 @@ public func FfiConverterTypePdfExport_lift(_ buf: RustBuffer) throws -> PdfExpor
 
 
 /**
+ * One pointer sample in view points. Send coalesced samples (UIKit
+ * `coalescedTouches(for:)`, every AppKit drag event) in order, each with
+ * its own time. `id` stays the same for one contact from down to up.
+ * Optional fields are `nil` when the device does not report them:
+ * `pressure` is 0 through 1 (`UITouch.force / maximumPossibleForce`,
+ * `NSEvent.pressure` for tablet events); `altitude` and `azimuth` are
+ * radians (`altitudeAngle`, `azimuthAngle(in:)`).
+ */
+public struct PointerSample: Equatable, Hashable {
+    public var id: UInt64
+    public var kind: PointerKind
+    public var phase: PointerPhase
+    public var x: Double
+    public var y: Double
+    public var time: Double
+    public var pressure: Double?
+    public var altitude: Double?
+    public var azimuth: Double?
+    /**
+     * The pen's eraser end (Apple Pencil has none; Wacom tablets on macOS do).
+     */
+    public var eraser: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: UInt64, kind: PointerKind, phase: PointerPhase, x: Double, y: Double, time: Double, pressure: Double?, altitude: Double?, azimuth: Double?, 
+        /**
+         * The pen's eraser end (Apple Pencil has none; Wacom tablets on macOS do).
+         */eraser: Bool) {
+        self.id = id
+        self.kind = kind
+        self.phase = phase
+        self.x = x
+        self.y = y
+        self.time = time
+        self.pressure = pressure
+        self.altitude = altitude
+        self.azimuth = azimuth
+        self.eraser = eraser
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PointerSample: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePointerSample: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PointerSample {
+        return
+            try PointerSample(
+                id: FfiConverterUInt64.read(from: &buf), 
+                kind: FfiConverterTypePointerKind.read(from: &buf), 
+                phase: FfiConverterTypePointerPhase.read(from: &buf), 
+                x: FfiConverterDouble.read(from: &buf), 
+                y: FfiConverterDouble.read(from: &buf), 
+                time: FfiConverterDouble.read(from: &buf), 
+                pressure: FfiConverterOptionDouble.read(from: &buf), 
+                altitude: FfiConverterOptionDouble.read(from: &buf), 
+                azimuth: FfiConverterOptionDouble.read(from: &buf), 
+                eraser: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PointerSample, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.id, into: &buf)
+        FfiConverterTypePointerKind.write(value.kind, into: &buf)
+        FfiConverterTypePointerPhase.write(value.phase, into: &buf)
+        FfiConverterDouble.write(value.x, into: &buf)
+        FfiConverterDouble.write(value.y, into: &buf)
+        FfiConverterDouble.write(value.time, into: &buf)
+        FfiConverterOptionDouble.write(value.pressure, into: &buf)
+        FfiConverterOptionDouble.write(value.altitude, into: &buf)
+        FfiConverterOptionDouble.write(value.azimuth, into: &buf)
+        FfiConverterBool.write(value.eraser, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePointerSample_lift(_ buf: RustBuffer) throws -> PointerSample {
+    return try FfiConverterTypePointerSample.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypePointerSample_lower(_ value: PointerSample) -> RustBuffer {
+    return FfiConverterTypePointerSample.lower(value)
+}
+
+
+/**
+ * One bundled input recording and the ink it must produce.
+ */
+public struct ReplayFixture: Equatable, Hashable {
+    public var name: String
+    /**
+     * Replay lines (`assets/replay/<name>.txt`).
+     */
+    public var script: String
+    /**
+     * The expected [ChartEngine::ink_summary] JSON.
+     */
+    public var expected: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, 
+        /**
+         * Replay lines (`assets/replay/<name>.txt`).
+         */script: String, 
+        /**
+         * The expected [ChartEngine::ink_summary] JSON.
+         */expected: String) {
+        self.name = name
+        self.script = script
+        self.expected = expected
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ReplayFixture: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeReplayFixture: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ReplayFixture {
+        return
+            try ReplayFixture(
+                name: FfiConverterString.read(from: &buf), 
+                script: FfiConverterString.read(from: &buf), 
+                expected: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ReplayFixture, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.script, into: &buf)
+        FfiConverterString.write(value.expected, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReplayFixture_lift(_ buf: RustBuffer) throws -> ReplayFixture {
+    return try FfiConverterTypeReplayFixture.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeReplayFixture_lower(_ value: ReplayFixture) -> RustBuffer {
+    return FfiConverterTypeReplayFixture.lower(value)
+}
+
+
+/**
  * What the host should do after an input or frame. Each true flag is a
  * request; false never cancels an earlier one. A host can coalesce
  * repaints. While `wants_frame` is true the host drives display-link frames
  * and calls [ChartEngine::frame]; when a frame reply says false it stops.
+ * `capture` is set when a pointer down started ink: UIKit and AppKit
+ * already deliver every later sample of that touch or drag to the view
+ * (implicit capture), so the host only has to keep sending them, also
+ * outside the view's bounds.
  */
 public struct Reply: Equatable, Hashable {
     public var handled: Bool
     public var repaint: Bool
     public var wantsFrame: Bool
+    public var capture: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(handled: Bool, repaint: Bool, wantsFrame: Bool) {
+    public init(handled: Bool, repaint: Bool, wantsFrame: Bool, capture: Bool) {
         self.handled = handled
         self.repaint = repaint
         self.wantsFrame = wantsFrame
+        self.capture = capture
     }
 
     
@@ -1401,7 +1840,8 @@ public struct FfiConverterTypeReply: FfiConverterRustBuffer {
             try Reply(
                 handled: FfiConverterBool.read(from: &buf), 
                 repaint: FfiConverterBool.read(from: &buf), 
-                wantsFrame: FfiConverterBool.read(from: &buf)
+                wantsFrame: FfiConverterBool.read(from: &buf), 
+                capture: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -1409,6 +1849,7 @@ public struct FfiConverterTypeReply: FfiConverterRustBuffer {
         FfiConverterBool.write(value.handled, into: &buf)
         FfiConverterBool.write(value.repaint, into: &buf)
         FfiConverterBool.write(value.wantsFrame, into: &buf)
+        FfiConverterBool.write(value.capture, into: &buf)
     }
 }
 
@@ -1425,77 +1866,6 @@ public func FfiConverterTypeReply_lift(_ buf: RustBuffer) throws -> Reply {
 #endif
 @Sendable public func FfiConverterTypeReply_lower(_ value: Reply) -> RustBuffer {
     return FfiConverterTypeReply.lower(value)
-}
-
-
-/**
- * One committed Apple Pencil sample. `pressure` is `UITouch.force /
- * maximumPossibleForce` (0 through 1). Coalesced touches are sent as
- * ordered samples; predicted touches stay in Swift.
- */
-public struct StylusSample: Equatable, Hashable {
-    public var x: Double
-    public var y: Double
-    public var pressure: Double
-    public var phase: StylusPhase
-    public var time: Double
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(x: Double, y: Double, pressure: Double, phase: StylusPhase, time: Double) {
-        self.x = x
-        self.y = y
-        self.pressure = pressure
-        self.phase = phase
-        self.time = time
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension StylusSample: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeStylusSample: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> StylusSample {
-        return
-            try StylusSample(
-                x: FfiConverterDouble.read(from: &buf), 
-                y: FfiConverterDouble.read(from: &buf), 
-                pressure: FfiConverterDouble.read(from: &buf), 
-                phase: FfiConverterTypeStylusPhase.read(from: &buf), 
-                time: FfiConverterDouble.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: StylusSample, into buf: inout [UInt8]) {
-        FfiConverterDouble.write(value.x, into: &buf)
-        FfiConverterDouble.write(value.y, into: &buf)
-        FfiConverterDouble.write(value.pressure, into: &buf)
-        FfiConverterTypeStylusPhase.write(value.phase, into: &buf)
-        FfiConverterDouble.write(value.time, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeStylusSample_lift(_ buf: RustBuffer) throws -> StylusSample {
-    return try FfiConverterTypeStylusSample.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-@Sendable public func FfiConverterTypeStylusSample_lower(_ value: StylusSample) -> RustBuffer {
-    return FfiConverterTypeStylusSample.lower(value)
 }
 
 
@@ -1563,6 +1933,63 @@ public func FfiConverterTypeTextElement_lift(_ buf: RustBuffer) throws -> TextEl
 #endif
 @Sendable public func FfiConverterTypeTextElement_lower(_ value: TextElement) -> RustBuffer {
     return FfiConverterTypeTextElement.lower(value)
+}
+
+
+/**
+ * A point in view points (predicted touches).
+ */
+public struct ViewPoint: Equatable, Hashable {
+    public var x: Double
+    public var y: Double
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(x: Double, y: Double) {
+        self.x = x
+        self.y = y
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ViewPoint: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeViewPoint: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ViewPoint {
+        return
+            try ViewPoint(
+                x: FfiConverterDouble.read(from: &buf), 
+                y: FfiConverterDouble.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ViewPoint, into buf: inout [UInt8]) {
+        FfiConverterDouble.write(value.x, into: &buf)
+        FfiConverterDouble.write(value.y, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeViewPoint_lift(_ buf: RustBuffer) throws -> ViewPoint {
+    return try FfiConverterTypeViewPoint.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeViewPoint_lower(_ value: ViewPoint) -> RustBuffer {
+    return FfiConverterTypeViewPoint.lower(value)
 }
 
 
@@ -1779,6 +2206,210 @@ public func FfiConverterTypeEngineError_lift(_ buf: RustBuffer) throws -> Engine
 
 
 /**
+ * A native control changed (toolbar, menu, shortcut).
+ */
+
+public enum InkControl: Equatable, Hashable {
+    
+    case tool(tool: InkTool
+    )
+    /**
+     * Pen colour, 0 through 255 per channel.
+     */
+    case color(r: UInt8, g: UInt8, b: UInt8
+    )
+    /**
+     * Nominal width in page points for the current ink tool.
+     */
+    case width(width: Double
+    )
+    case smoothing(on: Bool
+    )
+    case undo
+    case redo
+    case clear
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension InkControl: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeInkControl: FfiConverterRustBuffer {
+    typealias SwiftType = InkControl
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> InkControl {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .tool(tool: try FfiConverterTypeInkTool.read(from: &buf)
+        )
+        
+        case 2: return .color(r: try FfiConverterUInt8.read(from: &buf), g: try FfiConverterUInt8.read(from: &buf), b: try FfiConverterUInt8.read(from: &buf)
+        )
+        
+        case 3: return .width(width: try FfiConverterDouble.read(from: &buf)
+        )
+        
+        case 4: return .smoothing(on: try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 5: return .undo
+        
+        case 6: return .redo
+        
+        case 7: return .clear
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: InkControl, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .tool(tool):
+            writeInt(&buf, Int32(1))
+            FfiConverterTypeInkTool.write(tool, into: &buf)
+            
+        
+        case let .color(r,g,b):
+            writeInt(&buf, Int32(2))
+            FfiConverterUInt8.write(r, into: &buf)
+            FfiConverterUInt8.write(g, into: &buf)
+            FfiConverterUInt8.write(b, into: &buf)
+            
+        
+        case let .width(width):
+            writeInt(&buf, Int32(3))
+            FfiConverterDouble.write(width, into: &buf)
+            
+        
+        case let .smoothing(on):
+            writeInt(&buf, Int32(4))
+            FfiConverterBool.write(on, into: &buf)
+            
+        
+        case .undo:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .redo:
+            writeInt(&buf, Int32(6))
+        
+        
+        case .clear:
+            writeInt(&buf, Int32(7))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeInkControl_lift(_ buf: RustBuffer) throws -> InkControl {
+    return try FfiConverterTypeInkControl.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeInkControl_lower(_ value: InkControl) -> RustBuffer {
+    return FfiConverterTypeInkControl.lower(value)
+}
+
+
+
+
+public enum InkTool: Equatable, Hashable {
+    
+    case select
+    case pen
+    case highlighter
+    case eraser
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension InkTool: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeInkTool: FfiConverterRustBuffer {
+    typealias SwiftType = InkTool
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> InkTool {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .select
+        
+        case 2: return .pen
+        
+        case 3: return .highlighter
+        
+        case 4: return .eraser
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: InkTool, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .select:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .pen:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .highlighter:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .eraser:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeInkTool_lift(_ buf: RustBuffer) throws -> InkTool {
+    return try FfiConverterTypeInkTool.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeInkTool_lower(_ value: InkTool) -> RustBuffer {
+    return FfiConverterTypeInkTool.lower(value)
+}
+
+
+
+/**
  * How wide the chart page is laid out.
  */
 
@@ -1877,12 +2508,11 @@ public func FfiConverterTypePageWidth_lift(_ buf: RustBuffer) throws -> PageWidt
 
 
 
-public enum StylusPhase: Equatable, Hashable {
+public enum PointerKind: Equatable, Hashable {
     
-    case began
-    case moved
-    case ended
-    case cancelled
+    case mouse
+    case touch
+    case pen
 
 
 
@@ -1891,48 +2521,122 @@ public enum StylusPhase: Equatable, Hashable {
 }
 
 #if compiler(>=6)
-extension StylusPhase: Sendable {}
+extension PointerKind: Sendable {}
 #endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public struct FfiConverterTypeStylusPhase: FfiConverterRustBuffer {
-    typealias SwiftType = StylusPhase
+public struct FfiConverterTypePointerKind: FfiConverterRustBuffer {
+    typealias SwiftType = PointerKind
 
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> StylusPhase {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PointerKind {
         let variant: Int32 = try readInt(&buf)
         switch variant {
         
-        case 1: return .began
+        case 1: return .mouse
         
-        case 2: return .moved
+        case 2: return .touch
         
-        case 3: return .ended
-        
-        case 4: return .cancelled
+        case 3: return .pen
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
 
-    public static func write(_ value: StylusPhase, into buf: inout [UInt8]) {
+    public static func write(_ value: PointerKind, into buf: inout [UInt8]) {
         switch value {
         
         
-        case .began:
+        case .mouse:
             writeInt(&buf, Int32(1))
         
         
-        case .moved:
+        case .touch:
             writeInt(&buf, Int32(2))
         
         
-        case .ended:
+        case .pen:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePointerKind_lift(_ buf: RustBuffer) throws -> PointerKind {
+    return try FfiConverterTypePointerKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypePointerKind_lower(_ value: PointerKind) -> RustBuffer {
+    return FfiConverterTypePointerKind.lower(value)
+}
+
+
+
+
+public enum PointerPhase: Equatable, Hashable {
+    
+    case down
+    case move
+    case up
+    case cancel
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PointerPhase: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePointerPhase: FfiConverterRustBuffer {
+    typealias SwiftType = PointerPhase
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PointerPhase {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .down
+        
+        case 2: return .move
+        
+        case 3: return .up
+        
+        case 4: return .cancel
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PointerPhase, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .down:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .move:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .up:
             writeInt(&buf, Int32(3))
         
         
-        case .cancelled:
+        case .cancel:
             writeInt(&buf, Int32(4))
         
         }
@@ -1943,15 +2647,15 @@ public struct FfiConverterTypeStylusPhase: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeStylusPhase_lift(_ buf: RustBuffer) throws -> StylusPhase {
-    return try FfiConverterTypeStylusPhase.lift(buf)
+public func FfiConverterTypePointerPhase_lift(_ buf: RustBuffer) throws -> PointerPhase {
+    return try FfiConverterTypePointerPhase.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-@Sendable public func FfiConverterTypeStylusPhase_lower(_ value: StylusPhase) -> RustBuffer {
-    return FfiConverterTypeStylusPhase.lower(value)
+@Sendable public func FfiConverterTypePointerPhase_lower(_ value: PointerPhase) -> RustBuffer {
+    return FfiConverterTypePointerPhase.lower(value)
 }
 
 
@@ -2045,6 +2749,30 @@ public func FfiConverterTypeTextRole_lift(_ buf: RustBuffer) throws -> TextRole 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionDouble: FfiConverterRustBuffer {
+    typealias SwiftType = Double?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterDouble.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterDouble.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
     typealias SwiftType = String?
 
@@ -2063,6 +2791,31 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
         case 1: return try FfiConverterString.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceDouble: FfiConverterRustBuffer {
+    typealias SwiftType = [Double]
+
+    public static func write(_ value: [Double], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterDouble.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [Double] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [Double]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterDouble.read(from: &buf))
+        }
+        return seq
     }
 }
 
@@ -2094,23 +2847,73 @@ fileprivate struct FfiConverterSequenceTypeFontInfo: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterSequenceTypeStylusSample: FfiConverterRustBuffer {
-    typealias SwiftType = [StylusSample]
+fileprivate struct FfiConverterSequenceTypeInkColor: FfiConverterRustBuffer {
+    typealias SwiftType = [InkColor]
 
-    public static func write(_ value: [StylusSample], into buf: inout [UInt8]) {
+    public static func write(_ value: [InkColor], into buf: inout [UInt8]) {
         let len = Int32(value.count)
         writeInt(&buf, len)
         for item in value {
-            FfiConverterTypeStylusSample.write(item, into: &buf)
+            FfiConverterTypeInkColor.write(item, into: &buf)
         }
     }
 
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [StylusSample] {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [InkColor] {
         let len: Int32 = try readInt(&buf)
-        var seq = [StylusSample]()
+        var seq = [InkColor]()
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeStylusSample.read(from: &buf))
+            seq.append(try FfiConverterTypeInkColor.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypePointerSample: FfiConverterRustBuffer {
+    typealias SwiftType = [PointerSample]
+
+    public static func write(_ value: [PointerSample], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePointerSample.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PointerSample] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PointerSample]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypePointerSample.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeReplayFixture: FfiConverterRustBuffer {
+    typealias SwiftType = [ReplayFixture]
+
+    public static func write(_ value: [ReplayFixture], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeReplayFixture.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ReplayFixture] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ReplayFixture]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeReplayFixture.read(from: &buf))
         }
         return seq
     }
@@ -2136,6 +2939,31 @@ fileprivate struct FfiConverterSequenceTypeTextElement: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeTextElement.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeViewPoint: FfiConverterRustBuffer {
+    typealias SwiftType = [ViewPoint]
+
+    public static func write(_ value: [ViewPoint], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeViewPoint.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ViewPoint] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ViewPoint]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeViewPoint.read(from: &buf))
         }
         return seq
     }
@@ -2177,12 +3005,57 @@ public func bundledFonts()throws  -> [FontInfo]  {
 })
 }
 /**
+ * Compare two ink summaries (page units, tolerance 0.001). `None` when they
+ * match, otherwise the first difference.
+ */
+public func compareInk(expected: String, actual: String) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_func_compare_ink(
+        FfiConverterString.lower(expected),
+        FfiConverterString.lower(actual),uniffiCallStatus
+    )
+})
+}
+/**
  * `stavro-graphics-ffi <version>`, for About boxes and smoke tests.
  */
 public func libraryVersion() -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_stavro_graphics_ffi_fn_func_library_version(uniffiCallStatus
+    )
+})
+}
+/**
+ * Pen colours the controls offer.
+ */
+public func penPalette() -> [InkColor]  {
+    return try!  FfiConverterSequenceTypeInkColor.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_func_pen_palette(uniffiCallStatus
+    )
+})
+}
+/**
+ * Widths the controls offer, in page points.
+ */
+public func penWidths() -> [Double]  {
+    return try!  FfiConverterSequenceDouble.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_func_pen_widths(uniffiCallStatus
+    )
+})
+}
+/**
+ * The fixtures every target replays: build a [ChartEngine] with
+ * `PageWidth::Fixed { width: 768 }` and an 816 x 640 view at scale 1, call
+ * [ChartEngine::replay], then [compare_ink].
+ */
+public func replayFixtures() -> [ReplayFixture]  {
+    return try!  FfiConverterSequenceTypeReplayFixture.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_func_replay_fixtures(uniffiCallStatus
     )
 })
 }
@@ -2205,10 +3078,28 @@ private let initializationResult: InitializationResult = {
     if (uniffi_stavro_graphics_ffi_checksum_func_bundled_fonts() != 3181) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_stavro_graphics_ffi_checksum_func_compare_ink() != 48308) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_stavro_graphics_ffi_checksum_func_library_version() != 29291) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_stavro_graphics_ffi_checksum_func_pen_palette() != 61462) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_func_pen_widths() != 37078) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_func_replay_fixtures() != 31769) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_cancel_pointers() != 17712) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_click() != 24331) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_control() != 4087) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_export_pdf() != 48657) {
@@ -2217,22 +3108,37 @@ private let initializationResult: InitializationResult = {
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_frame() != 24007) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_ink_summary() != 31894) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_key() != 38979) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_pan() != 40557) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_pointer() != 54288) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_predicted() != 21721) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_render() != 39313) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_replay() != 30071) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_resize() != 50876) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_state() != 13896) {
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_set_pointer_fallback() != 51521) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_stylus() != 43398) {
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_shortcut() != 59579) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_state() != 13896) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_text_elements() != 43787) {

@@ -67,7 +67,7 @@ public final class ChartController {
 
     @discardableResult
     public func zoom(_ steps: [ZoomStep]) -> Reply {
-        guard !steps.isEmpty else { return Reply(handled: false, repaint: false, wantsFrame: false) }
+        guard !steps.isEmpty else { return Reply.ignored }
         let samples = steps.map { ZoomSample(factor: $0.factor, focalX: $0.focalX, focalY: $0.focalY, time: $0.time) }
         return handle(engine.zoom(samples: samples))
     }
@@ -77,10 +77,70 @@ public final class ChartController {
         handle(engine.pan(dx: dx, dy: dy, time: time))
     }
 
+    // MARK: Pointers and ink (M1)
+
+    /// Coalesced pointer samples in order (pen, touch or mouse). The engine
+    /// routes them: a contact the chart claims (`reply.capture`) is followed
+    /// outside the view until up or cancel, which every Apple host gets for
+    /// free (UITouch and AppKit drags keep delivering to the view that saw
+    /// the down).
     @discardableResult
-    public func stylus(_ samples: [StylusSample]) -> Reply {
-        guard !samples.isEmpty else { return Reply(handled: false, repaint: false, wantsFrame: false) }
-        return handle(engine.stylus(samples: samples))
+    public func pointer(_ samples: [PointerSample]) -> Reply {
+        guard !samples.isEmpty else { return Reply.ignored }
+        let reply = handle(engine.pointer(samples: samples))
+        // A finished stroke or erase changes what Undo can do.
+        if reply.handled, samples.contains(where: { $0.phase == .up || $0.phase == .cancel }) { inkChanged() }
+        return reply
+    }
+
+    /// Predicted touches for contact `id`: drawn until the next real sample,
+    /// never committed to a stroke.
+    @discardableResult
+    public func predicted(id: UInt64, points: [CGPoint], time: Double) -> Reply {
+        guard !points.isEmpty else { return Reply.ignored }
+        return handle(engine.predicted(id: id, points: points.map { ViewPoint(x: $0.x, y: $0.y) }, time: time))
+    }
+
+    /// Focus loss, the app moving to the background, a system gesture:
+    /// every open stroke is dropped.
+    @discardableResult
+    public func cancelPointers(time: Double = ChartController.now()) -> Reply {
+        handle(engine.cancelPointers(time: time))
+    }
+
+    /// Tap-to-click and drag-to-pan for contacts the chart does not claim.
+    /// AppKit keeps it on; UIKit turns it off because its recognizers do it.
+    public func setPointerFallback(_ on: Bool) {
+        engine.setPointerFallback(on: on)
+    }
+
+    /// A toolbar or menu ink control.
+    @discardableResult
+    public func control(_ control: InkControl) -> Reply {
+        let reply = handle(engine.control(control: control))
+        inkChanged()
+        return reply
+    }
+
+    /// The shared ink keyboard shortcuts. `handled` is false when `key` is
+    /// not one of them.
+    @discardableResult
+    public func shortcut(_ key: String, command: Bool, shift: Bool) -> Reply {
+        let reply = handle(engine.shortcut(key: key, command: command, shift: shift))
+        if reply.handled { inkChanged() }
+        return reply
+    }
+
+    /// The current ink tool (the hosts enable finger gestures by it).
+    public private(set) var tool: InkTool = .select
+
+    /// Called after any ink control or shortcut changes tool, colour, width,
+    /// smoothing or the undo stack.
+    public var onInkChanged: () -> Void = {}
+
+    private func inkChanged() {
+        if let s = state() { tool = s.tool }
+        onInkChanged()
     }
 
     /// Toolbar and menu zoom: the same sample path as a pinch, about the
@@ -158,6 +218,28 @@ public final class ChartController {
         let message = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
         lastError = message
         onError(message)
+    }
+}
+
+extension Reply {
+    /// Nothing happened.
+    public static let ignored = Reply(handled: false, repaint: false, wantsFrame: false, capture: false)
+}
+
+/// The bundled input recordings replayed through the engine and compared
+/// with their expected ink: the check every target runs.
+public enum ReplayCheck {
+    /// One line per fixture; throws on the first mismatch.
+    public static func run() throws -> [String] {
+        try replayFixtures().map { f in
+            let engine = try ChartEngine(page: .fixed(width: 768), viewWidth: 816, viewHeight: 640, deviceScale: 1)
+            _ = try engine.replay(script: f.script)
+            let got = engine.inkSummary()
+            if let diff = compareInk(expected: f.expected, actual: got) {
+                throw EngineError.Layout(message: "replay \(f.name): \(diff)")
+            }
+            return "replay \(f.name): ok"
+        }
     }
 }
 

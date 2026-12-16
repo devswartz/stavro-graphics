@@ -5,6 +5,9 @@
 //   "Stavro Graphics M0.app/Contents/MacOS/Stavro Graphics M0" --export-pdf <path>
 // writes the print sheet through the same engine and prints its summary JSON
 // (the placements the poppler validator checks); exit 1 on failure.
+//   ... --replay-check
+// replays the bundled ink recordings through the engine (the same check every
+// target runs) and prints one line per fixture; exit 1 on any difference.
 
 import AppKit
 import StavroGraphicsKit
@@ -27,6 +30,19 @@ if let i = args.firstIndex(of: "--export-pdf") {
     }
 }
 
+if args.contains("--replay-check") {
+    do {
+        for line in try ReplayCheck.run() { print(line) }
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data("replay check failed: \(error)\n".utf8))
+        exit(1)
+    }
+}
+
+// Every drag event at the device rate, so fast ink curves keep their samples.
+NSEvent.isMouseCoalescingEnabled = false
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate {
     private var window: NSWindow!
@@ -37,7 +53,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate {
         static let zoomToggle = NSToolbarItem.Identifier("zoomToggle")
         static let zoomIn = NSToolbarItem.Identifier("zoomIn")
         static let export = NSToolbarItem.Identifier("export")
+        static let tool = NSToolbarItem.Identifier("inkTool")
+        static let color = NSToolbarItem.Identifier("inkColor")
+        static let width = NSToolbarItem.Identifier("inkWidth")
+        static let smoothing = NSToolbarItem.Identifier("inkSmoothing")
+        static let undo = NSToolbarItem.Identifier("undo")
+        static let redo = NSToolbarItem.Identifier("redo")
+        static let clear = NSToolbarItem.Identifier("clearInk")
     }
+
+    private static let tools: [(InkTool, String, String)] = [
+        (.select, "Select (V)", "cursorarrow"),
+        (.pen, "Pen (P)", "pencil.tip"),
+        (.highlighter, "Highlighter (H)", "highlighter"),
+        (.eraser, "Eraser (E)", "eraser"),
+    ]
+    private let palette = penPalette()
+    private let widths = penWidths()
+    private var toolControl: NSSegmentedControl?
+    private var colorControl: NSSegmentedControl?
+    private var widthControl: NSSegmentedControl?
+    private var smoothingButton: NSButton?
+    private var undoItem: NSToolbarItem?
+    private var redoItem: NSToolbarItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         window = NSWindow(
@@ -51,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate {
             let view = ChartNSView(controller: controller)
             chart = view
             window.contentView = view
+            controller.onInkChanged = { [weak self] in self?.syncInk() }
         } catch {
             let label = NSTextField(wrappingLabelWithString: "The chart engine could not start:\n\(error)")
             label.textColor = .systemRed
@@ -64,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate {
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        syncInk()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -71,7 +111,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate {
     // MARK: NSToolbarDelegate
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Item.zoomOut, Item.zoomToggle, Item.zoomIn, .flexibleSpace, Item.export]
+        [
+            Item.tool, Item.color, Item.width, Item.smoothing, Item.undo, Item.redo, Item.clear,
+            .flexibleSpace, Item.zoomOut, Item.zoomToggle, Item.zoomIn, Item.export,
+        ]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -93,6 +136,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate {
             configure(item, "Zoom In", "plus.magnifyingglass", #selector(zoomIn))
         case Item.export:
             configure(item, "Export PDF", "square.and.arrow.up", #selector(exportPDF))
+        case Item.tool:
+            let c = NSSegmentedControl(
+                images: Self.tools.map { NSImage(systemSymbolName: $0.2, accessibilityDescription: $0.1)! },
+                trackingMode: .selectOne, target: self, action: #selector(pickTool(_:))
+            )
+            for (i, t) in Self.tools.enumerated() { c.setToolTip(t.1, forSegment: i) }
+            toolControl = c
+            item.view = c
+            item.label = "Tool"
+        case Item.color:
+            let c = NSSegmentedControl(
+                images: palette.map(Self.swatch), trackingMode: .selectOne,
+                target: self, action: #selector(pickColor(_:))
+            )
+            for i in palette.indices { c.setToolTip("Colour \(i + 1)", forSegment: i) }
+            colorControl = c
+            item.view = c
+            item.label = "Colour (1-4)"
+        case Item.width:
+            let c = NSSegmentedControl(
+                labels: widths.map { String(format: "%g pt", $0) }, trackingMode: .selectOne,
+                target: self, action: #selector(pickWidth(_:))
+            )
+            widthControl = c
+            item.view = c
+            item.label = "Width ([ ])"
+        case Item.smoothing:
+            let b = NSButton(checkboxWithTitle: "Smooth", target: self, action: #selector(toggleSmoothing(_:)))
+            smoothingButton = b
+            item.view = b
+            item.label = "Smoothing (S)"
+        case Item.undo:
+            configure(item, "Undo", "arrow.uturn.backward", #selector(undo))
+            item.autovalidates = false
+            undoItem = item
+        case Item.redo:
+            configure(item, "Redo", "arrow.uturn.forward", #selector(redo))
+            item.autovalidates = false
+            redoItem = item
+        case Item.clear:
+            configure(item, "Clear Ink", "trash", #selector(clearInk))
         default:
             return nil
         }
@@ -107,6 +191,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate {
         item.action = action
         item.isBordered = true
     }
+
+    private static func swatch(_ c: InkColor) -> NSImage {
+        let image = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
+            NSColor(srgbRed: CGFloat(c.r) / 255, green: CGFloat(c.g) / 255, blue: CGFloat(c.b) / 255, alpha: 1).setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
+
+    /// Reflect the engine's ink state in the toolbar (after a control or a
+    /// keyboard shortcut).
+    private func syncInk() {
+        guard let s = chart?.controller.state() else { return }
+        toolControl?.selectedSegment = Self.tools.firstIndex { $0.0 == s.tool } ?? 0
+        colorControl?.selectedSegment = palette.firstIndex(of: s.penColor) ?? -1
+        widthControl?.selectedSegment = widths.firstIndex(of: s.penWidth) ?? -1
+        smoothingButton?.state = s.smoothing ? .on : .off
+        undoItem?.isEnabled = s.canUndo
+        redoItem?.isEnabled = s.canRedo
+    }
+
+    @objc private func pickTool(_ c: NSSegmentedControl) {
+        chart?.controller.control(.tool(tool: Self.tools[c.selectedSegment].0))
+    }
+
+    @objc private func pickColor(_ c: NSSegmentedControl) {
+        let p = palette[c.selectedSegment]
+        chart?.controller.control(.color(r: p.r, g: p.g, b: p.b))
+    }
+
+    @objc private func pickWidth(_ c: NSSegmentedControl) {
+        chart?.controller.control(.width(width: widths[c.selectedSegment]))
+    }
+
+    @objc private func toggleSmoothing(_ b: NSButton) {
+        chart?.controller.control(.smoothing(on: b.state == .on))
+    }
+
+    @objc private func undo() { chart?.controller.control(.undo) }
+    @objc private func redo() { chart?.controller.control(.redo) }
+    @objc private func clearInk() { chart?.controller.control(.clear) }
 
     @objc private func zoomOut() { chart?.controller.zoomOut() }
     @objc private func zoomIn() { chart?.controller.zoomIn() }

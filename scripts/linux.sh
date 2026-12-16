@@ -92,6 +92,8 @@ RUNEOF
   tar -C "$work/extract" -xzf "$archive"
   (cd "$work/cwd" && "$work/extract/$name/stavro-graphics-demo" --export-pdf "$pdf" >"$work/placements.json")
   python3 -I "$root/scripts/validate-pdf.py" "$pdf" "$work/placements.json"
+  # The bundled ink fixtures, replayed headless by the packaged binary.
+  (cd "$work/cwd" && "$work/extract/$name/stavro-graphics-demo" --replay-check)
   case "$smoke_json" in /*) ;; *) smoke_json="$root/$smoke_json" ;; esac
   (cd "$work/cwd" && smoke "$work/extract/$name/stavro-graphics-demo" "$smoke_json")
   test -s "$archive" && test -s "$pdf"

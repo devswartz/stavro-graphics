@@ -825,6 +825,18 @@ impl ChartEngine {
         self.input(move |i| i.chart.control(c).into())
     }
 
+    /// The shared ink keyboard shortcuts (V P H E, 1-4, `[` `]`, S, and
+    /// Cmd+Z / Cmd+Shift+Z / Cmd+Y). `handled` is false when `key` is not
+    /// one, so the host can pass the event on.
+    pub fn shortcut(&self, key: String, command: bool, shift: bool) -> Reply {
+        self.input(
+            move |i| match ink::shortcut(i.chart.ink(), &key, command, shift) {
+                Some(c) => i.chart.control(c).into(),
+                None => Reply::default(),
+            },
+        )
+    }
+
     /// Replay a recorded input script (the `assets/replay/*.txt` format).
     pub fn replay(&self, script: String) -> Result<Reply, EngineError> {
         self.call(move |i| i.replay(&script))?
@@ -875,7 +887,6 @@ pub fn bundled_fonts() -> Result<Vec<FontInfo>, EngineError> {
         .collect())
 }
 
-/// `stavro-graphics-ffi <version>`, for About boxes and smoke tests.
 /// Pen colours the controls offer.
 #[uniffi::export]
 pub fn pen_palette() -> Vec<InkColor> {
@@ -891,6 +902,44 @@ pub fn pen_widths() -> Vec<f64> {
     ink::WIDTHS.to_vec()
 }
 
+/// One bundled input recording and the ink it must produce.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ReplayFixture {
+    pub name: String,
+    /// Replay lines (`assets/replay/<name>.txt`).
+    pub script: String,
+    /// The expected [ChartEngine::ink_summary] JSON.
+    pub expected: String,
+}
+
+/// The fixtures every target replays: build a [ChartEngine] with
+/// `PageWidth::Fixed { width: 768 }` and an 816 x 640 view at scale 1, call
+/// [ChartEngine::replay], then [compare_ink].
+#[uniffi::export]
+pub fn replay_fixtures() -> Vec<ReplayFixture> {
+    replay::FIXTURES
+        .iter()
+        .map(|(name, script, expected)| ReplayFixture {
+            name: (*name).to_owned(),
+            script: (*script).to_owned(),
+            expected: (*expected).to_owned(),
+        })
+        .collect()
+}
+
+/// Compare two ink summaries (page units, tolerance 0.001). `None` when they
+/// match, otherwise the first difference.
+#[uniffi::export]
+pub fn compare_ink(expected: String, actual: String) -> Option<String> {
+    let parse = |s: &str| serde_json::from_str::<serde_json::Value>(s);
+    match (parse(&expected), parse(&actual)) {
+        (Ok(a), Ok(b)) => replay::compare(&a, &b, 1e-3).err(),
+        (Err(e), _) => Some(format!("expected: {e}")),
+        (_, Err(e)) => Some(format!("actual: {e}")),
+    }
+}
+
+/// `stavro-graphics-ffi <version>`, for About boxes and smoke tests.
 #[uniffi::export]
 pub fn library_version() -> String {
     format!("stavro-graphics-ffi {}", env!("CARGO_PKG_VERSION"))

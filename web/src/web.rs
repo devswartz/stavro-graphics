@@ -27,16 +27,29 @@ struct Loop {
     host: Host,
     surface: Option<RasterSurface>,
     dirty: bool,
+    /// Last ink state sent to the page's toolbar.
+    ink_state: String,
 }
 
 impl Loop {
     fn tick(&mut self) {
         let lines = run_script_string("stavro.take()").unwrap_or_default();
         for line in lines.lines().filter(|l| !l.is_empty()) {
+            if line == "ink-summary" {
+                // Test hook: the committed ink, as every target compares it.
+                let v = stavro_graphics_demo::replay::ink_summary(&self.host.chart);
+                run_script(format!("stavro.summary({v})"));
+                continue;
+            }
             match self.host.input(line) {
                 Ok(reply) => self.dirty |= reply.redraw,
                 Err(e) => fail(&e),
             }
+        }
+        let state = self.host.ink_state();
+        if state != self.ink_state {
+            run_script(format!("stavro.ink({state})"));
+            self.ink_state = state;
         }
         if self.host.chart.animating() {
             self.dirty |= self.host.frame(get_now()).redraw;
@@ -106,6 +119,7 @@ pub fn run() {
         host,
         surface: None,
         dirty: true,
+        ink_state: String::new(),
     };
     set_main_loop(move || state.tick(), 0, true);
 }

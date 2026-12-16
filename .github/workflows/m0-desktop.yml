@@ -56,7 +56,7 @@ jobs:
           grep -q 'stavro-graphics-demo/README.txt$' <<<"$list"
           grep -q 'stavro-graphics-demo/fonts/' <<<"$list"
 
-      - name: Frame time, memory and idle frames (window smoke run)
+      - name: Ink fixture replay, frame time, memory and idle frames (window smoke run)
         shell: bash
         run: |
           test -s "$STAVRO_SMOKE"
@@ -138,6 +138,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist/${{ matrix.folder }}
+          ./target/release/stavro-graphics-demo.exe --replay-check
           ./target/release/stavro-graphics-demo.exe --smoke | tee dist/${{ matrix.folder }}/smoke.json
           { printf '### Window smoke run · %s\n\n```json\n' '${{ matrix.platform }}'; cat dist/${{ matrix.folder }}/smoke.json; printf '```\n\n'; } >> "$GITHUB_STEP_SUMMARY"
 
