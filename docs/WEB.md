@@ -100,7 +100,7 @@ Each case records:
 **Tolerances**
 
 - **Exact:** text and line breaks, glyph and font IDs, colours (including the fade's alpha), op order and counts, chord line and byte offsets, codepoints, and the selected word.
-- **Exact (since M6):** all draw-op geometry, meaning every number in a recorded painter call: fill, line and clip rectangles, transforms, glyph positions, path points, image and layer rectangles, the M6 desk's child placements, and (since M7) the book mid-turn: every mesh position, texture coordinate and colour and the ops inside each page picture it textures. Any non-zero difference fails. Every category had been 0 since M0; M5 reached 0 by snapping the annotation's `sin`/`cos` points. M7 keeps the curl exact the same way: the demo snaps every mesh vertex and every shading and shadow point to 1/1024. The 0.01 tolerance was hiding one-ulp drift, so it is now gone for ops.
+- **Exact (since M6):** all draw-op geometry, meaning every number in a recorded painter call: fill, line and clip rectangles, transforms, glyph positions, path points, image and layer rectangles, the M6 desk's child placements, and (since M7) the book mid-turn: every mesh position, texture coordinate and colour and the ops inside each page picture it textures. Since M8 a `paragraph` case adds the text card in three states (at rest, the caret inside `ffi`, a right-to-left selection): every line break, glyph, grapheme box, caret rectangle and selection rectangle, and the card's draw ops, compared exactly. Any non-zero difference fails. Every category had been 0 since M0; M5 reached 0 by snapping the annotation's `sin`/`cos` points. M7 keeps the curl exact the same way: the demo snaps every mesh vertex and every shading and shadow point to 1/1024. The 0.01 tolerance was hiding one-ulp drift, so it is now gone for ops.
 - **Within 0.01 logical units** (1/100 pt, far below a device pixel at any density): layout geometry outside the ops, namely baselines, chord anchors, word boxes, text bounds and the staff summary. These are 0 too.
 - The renderer pixel tolerances (WebGL 2 against the CPU raster, below) are unchanged.
 
@@ -131,6 +131,17 @@ It also measures and prints, per ratio (and writes `web-metrics.json` into the p
   - Only user input that produces a frame is counted: test hooks (`capture`, the check suites, summaries) and inputs that draw nothing are excluded. The metrics report `input_latency.first_ms` (the page's first such input, which may pay one-off warm-up costs) apart from `input_latency.steady_ms` (min, median and max of the rest), with every sample in order in `input_latency.samples_ms`; `input_latency_ms` keeps the combined statistics.
 
 The M1 ink checks (section 3 of `run.mjs`) and the idle check also run on both renderers. So does the M7 page curl (section 10): `--curl-check` inside the wasm build, then a real mouse drag that turns a page over the spine while the grabbed point stays within 1 CSS px of the pointer, a pause that draws nothing, release, `A` back, 0 page renders and 0 GPU-to-CPU readbacks during the turn, and two idle seconds; renderer parity adds `book` and `curl` states. A page with `WebGL2RenderingContext` removed must fall back to the CPU and draw without errors.
+
+**Rich text (M8, section 11)** runs on both renderers at devicePixelRatio 1, 1.25 and 2:
+
+- `--text-check` inside the wasm build passes; at ratio 1 its report and the full paragraph geometry are kept (`m8-text-check-<renderer>.json`, `m8-geometry-web-<renderer>.json`), and CI compares that geometry byte for byte with the desktop and Apple files (see [M8-ACCEPTANCE.md](M8-ACCEPTANCE.md)).
+- **8** shows the text card. A real mouse click at a caret probe (the screen position of a known caret, from the `text-summary` hook) gives exactly that caret.
+- Three `ArrowRight`, then `Shift+ArrowDown` selects across a wrapped line (two or more rectangles). `ArrowUp` then `End` lands upstream at the soft wrap, and `Home` downstream at the line start.
+- A real mouse drag across the right-to-left block selects over three or more rows and both directions; a screenshot is kept (`web-<renderer>-dpr<dpr>-text.png`).
+- Typing `p` (an ink shortcut elsewhere) inserts a letter and leaves the ink tool alone; `Ctrl+Z` (`Meta+Z` on macOS) undoes it; `Escape` leaves the text.
+- Frame time, input latency (first and steady) and memory are written as `text-<renderer>-dpr<dpr>` in `web-metrics.json`; two idle seconds make no `requestAnimationFrame` request and draw no frame; the page logs no errors.
+
+Keys reach the text card only while the engine reports `text_focused` in its ink state, so ink shortcuts (`p`, `h`, `e`, digits) stand aside while it has focus. Renderer parity adds `text` (after **8**) and `textsel` (after a mouse drag) states.
 
 ### Renderer parity (WebGL 2 against the CPU raster)
 
@@ -189,6 +200,7 @@ It uploads two artifacts:
 
 - **`stavro-graphics-web-<sha>-r<attempt>.zip`**, the runnable site: `index.html`, `app.js`, `stavro-graphics-web.js`, `stavro_graphics_web.wasm`, the font licences and a one-line `README.txt` on how to serve it;
 - **`stavro-graphics-web-parity-<sha>-r<attempt>`**: both dumps, `parity-report.json` and the screenshots.
+- **`m8-comparison-web-<sha>-r<attempt>`** (since M8): `m8-text-check-*.json`, `m8-geometry-web-*.json` and the text screenshots.
 
 The run summary links both and prints the parity numbers.
 

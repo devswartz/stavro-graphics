@@ -59,6 +59,7 @@ Reuse first; write only the glue. Each dependency, its license, and what we ther
 | Bravura 1.482 | SIL OFL 1.1 (RFN "Bravura") | Music glyphs or their anchor metadata (`Bravura.json` gives stem anchors). |
 | Noto Sans, Noto Sans KR (subset) | SIL OFL 1.1 | Text fonts. Subsets are reproducible with `tools/subset-fonts.sh`. |
 | UniFFI 0.33.0 (`ffi/`, M0 hosting) | MPL-2.0 | Hand-written C ABI or Swift glue. The only crate allowed to contain (generated) unsafe code. |
+| `unicode-segmentation` 1.14 (M8) | MIT or Apache-2.0 | UAX #29 extended grapheme clusters: where a caret may stand and what one Backspace removes (a letter with its combining marks, a Hangul syllable, an emoji ZWJ sequence). SkParagraph reports shaping clusters, which are not graphemes (a ligature is one cluster over several graphemes, a mark shaped in a fallback font can be its own cluster). The caret rules live in the portable crate, which must not depend on Skia, so the boundaries come from a pure-Rust crate that gives the same answer in the wasm build and on every OS. Writing our own break tables would mean tracking Unicode releases by hand. |
 
 **Evaluated, not integrated:**
 
@@ -74,7 +75,7 @@ Reuse first; write only the glue. Each dependency, its license, and what we ther
     - `chordlib` (AGPL-3.0-only, which is incompatible with a permissive app).
   - Not integrated in M0.
 
-**What is ours:** the `View` / `Painter` / `Surface` traits and the small geometry, event and reply types; the `TextMeasure` facade and portable glyph runs; the recorder; the Skia `Surface`s and painter glue; native hosting (Swift with AppKit/UIKit through UniFFI; WinUI later); input translation (pinch, keys, clicks into portable events); the demo view; the tests and CI.
+**What is ours:** the `View` / `Painter` / `Surface` traits and the small geometry, event and reply types; the `TextMeasure` facade and portable glyph runs; the M8 `Paragraph` caret, hit-test, movement and selection rules over the backend's cluster boxes; the recorder; the Skia `Surface`s and painter glue; native hosting (Swift with AppKit/UIKit through UniFFI; WinUI later); input translation (pinch, keys, clicks into portable events); the demo view; the tests and CI.
 
 ## M0 hosting notes (native Apple hosts)
 - **Portable input grew two events** (the first step toward M1 stylus and ink). `Event::Pan { delta }` and
