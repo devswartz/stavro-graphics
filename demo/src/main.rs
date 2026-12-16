@@ -75,6 +75,22 @@ usage: stavro-graphics-demo                  open the window
        stavro-graphics-demo --curl-png <path>
                                              write the curl reference capture
                                              (developer tool)
+       stavro-graphics-demo --text-check [dir]
+                                             run the M8 rich text checks headless
+                                             (caret round trip at 100/125/161%,
+                                             affinity, movement, drag and
+                                             Shift+click selection, graphemes,
+                                             ligature, zoom x device 1/1.25/2,
+                                             editing and undo, chords, idle,
+                                             reference capture), print the
+                                             report (exit 1 on any failure);
+                                             with a dir, also save the
+                                             m8-text*.png captures,
+                                             m8-geometry.json and
+                                             text-check.json
+       stavro-graphics-demo --text-png <path>
+                                             write the text reference capture
+                                             (developer tool)
        stavro-graphics-demo --replay <file>  replay a file headless, print ink
        stavro-graphics-demo --replay-bless <dir>
                                              rewrite <dir>/*.ink.json from
@@ -128,6 +144,9 @@ fn main() -> ExitCode {
         [flag] if flag == "--curl-check" => curl_check(None),
         [flag, dir] if flag == "--curl-check" => curl_check(Some(dir)),
         [flag, path] if flag == "--curl-png" => curl_png(path),
+        [flag] if flag == "--text-check" => text_check(None),
+        [flag, dir] if flag == "--text-check" => text_check(Some(dir)),
+        [flag, path] if flag == "--text-png" => text_png(path),
         [flag, path] if flag == "--replay" => replay_file(path),
         [flag, dir] if flag == "--replay-bless" => replay_bless(dir),
         #[cfg(feature = "window")]
@@ -316,6 +335,52 @@ fn curl_check(dir: Option<&str>) -> ExitCode {
 fn curl_png(path: &str) -> ExitCode {
     let run = || -> Result<(), String> {
         let png = stavro_graphics_demo::curl_check::curl_png(&book()?)?;
+        stavro_graphics_demo::export::write_file(std::path::Path::new(path), &png)
+    };
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("stavro-graphics-demo: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn text_check(dir: Option<&str>) -> ExitCode {
+    use stavro_graphics_demo::{export::write_file, text_check};
+    let run = || -> Result<String, String> {
+        let book = book()?;
+        let dir = dir.map(std::path::Path::new);
+        // The captures are saved first so a failing check still leaves them.
+        if let Some(dir) = dir {
+            for (name, bytes) in text_check::captures(&book)? {
+                write_file(&dir.join(name), &bytes)?;
+            }
+        }
+        let report = text_check::run(&book)?.to_string();
+        if let Some(dir) = dir {
+            write_file(
+                &dir.join("text-check.json"),
+                format!("{report}\n").as_bytes(),
+            )?;
+        }
+        Ok(report)
+    };
+    match run() {
+        Ok(report) => {
+            println!("{report}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("stavro-graphics-demo: text check failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn text_png(path: &str) -> ExitCode {
+    let run = || -> Result<(), String> {
+        let png = stavro_graphics_demo::text_check::text_png(&book()?)?;
         stavro_graphics_demo::export::write_file(std::path::Path::new(path), &png)
     };
     match run() {
