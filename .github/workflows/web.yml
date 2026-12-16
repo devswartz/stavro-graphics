@@ -32,12 +32,23 @@ jobs:
       - name: Install the Rust wasm target
         run: rustup target add wasm32-unknown-emscripten
 
+      # bindgen parses the Emscripten 6 libc++ headers, which need libclang 19
+      # or later (Ubuntu 24.04's default libclang-dev is 18).
       - name: Install host packages (Skia build and bindgen)
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential clang libclang-dev python3 pkg-config \
+            build-essential clang python3 pkg-config \
             libfontconfig1-dev libfreetype-dev
+          for v in 20 19; do
+            if sudo apt-get install -y --no-install-recommends "libclang-$v-dev"; then
+              echo "LIBCLANG_PATH=/usr/lib/llvm-$v/lib" >> "$GITHUB_ENV"
+              echo "libclang $v"
+              exit 0
+            fi
+          done
+          echo "::error::no libclang 19 or later in apt" >&2
+          exit 1
 
       - name: Restore the Emscripten SDK
         id: emsdk-cache

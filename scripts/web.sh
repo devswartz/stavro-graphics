@@ -5,7 +5,7 @@
 #                              test in headless Chromium (Playwright)
 #   ./scripts/web.sh package   test, then zip the site ($STAVRO_WEB_ZIP) and check the zip
 # Prerequisites: Rust with the wasm32-unknown-emscripten target, the Emscripten
-# SDK ($EMSDK_VERSION, activated: emcc on PATH), python3, clang/libclang,
+# SDK ($EMSDK_VERSION, activated: emcc on PATH), python3, clang, libclang 19+,
 # Node.js 20+ and npm. The first build compiles Skia from source for wasm
 # (about 25 CPU-minutes); later builds reuse target/web. See docs/WEB.md.
 set -euo pipefail

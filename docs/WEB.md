@@ -25,7 +25,7 @@ Costs of the chosen route:
 - **Build time.** The first build compiles Skia for wasm, about 25 CPU-minutes (4 minutes wall on 8 cores). CI caches `target/web`, so later runs relink in seconds. `scripts/web.sh` sets:
   - `FORCE_SKIA_BUILD=1`
   - `EMCC_CFLAGS="-sSUPPORT_LONGJMP=wasm -fwasm-exceptions"`, so Skia's C code uses wasm EH and setjmp/longjmp like Rust's std.
-  - `BINDGEN_EXTRA_CLANG_ARGS_wasm32_unknown_emscripten`, which defines the `__INT8_C`-style macros. Emscripten 6's sysroot headers expect them, and libclang older than 20 (Debian 13 and Ubuntu 24.04 ship 18 and 19) lacks them.
+  - `BINDGEN_EXTRA_CLANG_ARGS_wasm32_unknown_emscripten`, which defines the `__INT8_C`-style macros. Emscripten 6's sysroot headers expect them, and libclang older than 20 (Debian 13 and Ubuntu 24.04 ship 18 and 19) lacks them. libclang 18 cannot parse Emscripten 6's libc++ at all (no `__builtin_clzg`), so CI installs `libclang-20-dev` (falling back to 19) and sets `LIBCLANG_PATH`.
 - **Size.** `stavro_graphics_web.wasm` is 11.8 MB (3.9 MB gzipped). Skia, ICU data and the three bundled fonts are inside it. The web ZIP is 4 MB.
 - **Toolchain pin.** The build is pinned to Emscripten SDK **6.0.9**, the version rust-skia 0.159 uses, set in `scripts/web.sh` and `web.yml`. The link prints one harmless warning: `WASM_BIGINT is deprecated`, from a flag rustc passes.
 
@@ -115,7 +115,7 @@ The desktop reference is the native Linux build on the CI runner; the macOS and 
 
 `.github/workflows/web.yml` runs on GitHub-hosted `ubuntu-24.04` (free for a public repository) on push, pull request and `workflow_dispatch`. It:
 
-1. installs the wasm target, the system clang and libclang, and the Emscripten SDK (cached);
+1. installs the wasm target, the system clang, libclang 20 (or 19; Ubuntu 24.04's default 18 is too old), and the Emscripten SDK (cached);
 2. restores the cached Cargo and `target/web` directories;
 3. runs `STAVRO_INSTALL_BROWSER=1 ./scripts/web.sh package`, which builds, runs the parity diff and the smoke test, then zips and checks the site.
 
