@@ -1288,7 +1288,8 @@ try {
     if (shots && dpr === 1) {
       fs.writeFileSync(path.join(shots, `m8-text-check-${renderer}.json`), JSON.stringify(suite, null, 2));
       const geometry = await page.evaluate(() => window.stavro.requestTextGeometry());
-      fs.writeFileSync(path.join(shots, `m8-geometry-web-${renderer}.json`), JSON.stringify(geometry, null, 2));
+      if (typeof geometry !== "string") throw new Error(`text-geometry hook failed: ${JSON.stringify(geometry)}`);
+      fs.writeFileSync(path.join(shots, `m8-geometry-web-${renderer}.json`), geometry);
     }
 
     await settle();

@@ -1184,8 +1184,7 @@ pub fn text_geometry() -> Result<String, EngineError> {
     let book = bundled::book().map_err(|e| EngineError::Fonts {
         message: e.to_string(),
     })?;
-    stavro_graphics_demo::text_check::geometry(&book)
-        .map(|v| format!("{v:#}"))
+    stavro_graphics_demo::text_check::geometry_text(&book)
         .map_err(|message| EngineError::Layout { message })
 }
 

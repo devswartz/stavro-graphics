@@ -365,8 +365,10 @@ impl Loop {
             if line == "text-geometry" {
                 // Test hook (M8): the full paragraph geometry (lines, glyphs,
                 // graphemes, carets, chords) for the exact cross-target diff.
-                let v = match stavro_graphics_demo::text_check::geometry(&self.host.book) {
-                    Ok(v) => v,
+                // Sent as the exact text (a JSON string) so the saved file
+                // is byte-identical to the native targets' m8-geometry.json.
+                let v = match stavro_graphics_demo::text_check::geometry_text(&self.host.book) {
+                    Ok(text) => serde_json::Value::String(text),
                     Err(e) => serde_json::json!({ "pass": false, "error": e }),
                 };
                 run_script(format!("stavro.summary({v})"));

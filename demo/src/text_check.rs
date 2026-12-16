@@ -293,6 +293,69 @@ fn fnv(words: impl IntoIterator<Item = u64>) -> String {
 /// Every number the card draws, hits and selects with, per block: line
 /// boxes and byte ranges, glyphs (face, size, id, position), grapheme boxes
 /// and caret rectangles. Exact (shortest round-trip decimals).
+/// The committed paragraph geometry every target must reproduce byte for
+/// byte (written by `--text-check <dir>` as `m8-geometry.json`).
+pub const REFERENCE_GEOMETRY: &str = include_str!("../../assets/reference/m8-geometry.json");
+
+/// [geometry] as the exact text every target writes and compares.
+pub fn geometry_text(fonts: &FontBook) -> Result<String, String> {
+    Ok(format!("{:#}\n", geometry(fonts)?))
+}
+
+/// The geometry against [REFERENCE_GEOMETRY]: identical text, or a failure
+/// naming how many numbers differ, by how much, and the first line.
+fn same_geometry(fonts: &FontBook) -> Result<Value, String> {
+    let mine = geometry_text(fonts)?;
+    let want: Value =
+        serde_json::from_str(REFERENCE_GEOMETRY).map_err(|e| format!("reference geometry: {e}"))?;
+    let got: Value = serde_json::from_str(&mine).map_err(|e| e.to_string())?;
+    let (mut numbers, mut differ, mut max, mut shape) = (0usize, 0usize, 0f64, 0usize);
+    fn walk(a: &Value, b: &Value, n: &mut usize, d: &mut usize, m: &mut f64, s: &mut usize) {
+        match (a, b) {
+            (Value::Object(x), Value::Object(y)) if x.len() == y.len() => {
+                for (k, v) in x {
+                    match y.get(k) {
+                        Some(w) => walk(v, w, n, d, m, s),
+                        None => *s += 1,
+                    }
+                }
+            }
+            (Value::Array(x), Value::Array(y)) if x.len() == y.len() => {
+                for (v, w) in x.iter().zip(y) {
+                    walk(v, w, n, d, m, s);
+                }
+            }
+            (Value::Number(x), Value::Number(y)) => {
+                *n += 1;
+                let (x, y) = (
+                    x.as_f64().unwrap_or(f64::NAN),
+                    y.as_f64().unwrap_or(f64::NAN),
+                );
+                if x.to_bits() != y.to_bits() {
+                    *d += 1;
+                    *m = m.max((x - y).abs());
+                }
+            }
+            (x, y) if x == y => {}
+            _ => *s += 1,
+        }
+    }
+    walk(&want, &got, &mut numbers, &mut differ, &mut max, &mut shape);
+    if mine == REFERENCE_GEOMETRY {
+        return Ok(json!({ "identical": true, "bytes": mine.len(), "numbers": numbers }));
+    }
+    let first = REFERENCE_GEOMETRY
+        .lines()
+        .zip(mine.lines())
+        .position(|(a, b)| a != b)
+        .map_or(0, |i| i + 1);
+    Err(format!(
+        "the paragraph geometry differs from assets/reference/m8-geometry.json: \
+         {differ} of {numbers} numbers (max |Δ| {max:e}), {shape} structural or text \
+         differences, first at line {first}"
+    ))
+}
+
 pub fn geometry(fonts: &FontBook) -> Result<Value, String> {
     let c = chart(fonts)?;
     let t = card(&c)?;
@@ -1693,6 +1756,7 @@ pub fn run(fonts: &FontBook) -> Result<Value, String> {
     Ok(json!({
         "schema": 1,
         "layout": layout(fonts)?,
+        "geometry": same_geometry(fonts)?,
         "chords_on_syllables": chords,
         "roundtrip": roundtrip(fonts)?,
         "affinity": affinity(fonts)?,

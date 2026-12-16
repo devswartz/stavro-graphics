@@ -100,7 +100,7 @@ if let i = args.firstIndex(of: "--text-check") {
             let dir = URL(fileURLWithPath: args[i + 1], isDirectory: true)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             try Data((report + "\n").utf8).write(to: dir.appendingPathComponent("text-check.json"))
-            try Data((TextCheck.geometry() + "\n").utf8).write(to: dir.appendingPathComponent("m8-geometry.json"))
+            try Data(TextCheck.geometry().utf8).write(to: dir.appendingPathComponent("m8-geometry.json"))
         }
         print(report)
         exit(0)

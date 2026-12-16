@@ -61,6 +61,112 @@ fn shaped_glyphs(
     Some(glyphs)
 }
 
+/// Positions closer than this (logical units) are one breakpoint.
+const SAME_X: f64 = 0.004;
+
+/// Rebuild every x of a paragraph from whole font units, so every target
+/// reports the same numbers.
+///
+/// SkParagraph positions glyphs in `f32`, and the prebuilt Skia libraries
+/// for each OS do not agree in the last bits: on Windows each advance came
+/// out 3e-5 to 6e-5 units away from Linux and the error grew along the line
+/// (1.7e-3 units at its end). The true advance (and kerning or mark offset)
+/// of a glyph in an unhinted face is a whole number of font units scaled by
+/// `size / units_per_em`, and both OSes land within 0.007 units of it. So
+/// per line the distinct glyph and cluster edges are sorted, each gap
+/// between neighbours is rounded to whole units of the font of the glyph
+/// that starts it, and the edges are summed again in `f64` from an anchor
+/// (the start edge of the base direction: 0, or the right edge for a
+/// right-to-left base, snapped to 1/1024). Same integers, same order, same
+/// sums: the result is bit-identical on every IEEE target. Edges move by
+/// well under 0.01 units; line breaks and glyphs are SkParagraph's.
+fn snap_to_font_units(
+    lines: &mut [ParagraphLine],
+    clusters: &mut [Cluster],
+    base: Direction,
+    upem: impl Fn(stavro_graphics::FontId) -> Option<f64>,
+) {
+    for (index, line) in lines.iter_mut().enumerate() {
+        // (x, units per logical unit of the glyph starting there)
+        let mut starts: Vec<(f64, Option<f64>)> = Vec::new();
+        for run in &line.runs {
+            let scale = upem(run.font).map(|u| u / run.size);
+            for g in &run.glyphs {
+                starts.push((g.x, scale));
+            }
+        }
+        let mut edges: Vec<f64> = starts.iter().map(|(x, _)| *x).collect();
+        edges.push(line.left);
+        edges.push(line.left + line.width);
+        for c in clusters.iter().filter(|c| c.line == index) {
+            edges.push(c.x0);
+            edges.push(c.x1);
+        }
+        edges.retain(|x| x.is_finite());
+        edges.sort_by(f64::total_cmp);
+        edges.dedup_by(|b, a| (*b - *a).abs() < SAME_X);
+        if edges.len() < 2 || starts.is_empty() {
+            continue;
+        }
+        // Units per logical unit for the gap after each edge: the glyph
+        // starting there, else the glyph whose advance spans it.
+        starts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let fallback = starts.iter().find_map(|s| s.1);
+        let Some(fallback) = fallback else { continue };
+        let scale_at = |x: f64| -> f64 {
+            starts
+                .iter()
+                .rev()
+                .find(|(sx, s)| *sx < x + SAME_X && s.is_some())
+                .and_then(|(_, s)| *s)
+                .unwrap_or(fallback)
+        };
+        let units: Vec<f64> = edges
+            .windows(2)
+            .map(|w| {
+                let k = scale_at(w[0]);
+                ((w[1] - w[0]) * k).round() / k
+            })
+            .collect();
+        let anchor_old = match base {
+            Direction::Ltr => line.left,
+            Direction::Rtl => line.left + line.width,
+        };
+        let a = nearest(&edges, anchor_old);
+        let mut new = vec![0.; edges.len()];
+        new[a] = (anchor_old * 1024.).round() / 1024.;
+        for j in a + 1..edges.len() {
+            new[j] = new[j - 1] + units[j - 1];
+        }
+        for j in (0..a).rev() {
+            new[j] = new[j + 1] - units[j];
+        }
+        let map = |x: f64| new[nearest(&edges, x)];
+        let right = map(line.left + line.width);
+        line.left = map(line.left);
+        line.width = right - line.left;
+        for run in &mut line.runs {
+            for g in &mut run.glyphs {
+                g.x = map(g.x);
+            }
+        }
+        for c in clusters.iter_mut().filter(|c| c.line == index) {
+            c.x0 = map(c.x0);
+            c.x1 = map(c.x1);
+        }
+    }
+}
+
+/// Index of the sorted edge nearest to `x`.
+fn nearest(edges: &[f64], x: f64) -> usize {
+    let i = edges.partition_point(|e| *e < x);
+    match (i.checked_sub(1), edges.get(i)) {
+        (Some(l), Some(r)) if (x - edges[l]).abs() <= (r - x).abs() => l,
+        (Some(l), None) => l,
+        _ => i.min(edges.len() - 1),
+    }
+}
+
 impl TextMeasure for FontBook {
     fn layout(
         &self,
@@ -258,6 +364,12 @@ impl TextMeasure for FontBook {
                 _ => i += 1,
             }
         }
+        snap_to_font_units(&mut lines, &mut clusters, base, |id| {
+            self.face(id)
+                .and_then(|f| f.typeface.units_per_em())
+                .filter(|u| *u > 0)
+                .map(f64::from)
+        });
         let colors = spans.iter().map(|s| (s.range.clone(), s.color)).collect();
         Ok(Paragraph::new(text, base, lines, clusters, colors))
     }
