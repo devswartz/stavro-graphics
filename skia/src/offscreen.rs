@@ -42,6 +42,29 @@ pub fn load_image(bytes: &[u8], scale: f64) -> Option<Image> {
     ))
 }
 
+/// An image from unpremultiplied RGBA8 rows (`width * 4` bytes each), at
+/// `scale` pixels per logical unit: pixels a program computed, such as a
+/// mask. `None` if the sizes do not match.
+pub fn image_from_rgba(width: u32, height: u32, rgba: &[u8], scale: f64) -> Option<Image> {
+    if !(scale.is_finite() && scale > 0.) || rgba.len() != (width as usize * height as usize * 4) {
+        return None;
+    }
+    let size = (i32::try_from(width).ok()?, i32::try_from(height).ok()?);
+    let info = ImageInfo::new(size, ColorType::RGBA8888, AlphaType::Unpremul, None);
+    let image =
+        skia_safe::images::raster_from_data(&info, Data::new_copy(rgba), width as usize * 4)?;
+    Some(Image::new(
+        width,
+        height,
+        scale,
+        SkiaImage {
+            image,
+            surface: None,
+            _live: None,
+        },
+    ))
+}
+
 /// Unpremultiplied RGBA of a CPU-resident image (a decoded bitmap or a
 /// raster offscreen). `None` for a GPU texture: reading one back is a
 /// GPU-to-CPU copy, which only `GlSurface::image_pixels` does, and counts.

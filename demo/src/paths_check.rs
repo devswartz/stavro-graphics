@@ -232,7 +232,7 @@ fn balanced(ops: &[Op]) -> Result<usize, String> {
             after[i - 1].clone()
         };
         match op {
-            Op::Save => stack.push(before),
+            Op::Save | Op::SaveLayer(_) => stack.push(before),
             Op::Restore => {
                 let saved = stack.pop().ok_or(format!("op {i}: restore without save"))?;
                 ensure!(
@@ -325,13 +325,13 @@ fn nested(book: &FontBook) -> Result<Value, String> {
     )
 }
 
-/// The gallery's ops: the first of the two top-level blocks (the chart's
-/// own block follows it).
+/// The gallery's ops: the first top-level block (the M5 board's block and
+/// the chart's own block follow it).
 fn gallery_ops(ops: &[Op]) -> Result<&[Op], String> {
     match top_level_blocks(ops).as_slice() {
-        [gallery, _chart] => Ok(&ops[gallery.clone()]),
+        [gallery, _board, _chart] => Ok(&ops[gallery.clone()]),
         other => Err(format!(
-            "expected gallery and chart blocks, got {}",
+            "expected gallery, board and chart blocks, got {}",
             other.len()
         )),
     }

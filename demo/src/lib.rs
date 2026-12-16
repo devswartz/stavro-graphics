@@ -9,10 +9,12 @@ use graphics::{
 };
 use std::time::Duration;
 
+pub mod board;
 pub mod chart;
 pub mod export;
 pub mod gallery;
 pub mod host;
+pub mod images_check;
 pub mod ink;
 pub mod interact;
 pub mod motion;

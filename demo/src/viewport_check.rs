@@ -460,7 +460,7 @@ fn drawn(view: &dyn View) -> Drawn {
     };
     for op in s.ops {
         match op {
-            Op::Save => stack.push(cur),
+            Op::Save | Op::SaveLayer(_) => stack.push(cur),
             Op::Restore => cur = stack.pop().unwrap_or(id),
             Op::Map(t) => cur = compose(cur, t),
             Op::Fill(r, _) => {

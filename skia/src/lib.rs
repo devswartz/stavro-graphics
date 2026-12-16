@@ -34,7 +34,8 @@ pub use fonts::{FontBook, FontError};
 #[cfg(feature = "gl")]
 pub use gl::{GlError, GlSurface};
 pub use offscreen::{
-    image_pixels, load_image, OffscreenPool, OffscreenStats, SkiaImage, SkiaOffscreen,
+    image_from_rgba, image_pixels, load_image, OffscreenPool, OffscreenStats, SkiaImage,
+    SkiaOffscreen,
 };
 pub use painter::{PaintError, SkiaPainter};
 pub use pdf::{PdfDocument, PdfPage};

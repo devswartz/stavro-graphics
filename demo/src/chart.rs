@@ -3,6 +3,7 @@
 //! anchored to exact bytes of the lyric and one hand-placed two-note staff.
 //! All geometry is in page units (logical points at 100%).
 
+use crate::board::{Board, BOARD};
 use crate::gallery::{Gallery, GALLERY};
 use crate::ink::{Control, Ink};
 use crate::interact::Interaction;
@@ -50,6 +51,8 @@ pub enum ChartError {
     Parse(String),
     /// The SMuFL metadata lacked a value the staff needs.
     Metadata(String),
+    /// A bundled image did not decode.
+    Image(&'static str),
 }
 
 impl std::fmt::Display for ChartError {
@@ -58,6 +61,7 @@ impl std::fmt::Display for ChartError {
             ChartError::Text(e) => write!(f, "text layout failed: {e}"),
             ChartError::Parse(e) => write!(f, "chart source does not parse: {e}"),
             ChartError::Metadata(e) => write!(f, "SMuFL metadata: {e}"),
+            ChartError::Image(e) => write!(f, "bundled image: {e}"),
         }
     }
 }
@@ -273,6 +277,9 @@ pub struct FixtureChart {
     gallery: Option<Gallery>,
     /// False on the print sheet, whose page 1 shows only the chart.
     show_gallery: bool,
+    /// The M5 images board, a card below the gallery (see
+    /// [FixtureChart::board_placement]). Shown and hidden with the gallery.
+    board: Option<Board>,
 }
 
 /// Gap between the page and the gallery card, in reference units.
@@ -389,6 +396,7 @@ impl FixtureChart {
             motion: Motion::new(Point(0., 0.)),
             gallery: None,
             show_gallery: true,
+            board: None,
         };
 
         let mut y = margin;
@@ -482,6 +490,19 @@ impl FixtureChart {
             measure,
             &chart.staff,
             &chart.music,
+        )?);
+        use stavro_graphics_skia::{image_from_rgba, load_image};
+        let photo = load_image(crate::board::PHOTO_PNG, 1.).ok_or(ChartError::Image("lake.png"))?;
+        let (mw, mh) = crate::board::MASK_SIZE;
+        let mask = image_from_rgba(mw, mh, &crate::board::mask_pixels(), 1.)
+            .ok_or(ChartError::Image("spotlight mask"))?;
+        chart.board = Some(Board::new(
+            config.text_fonts,
+            measure,
+            &chart.staff,
+            &chart.music,
+            photo,
+            mask,
         )?);
         Ok(chart)
     }
@@ -722,6 +743,11 @@ impl FixtureChart {
         next.ink = std::mem::take(&mut self.ink);
         next.state = std::mem::replace(&mut self.state, Interaction::new());
         next.motion = std::mem::replace(&mut self.motion, Motion::new(Point(0., 0.)));
+        // The board keeps its slide, edits and caches (it has no page-width
+        // dependent layout; a new scale re-renders the caches at rest).
+        if self.board.is_some() {
+            next.board = self.board.take();
+        }
         *self = next;
         Ok(())
     }
@@ -780,6 +806,60 @@ impl FixtureChart {
         let (o, s) = self.gallery_placement();
         Affine::scale(s, s).then(Affine::translate(o.0, o.1))
     }
+    /// The M5 images board.
+    pub fn board(&self) -> Option<&Board> {
+        self.board.as_ref()
+    }
+    pub fn board_mut(&mut self) -> Option<&mut Board> {
+        self.board.as_mut()
+    }
+
+    /// Where the board card sits in page units, below the gallery at the
+    /// same scale: `(origin, page units per board unit)`.
+    pub fn board_placement(&self) -> (Point, f64) {
+        let g = self.gallery_bounds();
+        (
+            Point(0., g.1 + g.3 + GALLERY_GAP * self.k),
+            self.width / BOARD.0,
+        )
+    }
+
+    /// The board card's bounds in page units.
+    pub fn board_bounds(&self) -> Rect {
+        let (o, s) = self.board_placement();
+        Rect(o.0, o.1, BOARD.0 * s, BOARD.1 * s)
+    }
+
+    /// The board placement as a matrix from board to page units.
+    pub fn board_matrix(&self) -> Affine {
+        let (o, s) = self.board_placement();
+        Affine::scale(s, s).then(Affine::translate(o.0, o.1))
+    }
+
+    /// Pixels per board unit for a host drawing at `device_scale` pixels
+    /// per view unit, at the current zoom (the target zoom while a step
+    /// runs).
+    pub fn board_pixel_scale(&self, device_scale: f64) -> f64 {
+        device_scale * self.state.viewport.target().scale * self.board_placement().1
+    }
+
+    /// Bring the board's caches up to date before drawing a frame at
+    /// `device_scale` pixels per view unit. Content edits re-render at
+    /// once; a zoom change re-renders when the viewport comes to rest, so a
+    /// zoom step reuses the old pixels and the rest frame is exact.
+    pub fn refresh_caches(
+        &mut self,
+        offscreen: &mut dyn stavro_graphics::Offscreen,
+        device_scale: f64,
+    ) -> Result<crate::board::Refreshed, stavro_graphics::OffscreenError> {
+        let scale = self.board_pixel_scale(device_scale);
+        let settled = self.state.viewport.is_settled();
+        match &mut self.board {
+            Some(b) if self.show_gallery => b.refresh(offscreen, scale, settled),
+            _ => Ok(Default::default()),
+        }
+    }
+
     pub fn words(&self) -> &[Word] {
         &self.words
     }
@@ -872,7 +952,9 @@ impl FixtureChart {
     }
 
     pub fn animating(&self) -> bool {
-        self.state.animating() || self.motion.animating()
+        self.state.animating()
+            || self.motion.animating()
+            || self.board.as_ref().is_some_and(Board::animating)
     }
 
     fn word_at(&self, page: Point) -> Option<usize> {
@@ -988,6 +1070,20 @@ impl View for FixtureChart {
                 p.restore();
             }
         }
+        // M5: the images board below the gallery, its own block.
+        if let (Some(b), true) = (&self.board, self.show_gallery) {
+            let shown = self.visible_page().is_none_or(|r| {
+                let b = self.board_bounds();
+                b.0 <= r.0 + r.2 && r.0 <= b.0 + b.2 && b.1 <= r.1 + r.3 && r.1 <= b.1 + b.3
+            });
+            if shown {
+                p.save();
+                p.transform(self.state.transform());
+                p.concat(self.board_matrix());
+                b.render(p);
+                p.restore();
+            }
+        }
         p.save();
         p.transform(self.state.transform());
         p.fill(Rect(0., 0., self.width, self.height), PAPER);
@@ -1093,6 +1189,29 @@ impl View for FixtureChart {
             let top = self.gallery_placement().0 .1;
             return self.state.go_to(Point(0., top), now);
         }
+        if self.show_gallery {
+            if let Some(b) = &mut self.board {
+                match key.to_ascii_lowercase().as_str() {
+                    // Ease to the board card at 100%.
+                    "j" => {
+                        let top = self.board_placement().0 .1;
+                        return self.state.go_to(Point(0., top), now);
+                    }
+                    "y" => return b.toggle_slide(now),
+                    "w" => return b.edit_annotation(),
+                    "u" => {
+                        let on = !b.caching();
+                        b.set_caching(on);
+                        return Reply {
+                            handled: true,
+                            redraw: true,
+                            ..Reply::default()
+                        };
+                    }
+                    _ => {}
+                }
+            }
+        }
         self.state.key(key, now)
     }
 
@@ -1138,6 +1257,10 @@ impl View for FixtureChart {
     }
 
     fn on_frame(&mut self, now: Duration) -> Reply {
-        self.state.frame(now).merge(self.motion.frame(now))
+        let mut r = self.state.frame(now).merge(self.motion.frame(now));
+        if let Some(b) = &mut self.board {
+            r = r.merge(b.frame(now));
+        }
+        r
     }
 }

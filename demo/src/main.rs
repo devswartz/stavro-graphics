@@ -38,6 +38,17 @@ usage: stavro-graphics-demo                  open the window
        stavro-graphics-demo --paths-png <path>
                                              write the gallery reference capture
                                              (developer tool)
+       stavro-graphics-demo --images-check [dir]
+                                             run the M5 image and offscreen checks
+                                             headless (cached equals direct, moving
+                                             without layout, edits, zoom, layers,
+                                             idle, reference capture), print the
+                                             report (exit 1 on any failure); with a
+                                             dir, also save m5-board.png and
+                                             images-check.json there
+       stavro-graphics-demo --images-png <path>
+                                             write the board reference capture
+                                             (developer tool)
        stavro-graphics-demo --replay <file>  replay a file headless, print ink
        stavro-graphics-demo --replay-bless <dir>
                                              rewrite <dir>/*.ink.json from
@@ -78,6 +89,9 @@ fn main() -> ExitCode {
         [flag] if flag == "--paths-check" => paths_check(None),
         [flag, dir] if flag == "--paths-check" => paths_check(Some(dir)),
         [flag, path] if flag == "--paths-png" => paths_png(path),
+        [flag] if flag == "--images-check" => images_check(None),
+        [flag, dir] if flag == "--images-check" => images_check(Some(dir)),
+        [flag, path] if flag == "--images-png" => images_png(path),
         [flag, path] if flag == "--replay" => replay_file(path),
         [flag, dir] if flag == "--replay-bless" => replay_bless(dir),
         #[cfg(feature = "window")]
@@ -166,6 +180,50 @@ fn paths_check(dir: Option<&str>) -> ExitCode {
         }
         Err(e) => {
             eprintln!("stavro-graphics-demo: paths check failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn images_check(dir: Option<&str>) -> ExitCode {
+    use stavro_graphics_demo::{export::write_file, images_check};
+    let run = || -> Result<String, String> {
+        let book = book()?;
+        let dir = dir.map(std::path::Path::new);
+        // The capture is saved first so a failing check still leaves it.
+        if let Some(dir) = dir {
+            write_file(&dir.join("m5-board.png"), &images_check::board_png(&book)?)?;
+        }
+        let report = images_check::run(&book)?.to_string();
+        if let Some(dir) = dir {
+            write_file(
+                &dir.join("images-check.json"),
+                format!("{report}\n").as_bytes(),
+            )?;
+        }
+        Ok(report)
+    };
+    match run() {
+        Ok(report) => {
+            println!("{report}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("stavro-graphics-demo: images check failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn images_png(path: &str) -> ExitCode {
+    let run = || -> Result<(), String> {
+        let png = stavro_graphics_demo::images_check::board_png(&book()?)?;
+        stavro_graphics_demo::export::write_file(std::path::Path::new(path), &png)
+    };
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("stavro-graphics-demo: {e}");
             ExitCode::FAILURE
         }
     }

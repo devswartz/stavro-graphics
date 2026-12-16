@@ -126,12 +126,16 @@ impl<'a> SkiaPainter<'a> {
                     self.canvas.draw_color(Color::TRANSPARENT, BlendMode::Clear);
                     return;
                 };
+                // Hard edges on both passes: they cover the same pixel
+                // centres, so no partly cleared, partly masked seam is left
+                // where `dst` falls between pixels (the mask's own alpha
+                // gives the soft edge).
                 self.canvas.save();
-                self.canvas.clip_rect(dst, ClipOp::Difference, true);
+                self.canvas.clip_rect(dst, ClipOp::Difference, false);
                 self.canvas.draw_color(Color::TRANSPARENT, BlendMode::Clear);
                 self.canvas.restore();
                 let mut p = Paint::default();
-                p.set_anti_alias(true);
+                p.set_anti_alias(false);
                 p.set_blend_mode(BlendMode::DstIn);
                 let sampling = self.sampling(&src_px, &dst);
                 self.canvas.draw_image_rect_with_sampling_options(
