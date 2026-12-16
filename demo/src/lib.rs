@@ -16,6 +16,7 @@ pub mod ink;
 mod interact;
 pub mod pointers;
 pub mod replay;
+pub mod toolbar;
 #[cfg(feature = "window")]
 pub mod window;
 use interact::Interaction;

@@ -1,0 +1,34 @@
+# Touch path: no pressure. Pen tool selected.
+# 1. One-finger stroke: inks.
+# 2. A second finger lands mid-stroke: the stroke is dropped (a gesture).
+# 3. A finger is inking when the pen lands: the finger was a palm.
+# 4. After a pen was seen, touch no longer inks (palm rejection); a
+#    one-finger drag pans instead.
+control pen 10
+pointer 11 touch down 150 450 100
+pointer 11 touch move 170 450 108
+pointer 11 touch move 190 450 116
+pointer 11 touch move 210 450 124
+pointer 11 touch move 230 450 132
+pointer 11 touch up 250 450 140
+# second contact
+pointer 12 touch down 150 520 200
+pointer 12 touch move 170 522 208
+pointer 13 touch down 300 520 212
+pointer 12 touch move 190 524 216
+pointer 13 touch move 320 522 216
+pointer 12 touch up 200 524 224
+pointer 13 touch up 330 522 224
+# palm while the pen lands
+pointer 14 touch down 500 560 300
+pointer 14 touch move 505 562 308
+pointer 3 pen down 450 400 310 p=0.4
+pointer 14 touch move 510 564 314
+pointer 3 pen move 480 410 318 p=0.6
+pointer 3 pen up 500 420 326 p=0.6
+pointer 14 touch up 512 566 330
+# palm rule: touch now pans
+pointer 15 touch down 400 300 400
+pointer 15 touch move 410 300 408
+pointer 15 touch move 420 310 416
+pointer 15 touch up 420 310 424

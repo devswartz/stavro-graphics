@@ -226,6 +226,8 @@ enum Open {
     Erase {
         id: PointerId,
         kind: PointerKind,
+        /// The eraser's previous point; it sweeps the segment to the next.
+        last: Point,
         removed: Vec<(usize, Stroke)>,
     },
 }
@@ -464,6 +466,7 @@ impl Ink {
                 self.open = Some(Open::Erase {
                     id: s.id,
                     kind: s.kind,
+                    last: at,
                     removed: Vec::new(),
                 });
                 self.erase_at(at);
@@ -526,7 +529,19 @@ impl Ink {
                     });
                 }
             }
-            Some(Open::Erase { .. }) => self.erase_at(at),
+            Some(Open::Erase { last, .. }) => {
+                // Sweep the whole segment so a fast swipe cannot skip a
+                // stroke between two samples.
+                let from = std::mem::replace(last, at);
+                let steps = (dist(from, at) / (ERASER_RADIUS / 2.)).ceil().max(1.) as usize;
+                for k in 1..=steps {
+                    let f = k as f64 / steps as f64;
+                    self.erase_at(Point(
+                        from.0 + (at.0 - from.0) * f,
+                        from.1 + (at.1 - from.1) * f,
+                    ));
+                }
+            }
             None => {}
         }
     }

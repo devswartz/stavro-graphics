@@ -1,0 +1,53 @@
+# No-pen path (mouse): no pressure, uniform width. Uses the native
+# controls: pen tool, colour, width, highlighter, eraser, undo.
+# 1. Pen stroke that leaves the view on the left and comes back.
+# 2. A click without moving: a dot.
+# 3. A stroke interrupted by focus loss (blur): cancelled.
+# 4. Highlighter stroke (under the text).
+# 5. Eraser across stroke 1, undo, redo, undo.
+# 6. Select tool: a click selects a word (M0 behaviour), a drag pans.
+control pen 10
+control color 24,84,160 11
+control width 4 12
+pointer 0 mouse down 200 300 100
+pointer 0 mouse move 120 310 108
+pointer 0 mouse move 40 320 116
+pointer 0 mouse move -30 330 124
+pointer 0 mouse move -80 340 132
+pointer 0 mouse move -30 350 140
+pointer 0 mouse move 60 360 148
+pointer 0 mouse move 150 370 156
+pointer 0 mouse up 240 380 164
+# click: dot
+pointer 0 mouse down 400 500 300
+pointer 0 mouse up 400 500 380
+# focus loss mid-stroke
+pointer 0 mouse down 500 500 400
+pointer 0 mouse move 540 510 408
+blur 420
+pointer 0 mouse move 560 520 430
+pointer 0 mouse up 560 520 440
+# highlighter
+control highlighter 500
+pointer 0 mouse down 60 150 510
+pointer 0 mouse move 100 150 518
+pointer 0 mouse move 140 150 526
+pointer 0 mouse move 180 150 534
+pointer 0 mouse move 220 150 542
+pointer 0 mouse up 260 150 550
+# eraser across stroke 1, then undo/redo
+control eraser 600
+pointer 0 mouse down 160 280 610
+pointer 0 mouse move 165 295 618
+pointer 0 mouse move 170 310 626
+pointer 0 mouse move 175 325 634
+pointer 0 mouse up 180 340 642
+control undo 700
+control redo 701
+control undo 702
+# select tool: drag pans, click is M0 selection
+control select 800
+pointer 0 mouse down 600 600 810
+pointer 0 mouse move 610 600 818
+pointer 0 mouse move 620 604 826
+pointer 0 mouse up 620 604 834

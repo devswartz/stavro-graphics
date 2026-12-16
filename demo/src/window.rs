@@ -5,21 +5,43 @@
 //! the view says it needs one.
 //!
 //! `--smoke` replays a fixed input sequence through the same handlers, then
-//! waits two idle seconds and prints frame time, memory and the number of
-//! frames the app requested while idle. It is the host's own acceptance run
-//! and works under a virtual display in CI.
+//! the bundled ink fixtures (`assets/replay/`) through the same pointer
+//! path the OS input takes, then waits two idle seconds and prints frame
+//! time, input-to-present latency, memory and the number of frames the app
+//! requested while idle. It is the host's own acceptance run and works under
+//! a virtual display in CI.
+//!
+//! Pointer input (M1): the mouse is pointer 0; each touch is pointer
+//! `1 + winit's touch id`. winit 0.30 reports a pen as a touch: on Windows
+//! (Windows Ink, WM_POINTER) the pen's pressure arrives as
+//! `Force::Normalized`, and a contact that goes down with a force is treated
+//! as a pen. Tilt is not reported by winit on any platform. X11 and Wayland
+//! report no touch force, and a tablet pen arrives as the mouse there, so
+//! Linux ink takes the no-pressure path. winit grabs the mouse while a
+//! button is held (SetCapture on Windows, the implicit grab on X11, Wayland
+//! and macOS), so a captured stroke keeps receiving moves outside the
+//! window; [PointerRouter] then forwards them to the view. Focus loss
+//! cancels every captured contact.
 
 use crate::chart::{ChartConfig, FixtureChart, Word, PRINT_LYRIC_SIZE};
 use crate::export::PRINT_WORD;
 use crate::host::Session;
-use stavro_graphics::{Event, Point, View};
+use crate::ink::{Control, Tool, PALETTE, WIDTHS};
+use crate::pointers::PointerRouter;
+use crate::replay::{self, Line};
+use crate::toolbar::{self, Toolbar};
+use stavro_graphics::{
+    Event, Painter, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect, Transform,
+    View,
+};
 use stavro_graphics_skia::{fonts::bundled, FontBook, RasterSurface};
+use std::io::Write;
 use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, Force, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, ModifiersState};
 use winit::window::{Window, WindowId};
@@ -39,10 +61,18 @@ const FRAME_PERIOD: Duration = Duration::from_millis(16);
 
 /// Open the window and run until it closes (or, in smoke mode, until the
 /// scripted run ends). Returns the process exit status.
-pub fn run(smoke: bool) -> Result<i32, String> {
+pub fn run(smoke: bool, record: Option<std::path::PathBuf>) -> Result<i32, String> {
     let book = bundled::book().map_err(|e| format!("bundled fonts: {e}"))?;
     let event_loop = EventLoop::new().map_err(|e| format!("event loop: {e}"))?;
     let mut host = Host::new(book, smoke)?;
+    if let Some(path) = record {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        host.record = Some(std::io::BufWriter::new(file));
+    }
     event_loop
         .run_app(&mut host)
         .map_err(|e| format!("event loop: {e}"))?;
@@ -69,9 +99,20 @@ struct Host {
     session: Session,
     gfx: Option<Gfx>,
     start: Instant,
+    /// Pointer position in window logical units.
     cursor: Point,
-    pressed: bool,
+    /// The left button went down on the page and is still down.
+    mouse_down: bool,
     mods: ModifiersState,
+    router: PointerRouter,
+    toolbar: Toolbar,
+    /// Device of each touch contact, fixed when it went down.
+    touches: Vec<(u64, PointerKind)>,
+    record: Option<std::io::BufWriter<std::fs::File>>,
+    /// Smoke mode: per-fixture input-to-present latency of coalesced pointer
+    /// bursts, and ink draw times.
+    ink_latency_us: Vec<u64>,
+    replays: Vec<String>,
     phase: Phase,
     smoke: bool,
     /// Smoke mode: microseconds from an injected input event to its frame
@@ -89,14 +130,22 @@ impl Host {
     fn new(book: FontBook, smoke: bool) -> Result<Self, String> {
         let session = Session::new(&config(1000. - 2. * PAGE_ORIGIN), &book)
             .map_err(|e| format!("chart: {e}"))?;
+        let toolbar =
+            Toolbar::new(&book, &bundled::TEXT_FALLBACK).map_err(|e| format!("toolbar: {e}"))?;
         Ok(Self {
             book,
             session,
             gfx: None,
             start: Instant::now(),
             cursor: Point(0., 0.),
-            pressed: false,
+            mouse_down: false,
             mods: ModifiersState::empty(),
+            router: PointerRouter::new(Rect(0., 0., 1000., 700. - toolbar::HEIGHT)),
+            toolbar,
+            touches: Vec::new(),
+            record: None,
+            ink_latency_us: Vec::new(),
+            replays: Vec::new(),
             phase: Phase::Interactive,
             smoke,
             latency_us: Vec::new(),
@@ -132,7 +181,18 @@ impl Host {
         raster.clear(BACKDROP);
         {
             let mut painter = raster.painter(&self.book);
+            // The chart's view sits below the toolbar strip.
+            painter.save();
+            painter.transform(Transform {
+                offset: Point(0., toolbar::HEIGHT),
+                scale: 1.,
+            });
+            painter.clip(self.router.bounds());
             self.session.chart().render(&mut painter);
+            painter.restore();
+            let width = f64::from(size.width) / scale;
+            self.toolbar
+                .render(&mut painter, width, self.session.chart().ink());
         }
         let errors = raster.take_errors();
         if !errors.is_empty() {
@@ -163,13 +223,98 @@ impl Host {
         self.status = 1;
     }
 
-    /// Dispatch one portable event and schedule whatever the reply asks for.
-    fn send(&mut self, event: Event<'_>) {
-        let now = self.now();
-        self.session.input(event, now);
+    fn ms(&self) -> f64 {
+        (self.now().as_secs_f64() * 1e6).round() / 1e3
+    }
+
+    /// Apply one input (as a replay line, so it can be recorded) and
+    /// schedule whatever the reply asks for.
+    fn send_line(&mut self, line: Line) {
+        if let Some(w) = &mut self.record {
+            if writeln!(w, "{line}").and_then(|()| w.flush()).is_err() {
+                self.record = None;
+                self.fail("could not write the recording".into());
+            }
+        }
+        let router = &mut self.router;
+        self.session
+            .apply(|chart| replay::apply(chart, router, &line));
         if self.session.take_redraw() {
             self.request_redraw();
         }
+    }
+
+    /// Dispatch one portable event and schedule whatever the reply asks for.
+    fn send(&mut self, event: Event<'_>) {
+        let ms = self.ms();
+        let line = match event {
+            Event::Click(at) => Line::Click(at, ms),
+            Event::Key(k) => Line::Key(k.to_owned(), ms),
+            Event::Zoom { anchor, factor } => Line::Zoom(anchor, factor, ms),
+            Event::Pan { delta } => Line::Pan(delta, ms),
+            _ => return,
+        };
+        self.send_line(line);
+    }
+
+    fn pointer(&mut self, sample: PointerSample) {
+        let ms = self.ms();
+        self.send_line(Line::Pointer(sample, ms));
+    }
+
+    fn control(&mut self, c: Control) {
+        let ms = self.ms();
+        self.send_line(Line::Control(c, ms));
+    }
+
+    /// Window logical point to the chart's view point (below the toolbar).
+    fn view_point(&self, p: Point) -> Point {
+        Point(p.0, p.1 - toolbar::HEIGHT)
+    }
+
+    fn set_view_bounds(&mut self) {
+        let Some(g) = &self.gfx else { return };
+        let size = g
+            .window
+            .inner_size()
+            .to_logical::<f64>(g.window.scale_factor());
+        self.router.set_bounds(Rect(
+            0.,
+            0.,
+            size.width,
+            (size.height - toolbar::HEIGHT).max(0.),
+        ));
+    }
+
+    /// Keyboard shortcuts for the ink controls. Returns true if used.
+    fn ink_key(&mut self, key: &str, ctrl: bool, shift: bool) -> bool {
+        let ink = self.session.chart().ink();
+        let c = match (key.to_ascii_lowercase().as_str(), ctrl) {
+            ("z", true) if shift => Control::Redo,
+            ("z", true) => Control::Undo,
+            ("y", true) => Control::Redo,
+            (_, true) => return false,
+            ("v", _) => Control::Tool(Tool::Select),
+            ("p", _) => Control::Tool(Tool::Pen),
+            ("h", _) => Control::Tool(Tool::Highlighter),
+            ("e", _) => Control::Tool(Tool::Eraser),
+            ("s", _) => Control::Smoothing(!ink.smoothing),
+            ("[", _) | ("]", _) => {
+                let i = WIDTHS.iter().position(|w| *w == ink.width).unwrap_or(1);
+                let j = if key == "[" {
+                    i.saturating_sub(1)
+                } else {
+                    (i + 1).min(WIDTHS.len() - 1)
+                };
+                Control::Width(WIDTHS[j])
+            }
+            (d, _) if d.len() == 1 && ("1"..="4").contains(&d) => {
+                Control::Color(PALETTE[d.parse::<usize>().unwrap_or(1) - 1])
+            }
+            _ => return false,
+        };
+        self.control(c);
+        true
     }
 
     fn request_redraw(&self) {
@@ -184,6 +329,7 @@ impl Host {
     }
 
     fn resize_page(&mut self) {
+        self.set_view_bounds();
         let Some(g) = &self.gfx else { return };
         let size = g
             .window
@@ -290,6 +436,61 @@ impl Host {
         if (scale - 1.40625).abs() > 1e-9 {
             return Err(format!("pinch zoom ended at {scale}"));
         }
+        self.replay_fixtures()
+    }
+
+    /// Replay every bundled ink fixture through this host's own pointer
+    /// path (router, view, paint, present) on a fresh chart laid out as the
+    /// fixtures expect, one present per 16 ms frame of samples. Records the
+    /// time from a frame's first sample to its presented frame, and checks
+    /// the ink against the fixture's expected file.
+    fn replay_fixtures(&mut self) -> Result<(), String> {
+        let saved = (self.router.clone(), self.mouse_down);
+        let m0 = Session::new(&config(replay::PAGE_WIDTH), &self.book)
+            .map_err(|e| format!("chart: {e}"))?;
+        let m0 = std::mem::replace(&mut self.session, m0);
+        for (name, script, expected) in replay::FIXTURES {
+            self.session = Session::new(&config(replay::PAGE_WIDTH), &self.book)
+                .map_err(|e| format!("chart: {e}"))?;
+            self.router = PointerRouter::new(Rect(0., 0., replay::VIEW.0, replay::VIEW.1));
+            let lines = replay::parse_script(script).map_err(|e| format!("{name}: {e}"))?;
+            let mut i = 0;
+            while i < lines.len() {
+                let frame = lines[i].ms().map_or(0., |ms| (ms / 16.).floor());
+                let began = Instant::now();
+                while i < lines.len() && lines[i].ms().map_or(0., |ms| (ms / 16.).floor()) == frame
+                {
+                    let router = &mut self.router;
+                    let line = &lines[i];
+                    self.session
+                        .apply(|chart| replay::apply(chart, router, line));
+                    i += 1;
+                }
+                if self.session.take_redraw() {
+                    self.paint();
+                    self.ink_latency_us.push(began.elapsed().as_micros() as u64);
+                }
+                while self.session.wants_frame() {
+                    let now = self.now();
+                    self.session.frame(now);
+                    self.session.take_redraw();
+                    self.paint();
+                }
+            }
+            let got = replay::ink_summary(self.session.chart());
+            let want: serde_json::Value =
+                serde_json::from_str(expected).map_err(|e| format!("{name}.ink.json: {e}"))?;
+            replay::compare(&want, &got, 1e-3).map_err(|e| format!("replay {name}: {e}"))?;
+            self.replays.push(format!(
+                "{{\"name\": {name:?}, \"strokes\": {}, \"match\": true}}",
+                got["strokes"].as_array().map_or(0, Vec::len)
+            ));
+        }
+        (self.router, self.mouse_down) = saved;
+        self.session = m0;
+        self.set_view_bounds();
+        // Repaint the M0 chart so the idle period starts from its frame.
+        self.paint();
         Ok(())
     }
 
@@ -307,6 +508,19 @@ impl Host {
         let lms = |i: usize| lat.get(i).map_or(0., |&u| u as f64 / 1000.);
         let (lmin, lmed, lmax) = (lms(0), lms(lat.len() / 2), lms(lat.len().saturating_sub(1)));
         let rss = memory_stats::memory_stats().map(|m| m.physical_mem as f64 / 1_048_576.);
+        let mut ink = self.ink_latency_us.clone();
+        ink.sort_unstable();
+        let ims = |i: usize| ink.get(i).map_or(0., |&u| u as f64 / 1000.);
+        let p95 = ink.len().saturating_sub(1) * 95 / 100;
+        println!(
+            "{{\"ink_replay\": [{}], \"ink_frame_latency_ms\": {{\"frames\": {}, \"min\": {:.2}, \"median\": {:.2}, \"p95\": {:.2}, \"max\": {:.2}}}}}",
+            self.replays.join(", "),
+            ink.len(),
+            ims(0),
+            ims(ink.len() / 2),
+            ims(p95),
+            ims(ink.len().saturating_sub(1)),
+        );
         println!(
             "{{\"host\": \"winit+softbuffer\", \"os\": {:?}, \"window_px\": [{}, {}], \"scale_factor\": {}, \
              \"inputs\": {}, \"draws\": {}, \"draw_ms\": {{\"min\": {min:.2}, \"median\": {median:.2}, \"max\": {max:.2}}}, \
@@ -397,34 +611,96 @@ impl ApplicationHandler for Host {
                     self.request_redraw();
                 }
             }
-            WindowEvent::CursorMoved { position, .. } => self.cursor = self.logical(position),
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor = self.logical(position);
+                if self.mouse_down {
+                    let at = self.view_point(self.cursor);
+                    self.pointer(mouse(PointerPhase::Move, at));
+                }
+            }
             WindowEvent::MouseInput {
                 state,
                 button: MouseButton::Left,
                 ..
             } => match state {
-                ElementState::Pressed => self.pressed = true,
+                // Windows also reports touch and pen contacts as mouse
+                // presses; while a contact is down the mouse is ignored.
+                ElementState::Pressed if !self.touches.is_empty() => {}
+                ElementState::Pressed if self.cursor.1 < toolbar::HEIGHT => {
+                    if let Some(c) = self.toolbar.hit(self.cursor, self.session.chart().ink()) {
+                        self.control(c);
+                    }
+                }
+                ElementState::Pressed => {
+                    self.mouse_down = true;
+                    let at = self.view_point(self.cursor);
+                    self.pointer(mouse(PointerPhase::Down, at));
+                }
                 ElementState::Released => {
-                    if std::mem::take(&mut self.pressed) {
-                        self.send(Event::Click(self.cursor));
+                    if std::mem::take(&mut self.mouse_down) {
+                        let at = self.view_point(self.cursor);
+                        self.pointer(mouse(PointerPhase::Up, at));
                     }
                 }
             },
-            // A press that loses focus before its release is cancelled.
-            WindowEvent::Focused(false) => self.pressed = false,
+            WindowEvent::Touch(t) => {
+                let id = t.id + 1;
+                let at = self.view_point(self.logical(t.location));
+                let phase = match t.phase {
+                    TouchPhase::Started => PointerPhase::Down,
+                    TouchPhase::Moved => PointerPhase::Move,
+                    TouchPhase::Ended => PointerPhase::Up,
+                    TouchPhase::Cancelled => PointerPhase::Cancel,
+                };
+                let pressure = t.force.map(|f| match f {
+                    Force::Normalized(p) => p,
+                    f @ Force::Calibrated { .. } => f.normalized(),
+                });
+                if phase == PointerPhase::Down {
+                    // A press that reports a force on Windows is Windows Ink.
+                    let kind = if cfg!(windows) && pressure.is_some() {
+                        PointerKind::Pen
+                    } else {
+                        PointerKind::Touch
+                    };
+                    self.touches.retain(|(i, _)| *i != id);
+                    self.touches.push((id, kind));
+                }
+                let kind = self
+                    .touches
+                    .iter()
+                    .find(|(i, _)| *i == id)
+                    .map_or(PointerKind::Touch, |(_, k)| *k);
+                if matches!(phase, PointerPhase::Up | PointerPhase::Cancel) {
+                    self.touches.retain(|(i, _)| *i != id);
+                }
+                let mut s = PointerSample::new(PointerId(id), kind, phase, at);
+                s.pressure = pressure;
+                self.pointer(s);
+            }
+            // Focus loss cancels every contact: no stroke is left open.
+            WindowEvent::Focused(false) => {
+                self.mouse_down = false;
+                self.touches.clear();
+                let ms = self.ms();
+                self.send_line(Line::Blur(ms));
+            }
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::KeyboardInput { event, .. } => {
-                let plain = !(self.mods.control_key()
-                    || self.mods.alt_key()
-                    || self.mods.super_key()
-                    || self.mods.shift_key());
-                if event.state == ElementState::Pressed && !event.repeat && plain {
+                let ctrl = self.mods.control_key() || self.mods.super_key();
+                let plain = !(ctrl || self.mods.alt_key() || self.mods.shift_key());
+                if event.state == ElementState::Pressed && !event.repeat {
                     if let Key::Character(c) = &event.logical_key {
-                        self.send(Event::Key(c.as_str()));
+                        let shift = self.mods.shift_key();
+                        if (plain || ctrl) && self.ink_key(c.as_str(), ctrl, shift) {
+                        } else if plain {
+                            self.send(Event::Key(c.as_str()));
+                        }
                     }
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                let cursor = self.view_point(self.cursor);
                 let scale = self.scale();
                 let (dx, dy) = match delta {
                     MouseScrollDelta::LineDelta(x, y) => (f64::from(x), f64::from(y)),
@@ -434,7 +710,7 @@ impl ApplicationHandler for Host {
                 };
                 if self.mods.control_key() {
                     self.send(Event::Zoom {
-                        anchor: self.cursor,
+                        anchor: cursor,
                         factor: WHEEL_ZOOM_STEP.powf(dy),
                     });
                 } else {
@@ -446,7 +722,7 @@ impl ApplicationHandler for Host {
             // Precision pinch (macOS and touch platforms): its own fractional
             // factor and the pointer as focal point.
             WindowEvent::PinchGesture { delta, .. } => self.send(Event::Zoom {
-                anchor: self.cursor,
+                anchor: self.view_point(self.cursor),
                 factor: 1. + delta,
             }),
             _ => {}
@@ -467,6 +743,10 @@ impl ApplicationHandler for Host {
             }
         }
     }
+}
+
+fn mouse(phase: PointerPhase, at: Point) -> PointerSample {
+    PointerSample::new(PointerId(0), PointerKind::Mouse, phase, at)
 }
 
 // Keep the compile-time link to the print constants: the smoke run uses the

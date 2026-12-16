@@ -6,6 +6,7 @@
 //! the fonts are embedded in the binary by the Skia backend crate.
 
 use stavro_graphics_demo::export::export_pdf;
+use stavro_graphics_demo::replay;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
@@ -15,6 +16,15 @@ usage: stavro-graphics-demo                  open the window
        stavro-graphics-demo --smoke          scripted window run: replay input,
                                              two idle seconds, print timings
        stavro-graphics-demo --export-pdf <path>
+       stavro-graphics-demo --record <path>   open the window and append every
+                                             input to <path> as replay lines
+       stavro-graphics-demo --replay-check   replay the bundled ink fixtures
+                                             headless and compare (exit 1 on
+                                             any difference)
+       stavro-graphics-demo --replay <file>  replay a file headless, print ink
+       stavro-graphics-demo --replay-bless <dir>
+                                             rewrite <dir>/*.ink.json from
+                                             <dir>/*.txt (developer tool)
 
   --export-pdf <path>  render the fixture chart to a Letter PDF (100% above,
                        125% with a selected word below). No display or GPU.
@@ -22,7 +32,8 @@ usage: stavro-graphics-demo                  open the window
 
 The window is a winit + softbuffer host with software rendering. Click a word
 to select it (200 ms fade), press Z to toggle 100% / 125%, Ctrl + wheel zooms,
-the wheel pans. The macOS and iPad hosts are the native apps (see apple/README.md).";
+the wheel pans. The toolbar (or keys V P H E, 1-4 colours, [ ] width, S
+smoothing, Ctrl+Z / Ctrl+Y) picks the ink tool; a pen always writes. The macOS and iPad hosts are the native apps (see apple/README.md).";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -37,10 +48,15 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        [flag] if flag == "--replay-check" => replay_check(),
+        [flag, path] if flag == "--replay" => replay_file(path),
+        [flag, dir] if flag == "--replay-bless" => replay_bless(dir),
         #[cfg(feature = "window")]
-        [] => window_exit(false),
+        [] => window_exit(false, None),
         #[cfg(feature = "window")]
-        [flag] if flag == "--smoke" => window_exit(true),
+        [flag] if flag == "--smoke" => window_exit(true, None),
+        #[cfg(feature = "window")]
+        [flag, path] if flag == "--record" => window_exit(false, Some(path.into())),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -48,9 +64,76 @@ fn main() -> ExitCode {
     }
 }
 
+fn book() -> Result<stavro_graphics_skia::FontBook, String> {
+    stavro_graphics_skia::fonts::bundled::book().map_err(|e| format!("bundled fonts: {e}"))
+}
+
+fn replay_check() -> ExitCode {
+    match book().and_then(|b| replay::check_fixtures(&b)) {
+        Ok(lines) => {
+            for l in lines {
+                println!("{l}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("stavro-graphics-demo: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn replay_summary(path: &std::path::Path) -> Result<serde_json::Value, String> {
+    let script = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let book = book()?;
+    let mut r = replay::Replayer::new(&book)?;
+    r.run(&script)?;
+    Ok(replay::ink_summary(&r.chart))
+}
+
+fn replay_file(path: &str) -> ExitCode {
+    match replay_summary(std::path::Path::new(path)) {
+        Ok(v) => {
+            println!("{v}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("stavro-graphics-demo: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn replay_bless(dir: &str) -> ExitCode {
+    let run = || -> Result<(), String> {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .map_err(|e| format!("{dir}: {e}"))?
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "txt"))
+            .collect();
+        entries.sort();
+        for p in entries {
+            let v = replay_summary(&p)?;
+            let out = p.with_extension("ink.json");
+            let text = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())? + "\n";
+            std::fs::write(&out, text).map_err(|e| format!("{}: {e}", out.display()))?;
+            println!("{}", out.display());
+        }
+        Ok(())
+    };
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("stavro-graphics-demo: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 #[cfg(feature = "window")]
-fn window_exit(smoke: bool) -> ExitCode {
-    match stavro_graphics_demo::window::run(smoke) {
+fn window_exit(smoke: bool, record: Option<std::path::PathBuf>) -> ExitCode {
+    match stavro_graphics_demo::window::run(smoke, record) {
         Ok(0) => ExitCode::SUCCESS,
         Ok(code) => ExitCode::from(code as u8),
         Err(e) => {

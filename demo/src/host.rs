@@ -115,3 +115,14 @@ impl Session {
         self.wants_frame |= reply.next_frame;
     }
 }
+
+impl Session {
+    /// Run one input through `f` with the chart (a routed pointer sample, a
+    /// replay line, a control), counted and scheduled like [Session::input].
+    pub fn apply(&mut self, f: impl FnOnce(&mut FixtureChart) -> Reply) -> Reply {
+        self.stats.inputs += 1;
+        let reply = f(&mut self.chart);
+        self.absorb(reply);
+        reply
+    }
+}

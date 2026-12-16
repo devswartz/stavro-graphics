@@ -359,6 +359,142 @@ pub fn ink_summary(chart: &FixtureChart) -> serde_json::Value {
     })
 }
 
+/// The view every fixture is written for: 816 x 640 view units showing
+/// the chart laid out 768 wide (the iPad portrait page) at 100%.
+pub const VIEW: (f64, f64) = (816., 640.);
+pub const PAGE_WIDTH: f64 = crate::chart::IPAD_PORTRAIT.1;
+pub const LYRIC_SIZE: f64 = 16.;
+
+/// The bundled fixtures: name, script, expected ink. Embedded so a packaged
+/// app can check them with no files beside it.
+pub const FIXTURES: [(&str, &str, &str); 3] = [
+    (
+        "pen",
+        include_str!("../../assets/replay/pen.txt"),
+        include_str!("../../assets/replay/pen.ink.json"),
+    ),
+    (
+        "mouse",
+        include_str!("../../assets/replay/mouse.txt"),
+        include_str!("../../assets/replay/mouse.ink.json"),
+    ),
+    (
+        "touch",
+        include_str!("../../assets/replay/touch.txt"),
+        include_str!("../../assets/replay/touch.ink.json"),
+    ),
+];
+
+/// A chart and router as the fixtures expect them.
+pub struct Replayer {
+    pub chart: FixtureChart,
+    pub router: PointerRouter,
+}
+
+impl Replayer {
+    pub fn new(measure: &dyn stavro_graphics::TextMeasure) -> Result<Self, String> {
+        let chart = FixtureChart::new(
+            &crate::chart::ChartConfig::bundled(PAGE_WIDTH, LYRIC_SIZE),
+            measure,
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(Self {
+            chart,
+            router: PointerRouter::new(stavro_graphics::Rect(0., 0., VIEW.0, VIEW.1)),
+        })
+    }
+
+    /// Apply every line in order; `resize` lines are rejected (the
+    /// fixtures have a fixed view).
+    pub fn run(&mut self, script: &str) -> Result<Reply, String> {
+        let mut merged = Reply::default();
+        for line in parse_script(script)? {
+            if matches!(line, Line::Resize { .. }) {
+                return Err("fixtures have a fixed view; resize is not allowed".into());
+            }
+            merged = merged.merge(apply(&mut self.chart, &mut self.router, &line));
+        }
+        Ok(merged)
+    }
+}
+
+/// Compare two summaries: same shape, strings and booleans exact, numbers
+/// within `tol`. Returns the first difference.
+pub fn compare(
+    expected: &serde_json::Value,
+    got: &serde_json::Value,
+    tol: f64,
+) -> Result<(), String> {
+    fn walk(
+        a: &serde_json::Value,
+        b: &serde_json::Value,
+        path: &str,
+        tol: f64,
+    ) -> Result<(), String> {
+        use serde_json::Value as V;
+        match (a, b) {
+            (V::Number(x), V::Number(y)) => {
+                let (x, y) = (
+                    x.as_f64().unwrap_or(f64::NAN),
+                    y.as_f64().unwrap_or(f64::NAN),
+                );
+                if (x - y).abs() <= tol {
+                    Ok(())
+                } else {
+                    Err(format!("{path}: expected {x}, got {y}"))
+                }
+            }
+            (V::Array(x), V::Array(y)) => {
+                if x.len() != y.len() {
+                    return Err(format!(
+                        "{path}: expected {} items, got {}",
+                        x.len(),
+                        y.len()
+                    ));
+                }
+                x.iter()
+                    .zip(y)
+                    .enumerate()
+                    .try_for_each(|(i, (a, b))| walk(a, b, &format!("{path}[{i}]"), tol))
+            }
+            (V::Object(x), V::Object(y)) => {
+                for k in x.keys().chain(y.keys()) {
+                    match (x.get(k), y.get(k)) {
+                        (Some(a), Some(b)) => walk(a, b, &format!("{path}.{k}"), tol)?,
+                        _ => return Err(format!("{path}.{k}: missing on one side")),
+                    }
+                }
+                Ok(())
+            }
+            _ if a == b => Ok(()),
+            _ => Err(format!("{path}: expected {a}, got {b}")),
+        }
+    }
+    walk(expected, got, "$", tol)
+}
+
+/// Replay every bundled fixture and compare with its expected ink. One
+/// JSON line per fixture; the error names the first mismatch.
+pub fn check_fixtures(measure: &dyn stavro_graphics::TextMeasure) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for (name, script, expected) in FIXTURES {
+        let mut r = Replayer::new(measure)?;
+        r.run(script).map_err(|e| format!("{name}: {e}"))?;
+        let got = ink_summary(&r.chart);
+        let want: serde_json::Value =
+            serde_json::from_str(expected).map_err(|e| format!("{name}.ink.json: {e}"))?;
+        compare(&want, &got, 1e-3).map_err(|e| format!("replay {name}: {e}"))?;
+        let strokes = got["strokes"].as_array().map_or(0, Vec::len);
+        let samples = parse_script(script)
+            .map(|l| l.iter().filter(|l| matches!(l, Line::Pointer(..))).count())
+            .unwrap_or(0);
+        out.push(format!(
+            "{{\"replay\": {name:?}, \"pointer_samples\": {samples}, \"strokes\": {strokes}, \"match\": true}}"
+        ));
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
