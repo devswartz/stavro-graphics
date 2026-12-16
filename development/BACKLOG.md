@@ -22,10 +22,10 @@
 
 ## M1 · Authorized in parallel with M0.17
 
-- [ ] M1.01 Public continuous segments and tap dots on four packaged targets
-- [ ] M1.02 Shared ink state, capture lifecycle, pressure, velocity and filtering
-- [ ] M1.03 Desktop and web controls and input adapters
-- [ ] M1.04 Four-way replay, boundary checks, M0 regression and private preview
+- [x] M1.01 Public continuous segments and tap dots on four packaged targets
+- [x] M1.02 Shared ink state, capture lifecycle, pressure, velocity and filtering
+- [x] M1.03 Desktop and web controls and input adapters
+- [x] M1.04 Four-way replay, boundary checks, M0 regression and private preview
 - [ ] M1.05 Physical pen, touch, palm and latency observations
 
 Keep M2 through M11 queued.

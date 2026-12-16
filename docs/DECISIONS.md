@@ -8,3 +8,5 @@
 5. Host the same archives on a private GitHub prerelease and in a private GitHub Packages npm bundle. Give Lab Actions package read access only. This adds a transfer copy but keeps SDK repository access out of Lab. Use pinned actions and publish only for owner pushes to the designated development branch. Other runs are diagnostic.
 
 Scott authorized M1 development while M0.17 stays open. Preview 14 remains the manual M0 checkpoint. Every M1 candidate must rerun all four targets and retain the installed-package boundary. No acceptance or M2 authorization is implied.
+
+M1. Keep round segments in the portable SDK using the existing batch and an additive command. Keep tool policy, pressure mapping, speed, smoothing and erasure in Lab Rust. Only the hosts know native events and controls. Preserve preview 14 independently of M1 and require both suites before private distribution.

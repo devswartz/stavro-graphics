@@ -1,6 +1,8 @@
-# M1.01 · Public round segments and dots
+# M1.05 · Physical pen and touch review
 
-M0 lacks a continuous segment primitive. Exercise operation 4 with a failing public render case before extending the SDK. Keep ABI 1, bump the package, verify all four archives before updating Lab. Retain M0.17 as a separate open gate.
+[Lab run 49889771981](https://github.com/scott1717/stavro-graphics-lab/actions/runs/49889771981) passed all eleven jobs. Lab [`77dada50c0d355993dcfe7d41007fe931d695fa5`](https://github.com/scott1717/stavro-graphics-lab/commit/77dada50c0d355993dcfe7d41007fe931d695fa5) used SDK 0.1.0-dev.0.2, ABI 1, `f2f8182891256ae51de711ee94e44d71cc8104ef`. [Private preview 20](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m1-preview-20) · [M1 results](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M1/REPORT.md)
+
+Verify the tested revisions, private origins and runs before resuming. Collect [device observations](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M1/MANUAL.md) including pen feel, touch, pressure, palm rejection and capture loss. Review the 3,800-sample in-memory limit and highlighter overlap on real devices. Route any rendering gaps through a failing public test. Rerun both suites across all targets after changes. Keep both manual gates open and M2 queued.
 
 ## M0.17 · Verify the tested preview on devices
 
