@@ -21,6 +21,9 @@ usage: stavro-graphics-demo                  open the window
        stavro-graphics-demo --replay-check   replay the bundled ink fixtures
                                              headless and compare (exit 1 on
                                              any difference)
+       stavro-graphics-demo --motion-check   run the M2 animation checks headless
+                                             on a controlled clock, print the
+                                             report (exit 1 on any failure)
        stavro-graphics-demo --replay <file>  replay a file headless, print ink
        stavro-graphics-demo --replay-bless <dir>
                                              rewrite <dir>/*.ink.json from
@@ -33,7 +36,10 @@ usage: stavro-graphics-demo                  open the window
 The window is a winit + softbuffer host with software rendering. Click a word
 to select it (200 ms fade), press Z to toggle 100% / 125%, Ctrl + wheel zooms,
 the wheel pans. The toolbar (or keys V P H E, 1-4 colours, [ ] width, S
-smoothing, Ctrl+Z / Ctrl+Y) picks the ink tool; a pen always writes. The macOS and iPad hosts are the native apps (see apple/README.md).";
+smoothing, Ctrl+Z / Ctrl+Y) picks the ink tool; a pen always writes.
+The M2 motion tile: M / N move it +100 / -100 (presses overlap), R reverses,
+X cancels, T sends it home, B scale, O opacity, C colour, L eased or velocity
+release; drag it with the Select tool, throw it, and catch it again. The macOS and iPad hosts are the native apps (see apple/README.md).";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -49,6 +55,7 @@ fn main() -> ExitCode {
             }
         },
         [flag] if flag == "--replay-check" => replay_check(),
+        [flag] if flag == "--motion-check" => motion_check(),
         [flag, path] if flag == "--replay" => replay_file(path),
         [flag, dir] if flag == "--replay-bless" => replay_bless(dir),
         #[cfg(feature = "window")]
@@ -78,6 +85,19 @@ fn replay_check() -> ExitCode {
         }
         Err(e) => {
             eprintln!("stavro-graphics-demo: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn motion_check() -> ExitCode {
+    match book().and_then(|b| stavro_graphics_demo::motion_check::run(&b)) {
+        Ok(report) => {
+            println!("{report}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("stavro-graphics-demo: motion check failed: {e}");
             ExitCode::FAILURE
         }
     }

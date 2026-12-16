@@ -10,6 +10,7 @@
 
 use std::time::Duration;
 
+pub mod anim;
 pub mod pointer;
 pub mod recording;
 mod text;

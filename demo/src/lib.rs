@@ -14,6 +14,8 @@ pub mod export;
 pub mod host;
 pub mod ink;
 mod interact;
+pub mod motion;
+pub mod motion_check;
 pub mod pointers;
 pub mod replay;
 pub mod toolbar;

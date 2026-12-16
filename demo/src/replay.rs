@@ -13,11 +13,15 @@
 //! predict <id> <ms> <x>,<y> ...
 //! blur <ms>
 //! control <tool name|color r,g,b|width w|smooth on/off|undo|redo|clear> <ms>
+//! frame <ms>
 //! ```
 //!
 //! Coordinates are view units (CSS pixels, logical points). `pointer` lines
 //! received between two frames keep their order: they are the coalesced
 //! samples. `blur` is focus loss and cancels every captured contact.
+//! `frame` is one display frame at that time; a replay without any `frame`
+//! line never animates, and a host replaying lines live ignores `frame`
+//! lines and runs its own display clock instead.
 
 use crate::chart::FixtureChart;
 use crate::ink::{Control, Tool};
@@ -39,6 +43,7 @@ pub enum Line {
     Predict(PointerId, Vec<Point>, f64),
     Blur(f64),
     Control(Control, f64),
+    Frame(f64),
 }
 
 fn kind_name(k: PointerKind) -> &'static str {
@@ -110,6 +115,7 @@ impl Line {
             }
             "pan" => arity(3).and_then(|()| Ok(Line::Pan(Point(num(0)?, num(1)?), num(2)?))),
             "blur" => arity(1).and_then(|()| Ok(Line::Blur(num(0)?))),
+            "frame" => arity(1).and_then(|()| Ok(Line::Frame(num(0)?))),
             "pointer" => {
                 if rest.len() < 6 {
                     return Err(format!("{line:?}: expected at least 6 fields"));
@@ -205,6 +211,7 @@ impl Line {
             | Line::Pointer(_, ms)
             | Line::Predict(_, _, ms)
             | Line::Blur(ms)
+            | Line::Frame(ms)
             | Line::Control(_, ms) => Some(*ms),
         }
     }
@@ -219,6 +226,7 @@ impl fmt::Display for Line {
             Line::Zoom(p, k, ms) => write!(f, "zoom {} {} {k} {ms}", p.0, p.1),
             Line::Pan(d, ms) => write!(f, "pan {} {} {ms}", d.0, d.1),
             Line::Blur(ms) => write!(f, "blur {ms}"),
+            Line::Frame(ms) => write!(f, "frame {ms}"),
             Line::Pointer(s, ms) => {
                 write!(
                     f,
@@ -265,8 +273,10 @@ impl fmt::Display for Line {
     }
 }
 
+/// A line's time: whole nanoseconds, rounded, so `50` is exactly 50 ms on
+/// every target (no binary-fraction truncation).
 pub fn time(ms: f64) -> Duration {
-    Duration::from_secs_f64(ms.max(0.) / 1000.)
+    Duration::from_nanos((ms.max(0.) * 1e6).round() as u64)
 }
 
 /// Apply one line (other than `resize`, which is the host's) to the chart.
@@ -301,6 +311,7 @@ pub fn apply(chart: &mut FixtureChart, router: &mut PointerRouter, line: &Line) 
         }
         Line::Blur(ms) => router.cancel_all(chart, time(*ms)),
         Line::Control(c, _) => chart.control(*c),
+        Line::Frame(ms) => dispatch(chart, Event::Frame, time(*ms)),
     }
 }
 

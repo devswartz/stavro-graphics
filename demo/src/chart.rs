@@ -5,6 +5,7 @@
 
 use crate::ink::{Control, Ink};
 use crate::interact::Interaction;
+use crate::motion::Motion;
 use chordsketch_chordpro::ast::{CommentStyle, DirectiveKind, Line};
 use stavro_graphics::{
     FontId, LaidOutLine, Painter, PlacedRun, Point, PointerId, PointerSample, Rect, Reply, Rgba,
@@ -266,6 +267,7 @@ pub struct FixtureChart {
     selected_word: Option<usize>,
     ink: Ink,
     state: Interaction,
+    motion: Motion,
 }
 
 fn line_bounds(origin: Point, line: &LaidOutLine) -> Rect {
@@ -376,6 +378,7 @@ impl FixtureChart {
             selected_word: None,
             ink: Ink::new(),
             state: Interaction::new(),
+            motion: Motion::new(Point(0., 0.)),
         };
 
         let mut y = margin;
@@ -462,6 +465,8 @@ impl FixtureChart {
         let below = chart.staff.top + 4. * chart.staff.space + 10. * k;
         chart.swatches = Swatches::new(margin, below, k);
         chart.height = below + SWATCH_HEIGHT * k + margin;
+        // The M2 tile rests just under the title rule, hidden until used.
+        chart.motion = Motion::new(Point(margin, chart.rule.0 .1 + 12. * k));
         Ok(chart)
     }
 
@@ -700,6 +705,7 @@ impl FixtureChart {
         next.selected_word = self.selected_word;
         next.ink = std::mem::take(&mut self.ink);
         next.state = std::mem::replace(&mut self.state, Interaction::new());
+        next.motion = std::mem::replace(&mut self.motion, Motion::new(Point(0., 0.)));
         *self = next;
         Ok(())
     }
@@ -751,8 +757,16 @@ impl FixtureChart {
             .map(|i| &self.words[i])
     }
     /// True while the fade runs and the host should keep asking for frames.
+    /// The M2 motion tile.
+    pub fn motion(&self) -> &Motion {
+        &self.motion
+    }
+    pub fn motion_mut(&mut self) -> &mut Motion {
+        &mut self.motion
+    }
+
     pub fn animating(&self) -> bool {
-        self.state.animating()
+        self.state.animating() || self.motion.animating()
     }
 
     fn word_at(&self, page: Point) -> Option<usize> {
@@ -886,6 +900,7 @@ impl View for FixtureChart {
         p.fill(s.half.stem, INK);
         self.swatches.draw(p, INK);
         self.ink.render_over(p);
+        self.motion.render(p);
         p.restore();
     }
 
@@ -902,6 +917,10 @@ impl View for FixtureChart {
     }
 
     fn on_key(&mut self, key: &str, now: Duration) -> Reply {
+        let r = self.motion.key(key, now);
+        if r.handled {
+            return r;
+        }
         self.state.key(key, now)
     }
 
@@ -916,6 +935,13 @@ impl View for FixtureChart {
     /// Ink in page units, so strokes stay on the same page points at every
     /// zoom. A contact that starts a stroke asks the host to capture it.
     fn on_pointer(&mut self, sample: PointerSample, now: Duration) -> Reply {
+        // The tile takes mouse and touch contacts that land on it while
+        // the Select tool is active (a pen always writes).
+        if self.ink.tool == crate::ink::Tool::Select || self.motion.dragging() {
+            if let Some(r) = self.motion.pointer(sample, self.state.transform, now) {
+                return r;
+            }
+        }
         self.ink.pointer(sample, self.state.transform, now)
     }
 
@@ -925,6 +951,6 @@ impl View for FixtureChart {
     }
 
     fn on_frame(&mut self, now: Duration) -> Reply {
-        self.state.frame(now)
+        self.state.frame(now).merge(self.motion.frame(now))
     }
 }
