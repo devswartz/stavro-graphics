@@ -1070,6 +1070,20 @@ fn cache(book: &FontBook) -> Result<Value, String> {
 }
 
 /// Each cached child matches its direct render.
+/// Share of a child's pixels allowed to differ, cached against direct, by
+/// more than [crate::images_check::AGREE_MAX]: five times M5's page
+/// allowance. The card is drawn at 4/3 of its units on the iPad page, so
+/// at device scale 1.25 every coordinate is scaled by 5/3, which no float
+/// represents; the direct pass adds the child's origin before that scale
+/// and the cache after it, and coordinates of the zoomed chart land on
+/// Skia's 1/4-pixel antialiasing samples. Which side of a sample they fall
+/// on then depends on float rounding inside Skia, which differs by
+/// platform: the Windows build covered 105 of the chart's 250,500 pixels
+/// differently (0.042%, max 85) where Linux agrees exactly, and a
+/// shift of 1e-4 device pixels moves 0.6% of them on Linux. Device scales
+/// 1 and 2 are exact on every target.
+const AGREE_OUTLIERS_DESK: f64 = 0.001;
+
 fn agree(book: &FontBook) -> Result<Value, String> {
     let mut cases = Vec::new();
     for device in DEVICE_SCALES {
@@ -1102,9 +1116,10 @@ fn agree(book: &FontBook) -> Result<Value, String> {
                 // Inside the frame only (the slid pad is cut by it).
                 let x1 = (b.0 + b.2).min(FRAME.0 + FRAME.2);
                 let r = Rect(b.0, b.1, x1 - b.0, b.3);
-                let (ok, v) = agrees(&cached, &direct, scale_rect(r, k));
+                let (_, v) = agrees(&cached, &direct, scale_rect(r, k));
+                let share = v["share_over_max"].as_f64().unwrap_or(1.);
                 ensure!(
-                    ok,
+                    share <= AGREE_OUTLIERS_DESK,
                     "device {device}, moved {moved}: {} differs: {v}",
                     kid.name()
                 );
@@ -1113,7 +1128,11 @@ fn agree(book: &FontBook) -> Result<Value, String> {
             cases.push(json!({ "device_scale": device, "moved": moved, "children": kids }));
         }
     }
-    Ok(json!({ "cases": cases }))
+    Ok(json!({
+        "max_allowed": crate::images_check::AGREE_MAX,
+        "outlier_share_allowed": AGREE_OUTLIERS_DESK,
+        "cases": cases,
+    }))
 }
 
 /// No frames are asked for once the page and the chart rest.
