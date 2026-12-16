@@ -116,11 +116,15 @@ try {
     check(before[2] - after[2] > 15, `"${dump.word}" is highlighted (mean blue ${before[2].toFixed(1)} -> ${after[2].toFixed(1)})`);
     if (shots) await page.screenshot({ path: path.join(shots, `web-dpr${dpr}-selected.png`) });
 
-    await page.keyboard.down("Control");
-    await page.mouse.wheel(0, -40);
-    await page.keyboard.up("Control");
-    await page.waitForFunction((n) => Number(document.body.dataset.frames) > n, s2.frames, { timeout: 5000 });
-    await settle();
+    // Several separate zoom inputs, each settled, give latency samples.
+    for (let i = 0; i < 5; i++) {
+      const n = Number(await page.evaluate(() => document.body.dataset.frames));
+      await page.keyboard.down("Control");
+      await page.mouse.wheel(0, i % 2 ? 40 : -40);
+      await page.keyboard.up("Control");
+      await page.waitForFunction((k) => Number(document.body.dataset.frames) > k, n, { timeout: 5000 });
+      await settle();
+    }
     const s3 = await state();
     check(s3.frames > s2.frames, "ctrl-wheel zoom redrew");
 
@@ -149,7 +153,7 @@ try {
     };
     console.log("  web metrics " + JSON.stringify(metrics[`dpr${dpr}`]));
     check(idle1.raf === idle0.raf && idle1.frames === idle0.frames, `idle: ${idle1.raf - idle0.raf} requestAnimationFrame requests and ${idle1.frames - idle0.frames} frames in ${IDLE_MS / 1000} s`);
-    check(m.latencyMs.length >= 3, `measured input latency over ${m.latencyMs.length} events`);
+    check(m.latencyMs.length >= 5, `measured input latency over ${m.latencyMs.length} events`);
     check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
     await context.close();
   }
