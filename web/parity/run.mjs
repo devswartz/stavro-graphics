@@ -819,6 +819,8 @@ try {
       suite_reference: suite.reference,
       gallery_ease_frames: c1.frames - c0.frames,
       gallery_frame_ms: stats(easeFrames),
+      // The G press is this page's only user input (the suite is a test hook).
+      input_latency: latency(m.latencyMs, m.latencyKinds),
       idle_seconds: IDLE_MS / 1000,
       idle_raf_requests: i1.raf - i0.raf,
       idle_frames_drawn: i1.frames - i0.frames,
