@@ -51,9 +51,10 @@ jobs:
           test -s "$STAVRO_ARCHIVE"
           test -s "$STAVRO_PDF"
           test "$(head -c 5 "$STAVRO_PDF")" = '%PDF-'
-          tar -tzf "$STAVRO_ARCHIVE" | grep -q 'stavro-graphics-demo/stavro-graphics-demo$'
-          tar -tzf "$STAVRO_ARCHIVE" | grep -q 'stavro-graphics-demo/README.txt$'
-          tar -tzf "$STAVRO_ARCHIVE" | grep -q 'stavro-graphics-demo/fonts/'
+          list="$(tar -tzf "$STAVRO_ARCHIVE")"
+          grep -q 'stavro-graphics-demo/stavro-graphics-demo$' <<<"$list"
+          grep -q 'stavro-graphics-demo/README.txt$' <<<"$list"
+          grep -q 'stavro-graphics-demo/fonts/' <<<"$list"
 
       - name: Frame time, memory and idle frames (window smoke run)
         shell: bash
