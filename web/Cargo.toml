@@ -18,3 +18,7 @@ path = "src/main.rs"
 
 [target.'cfg(target_os = "emscripten")'.dependencies]
 emscripten-functions = "=0.3.0"
+# The browser draws through WebGL 2 when it can (docs/WEB.md). Target-only,
+# so a native `cargo test --workspace` never unifies `gl` into the desktop
+# Skia build (which would change its prebuilt binary key).
+stavro-graphics-skia = { path = "../skia", features = ["gl"] }

@@ -2,7 +2,9 @@ name: Stavro Graphics M0 · web
 
 # The demo chart compiled to wasm32-unknown-emscripten (docs/WEB.md). Builds
 # the wasm host, runs the layout parity test against the desktop build and the
-# browser smoke test in headless Chromium, then uploads a runnable web ZIP.
+# browser smoke test in headless Chromium on both renderers (WebGL 2 through
+# SwiftShader, and the CPU fallback), compares their pixels, then uploads a
+# runnable web ZIP.
 # GitHub-hosted Ubuntu only (free for public repositories).
 "on":
   push:
@@ -81,7 +83,7 @@ jobs:
             ~/.cargo/git
             target/web
             target/release
-          key: web-${{ runner.os }}-emsdk${{ env.EMSDK_VERSION }}-${{ hashFiles('Cargo.lock', 'scripts/web.sh') }}
+          key: web-${{ runner.os }}-emsdk${{ env.EMSDK_VERSION }}-${{ hashFiles('Cargo.lock', 'scripts/web.sh', 'skia/Cargo.toml', 'web/Cargo.toml') }}
           restore-keys: |
             web-${{ runner.os }}-emsdk${{ env.EMSDK_VERSION }}-
 
@@ -125,9 +127,16 @@ jobs:
             [ -z "$REPORT_URL" ] || echo "- Parity report and screenshots: $REPORT_URL"
             if [ -f dist/web/parity/web-metrics.json ]; then
               echo
-              echo 'Browser smoke run (headless Chromium, CPU Skia in wasm): frame time, memory, idle frames in 2 s, input latency (event to frame copied to the canvas):'
+              echo 'Browser smoke run (headless Chromium; `gl-*` = WebGL 2 via SwiftShader, `cpu-*` = CPU Skia raster in wasm): frame time, memory, idle frames in 2 s, input latency (event to frame on the canvas):'
               echo '```json'
               cat dist/web/parity/web-metrics.json
+              echo '```'
+            fi
+            if [ -f dist/web/parity/renderer-parity.txt ]; then
+              echo
+              echo 'Renderer parity (WebGL 2 vs CPU raster, captured frames):'
+              echo '```'
+              cat dist/web/parity/renderer-parity.txt
               echo '```'
             fi
             if [ -f dist/web/parity/parity-report.json ]; then

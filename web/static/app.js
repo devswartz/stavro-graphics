@@ -1,12 +1,21 @@
 // Stavro Graphics web page glue (M0 chart, M1 ink). The Rust host (web/src/web.rs) owns the
 // view, layout and drawing; this file only queues input as text lines (CSS
-// pixels, performance.now() milliseconds) and copies finished frames to the
-// canvas. Line formats are parsed by web/src/host.rs.
+// pixels, performance.now() milliseconds) and either creates the WebGL 2
+// context the Rust host draws into or copies CPU frames to the canvas. Line
+// formats are parsed by web/src/host.rs.
 "use strict";
 (function () {
   const canvas = document.getElementById("chart");
   const status = document.getElementById("status");
-  const ctx = canvas.getContext("2d");
+  // Renderer: "gl" (WebGL 2, Skia Ganesh draws into the canvas) or "cpu"
+  // (Skia raster in wasm, copied with putImageData). ?renderer=cpu forces
+  // the fallback; a missing WebGL 2 or a Skia GL failure falls back too.
+  const params = new URLSearchParams(location.search);
+  let renderer = null;
+  let rendererWhy = "";
+  let ctx = null; // the 2D context, CPU renderer only
+  let gpuBytes = null; // Skia's GPU resource bytes, WebGL renderer only
+  const captureWaiters = [];
   const queue = [];
   let resume = null; // set while the Rust loop is paused
   let page = null;
@@ -35,7 +44,7 @@
     } else {
       queue.push(line);
     }
-    if (!line.startsWith("resize ")) pendingInputs.push(performance.now());
+    if (!line.startsWith("resize ") && line !== "capture") pendingInputs.push(performance.now());
     if (line.startsWith("pointer ")) {
       pointerLines += 1;
       if (pendingInk === null) pendingInk = performance.now();
@@ -53,8 +62,26 @@
   }
   function report() {
     if (!failed && page) {
-      status.textContent = `Renderer: CPU Skia raster (wasm) · page ${page[0]} pt · devicePixelRatio ${devicePixelRatio} · ${frames} frames`;
+      const name = renderer === "gl" ? "WebGL 2 (Skia Ganesh, wasm)" : `CPU Skia raster (wasm)${rendererWhy ? ` (${rendererWhy})` : ""}`;
+      status.textContent = `Renderer: ${name} · page ${page[0]} pt · devicePixelRatio ${devicePixelRatio} · ${frames} frames`;
     }
+  }
+
+  // A frame is on the canvas: the WebGL drawing buffer is complete (the
+  // browser composites it when the frame callback returns), or the CPU
+  // pixels were copied. Frame time and latency end here.
+  function frameDone(pageWidth) {
+    if (page) page[0] = pageWidth;
+    const done = performance.now();
+    frameMs.push(done - tickAt);
+    if (pendingInputs.length) latencyMs.push(done - pendingInputs[0]);
+    pendingInputs.length = 0;
+    if (pendingInk !== null) inkLatencyMs.push(done - pendingInk);
+    pendingInk = null;
+    frames += 1;
+    wasmHeapBytes = HEAPU8.buffer.byteLength; // eslint-disable-line no-undef
+    document.body.dataset.frames = String(frames);
+    report();
   }
 
   let inkState = null;
@@ -92,28 +119,77 @@
       document.body.dataset.ready = "1";
       report();
     },
-    blit(heap, address, w, h, pageWidth) {
-      if (page) page[0] = pageWidth;
+    // Called once by the Rust host before the first frame.
+    startRenderer() {
+      const want = params.get("renderer");
+      const glError = params.get("glerror");
+      const use = (r, why) => {
+        renderer = r;
+        rendererWhy = why;
+        document.body.dataset.renderer = r;
+        if (why) document.body.dataset.rendererWhy = why;
+        return r;
+      };
+      if (glError) return use("cpu", `WebGL failed: ${glError}`);
+      if (want === "cpu") return use("cpu", "?renderer=cpu");
+      if (typeof GL === "undefined" || typeof WebGL2RenderingContext === "undefined") return use("cpu", "no WebGL 2");
+      // Emscripten's GL library creates the context, so Skia's GL calls
+      // reach it; nothing is preserved between frames (no readback).
+      const handle = GL.createContext(canvas, {
+        majorVersion: 2, minorVersion: 0, alpha: true, depth: false, stencil: true,
+        antialias: false, premultipliedAlpha: true, preserveDrawingBuffer: false,
+      });
+      if (!handle) return use("cpu", "no WebGL 2");
+      GL.makeContextCurrent(handle);
+      canvas.addEventListener("webglcontextlost", (e) => {
+        e.preventDefault();
+        window.stavro.fail("the WebGL context was lost; reload the page (or open it with ?renderer=cpu)");
+      });
+      return use("gl", "");
+    },
+    // Skia could not use the WebGL context: reload on the CPU renderer.
+    glFailed(message) {
+      const url = new URL(location.href);
+      url.searchParams.set("renderer", "cpu");
+      url.searchParams.set("glerror", message);
+      console.warn("stavro: WebGL renderer failed, falling back to CPU:", message);
+      location.replace(url.href);
+    },
+    // WebGL: size the drawing buffer to the backing store before a frame.
+    sizeCanvas(w, h) {
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
       }
+    },
+    // WebGL: the frame is in the drawing buffer; the browser presents it
+    // when the frame callback returns.
+    presented(pageWidth, gpuResourceBytes) {
+      gpuBytes = gpuResourceBytes;
+      frameDone(pageWidth);
+    },
+    // CPU: copy the finished frame to the canvas.
+    blit(heap, address, w, h, pageWidth) {
+      window.stavro.sizeCanvas(w, h);
+      if (!ctx) ctx = canvas.getContext("2d");
       const bytes = new Uint8ClampedArray(heap.buffer, address, w * h * 4).slice();
       ctx.putImageData(new ImageData(bytes, w, h), 0, 0);
-      const done = performance.now();
-      frameMs.push(done - tickAt);
-      if (pendingInputs.length) latencyMs.push(done - pendingInputs[0]);
-      pendingInputs.length = 0;
-      if (pendingInk !== null) inkLatencyMs.push(done - pendingInk);
-      pendingInk = null;
-      frames += 1;
-      wasmHeapBytes = heap.buffer.byteLength;
-      document.body.dataset.frames = String(frames);
-      report();
+      frameDone(pageWidth);
+    },
+    // Test hook (parity and smoke runs only): redraw and read the frame back
+    // as RGBA. On WebGL this is the one place pixels leave the GPU.
+    requestCapture() {
+      return new Promise((resolve) => { captureWaiters.push(resolve); push("capture"); });
+    },
+    captured(heap, address, w, h) {
+      const data = new Uint8Array(heap.buffer, address, w * h * 4).slice();
+      const r = captureWaiters.shift();
+      if (r) r({ width: w, height: h, data });
     },
     metrics() {
       const m = performance.memory; // Chromium only
       return {
+        renderer,
         frames,
         frameMs: frameMs.slice(),
         latencyMs: latencyMs.slice(),
@@ -122,6 +198,7 @@
         coalescedExtra,
         predictedLines,
         wasmHeapBytes,
+        gpuResourceBytes: gpuBytes,
         jsHeapUsedBytes: m ? m.usedJSHeapSize : null,
       };
     },

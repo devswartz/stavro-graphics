@@ -1,4 +1,4 @@
-# Web target (M0)
+# Web target
 
 The M0 demo chart runs in a browser. The page draws the same `FixtureChart`, from the same Rust source, as the desktop and Apple hosts. It also uses the same `FontBook`, SkParagraph `TextMeasure` and `SkiaPainter`, the same bundled fonts, and the same fixture (`assets/fixture/chart.cho`). It is all compiled to WebAssembly for `wasm32-unknown-emscripten`. The crate is `stavro-graphics-web` (`web/`), with `#![forbid(unsafe_code)]`.
 
@@ -26,19 +26,30 @@ Costs of the chosen route:
   - `FORCE_SKIA_BUILD=1`
   - `EMCC_CFLAGS="-sSUPPORT_LONGJMP=wasm -fwasm-exceptions"`, so Skia's C code uses wasm EH and setjmp/longjmp like Rust's std.
   - `BINDGEN_EXTRA_CLANG_ARGS_wasm32_unknown_emscripten`, which defines the `__INT8_C`-style macros. Emscripten 6's sysroot headers expect them, and libclang older than 20 (Debian 13 and Ubuntu 24.04 ship 18 and 19) lacks them. libclang 18 cannot parse Emscripten 6's libc++ at all (no `__builtin_clzg`), so CI installs `libclang-20-dev` (falling back to 19) and sets `LIBCLANG_PATH`.
-- **Size.** `stavro_graphics_web.wasm` is 11.8 MB (3.9 MB gzipped). Skia, ICU data and the three bundled fonts are inside it. The web ZIP is 4 MB.
+- **Size.** `stavro_graphics_web.wasm` is 13.7 MB (4.7 MB gzipped). Skia with its WebGL backend, ICU data and the three bundled fonts are inside it.
 - **Toolchain pin.** The build is pinned to Emscripten SDK **6.0.9**, the version rust-skia 0.159 uses, set in `scripts/web.sh` and `web.yml`. The link prints one harmless warning: `WASM_BIGINT is deprecated`, from a flag rustc passes.
 
-### Rendering: CPU now, WebGL 2 as a follow-up
+### Rendering: WebGL 2, with the CPU raster as the fallback
 
-M0 web renders in software. A CPU Skia `RasterSurface` sized to `ceil(css × devicePixelRatio)` is drawn at the device pixel ratio, and its RGBA pixels are copied to the canvas with `putImageData`. CLAUDE.md allows software rendering for M0 on every platform. It keeps the browser host free of GPU state, and it works headless in CI.
+The page draws with **WebGL 2** when the browser has it, and falls back to the M0 software path otherwise. Both renderers draw the same view through the same `SkiaPainter`; only the `Surface` differs.
 
-WebGL 2 is the preferred follow-up and is mostly plumbing. The page creates a WebGL 2 context. The wasm builds `skia-safe` with the `gl` feature and wraps framebuffer 0 with `gpu::surfaces::wrap_backend_render_target`. That surface then needs a `SkiaPainter`, which is the blocker:
+| | WebGL 2 (preferred) | CPU (fallback) |
+|---|---|---|
+| Surface | `GlSurface` (`stavro-graphics-skia`, feature `gl`): a Skia Ganesh `DirectContext` over the current WebGL 2 context, wrapping its default framebuffer (framebuffer 0, `GL_RGBA8`, 8 stencil bits, bottom-left origin) | `RasterSurface`: CPU Skia raster in wasm memory |
+| Size | the canvas backing store, `ceil(css × devicePixelRatio)`, set before the frame is drawn | the same |
+| Presenting | `flush_and_submit`, then the browser composites the drawing buffer when the frame callback returns. **No pixels are read back.** | the RGBA pixels are copied to a 2D canvas with `putImageData` |
+| Chosen when | WebGL 2 is available, and the URL has no `?renderer=cpu` | `?renderer=cpu`, no WebGL 2, or Skia could not use the context |
 
-- **Blocker:** `SkiaPainter::new` is `pub(crate)` in `skia/`.
-- **Fix:** make it public, or add a GL `Surface` beside `RasterSurface` in `stavro-graphics-skia`.
+How it fits together:
 
-`skia/` belongs to the backend crate and was out of scope for this change. The software path would stay as the fallback when WebGL 2 is unavailable.
+- **The page creates the context, not Rust.** `app.js` calls Emscripten's own `GL.createContext(canvas, { majorVersion: 2, stencil: true, antialias: false, preserveDrawingBuffer: false, … })` and `GL.makeContextCurrent`. Skia's WebGL interface then calls the same Emscripten GL functions. So the Rust side stays `#![forbid(unsafe_code)]` with no new FFI: `GlSurface` is built from `skia-safe` alone (`Interface::new_native`, `direct_contexts::make_gl`, `backend_render_targets::make_gl`, `gpu::surfaces::wrap_backend_render_target`). The link adds `-sMAX_WEBGL_VERSION=2` (`web/build.rs`); `-sFULL_ES3` is not needed.
+- **`GlSurface` is concrete, beside `RasterSurface` and `PdfPage`.** It lends a `SkiaPainter` for one pass like the other Skia Surfaces; `SkiaPainter::new` stays crate-private. `resize` re-wraps the framebuffer and keeps the context with its glyph atlas and compiled programs.
+- **Desktop and Apple builds are unchanged.** The `gl` feature changes the skia-binaries key, so only the web enables it, through an emscripten-only dependency in `web/Cargo.toml`. A native `cargo build --workspace` never unifies it (`cargo tree -e features -i skia-bindings` shows no `gl` natively and `gl` for `--target wasm32-unknown-emscripten`). The web already builds Skia from source, with `skia_use_webgl` now on.
+- **Which renderer is active** shows in the page's status line (`Renderer: WebGL 2 (Skia Ganesh, wasm)` or `Renderer: CPU Skia raster (wasm) (reason)`), in `document.body.dataset.renderer` (`gl` or `cpu`) with `data-renderer-why`, and in `stavro.metrics().renderer`. The smoke test checks it on every page it opens.
+- **Fallbacks.** No `WebGL2RenderingContext`, or a `getContext("webgl2")` that fails, gives the CPU path at once (the canvas has no context yet). If WebGL 2 exists but Skia refuses it, the canvas already holds a WebGL context and cannot give a 2D one, so the page reloads itself with `?renderer=cpu&glerror=<reason>` and shows the reason. A lost WebGL context is reported on the page ("reload, or open with `?renderer=cpu`") rather than silently showing a stale frame.
+- **Readback is test-only.** The `capture` input line (`stavro.requestCapture()`) redraws and reads the frame back (`GlSurface::pixels`, or the raster pixels); only the smoke and parity runs send it.
+
+Costs: the wasm grows from 11.8 MB to 13.7 MB (4.7 MB gzipped), for Ganesh and its shaders. The first WebGL frame compiles Skia's programs (about 65–85 ms in SwiftShader); later frames reuse them.
 
 ## The host
 
@@ -97,7 +108,7 @@ A negative control confirms the diff is live. It flags a 0.02 glyph shift, a cha
 - Line breaks are identical in all six cases.
 - The three density cases are identical to each other.
 
-The same script also smoke-tests `index.html` at devicePixelRatio 1 and 1.25:
+The same script also smoke-tests `index.html` on **both renderers** (`?renderer=gl` and `?renderer=cpu`), each at devicePixelRatio 1 and 1.25:
 
 - the chart renders;
 - the canvas is `ceil(css × dpr)` pixels;
@@ -110,11 +121,54 @@ The same script also smoke-tests `index.html` at devicePixelRatio 1 and 1.25:
 
 It also measures and prints, per ratio (and writes `web-metrics.json` into the parity report artifact and the run summary):
 
-- **frame time**: `app.js` records the time from draining the input queue to the finished frame copied to the canvas (input handling, layout, CPU raster in wasm, copy);
-- **memory**: the size of the wasm heap and, in Chromium, `performance.memory.usedJSHeapSize`;
-- **input latency**: `performance.now()` at the DOM event handler to the moment `putImageData` has copied the resulting frame (six real Playwright inputs: one click and five ctrl-wheel zooms). It excludes the browser's own compositing and the display scan-out, which headless Chromium cannot show. Hands-on latency on a real display is **pending**.
+- **frame time**: `app.js` records the time from draining the input queue to the finished frame on the canvas. On the CPU path that is input handling, layout, CPU raster in wasm and the copy. On WebGL it ends when Skia has flushed and submitted the frame to WebGL: the GPU's own work runs asynchronously in the browser's GPU process and is not included;
+- **memory**: the size of the wasm heap, in Chromium `performance.memory.usedJSHeapSize`, and on WebGL Skia's GPU resource bytes (`DirectContext::resource_cache_usage`: glyph atlas, buffers, textures);
+- **input latency**: `performance.now()` at the DOM event handler to the moment the resulting frame is on the canvas (submitted on WebGL, copied with `putImageData` on the CPU) (six real Playwright inputs: one click and five ctrl-wheel zooms). It excludes the browser's own compositing and the display scan-out, which headless Chromium cannot show. Hands-on latency on a real display is **pending**.
 
-The screenshots and both dumps are uploaded with the parity report.
+The M1 ink checks (section 3 of `run.mjs`) and the idle check also run on both renderers. A page with `WebGL2RenderingContext` removed must fall back to the CPU and draw without errors.
+
+### Renderer parity (WebGL 2 against the CPU raster)
+
+The layout dump comes from the recorder, so it is the same for both renderers by construction. To check the pixels the two renderers make, `run.mjs` draws the same states on each, reads them back through the test-only `capture` hook and compares them pixel by pixel, at devicePixelRatio 1, 1.25 and 2: the chart, the selected word after the fade, and ink (a pen stroke with rising pressure and a highlighter stroke) at 125%. The canvases share their width; their heights can differ by the header's wrap (the status line names the renderer), so the rows both frames have are compared.
+
+A pixel is **flat** when its 3 × 3 neighbourhood in the CPU frame is one colour, and an **edge** pixel otherwise. Tolerances:
+
+- **flat pixels:** max channel |Δ| ≤ 1 (fills, backgrounds, highlight alpha);
+- **edge pixels:** at most 0.5% may differ by more than 48 in a channel. Ganesh and the CPU rasterizer compute anti-aliasing coverage differently (analytic coverage in shaders against scanline coverage), so glyph and stroke edges move by a few levels.
+
+**Result (local, headless Chromium with SwiftShader, 816 CSS px wide):**
+
+| ratio | state | px compared | differing | flat max \|Δ\| | edge max \|Δ\| | edge mean \|Δ\| | edge px over 48 |
+|---|---|---|---|---|---|---|---|
+| 1 | chart | 585,072 | 19,190 | 0 | 28 | 0.67 | 0 / 61,816 |
+| 1 | selected | 585,072 | 19,313 | 0 | 28 | 0.67 | 0 / 62,080 |
+| 1 | ink at 125% | 585,072 | 28,428 | 0 | 86 | 2.22 | 15 / 77,806 |
+| 1.25 | chart | 913,920 | 29,698 | 0 | 22 | 2.28 | 0 / 81,826 |
+| 1.25 | selected | 913,920 | 29,823 | 0 | 22 | 2.27 | 0 / 82,136 |
+| 1.25 | ink at 125% | 913,920 | 35,710 | 0 | 79 | 1.95 | 30 / 104,267 |
+| 2 | chart | 2,338,656 | 44,634 | 0 | 28 | 2.40 | 0 / 155,561 |
+| 2 | selected | 2,338,656 | 44,880 | 0 | 28 | 2.39 | 0 / 156,173 |
+| 2 | ink at 125% | 2,338,656 | 55,191 | 0 | 71 | 1.56 | 47 / 194,822 |
+
+Every flat pixel is identical. Text and staff edges differ by at most 28 levels; the only larger differences are on the anti-aliased rims of the ink strokes, under 0.03% of edge pixels. The table is written to `renderer-parity.json` and `renderer-parity.txt` in the parity report and printed in the run summary.
+
+### Frame time and memory by renderer
+
+Local run, headless Chromium (WebGL 2 through SwiftShader, so on the CPU as well), 816 × 900 CSS px, medians over the smoke run (the first WebGL frame, which compiles shaders, is the max):
+
+| | WebGL 2, ratio 1 | WebGL 2, ratio 1.25 | CPU, ratio 1 | CPU, ratio 1.25 |
+|---|---|---|---|---|
+| frame time, median (max) | 0.6 ms (65 ms) | 0.6 ms (69 ms) | 23.5 ms (33 ms) | 39.7 ms (75 ms) |
+| input latency, median | 0.7 ms | 0.6 ms | 23.6 ms | 38.4 ms |
+| ink latency, median | 0.9 ms | 1.0 ms | 22.6 ms | 37.0 ms |
+| ink frame time, median | 0.7 ms | 0.8 ms | 19.9 ms | 35.9 ms |
+| wasm heap | 24.1 MB | 24.1 MB | 24.1 MB | 24.1 MB |
+| JS heap used | 9.5 MB | 11.3 MB | 29.8 MB | 40.2 MB |
+| Skia GPU resources (after ink) | 5.4 MB (6.5 MB) | 6.1 MB (7.8 MB) | – | – |
+
+WebGL removes the per-frame CPU raster and the `putImageData` copy (and the JS-side garbage of the copied frames). Its frame time is the CPU side only: the GPU work runs in the browser's GPU process afterwards. Numbers on a real GPU and display are **pending** a hands-on check.
+
+The screenshots (`web-<renderer>-*.png`) and both dumps are uploaded with the parity report.
 
 The desktop reference is the native Linux build on the CI runner; the macOS and Windows desktop jobs keep their own recorder and PDF tests.
 
@@ -124,7 +178,7 @@ The desktop reference is the native Linux build on the CI runner; the macOS and 
 
 1. installs the wasm target, the system clang, libclang 20 (or 19; Ubuntu 24.04's default 18 is too old), and the Emscripten SDK (cached);
 2. restores the cached Cargo and `target/web` directories;
-3. runs `STAVRO_INSTALL_BROWSER=1 ./scripts/web.sh package`, which builds, runs the parity diff and the smoke test, then zips and checks the site.
+3. runs `STAVRO_INSTALL_BROWSER=1 ./scripts/web.sh package`, which builds, runs the parity diff, the smoke and ink tests on both renderers and the renderer pixel parity, then zips and checks the site. Headless Chromium on the runner has no GPU; `run.mjs` launches it with `--use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist` so WebGL 2 runs on SwiftShader (override with `STAVRO_CHROMIUM_ARGS`; `STAVRO_RENDERERS=cpu` skips WebGL).
 
 It uploads two artifacts:
 
@@ -139,5 +193,5 @@ The run summary links both and prints the parity numbers.
 # once: rustup target add wasm32-unknown-emscripten; install and activate emsdk 6.0.9
 source /path/to/emsdk/emsdk_env.sh
 STAVRO_INSTALL_BROWSER=1 ./scripts/web.sh package   # dist/web/site, dist/web/parity, dist/web/stavro-graphics-web.zip
-cd dist/web/site && python3 -m http.server 8000      # then open http://localhost:8000/
+cd dist/web/site && python3 -m http.server 8000      # then open http://localhost:8000/ (add ?renderer=cpu for the fallback)
 ```

@@ -24,6 +24,7 @@ status per milestone: [M0-ACCEPTANCE.md](M0-ACCEPTANCE.md), [M1-ACCEPTANCE.md](M
 
 - **M0**: built and checked on all four targets; hands-on rows pending ([M0-ACCEPTANCE.md](M0-ACCEPTANCE.md)).
 - **M1**: implemented on all four targets with replay fixtures run in CI on each; hands-on pen rows pending for Devon ([M1-ACCEPTANCE.md](M1-ACCEPTANCE.md)).
+- **M10 (early, web)**: the web page renders through WebGL 2 (Skia Ganesh) with the CPU raster as the fallback (`?renderer=cpu`, or no WebGL 2); GL against CPU pixel parity and per-renderer frame time and memory run in CI ([WEB.md](WEB.md)).
 
 ### M1 design in one paragraph
 

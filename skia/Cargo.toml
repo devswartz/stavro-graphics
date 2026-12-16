@@ -20,6 +20,12 @@ skia-safe = { version = "=0.159.0", default-features = false, features = [
     "textlayout",
 ] }
 
+[features]
+# Skia Ganesh over OpenGL / WebGL 2 and the GlSurface. Changes the
+# skia-binaries key, so only the web host (which builds Skia from source)
+# enables it, through an emscripten-only dependency in web/Cargo.toml.
+gl = ["skia-safe/gl"]
+
 [dev-dependencies]
 stavro-graphics-demo = { path = "../demo" }
 sha2 = "0.10"

@@ -4,14 +4,22 @@
 //
 // 1. Loads parity.html: the wasm build prints the shared layout dump
 //    (web/src/parity.rs), saved to <web dump.json> for diff.mjs.
-// 2. Smoke-tests index.html at devicePixelRatio 1 and 1.25: it renders, a
+// 2. Smoke-tests index.html on each renderer (WebGL 2 and CPU) at
+//    devicePixelRatio 1 and 1.25: it renders, a
 //    click on a word runs the selection fade and settles, ctrl-wheel zooms,
 //    and a resize re-wraps, with no errors on the page.
 // 3. Ink (M1) with real browser input through CDP: mouse, pen (force and
 //    tilt) and touch PointerEvents, a stroke that leaves the canvas and
 //    comes back (pointer capture), a tap dot, focus loss mid-stroke, a
 //    second touch, the 100%/125% attachment, and the latency from a
-//    pointer sample to its presented frame.
+//    pointer sample to its presented frame. Also on both renderers.
+// 4. Renderer parity: the same states drawn by WebGL 2 and by the CPU
+//    raster, read back through the test-only capture hook and compared
+//    pixel by pixel (tolerances in docs/WEB.md).
+//
+// STAVRO_RENDERERS (default "gl cpu") picks the renderers; "gl" fails if the
+// page fell back to the CPU. Chromium gets SwiftShader for WebGL 2 unless
+// STAVRO_CHROMIUM_ARGS overrides the flags.
 import { chromium } from "playwright";
 import http from "node:http";
 import fs from "node:fs";
@@ -48,9 +56,127 @@ const stats = (v) => {
   return a.length ? { n: a.length, min: f(a[0]), median: f(a[a.length >> 1]), max: f(a[a.length - 1]) } : { n: 0 };
 };
 const metrics = {};
+// Pixel tolerances for WebGL 2 against the CPU raster (docs/WEB.md). Both
+// renderers draw the same painter calls with Skia; Ganesh and the CPU
+// rasterizer differ only in anti-aliasing coverage at shape and glyph edges.
+// A pixel is "flat" when its 3 x 3 neighbourhood in the CPU frame has one
+// colour; every other pixel is an "edge" pixel.
+const FLAT_TOL = 1; // max channel difference allowed in flat regions
+const EDGE_TOL = 48; // an edge pixel beyond this channel difference is "off"
+const EDGE_OFF_MAX = 0.005; // at most this fraction of edge pixels may be off
+
+// The canvases share a width; their heights can differ by the header's
+// wrap (the status line names the renderer), so the rows both frames have
+// are compared. The chart is laid out from the width alone.
+function comparePixels(gl, cpu) {
+  if (gl.width !== cpu.width) {
+    return { sameSize: false, gl: [gl.width, gl.height], cpu: [cpu.width, cpu.height] };
+  }
+  const w = cpu.width;
+  const h = Math.min(gl.height, cpu.height);
+  const a = gl.data, b = cpu.data;
+  const r = { sameSize: true, size: [w, h], gl: [gl.width, gl.height], cpu: [cpu.width, cpu.height], pixels: w * h, differing: 0, maxDelta: 0, flat: 0, flatMaxDelta: 0, edge: 0, edgeMaxDelta: 0, edgeOff: 0, edgeMeanDelta: 0 };
+  let edgeSum = 0;
+  const px = (x, y) => b.readUInt32LE((y * w + x) * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const o = (y * w + x) * 4;
+      let d = 0;
+      for (let t = 0; t < 4; t++) d = Math.max(d, Math.abs(a[o + t] - b[o + t]));
+      const c = px(x, y);
+      let flat = true;
+      for (let j = Math.max(0, y - 1); flat && j <= Math.min(h - 1, y + 1); j++) {
+        for (let i = Math.max(0, x - 1); i <= Math.min(w - 1, x + 1); i++) if (px(i, j) !== c) { flat = false; break; }
+      }
+      if (d) r.differing += 1;
+      r.maxDelta = Math.max(r.maxDelta, d);
+      if (flat) {
+        r.flat += 1;
+        r.flatMaxDelta = Math.max(r.flatMaxDelta, d);
+      } else {
+        r.edge += 1;
+        edgeSum += d;
+        r.edgeMaxDelta = Math.max(r.edgeMaxDelta, d);
+        if (d > EDGE_TOL) r.edgeOff += 1;
+      }
+    }
+  }
+  r.edgeMeanDelta = r.edge ? Math.round((edgeSum / r.edge) * 100) / 100 : 0;
+  r.edgeOffFraction = r.edge ? Math.round((r.edgeOff / r.edge) * 1e5) / 1e5 : 0;
+  r.pass = r.flatMaxDelta <= FLAT_TOL && r.edgeOffFraction <= EDGE_OFF_MAX;
+  return r;
+}
+
+// Draw the same states on both renderers and compare the captured frames.
+async function rendererParity(lamp, ox, oy, scale) {
+  const out = { tolerance: { flatMaxDelta: FLAT_TOL, edgeTol: EDGE_TOL, edgeOffMax: EDGE_OFF_MAX }, cases: [] };
+  for (const dpr of [1, 1.25, 2]) {
+    console.log(`renderer parity (WebGL 2 vs CPU) at devicePixelRatio ${dpr}`);
+    const frames = {};
+    for (const renderer of ["gl", "cpu"]) {
+      const context = await browser.newContext({ viewport: { width: 816, height: 900 }, deviceScaleFactor: dpr });
+      const page = await context.newPage();
+      await page.goto(`${base}/index.html?renderer=${renderer}`);
+      await ready(page);
+      await checkRenderer(page, renderer);
+      const settle = () => page.waitForFunction(() => document.body.dataset.idle || document.body.dataset.error, null, { timeout: 30000 });
+      const css = await page.evaluate(() => document.getElementById("chart").getBoundingClientRect().toJSON());
+      const f = {};
+      f.chart = await capture(page);
+      await page.mouse.click(css.x + ox + (lamp[0] + lamp[2] / 2) * scale, css.y + oy + (lamp[1] + lamp[3] / 2) * scale);
+      await page.waitForFunction(() => !document.body.dataset.idle || document.body.dataset.error, null, { timeout: 5000 }).catch(() => {});
+      await settle();
+      f.selected = await capture(page);
+      // Ink through the replay lines: a pen stroke with rising pressure and
+      // a highlighter stroke, at 125%.
+      await page.keyboard.press("z");
+      await settle();
+      await page.evaluate(([x0, y0]) => {
+        const l = ["control pen 1"];
+        for (let i = 0; i <= 10; i++) l.push(`pointer 7 pen ${i ? (i === 10 ? "up" : "move") : "down"} ${x0 + 24 * i} ${y0 + 9 * Math.sin(i)} ${2 + i * 8}${i === 10 ? "" : ` p=${(0.1 + 0.08 * i).toFixed(2)}`}`);
+        l.push("control highlighter 100");
+        for (let i = 0; i <= 6; i++) l.push(`pointer 8 mouse ${i ? (i === 6 ? "up" : "move") : "down"} ${x0 + 30 * i} ${y0 + 60} ${120 + i * 8}`);
+        window.stavro.replay(l.join("\n"));
+      }, [ox + 80, oy + 200]);
+      await settle();
+      f.ink125 = await capture(page);
+      frames[renderer] = f;
+      await context.close();
+    }
+    for (const state of Object.keys(frames.gl)) {
+      const r = { devicePixelRatio: dpr, state, ...comparePixels(frames.gl[state], frames.cpu[state]) };
+      out.cases.push(r);
+      console.log("  " + JSON.stringify(r));
+    }
+  }
+  return out;
+}
+
 const IDLE_MS = 2000;
 
-const browser = await chromium.launch(process.env.STAVRO_CHROMIUM_ARGS ? { args: process.env.STAVRO_CHROMIUM_ARGS.split(" ") } : {});
+const RENDERERS = (process.env.STAVRO_RENDERERS || "gl cpu").split(" ").filter(Boolean);
+// Headless CI runners have no GPU: ANGLE's SwiftShader gives a software
+// WebGL 2 that renders the same everywhere.
+const chromiumArgs = process.env.STAVRO_CHROMIUM_ARGS != null
+  ? process.env.STAVRO_CHROMIUM_ARGS.split(" ").filter(Boolean)
+  : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"];
+const browser = await chromium.launch({ args: chromiumArgs });
+const ready = (page) => page.waitForFunction(() => document.body.dataset.error || (document.body.dataset.ready && document.body.dataset.idle), null, { timeout: 180000 });
+async function checkRenderer(page, r) {
+  const got = await page.evaluate(() => [document.body.dataset.renderer, document.body.dataset.rendererWhy || "", document.getElementById("status").textContent]);
+  check(got[0] === r, `renderer is ${got[0]}${got[1] ? ` (${got[1]})` : ""}: "${got[2]}"`);
+}
+// The frame read back through the page's test-only capture hook, as RGBA.
+async function capture(page) {
+  const b64 = await page.evaluate(async () => {
+    const c = await window.stavro.requestCapture();
+    let s = "";
+    for (let i = 0; i < c.data.length; i += 0x8000) s += String.fromCharCode.apply(null, c.data.subarray(i, i + 0x8000));
+    return JSON.stringify({ width: c.width, height: c.height, data: btoa(s) });
+  });
+  const c = JSON.parse(b64);
+  return { width: c.width, height: c.height, data: Buffer.from(c.data, "base64") };
+}
 let failed = false;
 try {
   // 1. The layout dump from the wasm build.
@@ -73,8 +199,8 @@ try {
   const host = dump.density[0].chart; // the host at 816 CSS px wide
   const lamp = host.words.find((w) => w.text === dump.word).rects[0];
   const [ox, oy, scale] = host.transform;
-  for (const dpr of [1, 1.25]) {
-    console.log(`index.html at devicePixelRatio ${dpr}`);
+  for (const renderer of RENDERERS) for (const dpr of [1, 1.25]) {
+    console.log(`index.html on ${renderer} at devicePixelRatio ${dpr}`);
     const context = await browser.newContext({ viewport: { width: 816, height: 900 }, deviceScaleFactor: dpr });
     const page = await context.newPage();
     // Count every requestAnimationFrame request the page makes (idle check).
@@ -86,8 +212,8 @@ try {
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-    await page.goto(`${base}/index.html`);
-    await page.waitForFunction(() => document.body.dataset.error || (document.body.dataset.ready && document.body.dataset.idle), null, { timeout: 180000 });
+    await page.goto(`${base}/index.html?renderer=${renderer}`);
+    await ready(page);
     const state = () => page.evaluate(() => ({
       error: document.body.dataset.error || null,
       frames: Number(document.body.dataset.frames || 0),
@@ -96,32 +222,39 @@ try {
       css: document.getElementById("chart").getBoundingClientRect().toJSON(),
     }));
     const settle = () => page.waitForFunction(() => document.body.dataset.idle || document.body.dataset.error, null, { timeout: 30000 });
-    // Mean colour of the word's box, in canvas pixels.
-    const meanOver = () => page.evaluate(([x, y, w, h, k]) => {
-      const c = document.getElementById("chart");
-      const d = c.getContext("2d").getImageData(Math.round(x * k), Math.round(y * k), Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))).data;
+    // Mean colour of the word's box, in canvas pixels, from a test capture
+    // (a forced redraw and readback; the interactive path never reads back).
+    const meanOver = () => page.evaluate(async ([x, y, w, h, k]) => {
+      const c = await window.stavro.requestCapture();
+      const [x0, y0] = [Math.round(x * k), Math.round(y * k)];
+      const [W, H] = [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
       const m = [0, 0, 0];
-      for (let i = 0; i < d.length; i += 4) for (let j = 0; j < 3; j++) m[j] += d[i + j];
-      return m.map((v) => v / (d.length / 4));
+      for (let j = y0; j < y0 + H; j++) for (let i = x0; i < x0 + W; i++) for (let t = 0; t < 3; t++) m[t] += c.data[(j * c.width + i) * 4 + t];
+      return m.map((v) => v / (W * H));
     }, [ox + lamp[0] * scale, oy + lamp[1] * scale, lamp[2] * scale, lamp[3] * scale, dpr]);
 
     let s = await state();
     check(!s.error, `renders without error (${s.error || "none"})`);
+    await checkRenderer(page, renderer);
     check(s.frames >= 1, `drew ${s.frames} frame(s)`);
     check(s.w === Math.ceil(s.css.width * dpr), `canvas is ${s.w} px for ${s.css.width} CSS px at ratio ${dpr}`);
-    if (shots) await page.screenshot({ path: path.join(shots, `web-dpr${dpr}.png`) });
+    if (shots) await page.screenshot({ path: path.join(shots, `web-${renderer}-dpr${dpr}.png`) });
 
     const before = await meanOver();
+    await settle();
+    s = await state(); // after the capture's own frame
     await page.mouse.click(s.css.x + ox + (lamp[0] + lamp[2] / 2) * scale, s.css.y + oy + (lamp[1] + lamp[3] / 2) * scale);
     await page.waitForFunction(() => !document.body.dataset.idle || document.body.dataset.error, null, { timeout: 5000 }).catch(() => {});
     await settle();
-    const after = await meanOver();
     const s2 = await state();
+    const after = await meanOver();
+    await settle();
     check(s2.frames - s.frames >= 3, `the click ran the fade over ${s2.frames - s.frames} frames and settled`);
     check(before[2] - after[2] > 15, `"${dump.word}" is highlighted (mean blue ${before[2].toFixed(1)} -> ${after[2].toFixed(1)})`);
-    if (shots) await page.screenshot({ path: path.join(shots, `web-dpr${dpr}-selected.png`) });
+    if (shots) await page.screenshot({ path: path.join(shots, `web-${renderer}-dpr${dpr}-selected.png`) });
 
     // Several separate zoom inputs, each settled, give latency samples.
+    const s25 = await state();
     for (let i = 0; i < 5; i++) {
       const n = Number(await page.evaluate(() => document.body.dataset.frames));
       await page.keyboard.down("Control");
@@ -131,47 +264,51 @@ try {
       await settle();
     }
     const s3 = await state();
-    check(s3.frames > s2.frames, "ctrl-wheel zoom redrew");
+    check(s3.frames > s25.frames, "ctrl-wheel zoom redrew");
 
     await page.setViewportSize({ width: 488, height: 900 });
     await page.waitForFunction((n) => Number(document.body.dataset.frames) > n, s3.frames, { timeout: 5000 });
     await settle();
     const s4 = await state();
     check(!s4.error && s4.w === Math.ceil(s4.css.width * dpr), `resized to ${s4.css.width} CSS px and redrew`);
-    if (shots) await page.screenshot({ path: path.join(shots, `web-dpr${dpr}-narrow.png`) });
+    if (shots) await page.screenshot({ path: path.join(shots, `web-${renderer}-dpr${dpr}-narrow.png`) });
     // Idle: nothing may request a frame for two seconds after the last repaint.
     await settle();
     const idle0 = await page.evaluate(() => ({ raf: window.__raf, frames: Number(document.body.dataset.frames) }));
     await page.waitForTimeout(IDLE_MS);
     const idle1 = await page.evaluate(() => ({ raf: window.__raf, frames: Number(document.body.dataset.frames) }));
     const m = await page.evaluate(() => window.stavro.metrics());
-    metrics[`dpr${dpr}`] = {
+    const mb = (b) => (b == null ? null : Math.round(b / 1048.576) / 1000);
+    metrics[`${renderer}-dpr${dpr}`] = {
+      renderer: m.renderer,
       devicePixelRatio: dpr,
       frames: m.frames,
       frame_ms: stats(m.frameMs),
       input_latency_ms: stats(m.latencyMs),
-      wasm_heap_mb: Math.round(m.wasmHeapBytes / 1048.576) / 1000,
-      js_heap_used_mb: m.jsHeapUsedBytes == null ? null : Math.round(m.jsHeapUsedBytes / 1048.576) / 1000,
+      wasm_heap_mb: mb(m.wasmHeapBytes),
+      js_heap_used_mb: mb(m.jsHeapUsedBytes),
+      gpu_resource_mb: mb(m.gpuResourceBytes),
       idle_seconds: IDLE_MS / 1000,
       idle_raf_requests: idle1.raf - idle0.raf,
       idle_frames_drawn: idle1.frames - idle0.frames,
     };
-    console.log("  web metrics " + JSON.stringify(metrics[`dpr${dpr}`]));
+    console.log("  web metrics " + JSON.stringify(metrics[`${renderer}-dpr${dpr}`]));
     check(idle1.raf === idle0.raf && idle1.frames === idle0.frames, `idle: ${idle1.raf - idle0.raf} requestAnimationFrame requests and ${idle1.frames - idle0.frames} frames in ${IDLE_MS / 1000} s`);
     check(m.latencyMs.length >= 5, `measured input latency over ${m.latencyMs.length} events`);
     check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
     await context.close();
   }
   // 3. Ink with real input.
-  for (const dpr of [1, 1.25]) {
-    console.log(`ink at devicePixelRatio ${dpr}`);
+  for (const renderer of RENDERERS) for (const dpr of [1, 1.25]) {
+    console.log(`ink on ${renderer} at devicePixelRatio ${dpr}`);
     const context = await browser.newContext({ viewport: { width: 816, height: 900 }, deviceScaleFactor: dpr, hasTouch: true });
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-    await page.goto(`${base}/index.html`);
-    await page.waitForFunction(() => document.body.dataset.error || (document.body.dataset.ready && document.body.dataset.idle), null, { timeout: 180000 });
+    await page.goto(`${base}/index.html?renderer=${renderer}`);
+    await ready(page);
+    await checkRenderer(page, renderer);
     const cdp = await context.newCDPSession(page);
     const css = await page.evaluate(() => document.getElementById("chart").getBoundingClientRect().toJSON());
     const settle = () => page.waitForFunction(() => document.body.dataset.idle || document.body.dataset.error, null, { timeout: 30000 });
@@ -241,7 +378,7 @@ try {
     ink = await summary();
     check(ink.strokes.length === 4, "touch after a pen does not ink (palm rejection)");
 
-    if (shots) await page.screenshot({ path: path.join(shots, `web-ink-dpr${dpr}.png`) });
+    if (shots) await page.screenshot({ path: path.join(shots, `web-${renderer}-ink-dpr${dpr}.png`) });
 
     // A fresh page for touch ink: a second contact cancels the first.
     await page.reload();
@@ -270,7 +407,8 @@ try {
       await settle();
     }
     const m = await page.evaluate(() => window.stavro.metrics());
-    metrics[`ink-dpr${dpr}`] = {
+    metrics[`${renderer}-ink-dpr${dpr}`] = {
+      renderer: m.renderer,
       devicePixelRatio: dpr,
       pointer_lines: m.pointerLines,
       coalesced_extra_samples: m.coalescedExtra,
@@ -278,11 +416,41 @@ try {
       ink_input_latency_ms: stats(m.inkLatencyMs),
       frame_ms: stats(m.frameMs),
       wasm_heap_mb: Math.round(m.wasmHeapBytes / 1048.576) / 1000,
+      gpu_resource_mb: m.gpuResourceBytes == null ? null : Math.round(m.gpuResourceBytes / 1048.576) / 1000,
     };
-    console.log("  ink metrics " + JSON.stringify(metrics[`ink-dpr${dpr}`]));
+    console.log("  ink metrics " + JSON.stringify(metrics[`${renderer}-ink-dpr${dpr}`]));
     check(m.inkLatencyMs.length >= 20, `measured ink latency over ${m.inkLatencyMs.length} frames`);
     check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
     await context.close();
+  }
+  // Fallback: a browser without WebGL 2 draws on the CPU and says why.
+  if (RENDERERS.includes("gl")) {
+    console.log("fallback without WebGL 2");
+    const context = await browser.newContext({ viewport: { width: 816, height: 900 } });
+    const page = await context.newPage();
+    await page.addInitScript(() => { delete window.WebGL2RenderingContext; });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(`${base}/index.html`);
+    await ready(page);
+    await checkRenderer(page, "cpu");
+    const f = await page.evaluate(() => [Number(document.body.dataset.frames || 0), document.body.dataset.error || null]);
+    check(f[0] >= 1 && !f[1] && errors.length === 0, `the CPU fallback drew ${f[0]} frame(s) without errors`);
+    await context.close();
+  }
+  // 4. Renderer parity: WebGL 2 against the CPU raster, pixel by pixel.
+  if (RENDERERS.includes("gl") && RENDERERS.includes("cpu")) {
+    const pixelReport = await rendererParity(lamp, ox, oy, scale);
+    if (shots) fs.writeFileSync(path.join(shots, "renderer-parity.json"), JSON.stringify(pixelReport, null, 2));
+    if (shots) {
+      const t = pixelReport.tolerance;
+      const lines = [`tolerance: flat max |d| <= ${t.flatMaxDelta}; at most ${t.edgeOffMax * 100}% of edge pixels over ${t.edgeTol}`];
+      for (const c of pixelReport.cases) lines.push(`dpr ${c.devicePixelRatio} ${c.state}: ${c.pass ? "pass" : "FAIL"}, ${c.differing}/${c.pixels} px differ, flat max |d| ${c.flatMaxDelta}, edge max |d| ${c.edgeMaxDelta}, edge mean |d| ${c.edgeMeanDelta}, edge over tol ${c.edgeOff}/${c.edge}`);
+      fs.writeFileSync(path.join(shots, "renderer-parity.txt"), lines.join("\n") + "\n");
+    }
+    for (const r of pixelReport.cases) {
+      check(r.sameSize && r.pass, `${r.state} at ratio ${r.devicePixelRatio}: WebGL 2 matches the CPU raster (flat max |d| ${r.flatMaxDelta}, ${r.edgeOff}/${r.edge} edge pixels over ${EDGE_TOL}, edge max |d| ${r.edgeMaxDelta})`);
+    }
   }
   if (shots) fs.writeFileSync(path.join(shots, "web-metrics.json"), JSON.stringify(metrics, null, 2));
 } catch (e) {
