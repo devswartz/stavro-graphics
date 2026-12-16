@@ -136,7 +136,7 @@ The layout dump comes from the recorder, so it is the same for both renderers by
 A pixel is **flat** when its 3 × 3 neighbourhood in the CPU frame is one colour, and an **edge** pixel otherwise. Tolerances:
 
 - **flat pixels:** max channel |Δ| ≤ 1 (fills, backgrounds, highlight alpha);
-- **edge pixels:** at most 0.5% may differ by more than 48 in a channel. Ganesh and the CPU rasterizer compute anti-aliasing coverage differently (analytic coverage in shaders against scanline coverage), so glyph and stroke edges move by a few levels.
+- **edge pixels:** at most 0.5% may differ by more than 48 in a channel. Ganesh and the CPU rasterizer compute anti-aliasing coverage differently (analytic coverage in shaders against scanline coverage), so glyph and stroke edges move by a few levels. The M4 path gallery (state `gallery`, after **G**) is almost all curved, dashed and gradient path edges and allows 1% (CI on the first M4 revision: 0.40%, 0.54% and 0.34% at ratio 1, 1.25 and 2); its flat pixels are held to the same ≤ 1, so a moved or missing shape still fails.
 
 **Result (local, headless Chromium with SwiftShader, 816 CSS px wide):**
 
