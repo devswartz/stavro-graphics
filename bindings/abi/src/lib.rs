@@ -10,6 +10,7 @@ const ABI: u32 = 1;
 static NEXT: AtomicU32 = AtomicU32::new(1);
 #[derive(Default)]
 struct Context {
+    tracks: [stavro_drawing::animation::Track; 16],
     fonts: Fonts,
     input: Vec<u8>,
     output: Vec<u8>,
@@ -146,6 +147,23 @@ mod tests {
         assert!(sg_output(id).is_null());
         assert_eq!(sg_render(id, 1, 1, 0), -1);
     }
+}
+
+#[no_mangle]
+pub extern "C" fn sg_animate(
+    id: u32,
+    channel: u32,
+    op: u32,
+    ms: u32,
+    value: f64,
+    duration: u32,
+    curve: u32,
+) -> f64 {
+    with(id, f64::NAN, |ctx| {
+        ctx.tracks
+            .get_mut(channel as usize)
+            .map_or(f64::NAN, |t| t.apply(op, ms, value, duration, curve))
+    })
 }
 
 #[cfg(test)]

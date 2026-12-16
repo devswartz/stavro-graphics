@@ -7,5 +7,9 @@ public final class GraphicsContext {
         handle = sg_create(1)
         if handle == 0 { return nil }
     }
+    public func animate(channel: UInt32, operation: UInt32, at ms: UInt32, value: Double = 0,
+                        duration: UInt32 = 0, curve: UInt32 = 0) -> Double {
+        sg_animate(handle,channel,operation,ms,value,duration,curve)
+    }
     deinit { _ = sg_destroy(handle) }
 }

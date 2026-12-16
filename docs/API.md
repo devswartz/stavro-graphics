@@ -23,3 +23,21 @@ Operation 4 accepts [4, x0, y0, x1, y1, RGBA, diameter, 0]. Signed endpoints are
 Operation 5 continues an immediately preceding 4 or 5. It uses the same fields and limits as 4. Its start must equal the preceding endpoint and its RGBA must be identical. A misplaced or disconnected continuation returns Invalid. A new 4 always begins a separate paint, even for an identical color and coordinate. This preserves existing batches.
 
 A run of 4 followed by zero or more 5 commands is one paint. The raster path takes the maximum per-pixel coverage of its capsules before applying opacity. Letter uses one nonzero fill of the consistently wound contours. Clip, color and opacity apply to the whole run. Use a fresh 4 after lifting a pointer.
+
+### Scalar animation · 0.1.0-dev.1.0
+
+ABI 1 adds sg_animate(id, channel, op, ms, value, duration, curve) returning a double. Each context owns 16 independent scalar tracks numbered 0–15. Supply a monotonic millisecond clock modulo 2³² with less than 2³¹ ms between samples. Stale timestamps clamp to the last time. Each call advances that track, except reset. Hosts decide when to repaint. Sample before drawing, including the frame where the last move completes.
+
+| op | Effect and return |
+|---|---|
+| 0 | Sample settled value plus every eased relative contribution |
+| 1 | Reset value and clock, clear pending moves and notifications |
+| 2 | Add a relative move, returning the current sample |
+| 3 | Redirect from the current sample to an absolute target |
+| 4 | Reverse from the current sample to the previous origin |
+| 5 | Cancel outstanding moves and freeze at the current value |
+| 6 | Count active contributions |
+| 7 | Drain number of completed contributions exactly once |
+| 8 | Inspect active storage capacity in elements |
+
+Moves take 1–600000 ms. Curve 0 is linear, 1 smoothstep and 2 cubic ease-out. The origin is the start of the current uninterrupted additive group or latest redirect. Replacement and cancellation do not complete interrupted moves. Finished moves fold into settled state. Storage is released when empty. Notifications saturate at UINT32_MAX. Errors return NaN for an invalid context, channel, operation, move parameters, nonfinite value, absolute input above 10¹² or exceeding 4096 concurrent moves per track. Use zero for unused arguments.

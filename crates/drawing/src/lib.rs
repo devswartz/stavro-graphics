@@ -4,6 +4,7 @@ use ab_glyph_rasterizer::{point, Point, Rasterizer};
 use std::fmt::Write;
 use ttf_parser::{Face, OutlineBuilder};
 
+pub mod animation;
 mod pdf;
 #[derive(Debug, PartialEq)]
 pub enum Error {
