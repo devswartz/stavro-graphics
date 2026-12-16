@@ -121,6 +121,8 @@ struct Host {
     images: Option<String>,
     /// The M6 nested-views segment's JSON line.
     nested: Option<String>,
+    /// The M7 page curl segment's JSON line.
+    curl: Option<String>,
     /// Offscreen surfaces for the view's caches (CPU raster here).
     offscreen: OffscreenPool,
     phase: Phase,
@@ -162,6 +164,7 @@ impl Host {
             navigation: None,
             images: None,
             nested: None,
+            curl: None,
             offscreen: OffscreenPool::new(),
             phase: Phase::Interactive,
             smoke,
@@ -450,7 +453,125 @@ impl Host {
         self.animate()?;
         self.navigate()?;
         self.images()?;
-        self.nested()
+        self.nested()?;
+        self.curl()
+    }
+
+    /// Frames until the session rests, at about 60 Hz on the real clock;
+    /// returns each frame's time (handler, raster, present) in us.
+    fn frames_until_rest(&mut self, what: &str) -> Result<Vec<u64>, String> {
+        let mut frames = Vec::new();
+        while self.session.wants_frame() {
+            std::thread::sleep(FRAME_PERIOD);
+            let now = self.now();
+            let t = Instant::now();
+            self.session.frame(now);
+            self.session.take_redraw();
+            self.paint();
+            frames.push(t.elapsed().as_micros() as u64);
+            if frames.len() > 300 {
+                return Err(format!("{what} never settled"));
+            }
+        }
+        Ok(frames)
+    }
+
+    /// M7 on the real clock: K eases to the book; the right page is
+    /// grabbed at its edge and dragged over the spine at about 60 Hz, each
+    /// sample presented, and released; the turn completes. A turns it back
+    /// as an animation. No page is re-rendered and no surface allocated
+    /// during either turn. Records frame times and the segment's input
+    /// latency (first and steady). The book stays on screen for the idle
+    /// seconds that follow (0 frames may be asked for).
+    fn curl(&mut self) -> Result<(), String> {
+        use crate::board::PAGE;
+        let check = |ok: bool, what: String| if ok { Ok(()) } else { Err(what) };
+        self.inject(Event::Key("k"));
+        self.run_frames()?;
+        // Warm the caches at rest before the measured turn.
+        self.paint();
+        let lat_from = self.latency_us.len();
+        let chart = self.session.chart();
+        check(chart.book_shown(), "K did not show the book".into())?;
+        let card = chart.book().ok_or("no book")?;
+        let to_view = card.placement().to_parent.then(chart.book_to_view());
+        let before = card.counters();
+        let pool = self.offscreen.stats();
+        let ptr = |id: u64, phase: PointerPhase, p: Point| {
+            PointerSample::new(PointerId(id), PointerKind::Mouse, phase, to_view.apply(p))
+        };
+        let grab = Point(PAGE.0 - 8., PAGE.1 * 0.7);
+        let r = self.inject(Event::Pointer(ptr(71, PointerPhase::Down, grab)));
+        check(r.capture, "the page edge did not grab".into())?;
+        let mut frames: Vec<u64> = Vec::new();
+        let steps = 24;
+        for i in 1..=steps {
+            std::thread::sleep(FRAME_PERIOD);
+            let f = i as f64 / steps as f64;
+            let p = Point(grab.0 - f * 1.5 * PAGE.0, grab.1 - f * 40.);
+            let phase = if i == steps {
+                PointerPhase::Up
+            } else {
+                PointerPhase::Move
+            };
+            let t = Instant::now();
+            self.inject(Event::Pointer(ptr(71, phase, p)));
+            frames.push(t.elapsed().as_micros() as u64);
+        }
+        frames.extend(self.frames_until_rest("the page turn")?);
+        let card = self.session.chart().book().ok_or("no book")?;
+        let turned = card.counters();
+        check(
+            card.book.current() == 1 && turned.completed == before.completed + 1,
+            format!(
+                "the drag did not turn the page (page {})",
+                card.book.current()
+            ),
+        )?;
+        if !self.inject(Event::Key("a")).handled {
+            return Err("the book ignored A".into());
+        }
+        frames.extend(self.frames_until_rest("the turn back")?);
+        let card = self.session.chart().book().ok_or("no book")?;
+        let back = card.counters();
+        let moved = self.offscreen.stats();
+        check(
+            card.book.current() == 0 && back.completed == before.completed + 2,
+            "A did not turn the page back".into(),
+        )?;
+        check(
+            back.renders == before.renders
+                && back.refreshes == before.refreshes
+                && moved.renders == pool.renders
+                && moved.surfaces_created == pool.surfaces_created,
+            format!("the turns re-rendered pages: {before:?} -> {back:?}"),
+        )?;
+        let meshes = back.mesh_draws - before.mesh_draws;
+        check(meshes > 0, "no meshes drawn".into())?;
+        frames.sort_unstable();
+        let ms = |v: &[u64], i: usize| v.get(i).map_or(0., |&u| u as f64 / 1000.);
+        let n = frames.len();
+        let first = ms(&self.latency_us, lat_from);
+        let mut steady = self
+            .latency_us
+            .get(lat_from + 1..)
+            .unwrap_or_default()
+            .to_vec();
+        steady.sort_unstable();
+        let m = steady.len();
+        let rss = memory_stats::memory_stats().map(|m| m.physical_mem as f64 / 1_048_576.);
+        self.curl = Some(format!(
+            "{{\"curl\": {{\"turns\": 2, \"page_after\": 0, \"mesh_draws\": {meshes}, \"page_renders_while_turning\": 0, \"offscreen_renders_while_turning\": 0, \"surfaces_created_while_turning\": 0, \"frame_ms\": {{\"frames\": {n}, \"min\": {:.2}, \"median\": {:.2}, \"p95\": {:.2}, \"max\": {:.2}}}, \"input_latency_ms\": {{\"first\": {first:.2}, \"steady\": {{\"samples\": {m}, \"min\": {:.2}, \"median\": {:.2}, \"max\": {:.2}}}}}, \"rss_mb\": {}}}}}",
+            ms(&frames, 0),
+            ms(&frames, n / 2),
+            ms(&frames, n.saturating_sub(1) * 95 / 100),
+            ms(&frames, n.saturating_sub(1)),
+            ms(&steady, 0),
+            ms(&steady, m / 2),
+            ms(&steady, m.saturating_sub(1)),
+            rss.map_or("null".into(), |m| format!("{m:.1}")),
+        ));
+        Ok(())
     }
 
     /// M6 on the real clock: D eases to the desk of nested views; a stroke
@@ -1024,6 +1145,9 @@ impl Host {
             println!("{line}");
         }
         if let Some(line) = &self.nested {
+            println!("{line}");
+        }
+        if let Some(line) = &self.curl {
             println!("{line}");
         }
         println!(
