@@ -10,3 +10,5 @@
 Scott authorized M1 development while M0.17 stays open. Preview 14 remains the manual M0 checkpoint. Every M1 candidate must rerun all four targets and retain the installed-package boundary. No acceptance or M2 authorization is implied.
 
 M1. Keep round segments in the portable SDK using the existing batch and an additive command. Keep tool policy, pressure mapping, speed, smoothing and erasure in Lab Rust. Only the hosts know native events and controls. Preserve preview 14 independently of M1 and require both suites before private distribution.
+
+M1 marker fix. Use additive operation 5 for an explicitly connected segment in a single paint. The SDK combines coverage, and the Lab chooses gesture boundaries. A fresh operation 4 retains independent alpha even when the pointer ID and color are reused. No host-specific rendering or ABI change.
