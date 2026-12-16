@@ -11,7 +11,7 @@ See [M0-ACCEPTANCE.md](M0-ACCEPTANCE.md) to [M7-ACCEPTANCE.md](M7-ACCEPTANCE.md)
 
 **Status: not complete.** Windows, Linux and the web pass in CI. macOS (the demo binary and the AppKit app through the FFI) has not run M8 in CI: every hosted macOS job for this revision was cancelled in the queue before starting. The macOS column says so; it needs one Apple run on this revision.
 
-**Revision under test:** `f1cc9b7a56f752d79d8d0a7bbf8ec03e5d84ed6f`. The next commit adds this file, the roadmap status and design paragraph, the M8 notes in WEB.md, KNOWN-GAPS.md and REVISIONS.md. It changes no code.
+**Revision under test:** `f1cc9b7a56f752d79d8d0a7bbf8ec03e5d84ed6f`. The next commit adds this file, the roadmap status and design paragraph, the M8 notes in WEB.md and KNOWN-GAPS.md, and the `unicode-segmentation` note in ROADMAP.md. It changes no code.
 
 **CI runs (all on this revision):**
 - Desktop (Windows and Linux): run 49809008116, success.
