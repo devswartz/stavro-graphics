@@ -132,6 +132,11 @@ impl Loop {
             if let Err(e) = self.draw() {
                 fail(&e);
             }
+        } else if !lines.is_empty() {
+            // The input changed nothing on screen (a touch-down that only
+            // starts a gesture, a test hook): it has no frame, so it must
+            // not be timed to whatever frame a later input causes.
+            run_script("stavro.noFrame()");
         }
         if !self.host.chart.animating() {
             // Idle until the page queues more input (stavro.push resumes).

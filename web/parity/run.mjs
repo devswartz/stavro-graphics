@@ -63,6 +63,13 @@ const stats = (v) => {
   const f = (x) => Math.round(x * 100) / 100;
   return a.length ? { n: a.length, min: f(a[0]), median: f(a[a.length >> 1]), max: f(a[a.length - 1]) } : { n: 0 };
 };
+// Input latency split: the page's first user input (it may pay one-off
+// warm-up costs) apart from the steady state, plus every sample in order.
+const latency = (v, kinds) => ({
+  first_ms: v.length ? Math.round(v[0] * 100) / 100 : null,
+  steady_ms: stats(v.slice(1)),
+  samples_ms: v.map((x, i) => `${kinds[i]} ${Math.round(x * 10) / 10}`),
+});
 const metrics = {};
 // Pixel tolerances for WebGL 2 against the CPU raster (docs/WEB.md). Both
 // renderers draw the same painter calls with Skia; Ganesh and the CPU
@@ -293,6 +300,7 @@ try {
       frames: m.frames,
       frame_ms: stats(m.frameMs),
       input_latency_ms: stats(m.latencyMs),
+      input_latency: latency(m.latencyMs, m.latencyKinds),
       wasm_heap_mb: mb(m.wasmHeapBytes),
       js_heap_used_mb: mb(m.jsHeapUsedBytes),
       gpu_resource_mb: mb(m.gpuResourceBytes),
@@ -730,6 +738,7 @@ try {
       zoom_frames: c1.frames - c0.frames,
       zoom_frame_ms: stats(zoomFrames),
       input_latency_ms: stats(m.latencyMs),
+      input_latency: latency(m.latencyMs, m.latencyKinds),
       idle_seconds: IDLE_MS / 1000,
       idle_raf_requests: i1.raf - i0.raf,
       idle_frames_drawn: i1.frames - i0.frames,

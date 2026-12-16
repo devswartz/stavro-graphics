@@ -25,6 +25,8 @@
   // stavro.metrics). They only record; nothing here schedules frames.
   const pendingInputs = []; // performance.now() of input not yet presented
   const latencyMs = []; // input event -> its frame copied to the canvas
+  const latencyKinds = []; // the first word of the input each sample timed
+  let pendingKind = null;
   let pendingInk = null; // performance.now() of the first pointer sample not yet presented
   const inkLatencyMs = []; // pointer sample -> its frame copied to the canvas
   let pointerLines = 0;
@@ -38,13 +40,20 @@
     const r = canvas.getBoundingClientRect();
     return [Math.max(1, r.width), Math.max(1, r.height)];
   }
+  const HOOKS = new Set(["capture", "ink-summary", "motion-summary", "viewport-summary", "viewport-check"]);
   function push(line) {
     if (line.startsWith("resize ") && queue.length && queue[queue.length - 1].startsWith("resize ")) {
       queue[queue.length - 1] = line; // consecutive resizes collapse to the last
     } else {
       queue.push(line);
     }
-    if (!line.startsWith("resize ") && line !== "capture") pendingInputs.push(performance.now());
+    // Latency is timed from user input only. Test hooks (summaries, the
+    // acceptance suite, captures) produce no frame of their own; timing
+    // from them would charge the next real input with the test's own wait.
+    if (!line.startsWith("resize ") && !HOOKS.has(line)) {
+      if (!pendingInputs.length) pendingKind = line.split(" ", 1)[0];
+      pendingInputs.push(performance.now());
+    }
     if (line.startsWith("pointer ")) {
       pointerLines += 1;
       if (pendingInk === null) pendingInk = performance.now();
@@ -74,7 +83,10 @@
     if (page) page[0] = pageWidth;
     const done = performance.now();
     frameMs.push(done - tickAt);
-    if (pendingInputs.length) latencyMs.push(done - pendingInputs[0]);
+    if (pendingInputs.length) {
+      latencyMs.push(done - pendingInputs[0]);
+      latencyKinds.push(pendingKind);
+    }
     pendingInputs.length = 0;
     if (pendingInk !== null) inkLatencyMs.push(done - pendingInk);
     pendingInk = null;
@@ -176,6 +188,11 @@
       ctx.putImageData(new ImageData(bytes, w, h), 0, 0);
       frameDone(pageWidth);
     },
+    // The Rust loop consumed input this tick and drew nothing for it.
+    noFrame() {
+      pendingInputs.length = 0;
+      pendingInk = null;
+    },
     // Test hook (parity and smoke runs only): redraw and read the frame back
     // as RGBA. On WebGL this is the one place pixels leave the GPU.
     requestCapture() {
@@ -193,6 +210,7 @@
         frames,
         frameMs: frameMs.slice(),
         latencyMs: latencyMs.slice(),
+        latencyKinds: latencyKinds.slice(),
         inkLatencyMs: inkLatencyMs.slice(),
         pointerLines,
         coalescedExtra,
