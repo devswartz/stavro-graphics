@@ -133,14 +133,33 @@ impl GlSurface {
 
     /// Flush, submit and wait until the GPU has finished the pass (M10
     /// frame timing counts GPU work instead of deferring it). Returns false
-    /// if Skia reported a failed flush or submit.
+    /// if Skia reported a failed flush or submit, or the wait failed.
+    ///
+    /// Skia's CPU sync is `glFinish`, which does not block in WebGL
+    /// (Chromium runs it as a flush), so queued GPU work was billed to the
+    /// next call that happened to wait (a shader status query, a capture).
+    /// Reading one pixel waits for every earlier command on any GL. It is
+    /// a GPU-to-CPU copy of 4 bytes, for measuring only, and is not
+    /// counted in [GlSurface::readbacks] (which counts content reads).
     pub fn finish(&mut self) -> bool {
-        self.context.flush_submit_and_sync_cpu().is_ok()
+        if self.context.flush_submit_and_sync_cpu().is_err() {
+            return false;
+        }
+        let info = ImageInfo::new((1, 1), ColorType::RGBA8888, AlphaType::Unpremul, None);
+        let mut px = [0u8; 4];
+        self.surface.read_pixels(&info, &mut px, 4, (0, 0))
     }
 
     /// The context was lost: drop GPU resources without touching GL.
     pub fn abandon(&mut self) {
         self.context.abandon();
+    }
+
+    /// Cap the bytes Skia keeps in its GPU resource cache (default about
+    /// 256 MB). Purgeable resources past the cap are freed at the next flush;
+    /// resources in use are never dropped.
+    pub fn set_resource_cache_limit(&mut self, bytes: usize) {
+        self.context.set_resource_cache_limit(bytes);
     }
 
     /// Bytes Skia holds in GPU resources (textures, buffers) right now.

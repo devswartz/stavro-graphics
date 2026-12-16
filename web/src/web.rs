@@ -34,6 +34,10 @@ use stavro_graphics_skia::{
 use stavro_graphics_web::host::Host;
 
 /// Canvas colour outside the page (the native apps use the same).
+/// Skia's GPU resource cache cap on the web (its default is about 256 MB).
+/// Page images are CPU rasters uploaded as textures; without a cap Skia
+/// keeps every uploaded page past the document's own 64 MiB page cache.
+const GPU_CACHE_LIMIT: usize = 96 << 20;
 const BACKGROUND: [u8; 4] = [226, 224, 220, 255];
 /// The page asks for `stencil: true`, which WebGL 2 gives as 8 bits.
 const STENCIL_BITS: usize = 8;
@@ -68,9 +72,58 @@ impl Renderer {
     }
 }
 
+/// Bring the chart's caches up to date on WebGL 2. The M10 document's page
+/// images are rasterised on the CPU (`pages`) and composited by the GPU:
+/// each page is uploaded once per render and then drawn, scaled and curled
+/// as a texture. Rasterising a text- and path-heavy page through Ganesh
+/// took over a second per page on SwiftShader (path masks are drawn on the
+/// CPU and uploaded one by one), where the CPU raster takes tens of ms.
+/// Everything else (the M5 board, M6 desk, M7 book) keeps GPU offscreens.
+fn refresh_gl(
+    chart: &mut FixtureChart,
+    surface: &mut GlSurface,
+    pages: &mut OffscreenPool,
+    book: &FontBook,
+    dpr: f64,
+    warmed: &mut bool,
+) -> Result<(), String> {
+    let r = if chart.document().is_some() {
+        chart.refresh_caches(&mut pages.raster(book), dpr)
+    } else {
+        chart.refresh_caches(&mut surface.offscreen(book), dpr)
+    };
+    r.map_err(|e| format!("offscreen: {e}"))?;
+    if let Some(doc) = chart.document().filter(|_| !*warmed) {
+        // Compile the document's shader programs now, once per context,
+        // not in the first frame of a pinch or a drag (DocView::warm_up).
+        // The caller clears and draws the real frame over this.
+        doc.warm_up(&mut surface.painter(book));
+        check(surface.take_errors())?;
+        if !surface.finish() {
+            return Err("Skia could not finish the warm-up on WebGL".into());
+        }
+        *warmed = true;
+    }
+    Ok(())
+}
+
+/// Both pools' counters, summed.
+fn add_stats(a: OffscreenStats, b: OffscreenStats) -> OffscreenStats {
+    OffscreenStats {
+        renders: a.renders + b.renders,
+        surfaces_created: a.surfaces_created + b.surfaces_created,
+        surfaces_reused: a.surfaces_reused + b.surfaces_reused,
+        live_surfaces: a.live_surfaces + b.live_surfaces,
+    }
+}
+
 struct Loop {
     host: Host,
     renderer: Renderer,
+    /// CPU page images of the M10 document under WebGL 2 ([refresh_gl]).
+    pages: OffscreenPool,
+    /// The document's shader programs are compiled on this GL context.
+    warmed: bool,
     dirty: bool,
     /// The page asked for this frame's pixels (parity test only).
     capture: bool,
@@ -91,6 +144,8 @@ struct Perf {
 /// store follows the suite's sizes; its CSS box stays where the page put it.
 struct WebPerfHost<'a> {
     renderer: &'a mut Renderer,
+    pages: &'a mut OffscreenPool,
+    warmed: &'a mut bool,
     book: &'a FontBook,
     dpr: f64,
     size: &'a mut (f64, f64),
@@ -113,9 +168,7 @@ impl WebPerfHost<'_> {
                     run_script(format!("stavro.sizeCanvas({w}, {h})"));
                 }
                 surface.resize(w, h, dpr).map_err(|e| e.to_string())?;
-                chart
-                    .refresh_caches(&mut surface.offscreen(self.book), dpr)
-                    .map_err(|e| format!("offscreen: {e}"))?;
+                refresh_gl(chart, surface, self.pages, self.book, dpr, self.warmed)?;
                 surface.clear(BACKGROUND);
                 chart.render(&mut surface.painter(self.book));
                 check(surface.take_errors())?;
@@ -209,6 +262,8 @@ impl PerfHost for WebPerfHost<'_> {
             run_script(format!("stavro.sizeCanvas({w}, {h})"));
             *surface = GlSurface::new_current(w, h, STENCIL_BITS, self.dpr)
                 .map_err(|e| format!("WebGL after the restore: {e}"))?;
+            surface.set_resource_cache_limit(GPU_CACHE_LIMIT);
+            *self.warmed = false;
         }
         Ok(())
     }
@@ -227,7 +282,7 @@ impl PerfHost for WebPerfHost<'_> {
         }
     }
     fn offscreen_stats(&self) -> OffscreenStats {
-        self.renderer.offscreen_stats()
+        add_stats(self.renderer.offscreen_stats(), self.pages.stats())
     }
     fn machine(&self) -> serde_json::Value {
         run_script_string("stavro.machine()")
@@ -657,6 +712,8 @@ impl Loop {
         };
         let mut host = WebPerfHost {
             renderer: &mut self.renderer,
+            pages: &mut self.pages,
+            warmed: &mut self.warmed,
             book: &self.host.book,
             dpr: self.host.dpr,
             size: &mut perf.size,
@@ -693,10 +750,14 @@ impl Loop {
                     run_script(format!("stavro.sizeCanvas({w}, {h})"));
                 }
                 surface.resize(w, h, dpr).map_err(|e| e.to_string())?;
-                self.host
-                    .chart
-                    .refresh_caches(&mut surface.offscreen(&self.host.book), dpr)
-                    .map_err(|e| format!("offscreen: {e}"))?;
+                refresh_gl(
+                    &mut self.host.chart,
+                    surface,
+                    &mut self.pages,
+                    &self.host.book,
+                    dpr,
+                    &mut self.warmed,
+                )?;
                 surface.clear(BACKGROUND);
                 self.host
                     .chart
@@ -822,7 +883,10 @@ pub fn run() {
             let (w, h) = host.pixel_size();
             run_script(format!("stavro.sizeCanvas({w}, {h})"));
             match GlSurface::new_current(w, h, STENCIL_BITS, host.dpr) {
-                Ok(surface) => Renderer::Gl(surface),
+                Ok(mut surface) => {
+                    surface.set_resource_cache_limit(GPU_CACHE_LIMIT);
+                    Renderer::Gl(surface)
+                }
                 Err(e) => {
                     // The canvas now holds a WebGL context and cannot give a
                     // 2D one: the page reloads itself with ?renderer=cpu.
@@ -838,6 +902,8 @@ pub fn run() {
     let mut state = Loop {
         host,
         renderer,
+        pages: OffscreenPool::new(),
+        warmed: false,
         dirty: true,
         capture: false,
         ink_state: String::new(),
