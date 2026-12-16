@@ -4,12 +4,12 @@ This file covers roadmap M2, "Animation" ([ROADMAP.md](ROADMAP.md)). A milestone
 
 The same CI runs also repeat the M0 and M1 checks unchanged. M0 web parity stays at maximum difference 0, and all M1 ink fixtures still match ([M0-ACCEPTANCE.md](M0-ACCEPTANCE.md), [M1-ACCEPTANCE.md](M1-ACCEPTANCE.md)).
 
-**Revision under test:** `bec1ed05b677a8bf01e30a79f2bf72898170c53f` (the code). This file is added in the next commit.
+**Revision under test:** `7a83c22` (the code, rebased onto the WebGL 2 web backend). This file is updated in the next commit.
 
 **CI runs (all on this revision):**
-- [Stavro Graphics M0 (Linux, Windows) 49726717340](https://github.com/devswartz/stavro-graphics/actions/runs/49726717340)
-- [Stavro Graphics Apple (macOS, iPad) 49726717335](https://github.com/devswartz/stavro-graphics/actions/runs/49726717335)
-- [web 49726717395](https://github.com/devswartz/stavro-graphics/actions/runs/49726717395)
+- [Stavro Graphics M0 (Linux, Windows) 49729676393](https://github.com/devswartz/stavro-graphics/actions/runs/49729676393)
+- [Stavro Graphics Apple (macOS, iPad) 49729676288](https://github.com/devswartz/stavro-graphics/actions/runs/49729676288)
+- [web 49729676268](https://github.com/devswartz/stavro-graphics/actions/runs/49729676268)
 
 Cell values:
 - **pass**: a check ran in CI on that target and passed.
@@ -72,7 +72,7 @@ The view asks for frames only through `Reply::next_frame` while a contribution i
 - **SW**: the Swift package tests against the real engine. `testMotionCheckPassesThroughTheEngine` runs MC through the FFI. `testOverlappingMovesSettleAndStopFrames` drives `ChartController`'s key and tick at 60 Hz through `FramePacer`: exactly 500, settled within one frame after 400 ms, `onFramesNeeded(false)` fired, one display-link start.
 - **W**: the web CI run.
   - Parity compares the motion fixture's summary between the wasm and native builds ("ink replay (page units)", max Δ 0).
-  - The browser run uses real Chromium keyboard and CDP mouse input at device pixel ratios 1 and 1.25:
+  - The browser run uses real Chromium keyboard and CDP mouse input on both web renderers (WebGL 2, the default, and `?renderer=cpu`), each at device pixel ratios 1 and 1.25:
     - Five M presses about 50 ms apart give exactly 500, active 0, capacity 0, 5 completions, and frames stop.
     - Five N presses return to exactly 0.
     - A paused drag makes 0 rAF requests and 0 frames.
@@ -112,10 +112,10 @@ The view asks for frames only through `Reply::next_frame` while a contribution i
 | M0 re-run | pass | pass | pass | pass (parity max Δ 0 in every category) | Same CI jobs |
 | M1 re-run (ink replays match) | pass | pass | pass | pass | R and S: pen, mouse and touch match; macOS app `replay pen/mouse/touch: ok`; W "ink replay (page units)" 0 |
 | Input replayed | pass (R, S) | pass (R, S, app `replay motion: ok`) | pass (R, S) | pass (W parity of `motion.txt`) | `assets/replay/motion.txt` |
-| Animation frame time | median 3.30 ms (p95 3.54, max 3.59; 21 frames) | median 1.88 ms (max 2.08; 4 frames, see below) | median 3.65 ms (p95 3.84, max 4.02; 21 frames) | median 15.9 ms at DPR 1 (30 frames), 23.4 ms at 1.25 (23 frames) | S `animation.frame_ms` (frame event, full CPU repaint and present); web `frame_ms` (queue drained to frame copied to the canvas, headless Chromium) |
-| Input latency | M0 input median 3.27 ms; ink median 3.19 ms | M0 input median 2.16 ms; ink median 1.75 ms | M0 input median 3.52 ms; ink median 3.50 ms | M0 input median 15.4 / 24.0 ms; ink median 15.5 / 23.6 ms | S `input_latency_ms`, `ink_frame_latency_ms`; web PointerEvent and key handler to the drawn frame |
-| Memory | RSS 33.4 MB | RSS 104.1 MB (winit demo, with the system frameworks) | RSS 34.4 MB | wasm heap 23.9 MB; JS heap 9.5 MB after motion | S `rss_mb`; web metrics |
-| 0 frames in 2 idle seconds | pass | pass | pass | pass (0 rAF after motion at DPR 1 and 1.25) | S `idle_frames_requested` 0; W `idle_raf_requests` 0 |
+| Animation frame time | median 3.97 ms (p95 4.49, max 4.70; 19 frames); settled 403.9 ms after the first press | median 2.42 ms (max 10.21; 7 frames, see below); settled 423.0 ms | median 3.17 ms (p95 3.26, max 3.29; 21 frames); settled 416.7 ms | GL: median 0.4 ms at DPR 1 (25 frames) and 1.25 (25 frames), settled 434 / 429 ms from the first key. CPU: median 14.2 ms at DPR 1 (29 frames), 22.7 ms at 1.25 (22 frames), settled 502 / 606 ms | S `animation.frame_ms` (frame event, full CPU repaint and present); web `frame_ms` (queue drained to frame presented, headless Chromium with SwiftShader GL) |
+| Input latency | M0 input median 3.86 ms; ink median 3.98 ms | M0 input median 3.30 ms; ink median 1.72 ms | M0 input median 3.13 ms; ink median 3.15 ms | GL: M0 input median 1.0 / 0.9 ms, ink median 0.8 / 0.9 ms. CPU: M0 input median 15 / 22.2 ms, ink median 14.5 / 25.3 ms (DPR 1 / 1.25) | S `input_latency_ms`, `ink_frame_latency_ms`; web PointerEvent and key handler to the drawn frame |
+| Memory | RSS 33.6 MB | RSS 108.9 MB (winit demo, with the system frameworks) | RSS 34.7 MB | wasm heap 24.06 MB; JS heap 9.5 MB after motion (10.1 MB CPU at 1.25); GL resources 5.4 / 6.1 MB at DPR 1 / 1.25 | S `rss_mb`; web metrics |
+| 0 frames in 2 idle seconds | pass | pass | pass | pass (0 rAF after motion, GL and CPU, DPR 1 and 1.25) | S `idle_frames_requested` 0; W `idle_raf_requests` 0 |
 | CI publishes desktop apps, web ZIP and comparison files | pass | pass | pass | pass | Run links above |
 
 ## Hands-on rows (PENDING, for Devon)
@@ -132,7 +132,7 @@ The iPad has no on-screen button for the motion keys in M2. It uses a hardware k
 
 ## Departures and notes
 
-- **macOS window smoke frame interval.** On the hosted macOS runner, `thread::sleep(16 ms)` between smoke frames slept about 100 ms (frame intervals 97 to 147 ms), so the real-clock segment there saw only 4 frames. It still passed every check: exactly 500, settling on the first frame after the finish, 5 completions, capacity 0. The rate-independence evidence is MC's controlled clock at 30, 60, 120 and 144 Hz. The Apple app itself is driven by `CADisplayLink`, not by this loop.
+- **macOS window smoke frame interval.** On the hosted macOS runner, `thread::sleep(16 ms)` between smoke frames slept much longer than asked (this run: interval median 40 ms, max 130 ms; an earlier run 97 to 147 ms), so the real-clock segment there saw only 7 frames. It still passed every check: exactly 500, settling on the first frame after the finish, 5 completions, capacity 0. The rate-independence evidence is MC's controlled clock at 30, 60, 120 and 144 Hz. The Apple app itself is driven by `CADisplayLink`, not by this loop.
 - **Fling duration is rounded to whole milliseconds.** This keeps `ln`/`exp` differences between platform math libraries from changing the replayed result, so the motion fixture matches bit-for-bit across targets.
 - **Replay frames come from the script.** The window host's fixture replay no longer delivers extra wall-clock frames. Frames come from the script's `frame` lines, on its clock, as they do in every other replayer.
 - **Library surface.** The library adds only `anim` (`Easing`, `Animatable`, `Track`, `AnimationId`, `Outcome`, `Completion`, `Fling`). There is no scheduler, timeline or animation manager. Frame scheduling stays `Reply::next_frame`, and policy (durations, curves, keys, drag and release) stays in the demo.
