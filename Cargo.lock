@@ -2088,6 +2088,7 @@ dependencies = [
  "lopdf",
  "memory-stats",
  "objc2 0.6.5",
+ "objc2-quartz-core 0.3.2",
  "serde_json",
  "softbuffer",
  "stavro-graphics",

@@ -8,7 +8,7 @@ publish = false
 # The native window host (winit + softbuffer, software rendering). The FFI
 # crate and the headless tests do not need it.
 default = ["window"]
-window = ["dep:winit", "dep:softbuffer", "dep:memory-stats", "dep:objc2"]
+window = ["dep:winit", "dep:softbuffer", "dep:memory-stats", "dep:objc2", "dep:objc2-quartz-core"]
 
 [dependencies]
 winit = { version = "0.30", optional = true }
@@ -20,11 +20,13 @@ stavro-graphics = { path = ".." }
 stavro-graphics-skia = { path = "../skia" }
 lopdf = { version = "0.48", default-features = false }
 
-# macOS only: an autorelease pool around each M10 perf-check present (the
-# suite runs inside one winit callback, so the run loop's pool never drains).
-# Already in the tree through softbuffer.
+# macOS only: an autorelease pool and a Core Animation flush around each M10
+# perf-check present (the suite runs inside one winit callback, so the run
+# loop neither drains its pool nor commits the frame). Both crates are already
+# in the tree through softbuffer.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6", optional = true }
+objc2-quartz-core = { version = "0.3", optional = true, default-features = false, features = ["std", "CATransaction"] }
 
 [[bin]]
 name = "stavro-graphics-demo"

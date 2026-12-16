@@ -88,7 +88,9 @@ impl WindowHost {
             for (dst, px) in buffer.iter_mut().zip(pixels.data.as_chunks::<4>().0) {
                 *dst = (u32::from(px[0]) << 16) | (u32::from(px[1]) << 8) | u32::from(px[2]);
             }
-            buffer.present().map_err(|e| format!("present: {e}"))
+            buffer.present().map_err(|e| format!("present: {e}"))?;
+            commit_to_compositor();
+            Ok(())
         })
     }
 }
@@ -152,6 +154,19 @@ fn drain_autoreleased<T>(f: impl FnOnce() -> T) -> T {
 fn drain_autoreleased<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
+
+/// Send the presented frame to the window server now. softbuffer commits
+/// its own transaction, but inside one long winit callback that transaction
+/// is nested in the run loop's implicit one, which only commits when the
+/// callback returns; until then every frame's image is kept. The macOS app
+/// flushes the same way in `LayerPerfPresenter`.
+#[cfg(target_os = "macos")]
+fn commit_to_compositor() {
+    objc2_quartz_core::CATransaction::flush();
+}
+
+#[cfg(not(target_os = "macos"))]
+fn commit_to_compositor() {}
 
 struct App {
     report: Option<Result<Value, String>>,
