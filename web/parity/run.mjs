@@ -16,6 +16,10 @@
 // 4. Renderer parity: the same states drawn by WebGL 2 and by the CPU
 //    raster, read back through the test-only capture hook and compared
 //    pixel by pixel (tolerances in docs/WEB.md).
+// 5. Motion (M2) on each renderer: five overlapping M presses sum to
+//    exactly +500 and settle with completions fired and storage freed,
+//    reversed input returns to 0, a paused drag makes no frames, a throw is
+//    caught without a jump, and two idle seconds request no animation frame.
 //
 // STAVRO_RENDERERS (default "gl cpu") picks the renderers; "gl" fails if the
 // page fell back to the CPU. Chromium gets SwiftShader for WebGL 2 unless
@@ -451,6 +455,123 @@ try {
     for (const r of pixelReport.cases) {
       check(r.sameSize && r.pass, `${r.state} at ratio ${r.devicePixelRatio}: WebGL 2 matches the CPU raster (flat max |d| ${r.flatMaxDelta}, ${r.edgeOff}/${r.edge} edge pixels over ${EDGE_TOL}, edge max |d| ${r.edgeMaxDelta})`);
     }
+  }
+  // 5. Motion (M2) with real keyboard and mouse input on the browser clock.
+  for (const renderer of RENDERERS) for (const dpr of [1, 1.25]) {
+    console.log(`motion (${renderer}) at devicePixelRatio ${dpr}`);
+    const context = await browser.newContext({ viewport: { width: 816, height: 900 }, deviceScaleFactor: dpr });
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      window.__raf = 0;
+      const orig = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (cb) => { window.__raf += 1; return orig(cb); };
+    });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    await page.goto(`${base}/index.html?renderer=${renderer}`);
+    await ready(page);
+    await checkRenderer(page, renderer);
+    const cdp = await context.newCDPSession(page);
+    const css = await page.evaluate(() => document.getElementById("chart").getBoundingClientRect().toJSON());
+    const settle = () => page.waitForFunction(() => document.body.dataset.idle || document.body.dataset.error, null, { timeout: 30000 });
+    const motion = async () => { await settle(); return page.evaluate(() => window.stavro.requestMotion()); };
+    const counters = () => page.evaluate(() => ({ raf: window.__raf, frames: Number(document.body.dataset.frames), frameMs: window.stavro.metrics().frameMs.length }));
+    // Centre of the tile in client pixels.
+    const centre = (v) => {
+      const [ox, oy, k] = v.transform;
+      return [css.x + ox + (v.home[0] + v.motion.position[0] + v.size / 2) * k, css.y + oy + (v.home[1] + v.motion.position[1] + v.size / 2) * k];
+    };
+    const mouse = (type, [x, y]) => cdp.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+    await page.evaluate(() => document.getElementById("chart").focus());
+
+    // Five overlapping +100 moves about 50 ms apart.
+    const c0 = await counters();
+    const t0 = Date.now();
+    for (let i = 0; i < 5; i++) {
+      await page.keyboard.press("m");
+      if (i < 4) await page.waitForTimeout(50);
+    }
+    let v = await motion();
+    const settleMs = Date.now() - t0;
+    const c1 = await counters();
+    check(v.motion.position[0] === 500 && v.motion.position[1] === 0, `five overlapping +100 moves sum to exactly ${v.motion.position[0]}`);
+    check(v.motion.active === 0 && v.motion.capacity === 0, `finished contributions folded and freed (active ${v.motion.active}, capacity ${v.motion.capacity})`);
+    check(v.motion.finished === 5 && !v.animating, `completion fired ${v.motion.finished} times and frames stopped`);
+    const frameMs = (await page.evaluate(() => window.stavro.metrics().frameMs)).slice(c0.frameMs, c1.frameMs);
+    check(c1.frames - c0.frames >= 10, `the moves animated over ${c1.frames - c0.frames} frames`);
+    // Reversed input: five -100 moves bring it back to exactly 0.
+    for (let i = 0; i < 5; i++) {
+      await page.keyboard.press("n");
+      if (i < 4) await page.waitForTimeout(50);
+    }
+    v = await motion();
+    check(v.motion.position[0] === 0 && v.motion.finished === 10, `reversed input returns to exactly ${v.motion.position[0]}`);
+
+    // Drag, pause (no frames, no movement), release still, then a throw
+    // caught mid-flight without a jump.
+    let at = centre(v);
+    await mouse("mousePressed", at);
+    for (let i = 1; i <= 6; i++) await mouse("mouseMoved", [at[0] + 10 * i, at[1]]);
+    v = await motion();
+    check(v.motion.dragging, "the tile follows the drag");
+    const held = v.motion.position[0];
+    const p0 = await counters();
+    await page.waitForTimeout(300);
+    const p1 = await counters();
+    v = await motion();
+    check(p1.raf === p0.raf && p1.frames === p0.frames && v.motion.position[0] === held, `a paused drag stays still (${p1.raf - p0.raf} rAF requests, ${p1.frames - p0.frames} frames)`);
+    await mouse("mouseReleased", [at[0] + 60, at[1]]);
+    v = await motion();
+    check(Math.abs(v.motion.position[0] - held) < 1e-9 && !v.motion.dragging, `a still release does not move the tile (${v.motion.position[0]} vs ${held})`);
+    at = centre(v);
+    await mouse("mousePressed", at);
+    // A gentle throw (about 300 px/s) so the tile is still within reach.
+    for (let i = 1; i <= 4; i++) {
+      await page.waitForTimeout(16);
+      await mouse("mouseMoved", [at[0] + 5 * i, at[1]]);
+    }
+    await mouse("mouseReleased", [at[0] + 20, at[1]]);
+    await page.waitForTimeout(40);
+    const before = await page.evaluate(() => window.stavro.requestMotion());
+    check(before.animating, "the release throws the tile into motion");
+    // Grab it where it is now: the press lands on the tile and freezes it.
+    at = centre(before);
+    await mouse("mousePressed", at);
+    v = await motion();
+    const grabbed = v.motion.position[0];
+    check(v.motion.dragging && v.motion.active === 0 && !v.animating, "the catch takes the tile and stops its motion");
+    await page.waitForTimeout(150);
+    v = await motion();
+    check(v.motion.position[0] === grabbed, "the caught tile stays under the pointer");
+    await mouse("mouseMoved", [at[0] + 10, at[1]]);
+    v = await motion();
+    check(Math.abs(v.motion.position[0] - (grabbed + 10 / v.transform[2])) < 1e-6, `no jump after the catch: the tile moves with the pointer (${(v.motion.position[0] - grabbed).toFixed(3)})`);
+    await mouse("mouseReleased", [at[0] + 10, at[1]]);
+    await motion();
+
+    // Two idle seconds: no requestAnimationFrame requests, no frames.
+    const i0 = await counters();
+    await page.waitForTimeout(IDLE_MS);
+    const i1 = await counters();
+    const m = await page.evaluate(() => window.stavro.metrics());
+    metrics[`motion-${renderer}-dpr${dpr}`] = {
+      renderer,
+      devicePixelRatio: dpr,
+      sum: 500,
+      settle_ms_from_first_key: settleMs,
+      animation_frames: c1.frames - c0.frames,
+      frame_ms: stats(frameMs),
+      idle_seconds: IDLE_MS / 1000,
+      idle_raf_requests: i1.raf - i0.raf,
+      idle_frames_drawn: i1.frames - i0.frames,
+      wasm_heap_mb: Math.round(m.wasmHeapBytes / 1048.576) / 1000,
+      js_heap_mb: m.jsHeapUsedBytes == null ? null : Math.round(m.jsHeapUsedBytes / 1048.576) / 1000,
+    };
+    console.log("  motion metrics " + JSON.stringify(metrics[`motion-${renderer}-dpr${dpr}`]));
+    check(i1.raf === i0.raf && i1.frames === i0.frames, `idle after motion: ${i1.raf - i0.raf} requestAnimationFrame requests and ${i1.frames - i0.frames} frames in ${IDLE_MS / 1000} s`);
+    check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
+    await context.close();
   }
   if (shots) fs.writeFileSync(path.join(shots, "web-metrics.json"), JSON.stringify(metrics, null, 2));
 } catch (e) {

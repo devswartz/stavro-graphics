@@ -74,6 +74,22 @@ impl Loop {
                 self.dirty = true;
                 continue;
             }
+            if line == "motion-summary" {
+                // Test hook (M2): the motion tile, its home and the view
+                // transform, so a test can find the tile in client pixels.
+                let chart = &self.host.chart;
+                let m = chart.motion();
+                let t = chart.transform();
+                let v = serde_json::json!({
+                    "motion": stavro_graphics_demo::replay::motion_summary(m),
+                    "home": [m.home().0, m.home().1],
+                    "size": stavro_graphics_demo::motion::SIZE,
+                    "transform": [t.offset.0, t.offset.1, t.scale],
+                    "animating": chart.animating(),
+                });
+                run_script(format!("stavro.summary({v})"));
+                continue;
+            }
             match self.host.input(line) {
                 Ok(reply) => self.dirty |= reply.redraw,
                 Err(e) => fail(&e),

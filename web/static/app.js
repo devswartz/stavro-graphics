@@ -1,4 +1,4 @@
-// Stavro Graphics web page glue (M0 chart, M1 ink). The Rust host (web/src/web.rs) owns the
+// Stavro Graphics web page glue (M0 chart, M1 ink, M2 motion tile). The Rust host (web/src/web.rs) owns the
 // view, layout and drawing; this file only queues input as text lines (CSS
 // pixels, performance.now() milliseconds) and either creates the WebGL 2
 // context the Rust host draws into or copies CPU frames to the canvas. Line
@@ -222,6 +222,10 @@
     // Test hook: queue a request for the committed ink (replay summary).
     requestSummary() {
       return new Promise((resolve) => { summaryWaiters.push(resolve); push("ink-summary"); });
+    },
+    // Test hook (M2): the motion tile, its home and the view transform.
+    requestMotion() {
+      return new Promise((resolve) => { summaryWaiters.push(resolve); push("motion-summary"); });
     },
     summary(v) {
       const w = summaryWaiters.shift();
