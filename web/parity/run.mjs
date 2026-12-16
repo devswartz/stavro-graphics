@@ -810,9 +810,20 @@ try {
 
     // A one-finger flick glides; a touch-down catches it where it is shown.
     const f0 = v.offset;
-    await touch("touchStart", [[300, 600]]);
-    for (let i = 1; i <= 5; i++) { await page.waitForTimeout(16); await touch("touchMove", [[300, 600 - 20 * i]]); }
-    await touch("touchEnd", []);
+    // The release velocity comes from the events' own timestamps (a 100 ms
+    // window), so the flick carries explicit CDP timestamps: five moves 16 ms
+    // apart and the release at the last move, whatever the runner's load does
+    // to the real gaps between the calls. (With real-clock waits a stall of
+    // over 100 ms before touchEnd leaves one sample in the window: velocity
+    // zero, no glide, a correct product result but a flaky check.) The
+    // gesture is stamped in the recent past so no stamp is in the future and
+    // none precedes the pinch above.
+    await page.waitForTimeout(150);
+    const t0 = Date.now() / 1000 - 0.13;
+    const stamped = (type, pts, k) => cdp.send("Input.dispatchTouchEvent", { type, timestamp: t0 + 0.016 * k, touchPoints: pts.map(([x, y], i) => ({ x: css.x + x, y: css.y + y, id: i })) });
+    await stamped("touchStart", [[300, 600]], 0);
+    for (let i = 1; i <= 5; i++) await stamped("touchMove", [[300, 600 - 20 * i]], i);
+    await stamped("touchEnd", [], 5);
     await page.waitForTimeout(60);
     const gliding = await peek();
     check(gliding.animating && gliding.offset[1] < f0[1] - 100, `the release keeps gliding (${(f0[1] - gliding.offset[1]).toFixed(1)} CSS px so far)`);
