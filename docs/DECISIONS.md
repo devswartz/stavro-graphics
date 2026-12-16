@@ -12,3 +12,5 @@ Scott authorized M1 development while M0.17 stays open. Preview 14 remains the m
 M1. Keep round segments in the portable SDK using the existing batch and an additive command. Keep tool policy, pressure mapping, speed, smoothing and erasure in Lab Rust. Only the hosts know native events and controls. Preserve preview 14 independently of M1 and require both suites before private distribution.
 
 M1 marker fix. Use additive operation 5 for an explicitly connected segment in a single paint. The SDK combines coverage, and the Lab chooses gesture boundaries. A fresh operation 4 retains independent alpha even when the pointer ID and color are reused. No host-specific rendering or ABI change.
+
+Scott authorized M2 engineering on top of the tested M1 preview 23. No milestone was accepted. Keep M0.17 and M1.05 open, require both earlier suites in Actions and retain the package boundary.

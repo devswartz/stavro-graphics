@@ -8,4 +8,4 @@
 
 [All eleven jobs](https://github.com/scott1717/stavro-graphics-lab/actions/runs/49886011499) passed for [Lab 3ee462ab57](https://github.com/scott1717/stavro-graphics-lab/commit/3ee462ab57d9af812ce4a01f53e7c7c94883db88) with SDK 0.1.0-dev.0.1, ABI 1, revision `3eedeab25801e9944e2df482b6cf62672fabb29f`. M0.13–16 passed in Actions. [Private preview 14](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m0-preview-14) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M0/REPORT.md) · [Current task](development/CURRENT_TASK.md)
 
-M0.17 remains open. No physical acceptance or promotion has been recorded. Scott authorized M1 engineering only. Keep M2 queued.
+M0.17 remains open. No physical acceptance or promotion has been recorded. Scott authorized M2 engineering. Keep M0.17 and M1.05 open and M3 queued.

@@ -147,3 +147,25 @@ mod tests {
         assert_eq!(sg_render(id, 1, 1, 0), -1);
     }
 }
+
+#[cfg(test)]
+mod animation_contract {
+    use super::*;
+
+    #[test]
+    fn overlap_settles_once() {
+        let id = sg_create(1);
+        for ms in [0, 50, 100, 150, 200] {
+            assert!(sg_animate(id, 0, 2, ms, 100., 200, 1).is_finite());
+        }
+        let read = |op, ms| sg_animate(id, 0, op, ms, 0., 0, 0);
+        assert_eq!(read(0, 200), 250.);
+        assert_eq!(read(0, 400), 500.);
+        assert_eq!(read(6, 400), 0.);
+        assert_eq!(read(7, 400), 5.);
+        assert_eq!(read(7, 401), 0.);
+        assert_eq!(read(8, 401), 0.);
+        assert_eq!(sg_destroy(id), 0);
+        assert!(read(0, 402).is_nan());
+    }
+}
