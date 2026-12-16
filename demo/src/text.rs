@@ -51,6 +51,8 @@ const BLOCK_GAP: f64 = 30.;
 /// Room above each line of block 0 for its chords.
 pub const CHORD_LANE: f64 = 18.;
 pub const CHORD_SIZE: f64 = 12.;
+/// Wrap width for a chord name: wide enough that one never wraps.
+const CHORD_LINE: f64 = 1.0e4;
 pub const CARET_WIDTH: f64 = 1.5;
 /// A touch within this distance (card units) of the caret drags it.
 pub const HANDLE_REACH: f64 = 14.;
@@ -428,14 +430,22 @@ impl TextCard {
             y += b.para.height + BLOCK_GAP;
             b.chords.clear();
             for (at, name) in &b.doc.chords {
-                let style = TextStyle {
-                    fonts: &self.hint_fonts,
-                    size: CHORD_SIZE,
+                // Shaped as a one-span paragraph: the same measurement (and
+                // the same whole-font-unit positions on every target) as the
+                // text it sits over.
+                let span = TextSpan {
+                    range: 0..name.len(),
+                    style: TextStyle {
+                        fonts: &self.hint_fonts,
+                        size: CHORD_SIZE,
+                    },
+                    color: CHORD,
                 };
-                let shaped = measure.layout(name, style, f64::INFINITY)?;
-                let Some(line) = shaped.lines.first() else {
+                let chord = measure.paragraph(name, &[span], Direction::Ltr, CHORD_LINE)?;
+                let Some(line) = chord.lines.first() else {
                     continue;
                 };
+                let (ascent, descent) = (line.baseline - line.top, line.bottom - line.baseline);
                 let Some(c) = b.para.caret_rect(Caret::downstream(*at)) else {
                     continue;
                 };
@@ -448,17 +458,11 @@ impl TextCard {
                     .find(|g| g.range.start == *at)
                     .is_some_and(|g| g.rtl);
                 let x = b.origin.0 + if rtl { c.x - line.width } else { c.x };
-                let baseline = b.origin.1 + c.top - line.descent - 0.5;
-                let mut runs = Vec::new();
-                line.place_into(Point(x, baseline), &mut runs);
-                let bounds = Rect(
-                    x,
-                    baseline - line.ascent,
-                    line.width,
-                    line.ascent + line.descent,
-                );
-                for r in runs {
-                    b.chords.push((r, bounds));
+                let baseline = b.origin.1 + c.top - descent - 0.5;
+                let bounds = Rect(x, baseline - ascent, line.width, ascent + descent);
+                let origin = Point(x - line.left, baseline - line.baseline);
+                for (font, size, _, glyphs) in chord.placed(origin) {
+                    b.chords.push((PlacedRun { font, size, glyphs }, bounds));
                 }
             }
         }
