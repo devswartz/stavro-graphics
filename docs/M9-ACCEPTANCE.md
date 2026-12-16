@@ -9,7 +9,16 @@ The same CI runs also repeat the M0 to M8 checks unchanged:
 
 See [M0-ACCEPTANCE.md](M0-ACCEPTANCE.md) to [M8-ACCEPTANCE.md](M8-ACCEPTANCE.md). The M0 chart's recorded ops are still pinned by hash per OS (`demo/tests/m0_ops.rs`) and still match.
 
-@@REVISION@@
+**Revision under test:** `cff0a353221dfcbd620ad3563200f44db8f107b2`. The next commit fills in this file's results. It changes no code.
+
+**CI runs (this revision; all three on their first attempt):**
+- Desktop (Windows and Linux): run 49869055400, success.
+- Web (WebGL 2 and CPU): run 49869055143, success.
+- Apple (macOS app, iPad build): run 49869055170, success.
+
+Earlier runs on the M9 code:
+- The web runs on 1693cf5 and 525a05d failed. Headless Chromium crashed ("Target crashed") inside the shared M3 viewport suite, before the print section ran. The cause was Emscripten's default 64 KB stack. Each chart the suite builds now also lays out the M9 page, and that overflowed the stack. An overflow is silent: it corrupts static data. cff0a35 raises the stack to 4 MB (`web/build.rs`). The crash reproduced locally before the fix, and the whole web suite passed locally after it.
+- Three Apple runs were cancelled in the queue before any step started (macOS capacity).
 
 Cell values:
 - **pass**: a check ran in CI on that target and passed.
@@ -71,15 +80,51 @@ The library adds one portable module, `stavro_graphics::print` (`src/print.rs`).
 
 ## Demonstration
 
-@@DEMO@@
+| Item | Windows | macOS | Linux | Web | Evidence |
+|---|---|---|---|---|---|
+| The same annotated page on screen (the card under **9**) | pass | pass (demo and the app through the FFI) | pass | pass (GL and CPU) | PC `screen` (card 768 × 993.9 view units, 13 ease frames); S `print`; W screenshots `web-<renderer>-print-preview.png` |
+| …in print preview (Ctrl/Cmd+P, at actual size) | pass (3.7795 view units per mm at 100%) | pass (also SW `testPrintPreviewAndPageExports`) | pass | pass (Ctrl+P never calls `window.print`) | PC `screen`, `screen_vs_png_144`; S; W |
+| …as a PNG (72, 144 and 300 dpi, with `pHYs`) | pass | pass | pass | pass (and the **Page PNG** download, 860,348 B) | PC `png`; V |
+| …as a PDF (Letter and A4, plus the overlay sheets) | pass | pass | pass | pass (and the **Page PDF** download, 556,065 B) | PC `pdf` (reopened in-process with lopdf); V (poppler) |
+| Formatted text (several faces, sizes and colours; seven scripts; chords on syllables) | pass | pass | pass | pass | PC `geometry` (3 verse lines, 3 paragraph lines, 14 chord anchors); V `pdftotext` |
+| Musical notation (staff, clef, two notes with joined stems) | pass | pass | pass | pass | PC `geometry.stems_pt`, `noteheads_pt`; Bravura in every PDF |
+| Images (the M5 photo with a soft mask and a drop shadow) | pass | pass | pass | pass | V: exactly 2 images, both 288 ppi with an SMask |
+| Paths (joins, caps, dashes, even-odd holes, a gradient) | pass | pass | pass | pass | PC `drawing` (ops exact); reference capture |
+| Transparency (translucent fills, a multiply blend, 92% photo) | pass | pass | pass | pass | PC `drawing`; reference capture |
+| Ink (9 committed M1 strokes, pen and highlighter) | pass | pass | pass | pass | PC `geometry.ink_strokes`; T `ink_lines_must_commit` |
 
 ## Pass criteria
 
-@@PASS@@
+| Condition | Windows | macOS | Linux | Web | Evidence |
+|---|---|---|---|---|---|
+| Exported PDFs reopen (in-process and with poppler) | pass (4 PDFs, 1 page each) | pass (demo and app) | pass | pass (in wasm with lopdf; V on the files the browser wrote) | PC `pdf`; V `pdfinfo` |
+| Page dimensions preserved | pass: Letter 612 × 792 pt exactly; A4 595.25 × 842 pt (209.99 × 297.04 mm; SkPDF's 1/4 pt grid, within 0.25 pt) | pass | pass | pass | PC `pdf.media_box_pt`; V; departure 2 |
+| Physical units: the 100 mm rule | pass: PNG 72 / 144 / 300 dpi (Letter) and 144 dpi (A4) measure 100.0125 / 99.9999 / 100.0011 / 100.0014 mm; each PDF via pdftoppm at 300 dpi 1181.00 px = 99.991 mm with 11 ticks | pass (same values) | pass (same values) | pass (same values) | PC `png`; V `page_pdf_rule_300` |
+| PNG states its dpi | pass (`pHYs` read back as 72, 144 and 300) | pass | pass | pass | PC `png`; T `page_png_states_its_dpi` |
+| Fonts embedded, or outlines | pass: 9 CID TrueType subsets (Noto Serif, Sans, Bold, Italic, Hebrew, Arabic, Devanagari, KR, Emoji) and Bravura as Type 3 outlines; the overlay 1 subset | pass | pass | pass | PC `pdf.fonts`; V `pdffonts` (every font `emb yes`) |
+| Vector quality | pass: everything is vector except the 2 regions listed below; the overlay has no images | pass | pass | pass | V `pdfimages`; PC `rasterized_regions` |
+| Draw ops identical across PDF, PNG and screen, and to the reference | pass (375 lines each; FNV-1a `62e27bb8ca5caea2` Letter, `ad088357c0604494` A4) | pass (demo and app files byte-identical, `cmp`) | pass | pass (GL and CPU the same; the files are identical to the desktop ones) | PC `drawing`; ops files sha256 `cab74abd4298…` and `345f45970531…` on every target |
+| Layout matches the reference (geometry) | pass | pass | pass | pass (the same numbers) | PC `geometry`, identical on every target (rule, 14 chord anchors, 6 line breaks, 2 stems, 2 noteheads, 9 ink strokes) |
+| PDF rasterized vs the PNG (pdftoppm at 144 dpi) | pass: Letter mean 0.987, 0.66% over 48, block 61.3; A4 mean 2.522, 2.11%, block 93.8 | pass: Letter 1.008, 0.65%, 67.2; A4 2.513, 2.08%, 99.0 (demo and app) | pass: Letter 0.964, 0.60%, 61.3; A4 2.512, 2.08%, 95.5 | pass: Letter 0.965, 0.60%, 61.3; A4 2.513, 2.08%, 95.5 | V (limits: Letter mean 2.0, 1.5%; A4 3.0, 3%; block 110) |
+| Screen (preview at actual size) vs the PNG at 144 dpi | pass (mean 7.3e-5, max 3, 0 strong) | pass | pass | pass | PC `screen_vs_png_144` (limits: mean 0.01, 0 pixels over 8) |
+| Reference capture (Letter at 72 dpi) | pass (mean 0.257, max 145, 173 strong, 0.036%) | pass (mean 0.107, max 69, 13 strong; demo and app) | pass (mean 0, max 0; the reference machine) | pass (mean 0.0013, max 1) | PC `reference` (M4 tolerance: mean 1.0, at most 0.4% over 48) |
+| Rasterized regions recorded, with the reason | pass | pass | pass | pass | PC `rasterized_regions`; the table below |
 
 ## Every target
 
-@@EVERY@@
+| Item | Windows | macOS | Linux | Web | Evidence |
+|---|---|---|---|---|---|
+| `--print-check` | pass | pass (demo binary and the app through the FFI; SW `testPrintCheckPasses`) | pass | pass (wasm, GL and CPU) | PC; T `m9_acceptance_passes`, `print_check_passes_through_the_ffi` |
+| M0 re-run (parity Δ = 0, draw ops exact) | pass | pass | pass | pass (17 categories, every one 0; 178,926 values; PARITY OK) | the same CI jobs; T `m0_chart_ops_are_unchanged` |
+| M1 to M8 checks, with the M8 geometry byte for byte | pass | pass | pass | pass | `--replay-check`, `--motion-check`, `--viewport-check`, `--paths-check`, `--images-check`, `--nested-check`, `--curl-check`, `--text-check` (geometry against `assets/reference/m8-geometry.json`); S; W sections 1 to 11 |
+| Export time and size (Letter PDF; PNG at 72 / 144 / 300 dpi; A4 PDF) | PC 190.6 ms; 34.2 / 112.8 / 486.7 ms; 52.7 ms. S 174.3 ms (555,217 B), 300 dpi 486.8 ms (734,147 B) | demo 73.5 ms; 41.8 / 103.5 / 442.0 ms; 62.5 ms. App 85.5 ms; 40.4 / 111.6 / 563.0 ms; 83.9 ms. S 73.4 ms (555,226 B), 367.7 ms (858,188 B) | PC 39.0 ms; 19.7 / 72.8 / 327.0 ms; 36.8 ms. S 38.0 ms (555,222 B), 326.2 ms (857,980 B) | GL 204.8 ms; 97.4 / 167.9 / 699.8 ms; 128.2 ms. CPU 198.9 ms; 96.7 / 187.5 / 663.4 ms; 133.5 ms. Whole suite 3.0 s | PC `export_ms`; S `print.export_ms`; W `print metrics` |
+| Frame time (print segment: card, preview, zoom, pinch, pan, paper) | median 17.49 ms (p95 23.68, max 23.90; 12 frames) | median 24.15 ms (p95 38.37, max 41.42; 12 frames) | median 14.68 ms (p95 17.79, max 17.87; 12 frames) | GL median 4.1 ms (max 70.6; 9 frames); CPU 106.1 ms (max 125.3) | S `print.frame_ms`; W |
+| Input latency, first / steady median | 22.84 / 17.25 ms | 38.37 / 21.67 ms | 17.19 / 14.41 ms | GL 71.2 / 11.1 ms; CPU 108.2 / 119.4 ms | S `print.input_latency_ms`; W |
+| Memory | RSS 60.3 MB | RSS 171.4 MB (winit demo, with the system frameworks) | RSS 53.0 MB | wasm heap 105.9 MB (GL), 108 MB (CPU); JS heap 11.3 / 12.8 MB | S `print.rss_mb`; W |
+| 0 frames requested in 2 idle seconds | pass | pass | pass | pass (0 rAF, 0 frames after the preview flow; GL and CPU) | S `idle_frames_requested` 0; PC `screen.frames_requested_idle_2s` 0; W |
+| CI publishes the comparison files | pass | pass (demo, and the app's under `app/`) | pass | pass | Artifacts `m9-comparison-<platform>-<sha>-r<attempt>` and `m9-comparison-web-<sha>-r<attempt>`: PDFs, overlay sheets, PNGs, the preview capture, ops, `print-check.json`, `poppler-check.json` |
+
+The window smoke run (S) also redraws when the OS exposes the window: `idle_draws` was 1 on Windows and Linux and 2 on macOS. None of these draws was requested by the view (`idle_frames_requested` 0). The iPad app is built in the Apple job but is not run in CI; its rows are in the hands-on table.
 
 ## Rasterized regions
 
@@ -111,4 +156,20 @@ The print-and-overlay check needs one printer. Print `m9-letter.pdf` (or `m9-a4.
 
 ## Departures and notes
 
-@@DEPARTURES@@
+- **One page, not a paginator.** The roadmap row reads "paginated output to the system print path, with margins and scaling controls"; the M9 brief asks for one annotated page shown the same way on every surface, and that is what is built. `PageSetup` gives the margins (the content box centred on the paper), the preview gives zoom, and the native dialogs keep their own scaling options. Flowing long content across pages is not in M9 ([KNOWN-GAPS.md](KNOWN-GAPS.md)); the M0 PDF sheet is still the multi-page export.
+- **A4's MediaBox is quantised by SkPDF.** SkPDF writes the page size at its 288 dpi raster scale, so A4 comes out as 595.25 × 842 pt (209.99 × 297.04 mm) rather than 595.28 × 841.89 pt: 0.01 mm narrower and 0.04 mm taller. Letter is exact (612 × 792). The page content is placed in exact points; both PC and V accept a MediaBox within 0.25 pt (0.09 mm). The A4 PDF rasterized by poppler therefore sits about a third of a pixel off the A4 PNG at 144 dpi, which is why its comparison tolerance is wider than Letter's (below).
+- **Tolerances.** The drawing itself is compared exactly: the recorded ops of every export equal the committed reference on every target, so line breaks, glyph positions, chord anchors, stems, rule and ink are not under any tolerance. Pixels are compared with tolerances because two rasterizers draw them:
+  - the preview at actual size against the 144 dpi PNG (both Skia): mean ≤ 0.01, no pixel over 8, after skipping 3 px either side of the four preview-only margin guides; the measured maximum is 3 on every target;
+  - the PDF rasterized by poppler at 144 dpi against Skia's 144 dpi PNG: Letter mean ≤ 2.0, at most 1.5% of pixels over 48; A4 mean ≤ 3.0, at most 3%; no 4 × 4 block with a mean difference over 110 (so no element can be missing or moved). Measured: Letter mean 0.96 to 0.99, A4 2.51 to 2.52; the differences are antialiased edges and glyph hinting;
+  - the reference capture: the M4 tolerance (mean ≤ 1.0, at most 0.4% of pixels over 48);
+  - the 100 mm rule: ±1 px at each resolution.
+- **PNG resolution is stated in whole dots per metre.** `pHYs` stores an integer per metre, so 72, 144 and 300 dpi are stated as 2835, 5669 and 11811 dots per metre (72.009, 143.993 and 299.999 dpi). Readers round them back; the pixel sizes are exact.
+- **Bravura is embedded as a Type 3 font.** SkPDF embeds an OpenType font with CFF outlines (Bravura) as a Type 3 font whose glyph procedures are the outlines: "equivalent outlines" in the brief's words. It stays vector. The text faces are TrueType and embedded as CID subsets.
+- **`lopdf` reads the PDFs in-process** so the reopen check runs on every target, including the wasm build, without poppler; poppler (V) is an independent second reading where the runner has it (every CI job). See the dependency note in [ROADMAP.md](ROADMAP.md).
+- **Native print is opt-in and in the hosts only.** The library exposes no print API. The macOS app prints the library's PDF with `PDFDocument.printOperation` (`pageScaleNone`, zero margins, no auto-rotate), the iPad app with `UIPrintInteractionController` (`printingItem` is the PDF), both from an explicit Print button; neither is reachable from CI, so they are hands-on rows. Windows and Linux have no native print path yet ([KNOWN-GAPS.md](KNOWN-GAPS.md)); the exported PDF is printed from the system viewer.
+- **The web build never uses the browser's print.** Ctrl/Cmd+P opens the in-app preview (`preventDefault`), and the page offers the PDF and PNG as downloads. The browser's print would scale the canvas with its own headers and margins, not print the library's page.
+- **The preview's actual size assumes the display reports its scale.** 100% is 96 view units per inch, the CSS pixel. On a display whose OS scale matches its physical density this is physical size; elsewhere it is close. The printed sheet is the authority, so the ruler check on screen is a hands-on row.
+- **The page card scales the page to the chart's width.** On screen (key 9) the page is shown as a card, scaled from points to the chart's width; only the preview shows it at physical size.
+- **The page ink is a committed set.** The strokes come from `assets/print/annotations.txt` through the M1 replay path, so every target prints the same handwriting; live ink is not added to the page.
+- **Export sizes differ slightly by OS.** The PNG pixels are the same, but zlib builds compress differently (the 300 dpi Letter PNG is 857,980 bytes on Linux and 734,147 on Windows), and the PDFs differ by a few bytes in their metadata. The comparisons use decoded pixels and parsed PDFs, never file bytes.
+- **The wasm stack is 4 MB.** Emscripten's default stack is 64 KB, and an overflow does not trap: it silently corrupts static data. Building the M9 page inside every chart the shared viewport suite creates went past 64 KB, and the browser tab crashed. The web build now links with `-sSTACK_SIZE=4MB` (`web/build.rs`). Native main threads have 1 MB (Windows) to 8 MB (Linux, macOS). The library's API is unchanged.
