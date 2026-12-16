@@ -1,0 +1,12 @@
+/target/
+/dist/
+/build/
+/.restored/
+.DS_Store
+*.user
+*.xcuserstate
+__pycache__/
+node_modules/
+.env
+*.key
+*.p12
