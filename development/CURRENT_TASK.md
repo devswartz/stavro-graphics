@@ -1,7 +1,5 @@
-# M0.04–06 · First SDK candidate
+# M0.13 · Verify the public typography contract
 
-Branch `m0/architecture` from `7fcdfac6aa0c59b2f3f33a674de4b14629113ef3`. Directory `/Users/scottschampers/Documents/Codex/2026-12-16/i-am/work/stavro-graphics`. New work spans crates, bindings, scripts and the Actions workflow.
+Branch `m0/architecture`. Directory `/Users/scottschampers/Documents/Codex/2026-12-16/i-am/work/stavro-graphics`. Working from `2a2d7359a6b586c3a87100ff09a5e1e652f21faa` after the first consumer run.
 
-The comparison contract is recorded. Next command after publishing this change is `gh run list -R scott1717/stavro-graphics --branch m0/architecture` or the corresponding GitHub connector lookup. Record the run, inspect each job, and verify all four archive identities before updating Lab.
-
-M0.04–06 built successfully on [run 49835474187](https://github.com/scott1717/stavro-graphics/actions/runs/49835474187). M0.07 is active in Lab. Check `gh run list -R scott1717/stavro-graphics-lab --branch m0/architecture` for consumer failures before making further SDK changes. Bump the prerelease version in all manifests before another candidate.
+The renderer, bindings, SDK packages and matching four-host preview passed the initial comparison. No pending SDK change. Next run `git status --short --branch && cat docs/API.md docs/M0.md` and review the pinned Lab reference. Reproduce any missing public capability with a failing contract case before changing SDK code. Bump the prerelease for the next candidate. Do not promote or advance to M1.
