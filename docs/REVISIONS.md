@@ -6,10 +6,10 @@ Decisions from Devon and the Stavro manager. Where they conflict with `M0.md`, t
 The first real user is **Revive Song**: charts with lyrics, chords, section labels and simple notation, drawn and printed. Notivelo is a possible later user (shared ink and page-backdrop painting inside its native views). That is explicitly **not a goal now**: Notivelo keeps native text and CoreGraphics ink.
 
 ## Platforms
-M0 targets **iPad (iPadOS) plus macOS**, then Windows. Linux is deferred: keep it building in CI if cheap, but there is no packaging or acceptance requirement for it.
+**Superseded by the roadmap (2026-12-15): Windows, macOS, Linux and web are all required for M0, and a milestone is complete only when all four pass.** iPad stays an extra Apple target. Linux is required again: it has a downloadable runnable app, a window host, a PDF sheet and acceptance checks. The per-target status is in [M0-ACCEPTANCE.md](M0-ACCEPTANCE.md); the milestone list is in [ROADMAP.md](ROADMAP.md). Web is built separately.
 
 ## Embedded hosting
-Prove the engine hosted **inside native views**: a SwiftUI/UIKit view on iPad and AppKit on Mac (WinUI 3 SwapChainPanel or similar on Windows later), with native toolbars around it. A standalone winit window is fine as a dev harness, but it is not the acceptance target.
+Prove the engine hosted **inside native views**: a SwiftUI/UIKit view on iPad and AppKit on Mac (WinUI 3 SwapChainPanel or similar on Windows later), with native toolbars around it. A standalone winit window is fine as a dev harness, but it is not the acceptance target. The Windows and Linux hosts are exactly that: a winit + softbuffer window with software rendering (`stavro-graphics-demo`), verified by a scripted `--smoke` run in CI. Embedding in a WinUI or GTK shell belongs to M11 (native integration).
 
 ## Real text
 Proportional fonts with proper shaping and kerning (e.g. Skia's text shaping or HarfBuzz) and a text measure API. Include non-Latin lyrics: at least one Spanish line with accents and one Korean line. Chords anchor to exact syllables or characters, and lines wrap to the available width. The monospace `x = 48 + 12*i` fixture may stay as a unit test only.
@@ -42,7 +42,7 @@ GitHub Actions workflows live in `.github/workflows/`. `m0-desktop.yml` runs the
 - **The repo will go public.** It is not public yet. Everything committed must be fit to publish: bundled fonts carry their OFL texts, and there are no secrets.
 - **iPad** ships through TestFlight with bundle id `com.stavrolabs.graphics.m0` and app name "Stavro Graphics M0" (fallback "Stavro Graphics Lab").
 - **Unsafe code** is allowed only in the UniFFI edge crate (generated bindings). All other first-party crates keep `#![forbid(unsafe_code)]`. Third-party unsafe code (Skia, skia-safe) is accepted.
-- **Windows in M0** gets CI plus PDF only. WinUI hosting moves to M1.
+- **Windows in M0** had CI plus PDF only. From 2026-12-15 it also has the winit window host and the scripted smoke run; WinUI hosting is M11 (native integration).
 - **The fixture** uses original lyrics written for this project.
 - **Flutter** is not being pursued.
 
@@ -55,18 +55,18 @@ Reuse first; write only the glue. Each dependency, its license, and what we ther
 | Skia `textlayout` (SkParagraph) + ICU | BSD-3, Unicode | A shaper, line breaker, bidi or font fallback logic. `TextMeasure` is a thin facade over SkParagraph's `visit()` output. |
 | HarfBuzz (inside Skia) | MIT ("Old MIT") | Kerning, ligatures or complex-script shaping. Hangul and Latin accents come out of HarfBuzz unchanged. |
 | SkPDF (inside Skia) | BSD-3 | A PDF writer, font subsetting or embedding. The PDF `Surface` is SkPDF's canvas; the same painter draws to it. |
-| Skia SVG module (`svg` feature, not enabled yet) | BSD-3 | An SVG renderer, should we take Verovio's SVG output in M3. |
+| Skia SVG module (`svg` feature, not enabled yet) | BSD-3 | An SVG renderer, should we take Verovio's SVG output (M4 vector paths, M8 typography). |
 | Bravura 1.482 | SIL OFL 1.1 (RFN "Bravura") | Music glyphs or their anchor metadata (`Bravura.json` gives stem anchors). |
 | Noto Sans, Noto Sans KR (subset) | SIL OFL 1.1 | Text fonts. Subsets are reproducible with `tools/subset-fonts.sh`. |
-| UniFFI 0.33.0 (`ffi/`, M5) | MPL-2.0 | Hand-written C ABI or Swift glue. The only crate allowed to contain (generated) unsafe code. |
+| UniFFI 0.33.0 (`ffi/`, M0 hosting) | MPL-2.0 | Hand-written C ABI or Swift glue. The only crate allowed to contain (generated) unsafe code. |
 
 **Evaluated, not integrated:**
 
-- **Verovio** (LGPL-3.0, C++; renders MEI/MusicXML/ABC to SMuFL SVG). This is the M3 candidate for real notation, drawn through Skia's SVG module. Quick check (2026-12-14):
+- **Verovio** (LGPL-3.0, C++; renders MEI/MusicXML/ABC to SMuFL SVG). This is the candidate for real notation (M4 vector paths and M8 typography), drawn through Skia's SVG module. Quick check (2026-12-14):
   - Rust bindings exist: `verovio` / `verovio-sys` 0.3.6 (LGPL-3.0-or-later; `cxx` bridge; vendored Verovio 6.2.1 built from source by `build.rs`; needs a C++20 toolchain; active, last release 2026-07). Older alternatives are `verovioxide` 0.3.0 and the unmaintained `rustovio`.
   - Listed platforms are Linux, macOS and Windows. **iOS is not listed**, so an iOS build would be our own cross-compile of the C++ through `cc`/cxx.
   - **The LGPL is a real concern for iOS.** An App Store/TestFlight app links statically, so LGPL §4 relinking obligations mean shipping object files (or the whole app source) so users can relink. That is doable, especially since the repo goes public, but it needs a deliberate decision. Otherwise Verovio has to run outside the app (pre-rendered SVG assets).
-  - M3 rule: if Verovio integration costs more than hand-placing the two M0 noteheads, M0 stays hand-placed. **For M0 they are hand-placed** from Bravura anchors in the demo.
+  - Rule: if Verovio integration costs more than hand-placing the two M0 noteheads, M0 stays hand-placed. **For M0 they are hand-placed** from Bravura anchors in the demo.
 - **ChordPro parser** (crates.io survey, 2026-12-14). Best candidate: **`chordsketch-chordpro` 0.10.0** (MIT, zero dependencies, actively maintained with 9 releases since 2026-04 and the latest on 2026-12-11; parses ChordPro R6.101 directives except six obsolete ones; the wider project also has Swift/Kotlin bindings).
   - Its sibling renderer crates are partly AGPL. Depend on the parser crate only.
   - Rejected:
@@ -76,8 +76,8 @@ Reuse first; write only the glue. Each dependency, its license, and what we ther
 
 **What is ours:** the `View` / `Painter` / `Surface` traits and the small geometry, event and reply types; the `TextMeasure` facade and portable glyph runs; the recorder; the Skia `Surface`s and painter glue; native hosting (Swift with AppKit/UIKit through UniFFI; WinUI later); input translation (pinch, keys, clicks into portable events); the demo view; the tests and CI.
 
-## M5 notes (native Apple hosts)
-- **Portable input grew two events.** `Event::Pan { delta }` and
+## M0 hosting notes (native Apple hosts)
+- **Portable input grew two events** (the first step toward M1 stylus and ink). `Event::Pan { delta }` and
   `Event::Stylus(StylusSample { at, pressure, phase })` cover the Revisions
   "Input" list (pan, Apple Pencil pressure). Coalesced touches are flattened
   by the host into ordered samples. Predicted touches stay in the host and

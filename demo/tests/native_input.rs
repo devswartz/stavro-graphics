@@ -1,4 +1,4 @@
-//! Milestone 5: the inputs the native Apple hosts add (pan and stylus), the
+//! Native-host input: the inputs the native Apple hosts add (pan and stylus), the
 //! accessibility text elements and re-wrapping on resize. Public APIs only.
 #![forbid(unsafe_code)]
 

@@ -1,4 +1,4 @@
-# Apple hosting (M5)
+# Apple hosting (M0 hosting)
 
 The engine runs inside native Apple views: an AppKit `NSView` on macOS and a
 UIKit `UIView` wrapped for SwiftUI on iPad, each with native toolbars. Rust
@@ -191,7 +191,7 @@ The `testflight` job is **enabled** and **dispatch-only**: it runs only on `work
    3. Open the app.
    4. Compare `Stavro-Graphics-M0-macos-app.pdf` with the Linux and Windows sheets.
 
-## Verification status (M5)
+## Verification status (M0 hosting)
 
 **Verified on Linux (x86_64):**
 

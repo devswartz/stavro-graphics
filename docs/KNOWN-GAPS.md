@@ -1,10 +1,10 @@
 # Known gaps
 
-Logged, not fixed in this milestone.
+Logged, not fixed in M0.
 
-## Decide before M3 or a release
+## Decide before real notation (M4, M8) or a release
 
-- **Verovio is LGPL-3.0.** It is the M3 candidate for real notation
+- **Verovio is LGPL-3.0.** It is the candidate for real notation (M4 vector paths, M8 typography)
   (`verovio` / `verovio-sys` 0.3.6, vendored C++). A static link into the
   iPad app (TestFlight / App Store) brings LGPL section 4 relinking
   obligations: ship object files or the app source so users can relink. The
@@ -25,7 +25,7 @@ Logged, not fixed in this milestone.
 - **Korean line breaking.** SkParagraph breaks Hangul between syllables
   (ICU default). Korean typography usually wants word-keeping (`keep-all`)
   so a break falls only at spaces. The fixture's Korean line is short and
-  never wraps at the named widths, so M3 does not exercise it. Needs a
+  never wraps at the named widths, so M0 does not exercise it (M8 typography). Needs a
   line-break policy in the `TextMeasure` facade.
 - **Ligatures in PDF text extraction.** The PDF is drawn from glyph IDs, so
   a ligature glyph (`fl`, `ff`) has no text of its own and `pdftotext` drops

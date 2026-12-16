@@ -12,9 +12,9 @@ use std::time::Duration;
 pub mod chart;
 pub mod export;
 pub mod host;
+mod interact;
 #[cfg(feature = "window")]
 pub mod window;
-mod interact;
 use interact::Interaction;
 
 const LYRIC: &str = "We lift our voices together";

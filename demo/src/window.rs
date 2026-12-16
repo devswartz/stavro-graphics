@@ -117,8 +117,7 @@ impl Host {
     fn paint(&mut self) {
         let Some(gfx) = self.gfx.as_mut() else { return };
         let size = gfx.window.inner_size();
-        let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
-        else {
+        let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
             return;
         };
         let began = Instant::now();
@@ -137,9 +136,14 @@ impl Host {
         }
         let pixels = raster.pixels();
         let presented: Result<(), String> = (|| {
-            gfx.surface.resize(w, h).map_err(|e| format!("resize surface: {e}"))?;
-            let mut buffer = gfx.surface.buffer_mut().map_err(|e| format!("buffer: {e}"))?;
-            for (dst, px) in buffer.iter_mut().zip(pixels.data.chunks_exact(4)) {
+            gfx.surface
+                .resize(w, h)
+                .map_err(|e| format!("resize surface: {e}"))?;
+            let mut buffer = gfx
+                .surface
+                .buffer_mut()
+                .map_err(|e| format!("buffer: {e}"))?;
+            for (dst, px) in buffer.iter_mut().zip(pixels.data.as_chunks::<4>().0) {
                 *dst = (u32::from(px[0]) << 16) | (u32::from(px[1]) << 8) | u32::from(px[2]);
             }
             buffer.present().map_err(|e| format!("present: {e}"))
@@ -177,7 +181,10 @@ impl Host {
 
     fn resize_page(&mut self) {
         let Some(g) = &self.gfx else { return };
-        let size = g.window.inner_size().to_logical::<f64>(g.window.scale_factor());
+        let size = g
+            .window
+            .inner_size()
+            .to_logical::<f64>(g.window.scale_factor());
         let width = self.page_width_for(size.width);
         if (width - self.session.chart().page_size().0).abs() > 0.5 {
             if let Err(e) = self.session.resize(&config(width), &self.book) {

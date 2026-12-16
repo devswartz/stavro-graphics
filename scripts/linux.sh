@@ -3,9 +3,12 @@
 #   ./scripts/linux.sh check    fmt check, clippy -D warnings, locked build, tests
 #   ./scripts/linux.sh export   write dist/linux/Stavro-Graphics-M0-linux.pdf and validate it
 #   ./scripts/linux.sh package  release build, tar.gz ($STAVRO_ARCHIVE), run the extracted binary
-#                               from an unrelated cwd, export + validate the PDF ($STAVRO_PDF)
+#                               from an unrelated cwd, export + validate the PDF ($STAVRO_PDF),
+#                               then run the scripted window (--smoke) under a virtual display
+#                               and save its timings to $STAVRO_SMOKE
 # Prerequisites: Rust (rustup), a C/C++ toolchain, clang, and poppler-utils
 # (pdfinfo, pdffonts, pdftotext, pdftoppm) plus python3 for validation.
+# The smoke run needs a display: an existing $DISPLAY, or xvfb-run (xvfb + xauth).
 # Skia is downloaded as a prebuilt binary by skia-bindings on first build.
 set -euo pipefail
 
@@ -13,6 +16,23 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
 pdf="${STAVRO_PDF:-$root/dist/linux/Stavro-Graphics-M0-linux.pdf}"
+smoke_json="${STAVRO_SMOKE:-$root/dist/linux/smoke.json}"
+
+# Run the scripted window (input replay, two idle seconds, timings). Prints the
+# JSON line, writes it to $2, and fails if the app requested any idle frame.
+smoke() {
+  bin="$1"; out="$2"
+  mkdir -p "$(dirname "$out")"
+  if [ -n "${DISPLAY:-}" ]; then
+    run=("$bin" --smoke)
+  elif command -v xvfb-run >/dev/null; then
+    run=(xvfb-run -a -s "-screen 0 1280x800x24" "$bin" --smoke)
+  else
+    echo "smoke: no display and no xvfb-run (apt install xvfb xauth)" >&2; return 1
+  fi
+  "${run[@]}" | tee "$out"
+  test -s "$out"
+}
 
 check() {
   cargo fmt --all -- --check
@@ -47,6 +67,24 @@ package() {
   # Fonts are embedded in the binary; ship them and their licences alongside for redistribution.
   cp -R assets/fonts "$stage/fonts"
   [ ! -f LICENSE ] || cp LICENSE "$stage/"
+  cat >"$stage/README.txt" <<'RUNEOF'
+Stavro Graphics M0 demo (Linux, x86_64)
+
+Run it (no Rust, no build, no fonts to install):
+
+    ./stavro-graphics-demo                  open the window
+    ./stavro-graphics-demo --smoke          scripted window run, prints timings
+    ./stavro-graphics-demo --export-pdf out.pdf    write the Letter print sheet
+
+In the window: click a word to select it (200 ms fade), press Z to toggle
+100% / 125%, Ctrl + mouse wheel zooms around the pointer, the wheel pans.
+
+The fonts are compiled into the binary; fonts/ holds copies and licences.
+It needs an X11 or Wayland session and these shared libraries, which every
+desktop distribution ships: libc, libfontconfig1, libfreetype6, libX11,
+libxkbcommon (and libxkbcommon-x11 on X11). On a headless machine run it
+under a virtual display: xvfb-run -a ./stavro-graphics-demo --smoke
+RUNEOF
   rm -f "$archive" "$pdf"
   tar -C "$work/stage" -czf "$archive" "$name"
   # Extract outside the checkout and run from an unrelated cwd.
@@ -54,6 +92,8 @@ package() {
   tar -C "$work/extract" -xzf "$archive"
   (cd "$work/cwd" && "$work/extract/$name/stavro-graphics-demo" --export-pdf "$pdf" >"$work/placements.json")
   python3 -I "$root/scripts/validate-pdf.py" "$pdf" "$work/placements.json"
+  case "$smoke_json" in /*) ;; *) smoke_json="$root/$smoke_json" ;; esac
+  (cd "$work/cwd" && smoke "$work/extract/$name/stavro-graphics-demo" "$smoke_json")
   test -s "$archive" && test -s "$pdf"
   echo "Archive: $archive"
   echo "PDF: $pdf"

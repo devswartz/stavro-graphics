@@ -1,4 +1,4 @@
-//! Milestone 3: the fixture chart under real shaping (SkParagraph through the
+//! Fixture chart: the fixture chart under real shaping (SkParagraph through the
 //! portable `TextMeasure`), with the recorder and the real raster renderer.
 //! Public APIs only; no window or GPU.
 #![forbid(unsafe_code)]

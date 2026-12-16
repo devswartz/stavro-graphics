@@ -1,4 +1,4 @@
-//! Milestone 4: run the real `stavro-graphics-demo --export-pdf` binary from
+//! PDF export: run the real `stavro-graphics-demo --export-pdf` binary from
 //! an unrelated working directory, then reopen the PDF with poppler through
 //! `scripts/validate-pdf.py` (the same validator the scripts and CI use).
 //! Needs poppler-utils and python3; a missing tool fails the test.
