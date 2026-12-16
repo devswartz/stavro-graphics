@@ -125,6 +125,8 @@ struct Host {
     curl: Option<String>,
     /// The M8 text segment's JSON line.
     text: Option<String>,
+    /// The M9 print segment's JSON line.
+    print: Option<String>,
     /// Offscreen surfaces for the view's caches (CPU raster here).
     offscreen: OffscreenPool,
     phase: Phase,
@@ -170,6 +172,7 @@ impl Host {
             nested: None,
             curl: None,
             text: None,
+            print: None,
             offscreen: OffscreenPool::new(),
             phase: Phase::Interactive,
             smoke,
@@ -538,7 +541,8 @@ impl Host {
         self.images()?;
         self.nested()?;
         self.curl()?;
-        self.text()
+        self.text()?;
+        self.print()
     }
 
     /// One pointer sample through the host's capture rule, timed and
@@ -692,6 +696,129 @@ impl Host {
             target.offset,
             sel.start,
             sel.end,
+            ms(&frames, 0),
+            ms(&frames, n / 2),
+            ms(&frames, n.saturating_sub(1) * 95 / 100),
+            ms(&frames, n.saturating_sub(1)),
+            ms(&steady, 0),
+            ms(&steady, m / 2),
+            ms(&steady, m.saturating_sub(1)),
+            rss.map_or("null".into(), |m| format!("{m:.1}")),
+        ));
+        Ok(())
+    }
+
+    /// M9 on the real clock: 9 eases to the page card; Ctrl/Cmd+P opens
+    /// the print preview at actual size; + and - zoom about the centre, a
+    /// fractional pinch keeps its anchor, a pan moves the sheet, 0 resets;
+    /// P is the preview's (no ink tool change); A switches to A4 and back;
+    /// Escape closes; Ctrl/Cmd+P twice opens and closes. Each input is
+    /// presented. Then the page is exported in this process (Letter PDF and
+    /// 300 dpi PNG). Records frame times, input latency (first and steady),
+    /// export times and memory. The page card stays for the idle seconds.
+    fn print(&mut self) -> Result<(), String> {
+        let check = |ok: bool, what: &str| if ok { Ok(()) } else { Err(what.to_owned()) };
+        let cmd_p = Event::ModifiedKey {
+            key: "p",
+            modifiers: Modifiers {
+                shift: false,
+                alt: false,
+                command: true,
+            },
+        };
+        self.inject(Event::Key("9"));
+        self.run_frames()?;
+        self.paint();
+        check(
+            self.session.chart().page_shown(),
+            "9 did not show the page card",
+        )?;
+        let lat_from = self.latency_us.len();
+        let mut frames: Vec<u64> = Vec::new();
+        let mut timed = |h: &mut Self, e: Event<'_>| {
+            let t = Instant::now();
+            let r = h.inject(e);
+            frames.push(t.elapsed().as_micros() as u64);
+            r
+        };
+        timed(self, cmd_p);
+        let zoom = |h: &Self| h.session.chart().preview().map(|p| p.zoom);
+        check(
+            zoom(self) == Some(1.),
+            "Ctrl/Cmd+P did not open the preview at actual size",
+        )?;
+        timed(self, Event::Key("+"));
+        check(
+            zoom(self) == Some(crate::page::PREVIEW_STEP),
+            "+ did not zoom the preview",
+        )?;
+        timed(self, Event::Key("-"));
+        let anchor = Point(420., 360.);
+        timed(
+            self,
+            Event::Zoom {
+                anchor,
+                factor: 1.0625,
+            },
+        );
+        timed(
+            self,
+            Event::Pan {
+                delta: Point(-30., -45.),
+            },
+        );
+        timed(self, Event::Key("0"));
+        check(zoom(self) == Some(1.), "0 did not reset the preview")?;
+        let tool = self.session.chart().ink().tool;
+        timed(self, Event::Key("p"));
+        check(
+            self.session.chart().ink().tool == tool,
+            "P in the preview changed the ink tool",
+        )?;
+        let paper = |h: &Self| h.session.chart().page().map(|p| p.paper());
+        timed(self, Event::Key("a"));
+        check(
+            paper(self) == Some(crate::page::Paper::A4),
+            "A did not switch the preview to A4",
+        )?;
+        timed(self, Event::Key("a"));
+        timed(self, Event::Key("Escape"));
+        check(
+            self.session.chart().preview().is_none(),
+            "Escape did not close the preview",
+        )?;
+        timed(self, cmd_p);
+        timed(self, cmd_p);
+        check(
+            self.session.chart().preview().is_none()
+                && paper(self) == Some(crate::page::Paper::Letter),
+            "Ctrl/Cmd+P twice did not leave the preview closed on Letter",
+        )?;
+        frames.extend(self.frames_until_rest("the print segment")?);
+        // Export in this process, as the window's own exports would.
+        let page = crate::print_check::page(crate::page::Paper::Letter, &self.book)?;
+        let t = Instant::now();
+        let pdf = crate::print_check::page_pdf(&page, &self.book)?;
+        let pdf_ms = t.elapsed().as_secs_f64() * 1000.;
+        let t = Instant::now();
+        let png = crate::print_check::page_png(&page, 300., &self.book)?;
+        let png_ms = t.elapsed().as_secs_f64() * 1000.;
+        frames.sort_unstable();
+        let ms = |v: &[u64], i: usize| v.get(i).map_or(0., |&u| u as f64 / 1000.);
+        let n = frames.len();
+        let first = ms(&self.latency_us, lat_from);
+        let mut steady = self
+            .latency_us
+            .get(lat_from + 1..)
+            .unwrap_or_default()
+            .to_vec();
+        steady.sort_unstable();
+        let m = steady.len();
+        let rss = memory_stats::memory_stats().map(|m| m.physical_mem as f64 / 1_048_576.);
+        self.print = Some(format!(
+            "{{\"print\": {{\"preview\": \"opened at 100%, + - pinch pan 0, A4 and back, Escape, Cmd/Ctrl+P twice\", \"export_ms\": {{\"letter_pdf\": {pdf_ms:.1}, \"letter_png_300dpi\": {png_ms:.1}}}, \"export_bytes\": {{\"letter_pdf\": {}, \"letter_png_300dpi\": {}}}, \"frame_ms\": {{\"frames\": {n}, \"min\": {:.2}, \"median\": {:.2}, \"p95\": {:.2}, \"max\": {:.2}}}, \"input_latency_ms\": {{\"first\": {first:.2}, \"steady\": {{\"samples\": {m}, \"min\": {:.2}, \"median\": {:.2}, \"max\": {:.2}}}}}, \"rss_mb\": {}}}}}",
+            pdf.bytes.len(),
+            png.bytes.len(),
             ms(&frames, 0),
             ms(&frames, n / 2),
             ms(&frames, n.saturating_sub(1) * 95 / 100),
@@ -1398,6 +1525,9 @@ impl Host {
             println!("{line}");
         }
         if let Some(line) = &self.text {
+            println!("{line}");
+        }
+        if let Some(line) = &self.print {
             println!("{line}");
         }
         println!(
