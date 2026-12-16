@@ -9,12 +9,14 @@ The same CI runs also repeat the M0 to M7 checks unchanged:
 
 See [M0-ACCEPTANCE.md](M0-ACCEPTANCE.md) to [M7-ACCEPTANCE.md](M7-ACCEPTANCE.md). The M0 chart's recorded ops are still pinned by hash per OS (`demo/tests/m0_ops.rs`) and still match.
 
+**Status: not complete.** Windows, Linux and the web pass in CI. macOS (the demo binary and the AppKit app through the FFI) has not run M8 in CI: every hosted macOS job for this revision was cancelled in the queue before starting. The macOS column says so; it needs one Apple run on this revision.
+
 **Revision under test:** `f1cc9b7a56f752d79d8d0a7bbf8ec03e5d84ed6f`. The next commit adds this file, the roadmap status and design paragraph, the M8 notes in WEB.md, KNOWN-GAPS.md and REVISIONS.md. It changes no code.
 
 **CI runs (all on this revision):**
 - Desktop (Windows and Linux): run 49809008116, success.
 - Web (WebGL 2 and CPU): run 49809008187, success on attempt 2. Attempt 1 passed every check, then GitHub's artifact service returned an HTML error page while finalizing the upload; only that job was re-run.
-- Apple (macOS app, iPad build): run 49809008075, cancelled twice in the queue (GitHub: "The job was not acquired by Runner of type hosted"; macOS capacity); see the docs-commit run below. Attempt 1 was cancelled in the queue before any step started and was re-run once.
+- Apple (macOS app, iPad build): run 49809008075, cancelled twice in the queue (GitHub: "The job was not acquired by Runner of type hosted"; macOS capacity); run 49815644413 on the docs commit 671e092 (same code) was cancelled in the queue the same way, twice (attempt 1 and its one re-run). **macOS has not run M8 in CI.** The only Apple run that started, 49807404628 on 2e694b8, built and ran the workspace tests on macOS: the paragraph geometry matched the reference everywhere except the 19 chord numbers, which commit f1cc9b7 fixes (as on Windows).. Attempt 1 was cancelled in the queue before any step started and was re-run once.
 
 Cell values:
 - **pass**: a check ran in CI on that target and passed.
@@ -99,42 +101,42 @@ The library adds one module, `stavro_graphics::paragraph` (`src/paragraph.rs`), 
 
 | Item | Windows | macOS | Linux | Web | Evidence |
 |---|---|---|---|---|---|
-| A selectable paragraph with mixed fonts, sizes and colours | pass | pass | pass | pass | TC `layout` (five styles: serif, bold, sans, script and italic, in four sizes (17 to 24) and five colours); `m8-text.png`; W screenshots |
-| Ligatures (`ffi` in "official") | pass | pass | pass | pass | TC `graphemes.ligature`: one glyph, carets at 4 ordered places, a press inside lands at offsets 1 and 2 |
-| Combining marks, Hangul, emoji ZWJ and skin tone, Devanagari | pass | pass | pass | pass | TC `graphemes`: each one grapheme, one step and one Backspace; T `complex_characters_are_whole_graphemes_and_ligatures_split` |
-| Bidirectional text (Hebrew and Arabic in a left-to-right block; a right-to-left block with English inside) | pass | pass | pass | pass | TC `affinity` (4 direction changes), `movement`, `selection` (mixed pieces 2) |
-| Font fallback through the bundled faces | pass | pass | pass | pass | TC `layout`: Hebrew, Arabic, Devanagari, Hangul and emoji fall back to their bundled faces from each span's font list; U+2713 refused with `MissingGlyph`; T `layout_is_deterministic_and_reports_missing_glyphs` |
-| Click between characters, move the caret, select across wrapped lines | pass | pass | pass | pass | TC `roundtrip`, `movement`, `selection`; S `text` (click caret 44, drag [4, 102] over 3 rows); W (click 44, ArrowRight 44 → 61, Shift+ArrowDown [61, 140] in 2 boxes, drag [4, 102] on 3 rows) |
-| One measurement for rendering, selection and chord placement | pass | pass | pass | pass | design: the card draws, hits, selects and places chords from one `Paragraph` per block (chord names are one-span paragraphs); TC `zoom` (recorded glyphs and selection rectangles are the paragraph's), `chords_on_syllables` 6 |
-| The application owns text storage, editing and undo | pass | pass | pass | pass | design (`demo/src/text.rs`, `Doc`); TC `editing` (typed `p8e+ `, Enter 3 → 4 lines, 4 undo steps, chords follow) |
+| A selectable paragraph with mixed fonts, sizes and colours | pass | not run (no hosted macOS runner) | pass | pass | TC `layout` (five styles: serif, bold, sans, script and italic, in four sizes (17 to 24) and five colours); `m8-text.png`; W screenshots |
+| Ligatures (`ffi` in "official") | pass | not run (no hosted macOS runner) | pass | pass | TC `graphemes.ligature`: one glyph, carets at 4 ordered places, a press inside lands at offsets 1 and 2 |
+| Combining marks, Hangul, emoji ZWJ and skin tone, Devanagari | pass | not run (no hosted macOS runner) | pass | pass | TC `graphemes`: each one grapheme, one step and one Backspace; T `complex_characters_are_whole_graphemes_and_ligatures_split` |
+| Bidirectional text (Hebrew and Arabic in a left-to-right block; a right-to-left block with English inside) | pass | not run (no hosted macOS runner) | pass | pass | TC `affinity` (4 direction changes), `movement`, `selection` (mixed pieces 2) |
+| Font fallback through the bundled faces | pass | not run (no hosted macOS runner) | pass | pass | TC `layout`: Hebrew, Arabic, Devanagari, Hangul and emoji fall back to their bundled faces from each span's font list; U+2713 refused with `MissingGlyph`; T `layout_is_deterministic_and_reports_missing_glyphs` |
+| Click between characters, move the caret, select across wrapped lines | pass | not run (no hosted macOS runner) | pass | pass | TC `roundtrip`, `movement`, `selection`; S `text` (click caret 44, drag [4, 102] over 3 rows); W (click 44, ArrowRight 44 → 61, Shift+ArrowDown [61, 140] in 2 boxes, drag [4, 102] on 3 rows) |
+| One measurement for rendering, selection and chord placement | pass | not run (no hosted macOS runner) | pass | pass | design: the card draws, hits, selects and places chords from one `Paragraph` per block (chord names are one-span paragraphs); TC `zoom` (recorded glyphs and selection rectangles are the paragraph's), `chords_on_syllables` 6 |
+| The application owns text storage, editing and undo | pass | not run (no hosted macOS runner) | pass | pass | design (`demo/src/text.rs`, `Doc`); TC `editing` (typed `p8e+ `, Enter 3 → 4 lines, 4 undo steps, chords follow) |
 
 ## Pass criteria
 
 | Condition | Windows | macOS | Linux | Web | Evidence |
 |---|---|---|---|---|---|
-| Every valid caret maps from text to screen and back | pass (171 carets × 3 zooms; mouse and touch hit back; bar offset 0) | pass (demo and the app through the FFI) | pass | pass (TC in wasm, GL and CPU, DPR 1, 1.25 and 2) | TC `roundtrip`; T `every_caret_maps_to_screen_and_back` |
-| Ambiguous boundaries have a defined affinity | pass (4 soft wraps and 4 direction changes; the two affinities stand apart and each is hit back; End upstream, Home downstream) | pass | pass | pass (and a real End lands at [130, upstream], Home at [40, downstream]) | TC `affinity`; W |
-| Left/Right/Home/End/Up/Down, Shift and Ctrl/Cmd combinations | pass (88 and 77 visual slots walked both ways; Up/Down keep their column) | pass | pass | pass | TC `movement`; S; W |
-| Selection follows the visible glyphs at 100%, 125% and 161.051%, at DPR 1, 1.25 and 2 | pass (selected 45 / other 40 graphemes, 2 rectangles, every zoom × device scale) | pass | pass | pass (and GL against CPU `textsel` flat max 0, edge 0 pixels over 48) | TC `selection`, `zoom`; W renderer parity |
-| Drag and Shift+click across wrapped lines and mixed-direction runs | pass (drag [12, 73] over 2 lines, Shift+click [12, 132] over 3, mixed [21, 39] in 2 pieces) | pass | pass | pass (real drag [4, 102] on 3 rows) | TC `selection`; S; W |
-| Complex characters and right-to-left runs | pass | pass | pass | pass | TC `graphemes`, `affinity`; block 1 throughout |
-| Geometry, line breaks, glyph positions, caret and selection rectangles and hits identical across targets | pass (byte-identical, sha256 `f1e22dcb…`) | pending (Apple CI) | pass (byte-identical) | pass (GL and CPU files byte-identical; paragraph categories 0 in P) | TC `geometry` (2,431 numbers against `assets/reference/m8-geometry.json`); G; P |
-| Reference capture | pass (mean 0.242, 0.03% strong, max 144) | pending (Apple CI) | pass (mean 2.4e-5, max 1; the reference machine) | pass (mean 2.4e-5, max 1 in wasm, GL and CPU) | TC `reference` (`assets/reference/m8-text.png`) |
+| Every valid caret maps from text to screen and back | pass (171 carets × 3 zooms; mouse and touch hit back; bar offset 0) | not run (no hosted macOS runner) | pass | pass (TC in wasm, GL and CPU, DPR 1, 1.25 and 2) | TC `roundtrip`; T `every_caret_maps_to_screen_and_back` |
+| Ambiguous boundaries have a defined affinity | pass (4 soft wraps and 4 direction changes; the two affinities stand apart and each is hit back; End upstream, Home downstream) | not run (no hosted macOS runner) | pass | pass (and a real End lands at [130, upstream], Home at [40, downstream]) | TC `affinity`; W |
+| Left/Right/Home/End/Up/Down, Shift and Ctrl/Cmd combinations | pass (88 and 77 visual slots walked both ways; Up/Down keep their column) | not run (no hosted macOS runner) | pass | pass | TC `movement`; S; W |
+| Selection follows the visible glyphs at 100%, 125% and 161.051%, at DPR 1, 1.25 and 2 | pass (selected 45 / other 40 graphemes, 2 rectangles, every zoom × device scale) | not run (no hosted macOS runner) | pass | pass (and GL against CPU `textsel` flat max 0, edge 0 pixels over 48) | TC `selection`, `zoom`; W renderer parity |
+| Drag and Shift+click across wrapped lines and mixed-direction runs | pass (drag [12, 73] over 2 lines, Shift+click [12, 132] over 3, mixed [21, 39] in 2 pieces) | not run (no hosted macOS runner) | pass | pass (real drag [4, 102] on 3 rows) | TC `selection`; S; W |
+| Complex characters and right-to-left runs | pass | not run (no hosted macOS runner) | pass | pass | TC `graphemes`, `affinity`; block 1 throughout |
+| Geometry, line breaks, glyph positions, caret and selection rectangles and hits identical across targets | pass (byte-identical, sha256 `f1e22dcb…`) | not run (no hosted macOS runner) | pass (byte-identical) | pass (GL and CPU files byte-identical; paragraph categories 0 in P) | TC `geometry` (2,431 numbers against `assets/reference/m8-geometry.json`); G; P |
+| Reference capture | pass (mean 0.242, 0.03% strong, max 144) | not run (no hosted macOS runner) | pass (mean 2.4e-5, max 1; the reference machine) | pass (mean 2.4e-5, max 1 in wasm, GL and CPU) | TC `reference` (`assets/reference/m8-text.png`) |
 
 ## Every target
 
 | Item | Windows | macOS | Linux | Web | Evidence |
 |---|---|---|---|---|---|
-| M0 re-run (parity Δ = 0, draw ops exact) | pass | pass | pass | pass (17 categories, every one 0; 139,020 values; PARITY OK) | Same CI jobs; T `m0_chart_ops_are_unchanged` |
-| M1 to M7 checks | pass | pass | pass | pass | `--replay-check`, `--motion-check`, `--viewport-check`, `--paths-check`, `--images-check`, `--nested-check`, `--curl-check`, S, W sections 1 to 10 |
-| `--text-check` | pass | pass (demo binary and the app) | pass | pass (wasm, GL and CPU, DPR 1, 1.25 and 2) | TC |
-| Chart render with the card (CPU raster) | 14.3 ms | pending (Apple CI) | 6.3 ms | wasm card reference render 20 ms (GL page), 19.5 ms (CPU page) | TC `timings`, `reference.render_ms` |
-| Hit test / drag sample / typing | 0.072 µs / 6.2 µs / 0.52 ms per character | pending (Apple CI) | 0.056 µs / 3.9 µs / 0.26 ms | suite 0.9 to 1.0 s in wasm | TC `timings`, `editing` |
-| Frame time (text segment) | median 3.83 ms (p95 4.58, max 5.10; 24 frames); whole run draw median 6.02 ms | pending (Apple CI) | median 3.64 ms (p95 4.05, max 4.75; 24 frames); whole run 3.09 ms | GL median 0.7 / 0.8 / 0.8 ms; CPU 14.1 / 21.2 / 52.8 ms (DPR 1 / 1.25 / 2) | S `text.frame_ms`; W `text metrics` |
-| Input latency, first / steady median | text 3.94 / 3.80 ms (23 samples); whole run 4.88 / 6.86 ms | pending (Apple CI) | text 3.80 / 3.62 ms; whole run 3.46 / 4.75 ms | GL 1.6 / 14.4, 2.3 / 15.9, 5.3 / 15.2 ms; CPU 15.5 / 27.8, 37.7 / 34.8, 68.8 / 66.4 ms (DPR 1 / 1.25 / 2; steady keys wait for the next animation frame) | S `text.input_latency_ms`; W |
-| Memory | RSS 51.6 MB | pending (Apple CI) | RSS 42.9 MB | wasm heap 67.75 to 71 MB; JS heap 9.5 MB | S `rss_mb`; W |
-| 0 frames requested in 2 idle seconds | pass | pass | pass | pass (0 rAF, 0 frames; GL and CPU, three DPRs) | S `idle_frames_requested` 0; TC `idle`; W |
-| CI publishes apps, web ZIP and comparison files | pass | pass | pass | pass | Artifacts `m8-comparison-<platform>-<sha>-r<attempt>` (`text-check.json`, `m8-geometry.json`, `m8-text*.png`), `m8-comparison-web-<sha>-r<attempt>` (geometry and suite per renderer, text screenshots) |
+| M0 re-run (parity Δ = 0, draw ops exact) | pass | not run (no hosted macOS runner) | pass | pass (17 categories, every one 0; 139,020 values; PARITY OK) | Same CI jobs; T `m0_chart_ops_are_unchanged` |
+| M1 to M7 checks | pass | not run (no hosted macOS runner) | pass | pass | `--replay-check`, `--motion-check`, `--viewport-check`, `--paths-check`, `--images-check`, `--nested-check`, `--curl-check`, S, W sections 1 to 10 |
+| `--text-check` | pass | not run (no hosted macOS runner) | pass | pass (wasm, GL and CPU, DPR 1, 1.25 and 2) | TC |
+| Chart render with the card (CPU raster) | 14.3 ms | not run (no hosted macOS runner) | 6.3 ms | wasm card reference render 20 ms (GL page), 19.5 ms (CPU page) | TC `timings`, `reference.render_ms` |
+| Hit test / drag sample / typing | 0.072 µs / 6.2 µs / 0.52 ms per character | not run (no hosted macOS runner) | 0.056 µs / 3.9 µs / 0.26 ms | suite 0.9 to 1.0 s in wasm | TC `timings`, `editing` |
+| Frame time (text segment) | median 3.83 ms (p95 4.58, max 5.10; 24 frames); whole run draw median 6.02 ms | not run (no hosted macOS runner) | median 3.64 ms (p95 4.05, max 4.75; 24 frames); whole run 3.09 ms | GL median 0.7 / 0.8 / 0.8 ms; CPU 14.1 / 21.2 / 52.8 ms (DPR 1 / 1.25 / 2) | S `text.frame_ms`; W `text metrics` |
+| Input latency, first / steady median | text 3.94 / 3.80 ms (23 samples); whole run 4.88 / 6.86 ms | not run (no hosted macOS runner) | text 3.80 / 3.62 ms; whole run 3.46 / 4.75 ms | GL 1.6 / 14.4, 2.3 / 15.9, 5.3 / 15.2 ms; CPU 15.5 / 27.8, 37.7 / 34.8, 68.8 / 66.4 ms (DPR 1 / 1.25 / 2; steady keys wait for the next animation frame) | S `text.input_latency_ms`; W |
+| Memory | RSS 51.6 MB | not run (no hosted macOS runner) | RSS 42.9 MB | wasm heap 67.75 to 71 MB; JS heap 9.5 MB | S `rss_mb`; W |
+| 0 frames requested in 2 idle seconds | pass | not run (no hosted macOS runner) | pass | pass (0 rAF, 0 frames; GL and CPU, three DPRs) | S `idle_frames_requested` 0; TC `idle`; W |
+| CI publishes apps, web ZIP and comparison files | pass | not run (no hosted macOS runner) | pass | pass | Artifacts `m8-comparison-<platform>-<sha>-r<attempt>` (`text-check.json`, `m8-geometry.json`, `m8-text*.png`), `m8-comparison-web-<sha>-r<attempt>` (geometry and suite per renderer, text screenshots) |
 
 ## Hands-on rows (PENDING, for Devon)
 
