@@ -424,8 +424,8 @@ impl Inner {
                 TextElement {
                     role: match e.role {
                         chart::TextRole::Title | chart::TextRole::Subtitle => TextRole::Title,
-                        // Paragraphs read as lyrics until the Swift enum grows a role.
-                        chart::TextRole::Paragraph => TextRole::Lyric,
+                        // Paragraphs are prose, not selectable lyrics, until the Swift enum grows a role.
+                        chart::TextRole::Paragraph => TextRole::Section,
                         chart::TextRole::Section => TextRole::Section,
                         chart::TextRole::Chord => TextRole::Chord,
                         chart::TextRole::Lyric => TextRole::Lyric,
