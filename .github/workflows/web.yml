@@ -114,6 +114,16 @@ jobs:
           path: dist/web/parity
           if-no-files-found: warn
 
+      - name: Upload the M8 comparison files (rich text reports, paragraph geometry, text screenshots)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: m8-comparison-web-${{ github.sha }}-r${{ github.run_attempt }}
+          path: |
+            dist/web/parity/m8-*
+            dist/web/parity/web-*-text.png
+          if-no-files-found: warn
+
       - name: Summarise
         if: always()
         env:

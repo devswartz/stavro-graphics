@@ -10,7 +10,9 @@
 #                               to $STAVRO_M5, default dist/linux/m5) and the M6 nested-view
 #                               checks (desk capture + report to $STAVRO_M6, default
 #                               dist/linux/m6) and the M7 page curl checks (curl captures +
-#                               report to $STAVRO_M7, default dist/linux/m7),
+#                               report to $STAVRO_M7, default dist/linux/m7) and the M8 rich
+#                               text checks (captures, report and paragraph geometry to
+#                               $STAVRO_M8, default dist/linux/m8),
 #                               then run the scripted window (--smoke) under a virtual display
 #                               and save its timings to $STAVRO_SMOKE
 # Prerequisites: Rust (rustup), a C/C++ toolchain, clang, and poppler-utils
@@ -32,6 +34,8 @@ m6_dir="${STAVRO_M6:-$root/dist/linux/m6}"
 case "$m6_dir" in /*) ;; *) m6_dir="$root/$m6_dir" ;; esac
 m7_dir="${STAVRO_M7:-$root/dist/linux/m7}"
 case "$m7_dir" in /*) ;; *) m7_dir="$root/$m7_dir" ;; esac
+m8_dir="${STAVRO_M8:-$root/dist/linux/m8}"
+case "$m8_dir" in /*) ;; *) m8_dir="$root/$m8_dir" ;; esac
 
 # Run the scripted window (input replay, two idle seconds, timings). Prints the
 # JSON line, writes it to $2, and fails if the app requested any idle frame.
@@ -96,6 +100,7 @@ Run it (no Rust, no build, no fonts to install):
     ./stavro-graphics-demo --images-check   the M5 image and offscreen checks, headless
     ./stavro-graphics-demo --nested-check   the M6 nested-view checks, headless
     ./stavro-graphics-demo --curl-check     the M7 page curl checks, headless
+    ./stavro-graphics-demo --text-check     the M8 rich text checks, headless
 
 In the window: click a word to select it (200 ms fade), press Z to toggle
 100% / 125%. Viewport (M3): Ctrl + wheel or a pinch zooms about the pointer
@@ -113,6 +118,10 @@ M7: then K eases to the book below the desk: drag the right page's edge or
 corner (mouse, pen or finger) over the spine to turn it, the left page back
 to turn back; let go to finish or cancel, grab it again while it moves.
 Q / A turn forward / back.
+M8: then 8 eases to the text card below the book: click between characters,
+drag or Shift+click to select (across lines and the right-to-left block),
+arrows / Home / End move (Shift extends), type, Backspace / Delete,
+Ctrl+Z / Ctrl+Shift+Z undo and redo, Ctrl+A selects all, Escape leaves.
 Motion tile (M2): M / N move it +100 / -100 (presses overlap), R reverses,
 X cancels, T redirects home, B scale, O opacity, C colour, L switches the
 release between eased and velocity; drag the tile and release to throw it.
@@ -144,6 +153,8 @@ RUNEOF
   (cd "$work/cwd" && "$work/extract/$name/stavro-graphics-demo" --nested-check "$m6_dir")
   # M7: the page curl checks; saves the curl captures and report.
   (cd "$work/cwd" && "$work/extract/$name/stavro-graphics-demo" --curl-check "$m7_dir")
+  # M8: the rich text checks; saves the text captures, report and geometry.
+  (cd "$work/cwd" && "$work/extract/$name/stavro-graphics-demo" --text-check "$m8_dir")
   case "$smoke_json" in /*) ;; *) smoke_json="$root/$smoke_json" ;; esac
   (cd "$work/cwd" && smoke "$work/extract/$name/stavro-graphics-demo" "$smoke_json")
   test -s "$archive" && test -s "$pdf"

@@ -90,6 +90,13 @@ jobs:
           path: dist/linux/m7/
           if-no-files-found: error
 
+      - name: Upload the M8 comparison files (text captures, rich text report, paragraph geometry)
+        uses: actions/upload-artifact@v7
+        with:
+          name: m8-comparison-linux-x86_64-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/linux/m8/
+          if-no-files-found: error
+
       # Keep the app archive and the printable PDF independently downloadable.
       - name: Upload the verified application
         id: demo
@@ -196,6 +203,13 @@ jobs:
         with:
           name: m7-comparison-${{ matrix.platform }}-${{ github.sha }}-r${{ github.run_attempt }}
           path: dist/${{ matrix.folder }}/m7/
+          if-no-files-found: error
+
+      - name: Upload the M8 comparison files (text captures, rich text report, paragraph geometry)
+        uses: actions/upload-artifact@v7
+        with:
+          name: m8-comparison-${{ matrix.platform }}-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/${{ matrix.folder }}/m8/
           if-no-files-found: error
 
       # Keep the app archive and the printable PDF independently downloadable.
