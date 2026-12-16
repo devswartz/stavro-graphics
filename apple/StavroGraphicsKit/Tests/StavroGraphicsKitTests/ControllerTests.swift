@@ -86,6 +86,14 @@ final class ControllerTests: XCTestCase {
         XCTAssertEqual(moving["page_renders_while_moving"] as? Int, 0)
     }
 
+    func testNestedCheckPassesThroughTheEngine() throws {
+        let report = try NestedCheck.run()
+        let json = try JSONSerialization.jsonObject(with: Data(report.utf8)) as? [String: Any]
+        XCTAssertEqual(json?["pass"] as? Bool, true)
+        let move = try XCTUnwrap(json?["parent_move"] as? [String: Any])
+        XCTAssertEqual(move["ops_changed"] as? Int, 1)
+    }
+
     func testViewportCheckPassesThroughTheEngine() throws {
         let report = try ViewportCheck.run()
         let json = try JSONSerialization.jsonObject(with: Data(report.utf8)) as? [String: Any]

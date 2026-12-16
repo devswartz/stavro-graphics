@@ -14,9 +14,9 @@
 //   ... --viewport-check
 // runs the M3 viewport checks headless and prints the JSON report; exit 1
 // on any failure.
-//   ... --paths-check / --images-check
-// run the M4 path and M5 image/offscreen checks headless and print the JSON
-// report; exit 1 on any failure.
+//   ... --paths-check / --images-check / --nested-check
+// run the M4 path, M5 image/offscreen and M6 nested-view checks headless and
+// print the JSON report; exit 1 on any failure.
 
 import AppKit
 import StavroGraphicsKit
@@ -65,6 +65,16 @@ if args.contains("--images-check") {
         exit(0)
     } catch {
         FileHandle.standardError.write(Data("images check failed: \(error)\n".utf8))
+        exit(1)
+    }
+}
+
+if args.contains("--nested-check") {
+    do {
+        print(try NestedCheck.run())
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data("nested check failed: \(error)\n".utf8))
         exit(1)
     }
 }

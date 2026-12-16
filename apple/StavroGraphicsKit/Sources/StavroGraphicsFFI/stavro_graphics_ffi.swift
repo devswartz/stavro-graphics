@@ -3159,6 +3159,22 @@ public func motionCheck()throws  -> String  {
 })
 }
 /**
+ * Run the M6 nested-view checks headless: moving the desk's page carries
+ * every child exactly, child drawing stays inside the parent clips, each
+ * interaction reaches the intended child (routing table), a captured drag
+ * crosses child boundaries and ends cleanly on cancel, updating one child
+ * refreshes only its cache, cached and direct children agree at 1x, 1.25x
+ * and 2x, idle, and the desk's reference capture. Returns the JSON
+ * report; it carries `"pass": true` when every check held.
+ */
+public func nestedCheck()throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeEngineError_lift) {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_func_nested_check(uniffiCallStatus
+    )
+})
+}
+/**
  * Run the M4 vector path checks headless: joins meet at several scales,
  * fill-rule holes stay open, nested transforms and clips restore, paths
  * scale cleanly under the viewport, the M0 glyphs are unchanged, and the
@@ -3247,6 +3263,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_func_motion_check() != 4864) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_func_nested_check() != 9698) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_func_paths_check() != 53526) {

@@ -1069,6 +1069,23 @@ pub fn images_check() -> Result<String, EngineError> {
         .map_err(|message| EngineError::Layout { message })
 }
 
+/// Run the M6 nested-view checks headless: moving the desk's page carries
+/// every child exactly, child drawing stays inside the parent clips, each
+/// interaction reaches the intended child (routing table), a captured drag
+/// crosses child boundaries and ends cleanly on cancel, updating one child
+/// refreshes only its cache, cached and direct children agree at 1x, 1.25x
+/// and 2x, idle, and the desk's reference capture. Returns the JSON
+/// report; it carries `"pass": true` when every check held.
+#[uniffi::export]
+pub fn nested_check() -> Result<String, EngineError> {
+    let book = bundled::book().map_err(|e| EngineError::Fonts {
+        message: e.to_string(),
+    })?;
+    stavro_graphics_demo::nested_check::run(&book)
+        .map(|v| v.to_string())
+        .map_err(|message| EngineError::Layout { message })
+}
+
 /// `stavro-graphics-ffi <version>`, for About boxes and smoke tests.
 #[uniffi::export]
 pub fn library_version() -> String {

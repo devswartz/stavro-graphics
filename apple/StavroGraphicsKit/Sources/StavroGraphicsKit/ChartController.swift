@@ -339,6 +339,24 @@ public enum ImagesCheck {
     }
 }
 
+/// The M6 nested-view checks (moving the page carries its children, the
+/// parent clips hold them, each interaction reaches the intended child, a
+/// captured drag crosses children and ends cleanly on cancel, one child's
+/// update leaves the other caches alone, cached and direct children agree,
+/// the desk's reference capture), run headless through the engine: the
+/// same checks every target runs.
+public enum NestedCheck {
+    /// The JSON report; throws unless every check passed.
+    public static func run() throws -> String {
+        let report = try nestedCheck()
+        guard let data = report.data(using: .utf8),
+              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              json["pass"] as? Bool == true
+        else { throw EngineError.Layout(message: "nested check failed: \(report)") }
+        return report
+    }
+}
+
 extension Frame {
     /// Wrap the opaque RGBA8 frame (top row first) without copying.
     public func makeCGImage() -> CGImage? {
