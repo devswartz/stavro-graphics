@@ -7,11 +7,12 @@
 //! resize <w> <h> <dpr>
 //! click <x> <y> <ms>
 //! key <key> <ms>
+//! mkey <key> <mods> <ms>
 //! zoom <x> <y> <factor> <ms>
 //! pan <dx> <dy> <ms>
 //! scroll <dx> <dy> <ms>
 //! panend <vx> <vy> <ms>
-//! pointer <id> <mouse|touch|pen> <down|move|up|cancel> <x> <y> <ms> [p=<0..1>] [tilt=<alt>,<az>] [eraser]
+//! pointer <id> <mouse|touch|pen> <down|move|up|cancel> <x> <y> <ms> [p=<0..1>] [tilt=<alt>,<az>] [eraser] [mods=<mods>]
 //! predict <id> <ms> <x>,<y> ...
 //! blur <ms>
 //! control <tool name|color r,g,b|width w|smooth on/off|undo|redo|clear> <ms>
@@ -23,13 +24,17 @@
 //! samples. `blur` is focus loss and cancels every captured contact.
 //! `frame` is one display frame at that time; a replay without any `frame`
 //! line never animates, and a host replaying lines live ignores `frame`
-//! lines and runs its own display clock instead.
+//! lines and runs its own display clock instead. `<mods>` is any of `s`
+//! (Shift), `a` (Alt) and `c` (the platform's command key: Ctrl, or Cmd on
+//! Apple), for example `sc`; `mkey` is [Event::ModifiedKey]. A key name
+//! is one word: a space is `Space`.
 
 use crate::chart::FixtureChart;
 use crate::ink::{Control, Tool};
 use crate::pointers::PointerRouter;
 use stavro_graphics::{
-    dispatch, Event, Point, PointerId, PointerKind, PointerPhase, PointerSample, Reply, Tilt,
+    dispatch, Event, Modifiers, Point, PointerId, PointerKind, PointerPhase, PointerSample, Reply,
+    Tilt,
 };
 use std::fmt;
 use std::time::Duration;
@@ -39,6 +44,7 @@ pub enum Line {
     Resize { width: f64, height: f64, dpr: f64 },
     Click(Point, f64),
     Key(String, f64),
+    ModifiedKey(String, Modifiers, f64),
     Zoom(Point, f64, f64),
     Pan(Point, f64),
     Scroll(Point, f64),
@@ -48,6 +54,51 @@ pub enum Line {
     Blur(f64),
     Control(Control, f64),
     Frame(f64),
+}
+
+/// `s`, `a` and `c` for Shift, Alt and the command key.
+pub fn mods_name(m: Modifiers) -> String {
+    let mut s = String::new();
+    for (on, c) in [(m.shift, 's'), (m.alt, 'a'), (m.command, 'c')] {
+        if on {
+            s.push(c);
+        }
+    }
+    s
+}
+
+fn parse_mods(text: &str, line: &str) -> Result<Modifiers, String> {
+    let mut m = Modifiers::NONE;
+    for c in text.chars() {
+        match c {
+            's' => m.shift = true,
+            'a' => m.alt = true,
+            'c' => m.command = true,
+            _ => return Err(format!("{line:?}: unknown modifier {c:?}")),
+        }
+    }
+    if m.any() {
+        Ok(m)
+    } else {
+        Err(format!("{line:?}: no modifier"))
+    }
+}
+
+/// A key name as a line field: the space key is `Space`.
+pub fn key_field(key: &str) -> &str {
+    if key == " " {
+        "Space"
+    } else {
+        key
+    }
+}
+
+fn key_from_field(field: &str) -> String {
+    if field == "Space" {
+        " ".into()
+    } else {
+        field.into()
+    }
 }
 
 fn kind_name(k: PointerKind) -> &'static str {
@@ -113,7 +164,14 @@ impl Line {
                 })
             }),
             "click" => arity(3).and_then(|()| Ok(Line::Click(Point(num(0)?, num(1)?), num(2)?))),
-            "key" => arity(2).and_then(|()| Ok(Line::Key(rest[0].to_string(), num(1)?))),
+            "key" => arity(2).and_then(|()| Ok(Line::Key(key_from_field(rest[0]), num(1)?))),
+            "mkey" => arity(3).and_then(|()| {
+                Ok(Line::ModifiedKey(
+                    key_from_field(rest[0]),
+                    parse_mods(rest[1], line)?,
+                    num(2)?,
+                ))
+            }),
             "zoom" => {
                 arity(4).and_then(|()| Ok(Line::Zoom(Point(num(0)?, num(1)?), num(2)?, num(3)?)))
             }
@@ -152,6 +210,8 @@ impl Line {
                         s.tilt = Some(Tilt { altitude, azimuth });
                     } else if *opt == "eraser" {
                         s.eraser = true;
+                    } else if let Some(m) = opt.strip_prefix("mods=") {
+                        s.modifiers = parse_mods(m, line)?;
                     } else {
                         return Err(format!("{line:?}: unknown option {opt:?}"));
                     }
@@ -212,6 +272,7 @@ impl Line {
             Line::Resize { .. } => None,
             Line::Click(_, ms)
             | Line::Key(_, ms)
+            | Line::ModifiedKey(_, _, ms)
             | Line::Zoom(_, _, ms)
             | Line::Pan(_, ms)
             | Line::Scroll(_, ms)
@@ -230,7 +291,10 @@ impl fmt::Display for Line {
         match self {
             Line::Resize { width, height, dpr } => write!(f, "resize {width} {height} {dpr}"),
             Line::Click(p, ms) => write!(f, "click {} {} {ms}", p.0, p.1),
-            Line::Key(k, ms) => write!(f, "key {k} {ms}"),
+            Line::Key(k, ms) => write!(f, "key {} {ms}", key_field(k)),
+            Line::ModifiedKey(k, m, ms) => {
+                write!(f, "mkey {} {} {ms}", key_field(k), mods_name(*m))
+            }
             Line::Zoom(p, k, ms) => write!(f, "zoom {} {} {k} {ms}", p.0, p.1),
             Line::Pan(d, ms) => write!(f, "pan {} {} {ms}", d.0, d.1),
             Line::Scroll(d, ms) => write!(f, "scroll {} {} {ms}", d.0, d.1),
@@ -255,6 +319,9 @@ impl fmt::Display for Line {
                 }
                 if s.eraser {
                     write!(f, " eraser")?;
+                }
+                if s.modifiers.any() {
+                    write!(f, " mods={}", mods_name(s.modifiers))?;
                 }
                 Ok(())
             }
@@ -295,6 +362,14 @@ pub fn apply(chart: &mut FixtureChart, router: &mut PointerRouter, line: &Line) 
         Line::Resize { .. } => Reply::default(),
         Line::Click(at, ms) => dispatch(chart, Event::Click(*at), time(*ms)),
         Line::Key(k, ms) => dispatch(chart, Event::Key(k), time(*ms)),
+        Line::ModifiedKey(k, m, ms) => dispatch(
+            chart,
+            Event::ModifiedKey {
+                key: k,
+                modifiers: *m,
+            },
+            time(*ms),
+        ),
         Line::Zoom(anchor, factor, ms) => dispatch(
             chart,
             Event::Zoom {
@@ -618,6 +693,10 @@ mod tests {
             "resize 816 600 1.25",
             "click 1.5 2 3",
             "key z 5",
+            "key Space 6",
+            "mkey ArrowRight s 7",
+            "mkey z sc 8",
+            "pointer 0 mouse down 1 2 3 mods=s",
             "zoom 10.5 20 1.0625 33.25",
             "pan -3 4 9",
             "pointer 7 pen move 10.25 20 16.5 p=0.625 tilt=1.2,0.5",
@@ -646,6 +725,9 @@ mod tests {
             "control lasso 1",
             "control color 1,2 3",
             "predict 1 2 3",
+            "mkey a 1",
+            "mkey a x 1",
+            "pointer 0 mouse down 1 2 3 mods=",
         ] {
             assert!(Line::parse(bad).is_err(), "{bad:?} should not parse");
         }

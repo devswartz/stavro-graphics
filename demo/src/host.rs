@@ -99,6 +99,12 @@ impl Session {
         reply
     }
 
+    /// Make the M8 text card editable: re-layout after each edit uses
+    /// `measure` (the host's font book). Without it the card is read-only.
+    pub fn set_text_measure(&mut self, measure: std::rc::Rc<dyn TextMeasure>) {
+        self.chart.set_text_measure(measure);
+    }
+
     /// Ask for a repaint for a reason the view does not know about (expose,
     /// resize, new display density).
     pub fn invalidate(&mut self) {
