@@ -1078,8 +1078,8 @@ fn cache(book: &FontBook) -> Result<Value, String> {
 /// and the cache after it, and coordinates of the zoomed chart land on
 /// Skia's 1/4-pixel antialiasing samples. Which side of a sample they fall
 /// on then depends on float rounding inside Skia, which differs by
-/// platform: the Windows build covered 105 of the chart's 250,500 pixels
-/// differently (0.042%, max 85) where Linux agrees exactly, and a
+/// platform: Windows and macOS covered 105 and 130 of the chart's 250,500
+/// pixels differently (up to 0.052%) where Linux agrees exactly, and a
 /// shift of 1e-4 device pixels moves 0.6% of them on Linux. Device scales
 /// 1 and 2 are exact on every target.
 const AGREE_OUTLIERS_DESK: f64 = 0.001;
