@@ -67,6 +67,13 @@ final class GestureTests: XCTestCase {
         XCTAssertEqual(a.factor * b.factor, 1, accuracy: 1e-15)
     }
 
+    func testScrollInputPansPreciseAndScrollsNotches() {
+        XCTAssertEqual(ScrollInput.from(dx: 1.5, dy: -2, precise: true), .pan(dx: 1.5, dy: -2))
+        XCTAssertEqual(ScrollInput.from(dx: 0, dy: 1, precise: false), .scroll(dx: -0.0, dy: -40))
+        XCTAssertNil(ScrollInput.from(dx: 0, dy: 0, precise: false))
+        XCTAssertNil(ScrollInput.from(dx: .nan, dy: 1, precise: true))
+    }
+
     func testScrollAndPressure() {
         XCTAssertEqual(ScrollPan.delta(dx: 1.5, dy: -2, precise: true)?.dy, -2)
         XCTAssertEqual(ScrollPan.delta(dx: 0, dy: 1, precise: false)?.dy, 12)

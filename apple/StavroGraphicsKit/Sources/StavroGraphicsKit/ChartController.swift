@@ -77,6 +77,29 @@ public final class ChartController {
         handle(engine.pan(dx: dx, dy: dy, time: time))
     }
 
+    /// A discrete scroll step (wheel notch, arrow key) in view points; the
+    /// demo eases it (M3).
+    @discardableResult
+    public func scroll(dx: Double, dy: Double, time: Double) -> Reply {
+        handle(engine.scroll(dx: dx, dy: dy, time: time))
+    }
+
+    /// A released pan with its velocity in view points per second: the demo
+    /// continues it with inertia (M3).
+    @discardableResult
+    public func panEnd(vx: Double, vy: Double, time: Double) -> Reply {
+        handle(engine.panEnd(vx: vx, vy: vy, time: time))
+    }
+
+    /// A native scroll event, classified by `ScrollInput`.
+    @discardableResult
+    public func scrollEvent(_ input: ScrollInput, time: Double) -> Reply {
+        switch input {
+        case let .pan(dx, dy): return pan(dx: dx, dy: dy, time: time)
+        case let .scroll(dx, dy): return scroll(dx: dx, dy: dy, time: time)
+        }
+    }
+
     // MARK: Pointers and ink (M1)
 
     /// Coalesced pointer samples in order (pen, touch or mouse). The engine
@@ -204,6 +227,11 @@ public final class ChartController {
         try? engine.state()
     }
 
+    /// The M3 viewport as JSON (see `ChartEngine.viewportSummary`).
+    public func viewportSummary() -> String {
+        engine.viewportSummary()
+    }
+
     /// The M2 motion tile as JSON (see `ChartEngine.motionSummary`).
     public func motionSummary() -> String {
         engine.motionSummary()
@@ -258,6 +286,22 @@ public enum MotionCheck {
               let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               json["pass"] as? Bool == true
         else { throw EngineError.Layout(message: "motion check failed: \(report)") }
+        return report
+    }
+}
+
+/// The M3 viewport acceptance checks (1.1^5 at several frame rates, the
+/// 200 ms settle, changing anchors, reversal, scrolling while zoomed, ink,
+/// text and hit regions agreeing mid-animation), run headless through the
+/// engine with a controlled clock: the same checks every target runs.
+public enum ViewportCheck {
+    /// The JSON report; throws unless every check passed.
+    public static func run() throws -> String {
+        let report = try viewportCheck()
+        guard let data = report.data(using: .utf8),
+              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              json["pass"] as? Bool == true
+        else { throw EngineError.Layout(message: "viewport check failed: \(report)") }
         return report
     }
 }

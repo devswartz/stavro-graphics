@@ -18,8 +18,13 @@ import QuartzCore
 /// - Z toggles zoom; V P H E, 1-4, [ ], S and Cmd+Z / Cmd+Shift+Z / Cmd+Y
 ///   are the shared ink shortcuts.
 /// - The window resigning key cancels open strokes.
-/// - Trackpad magnify sends its fractional factor and focal point per event.
-/// - Scroll (trackpad or wheel) pans.
+/// - Trackpad magnify sends its fractional factor and focal point per event
+///   (the demo eases each sample about its own focal point, M3).
+/// - Precise scroll (trackpad, Magic Mouse) pans at once, including the
+///   OS's own momentum after the fingers lift (the native inertia is kept;
+///   touching the trackpad stops it, as everywhere on macOS). A wheel notch
+///   scrolls by an eased step. Arrow keys scroll; + / - zoom about the
+///   centre, 0 goes back to 100%, I switches eased / immediate.
 /// - Backing-scale changes (moving between displays) re-render at the new
 ///   pixel density without changing zoom.
 /// - A display link exists only while the engine wants frames; once settled
@@ -157,7 +162,20 @@ public final class ChartNSView: NSView {
     public override func keyDown(with event: NSEvent) {
         let mods = event.modifierFlags.intersection([.command, .control, .option])
         let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
-        if mods.isEmpty, chars == "z" {
+        let arrow: String? = switch event.specialKey {
+        case .upArrow?: ArrowKey.up
+        case .downArrow?: ArrowKey.down
+        case .leftArrow?: ArrowKey.left
+        case .rightArrow?: ArrowKey.right
+        default: nil
+        }
+        if let arrow, mods.isEmpty {
+            // A held arrow repeats: each repeat is one more eased step.
+            controller.key(arrow, time: event.timestamp)
+        } else if mods.isEmpty, !event.isARepeat, ["=", "+", "-", "_"].contains(chars) {
+            // Zoom keys, with or without Shift (+ is Shift+= on many layouts).
+            controller.key(chars, time: event.timestamp)
+        } else if mods.isEmpty, chars == "z" {
             controller.key("z", time: event.timestamp)
         } else if event.modifierFlags.intersection([.control, .option]).isEmpty,
                   controller.shortcut(
@@ -181,11 +199,11 @@ public final class ChartNSView: NSView {
     }
 
     public override func scrollWheel(with event: NSEvent) {
-        guard let d = ScrollPan.delta(
+        guard let input = ScrollInput.from(
             dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
             precise: event.hasPreciseScrollingDeltas
         ) else { return }
-        controller.pan(dx: d.dx, dy: d.dy, time: event.timestamp)
+        controller.scrollEvent(input, time: event.timestamp)
     }
 
     // MARK: Frames

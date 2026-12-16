@@ -66,6 +66,33 @@ public struct PinchTracker: Equatable, Sendable {
     }
 }
 
+/// What a native scroll event becomes (M3). A precise delta (trackpad
+/// two-finger scroll, Magic Mouse), including the OS's own momentum samples
+/// after the fingers lift, pans at once so the content follows the fingers;
+/// a line-based wheel notch scrolls by an eased step of `pointsPerLine`
+/// per line. AppKit's deltas move the content, the engine's scroll moves
+/// the view, hence the sign change.
+public enum ScrollInput: Equatable, Sendable {
+    case pan(dx: Double, dy: Double)
+    case scroll(dx: Double, dy: Double)
+
+    public static let pointsPerLine = 40.0
+
+    public static func from(dx: Double, dy: Double, precise: Bool) -> ScrollInput? {
+        guard dx.isFinite, dy.isFinite, dx != 0 || dy != 0 else { return nil }
+        if precise { return .pan(dx: dx, dy: dy) }
+        return .scroll(dx: -dx * pointsPerLine, dy: -dy * pointsPerLine)
+    }
+}
+
+/// Arrow keys to the engine's key names (the demo scrolls by them).
+public enum ArrowKey {
+    public static let up = "ArrowUp"
+    public static let down = "ArrowDown"
+    public static let left = "ArrowLeft"
+    public static let right = "ArrowRight"
+}
+
 /// Scroll-wheel and trackpad scroll deltas to a pan in view points. Precise
 /// (trackpad) deltas are already points; line-based wheels are scaled.
 public enum ScrollPan {

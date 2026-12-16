@@ -694,6 +694,12 @@ public protocol ChartEngineProtocol: AnyObject, Sendable {
     func pan(dx: Double, dy: Double, time: Double)  -> Reply
     
     /**
+     * A pan gesture ended with a release velocity (view points per
+     * second, the [ChartEngine::pan] direction): the demo flings.
+     */
+    func panEnd(vx: Double, vy: Double, time: Double)  -> Reply
+    
+    /**
      * Pointer samples (mouse, touch, pen), routed in the given order. A
      * down inside the view that the chart claims (ink) sets
      * [Reply::capture]; every later sample of that contact is drawn, also
@@ -725,6 +731,12 @@ public protocol ChartEngineProtocol: AnyObject, Sendable {
     func resize(viewWidth: Double, viewHeight: Double, deviceScale: Double) throws  -> Reply
     
     /**
+     * A discrete scroll step (non-precise wheel notch, arrow key) in view
+     * points, positive y toward the end of the document. The demo eases it.
+     */
+    func scroll(dx: Double, dy: Double, time: Double)  -> Reply
+    
+    /**
      * Tap-to-click and drag-to-pan for contacts the chart does not claim.
      * On by default (AppKit mouse); UIKit hosts turn it off and keep their
      * gesture recognizers.
@@ -744,6 +756,12 @@ public protocol ChartEngineProtocol: AnyObject, Sendable {
      * Chart text with view-point bounds, in reading order (accessibility).
      */
     func textElements()  -> [TextElement]
+    
+    /**
+     * The M3 viewport as JSON (displayed and target transform, settled,
+     * selected word, navigation counts).
+     */
+    func viewportSummary()  -> String
     
     /**
      * Pinch or magnify samples, dispatched in the given order.
@@ -948,6 +966,22 @@ open func pan(dx: Double, dy: Double, time: Double) -> Reply  {
 }
     
     /**
+     * A pan gesture ended with a release velocity (view points per
+     * second, the [ChartEngine::pan] direction): the demo flings.
+     */
+open func panEnd(vx: Double, vy: Double, time: Double) -> Reply  {
+    return try!  FfiConverterTypeReply_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_pan_end(
+            self.uniffiCloneHandle(),
+        FfiConverterDouble.lower(vx),
+        FfiConverterDouble.lower(vy),
+        FfiConverterDouble.lower(time),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * Pointer samples (mouse, touch, pen), routed in the given order. A
      * down inside the view that the chart claims (ink) sets
      * [Reply::capture]; every later sample of that contact is drawn, also
@@ -1022,6 +1056,22 @@ open func resize(viewWidth: Double, viewHeight: Double, deviceScale: Double)thro
 }
     
     /**
+     * A discrete scroll step (non-precise wheel notch, arrow key) in view
+     * points, positive y toward the end of the document. The demo eases it.
+     */
+open func scroll(dx: Double, dy: Double, time: Double) -> Reply  {
+    return try!  FfiConverterTypeReply_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_scroll(
+            self.uniffiCloneHandle(),
+        FfiConverterDouble.lower(dx),
+        FfiConverterDouble.lower(dy),
+        FfiConverterDouble.lower(time),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * Tap-to-click and drag-to-pan for contacts the chart does not claim.
      * On by default (AppKit mouse); UIKit hosts turn it off and keep their
      * gesture recognizers.
@@ -1068,6 +1118,19 @@ open func textElements() -> [TextElement]  {
     return try!  FfiConverterSequenceTypeTextElement.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_stavro_graphics_ffi_fn_method_chartengine_text_elements(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The M3 viewport as JSON (displayed and target transform, settled,
+     * selected word, navigation counts).
+     */
+open func viewportSummary() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_viewport_summary(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -3091,6 +3154,20 @@ public func replayFixtures() -> [ReplayFixture]  {
     )
 })
 }
+/**
+ * Run the M3 viewport checks headless on a controlled clock (five 10%
+ * zooms at several frame rates and late frames, continuous input settling,
+ * changing anchors, reversal, scrolling while zoomed, selection and
+ * ink/text/hit agreement mid-animation, fling and catch, idle). Returns the
+ * JSON report; it carries `"pass": true` when every check held.
+ */
+public func viewportCheck()throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeEngineError_lift) {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_func_viewport_check(uniffiCallStatus
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -3128,6 +3205,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_stavro_graphics_ffi_checksum_func_replay_fixtures() != 31769) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_stavro_graphics_ffi_checksum_func_viewport_check() != 49287) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_cancel_pointers() != 17712) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3155,6 +3235,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_pan() != 40557) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_pan_end() != 22977) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_pointer() != 54288) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3170,6 +3253,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_resize() != 50876) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_scroll() != 38918) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_set_pointer_fallback() != 51521) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3180,6 +3266,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_text_elements() != 43787) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_viewport_summary() != 43559) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_zoom() != 50121) {

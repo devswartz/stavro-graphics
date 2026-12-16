@@ -58,8 +58,92 @@ final class ControllerTests: XCTestCase {
         let steps = [1.1, 1.21, 1.331].enumerated().compactMap { i, s in
             tracker.changed(scale: s, x: 300, y: 250, time: Double(i) / 60)
         }
-        c.zoom(steps)
+        let r = c.zoom(steps)
+        // M3: each sample eases over 200 ms about its own focal point.
+        XCTAssertTrue(r.wantsFrame)
+        c.tick(time: 2.0 / 60 + 0.1)
+        let mid = try XCTUnwrap(c.state()?.zoom)
+        XCTAssertGreaterThan(mid, 1)
+        XCTAssertLessThan(mid, 1.331)
+        c.tick(time: 2.0 / 60 + 0.2)
         XCTAssertEqual(try XCTUnwrap(c.state()?.zoom), 1.331, accuracy: 1e-12)
+        XCTAssertFalse(c.pacer.running)
+    }
+
+    func testViewportCheckPassesThroughTheEngine() throws {
+        let report = try ViewportCheck.run()
+        let json = try JSONSerialization.jsonObject(with: Data(report.utf8)) as? [String: Any]
+        let zooms = try XCTUnwrap(json?["five_zooms"] as? [[String: Any]])
+        XCTAssertFalse(zooms.isEmpty)
+        for z in zooms { XCTAssertEqual(z["scale"] as? Double, 1.1 * 1.1 * 1.1 * 1.1 * 1.1, "\(z)") }
+    }
+
+    /// M3 through the controller: five 10% magnify samples 50 ms apart about
+    /// one focal point, display-link ticks at 120 Hz until the pacer stops.
+    /// The zoom is exactly 1.1^5, the focal point's document point stays put,
+    /// and the link stops on the first tick at or after 200 ms past the last
+    /// sample. A wheel notch and an arrow then scroll by eased steps; a
+    /// released pan flings and a touch-down catches it.
+    func testFiveMagnifySamplesSettleExactly() throws {
+        let c = try ChartController(page: .macWindow, size: CGSize(width: 800, height: 600), scale: 1)
+        var running = false
+        c.onFramesNeeded = { on in running = on }
+        func summary() throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: Data(c.viewportSummary().utf8)) as? [String: Any])
+        }
+        let focal = (x: 400.0, y: 300.0)
+        let s0 = try summary()
+        let o0 = try XCTUnwrap(s0["offset"] as? [Double])
+        let page = ((focal.x - o0[0]) / 1, (focal.y - o0[1]) / 1)
+        let t0 = 10.0
+        var t = t0
+        for i in 0..<5 {
+            let at = t0 + Double(i) * 0.05
+            while running, t + 1.0 / 120 <= at { t += 1.0 / 120; c.tick(time: t) }
+            let step = try XCTUnwrap(Magnify.step(magnification: 0.1, x: focal.x, y: focal.y, time: at))
+            c.zoom([step])
+        }
+        var ticks = 0
+        while running, ticks < 1000 { t += 1.0 / 120; c.tick(time: t); ticks += 1 }
+        XCTAssertFalse(running)
+        let last = t0 + 0.2
+        XCTAssertGreaterThanOrEqual(t, last + 0.2 - 1e-9)
+        XCTAssertLessThan(t, last + 0.2 + 1.0 / 120 + 1e-9)
+        var s = try summary()
+        let scale = try XCTUnwrap(s["scale"] as? Double)
+        XCTAssertEqual(scale, 1.1 * 1.1 * 1.1 * 1.1 * 1.1, accuracy: 1e-12)
+        let o = try XCTUnwrap(s["offset"] as? [Double])
+        XCTAssertEqual(o[0] + page.0 * scale, focal.x, accuracy: 2e-3)
+        XCTAssertEqual(o[1] + page.1 * scale, focal.y, accuracy: 2e-3)
+
+        // A wheel notch down and an arrow down: two eased 40-point scrolls.
+        let notch = try XCTUnwrap(ScrollInput.from(dx: 0, dy: -1, precise: false))
+        XCTAssertEqual(notch, .scroll(dx: 0, dy: 40))
+        t += 0.01
+        c.scrollEvent(notch, time: t)
+        c.key(ArrowKey.down, time: t)
+        while running, ticks < 2000 { t += 1.0 / 120; c.tick(time: t); ticks += 1 }
+        s = try summary()
+        let o2 = try XCTUnwrap(s["offset"] as? [Double])
+        XCTAssertEqual(o2[1], o[1] - 80, accuracy: 2e-3)
+        XCTAssertFalse(running)
+
+        // A released pan flings; a touch-down catches it.
+        t += 0.01
+        c.pan(dx: 0, dy: -20, time: t)
+        c.panEnd(vx: 0, vy: -1500, time: t)
+        XCTAssertTrue(running)
+        t += 0.1
+        c.tick(time: t)
+        let moving = try XCTUnwrap((try summary())["offset"] as? [Double])
+        c.pointer([PointerSample(id: 5, kind: .touch, phase: .down, x: 100, y: 100, time: t,
+                                 pressure: nil, altitude: nil, azimuth: nil, eraser: false)])
+        c.pointer([PointerSample(id: 5, kind: .touch, phase: .up, x: 100, y: 100, time: t + 0.05,
+                                 pressure: nil, altitude: nil, azimuth: nil, eraser: false)])
+        while running, ticks < 3000 { t += 1.0 / 120; c.tick(time: t); ticks += 1 }
+        let caught = try XCTUnwrap((try summary())["offset"] as? [Double])
+        XCTAssertEqual(caught[1], moving[1], accuracy: 1e-9)
+        XCTAssertLessThan(caught[1], o2[1] - 20)
     }
 
     func testExportWritesThePrintSheet() throws {
@@ -94,7 +178,7 @@ final class ControllerTests: XCTestCase {
 
     func testBundledReplayFixturesMatchThroughTheEngine() throws {
         let lines = try ReplayCheck.run()
-        XCTAssertEqual(lines.count, 4, "\(lines)")
+        XCTAssertEqual(lines.count, 5, "\(lines)")
     }
 
     func testMotionCheckPassesThroughTheEngine() throws {

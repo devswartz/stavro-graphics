@@ -117,6 +117,9 @@ function Invoke-Package {
     # M2: the animation checks (controlled clock), run by the packaged exe.
     Push-Location $work
     try { Invoke-Native $exe @('--motion-check') } finally { Pop-Location }
+    # M3: the viewport checks (controlled clock), run by the packaged exe.
+    Push-Location $work
+    try { Invoke-Native $exe @('--viewport-check') } finally { Pop-Location }
     if (-not ((Get-Item $archive).Length -gt 0 -and (Get-Item $pdf).Length -gt 0)) { throw 'empty archive or PDF' }
     Write-Host "Archive: $archive"
     Write-Host "PDF: $pdf"

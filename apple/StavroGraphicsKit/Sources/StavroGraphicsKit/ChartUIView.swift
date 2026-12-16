@@ -10,7 +10,12 @@ import UIKit
 /// - UIPinchGestureRecognizer sends one fractional sample per change, with
 ///   its own focal point and time (product of the steps = gesture scale).
 /// - Pan (and trackpad scroll) pans: one or two fingers with the Select
-///   tool, two fingers with an ink tool (one finger draws then).
+///   tool, two fingers with an ink tool (one finger draws then). On release
+///   the recognizer's velocity continues the pan with inertia (M3), and the
+///   next finger down catches it where it is shown (the engine does this
+///   from the touch's pointer sample; the tap that catches does not select).
+/// - Hardware keyboard: arrows scroll, + / - zoom about the centre, 0 goes
+///   back to 100%, I switches eased / immediate.
 /// - Every touch is also sent as pointer samples (M1): Apple Pencil is a pen
 ///   with pressure (force / maximumPossibleForce), altitude and azimuth;
 ///   a finger is a touch with no pressure (the ordinary path). The id is the
@@ -174,9 +179,14 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
 
     @objc private func onPan(_ g: UIPanGestureRecognizer) {
         guard g.state == .changed || g.state == .ended else { return }
+        let now = ChartController.now()
         let t = g.translation(in: self)
         g.setTranslation(.zero, in: self)
-        if t != .zero { controller.pan(dx: t.x, dy: t.y, time: ChartController.now()) }
+        if t != .zero { controller.pan(dx: t.x, dy: t.y, time: now) }
+        if g.state == .ended {
+            let v = g.velocity(in: self)
+            controller.panEnd(vx: v.x, vy: v.y, time: now)
+        }
     }
 
     // MARK: Pointers (Apple Pencil and fingers)
@@ -254,7 +264,21 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
             let chars = key.charactersIgnoringModifiers.lowercased()
             let command = key.modifierFlags.contains(.command)
             let shift = key.modifierFlags.contains(.shift)
-            if key.modifierFlags.intersection([.command, .control, .alternate]).isEmpty, chars == "z" {
+            let plain = key.modifierFlags.intersection([.command, .control, .alternate]).isEmpty
+            let arrow: String? = switch key.keyCode {
+            case .keyboardUpArrow: ArrowKey.up
+            case .keyboardDownArrow: ArrowKey.down
+            case .keyboardLeftArrow: ArrowKey.left
+            case .keyboardRightArrow: ArrowKey.right
+            default: nil
+            }
+            if let arrow, plain {
+                controller.key(arrow, time: press.timestamp)
+                handled = true
+            } else if plain, ["=", "+", "-", "_"].contains(chars) {
+                controller.key(chars, time: press.timestamp)
+                handled = true
+            } else if key.modifierFlags.intersection([.command, .control, .alternate]).isEmpty, chars == "z" {
                 controller.key("z", time: press.timestamp)
                 handled = true
             } else if key.modifierFlags.intersection([.control, .alternate]).isEmpty,

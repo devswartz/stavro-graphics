@@ -11,6 +11,9 @@
 //   ... --motion-check
 // runs the M2 animation checks headless and prints the JSON report; exit 1
 // on any failure.
+//   ... --viewport-check
+// runs the M3 viewport checks headless and prints the JSON report; exit 1
+// on any failure.
 
 import AppKit
 import StavroGraphicsKit
@@ -39,6 +42,16 @@ if args.contains("--replay-check") {
         exit(0)
     } catch {
         FileHandle.standardError.write(Data("replay check failed: \(error)\n".utf8))
+        exit(1)
+    }
+}
+
+if args.contains("--viewport-check") {
+    do {
+        print(try ViewportCheck.run())
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data("viewport check failed: \(error)\n".utf8))
         exit(1)
     }
 }

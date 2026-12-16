@@ -544,3 +544,111 @@ fn motion_check_passes_through_the_ffi() {
     let v: serde_json::Value = serde_json::from_str(&report).unwrap();
     assert_eq!(v["pass"], true, "{report}");
 }
+
+#[test]
+fn viewport_check_passes_through_the_ffi() {
+    let report = stavro_graphics_ffi::viewport_check().expect("viewport check");
+    let v: serde_json::Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(v["pass"], true, "{report}");
+}
+
+fn viewport(e: &ChartEngine) -> serde_json::Value {
+    serde_json::from_str(&e.viewport_summary()).unwrap()
+}
+
+/// M3 through the ffi as the Apple hosts drive it: five 10% magnify samples
+/// 50 ms apart about one focal point with 120 Hz ticks settle exactly at
+/// 1.1^5 on the first tick at or after 200 ms past the last sample; a wheel
+/// notch and an arrow scroll by eased steps; a released pan flings and a
+/// touch-down catches it without selecting.
+#[test]
+fn five_magnify_samples_settle_exactly_then_scroll_fling_and_catch() {
+    let e = engine(PageWidth::MacWindow, 800., 600., 1.);
+    let focal = (400., 300.);
+    let s = state(&e);
+    let page = (
+        (focal.0 - s.offset_x) / s.zoom,
+        (focal.1 - s.offset_y) / s.zoom,
+    );
+    let (t0, dt) = (10., 1. / 120.);
+    let mut t = t0;
+    let mut running = false;
+    for i in 0..5 {
+        let at = t0 + f64::from(i) * 0.05;
+        while running && t + dt <= at {
+            t += dt;
+            running = e.frame(t).wants_frame;
+        }
+        let r = e.zoom(vec![ZoomSample {
+            factor: 1.1,
+            focal_x: focal.0,
+            focal_y: focal.1,
+            time: at,
+        }]);
+        running = r.wants_frame;
+        assert!(running);
+    }
+    let mut ticks = 0;
+    while running {
+        t += dt;
+        running = e.frame(t).wants_frame;
+        ticks += 1;
+        assert!(ticks < 1000);
+    }
+    let last = t0 + 0.2;
+    assert!(
+        t >= last + 0.2 - 1e-9 && t < last + 0.2 + dt + 1e-9,
+        "settled at {t}"
+    );
+    let s = state(&e);
+    assert_eq!(s.zoom, 1.1 * 1.1 * 1.1 * 1.1 * 1.1);
+    assert!((s.offset_x + page.0 * s.zoom - focal.0).abs() < 1e-9);
+    assert!((s.offset_y + page.1 * s.zoom - focal.1).abs() < 1e-9);
+
+    t += 0.01;
+    assert!(e.scroll(0., 40., t).wants_frame);
+    e.key("ArrowDown".into(), t);
+    while e.frame(t).wants_frame {
+        t += dt;
+    }
+    let after = state(&e);
+    assert!(
+        (after.offset_y - (s.offset_y - 80.)).abs() < 1e-9,
+        "{after:?}"
+    );
+    let selected = viewport(&e)["selected"].clone();
+
+    t += 0.01;
+    e.pan(0., -20., t);
+    assert!(e.pan_end(0., -1500., t).wants_frame);
+    t += 0.1;
+    assert!(e.frame(t).wants_frame);
+    let moving = state(&e).offset_y;
+    assert!(moving < after.offset_y - 20. - 50.);
+    let touch = |phase, time| PointerSample {
+        id: 5,
+        kind: PointerKind::Touch,
+        phase,
+        x: 100.,
+        y: 100.,
+        time,
+        pressure: None,
+        altitude: None,
+        azimuth: None,
+        eraser: false,
+    };
+    e.pointer(vec![touch(PointerPhase::Down, t)]);
+    e.pointer(vec![touch(PointerPhase::Up, t + 0.05)]);
+    let (t, _) = settle(&e, t + 0.05);
+    assert_eq!(
+        state(&e).offset_y,
+        moving,
+        "the catch holds the page where it was shown"
+    );
+    assert_eq!(
+        viewport(&e)["selected"],
+        selected,
+        "the catching tap does not select"
+    );
+    assert!(!e.frame(t + 1.).wants_frame);
+}

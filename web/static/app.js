@@ -227,6 +227,13 @@
     requestMotion() {
       return new Promise((resolve) => { summaryWaiters.push(resolve); push("motion-summary"); });
     },
+    // Test hooks (M3): the viewport state, and the shared acceptance suite.
+    requestViewport() {
+      return new Promise((resolve) => { summaryWaiters.push(resolve); push("viewport-summary"); });
+    },
+    requestViewportCheck() {
+      return new Promise((resolve) => { summaryWaiters.push(resolve); push("viewport-check"); });
+    },
     summary(v) {
       const w = summaryWaiters.shift();
       if (w) w(v);
@@ -262,14 +269,9 @@
   // expand getCoalescedEvents() so every sample between two frames arrives
   // in order; getPredictedEvents() feeds the display-only predicted tail.
   // The host's router decides: the view claims a contact (ink) and we keep
-  // pointer capture on it, or it falls back to tap-to-select and drag-to-pan.
-  // Two touch contacts also pinch-zoom here, as before.
-  const touches = new Map(); // touch pointerId -> last point
-  let pinch = null;
-  function pinchState() {
-    const [a, b] = [...touches.values()];
-    return { d: Math.hypot(a[0] - b[0], a[1] - b[1]), m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] };
-  }
+  // pointer capture on it, or it falls back to tap-to-select, drag-to-pan
+  // with a fling on release, and two-finger pinch about the midpoint (M3:
+  // the same shared router as every native host, so nothing pinches here).
   const kindOf = (e) => (e.pointerType === "pen" ? "pen" : e.pointerType === "touch" ? "touch" : "mouse");
   const num = (v) => Math.round(v * 1000) / 1000;
   function sampleLine(e, phase, ev) {
@@ -289,10 +291,6 @@
     if (e.pointerType === "mouse" && e.button !== 0) return;
     canvas.setPointerCapture(e.pointerId);
     push(sampleLine(e, "down", e));
-    if (e.pointerType === "touch") {
-      touches.set(e.pointerId, local(e));
-      pinch = touches.size === 2 ? pinchState() : null;
-    }
   });
   canvas.addEventListener("pointermove", (e) => {
     if (!canvas.hasPointerCapture(e.pointerId)) return; // hover
@@ -305,41 +303,38 @@
       predictedLines += 1;
       push(`predict ${e.pointerId} ${num(e.timeStamp)} ` + predicted.map((p) => local(p).map(num).join(",")).join(" "));
     }
-    if (e.pointerType === "touch" && touches.has(e.pointerId)) {
-      touches.set(e.pointerId, local(e));
-      if (touches.size === 2 && pinch) {
-        const next = pinchState();
-        if (pinch.d > 0 && next.d > 0 && next.d !== pinch.d) {
-          push(`zoom ${next.m[0]} ${next.m[1]} ${next.d / pinch.d} ${e.timeStamp}`);
-        }
-        push(`pan ${next.m[0] - pinch.m[0]} ${next.m[1] - pinch.m[1]} ${e.timeStamp}`);
-        pinch = next;
-      }
-    }
   });
   function lift(e, phase) {
     if (e.pointerType === "mouse" && e.button !== 0 && phase === "up") return;
     push(sampleLine(e, phase, e));
-    touches.delete(e.pointerId);
-    pinch = touches.size === 2 ? pinchState() : null;
   }
   canvas.addEventListener("pointerup", (e) => lift(e, "up"));
   canvas.addEventListener("pointercancel", (e) => lift(e, "cancel"));
   // Focus loss cancels every captured contact: no stroke is left open.
-  window.addEventListener("blur", () => { touches.clear(); pinch = null; push(`blur ${performance.now()}`); });
+  window.addEventListener("blur", () => push(`blur ${performance.now()}`));
   document.addEventListener("visibilitychange", () => { if (document.hidden) push(`blur ${performance.now()}`); });
 
-  // Wheel: ctrl-wheel (and trackpad pinch, which browsers report as
-  // ctrl-wheel with fractional deltas) zooms about the pointer with the exact
-  // fractional factor; a plain wheel or two-finger scroll pans.
+  // Wheel (M3): ctrl-wheel, which is also how browsers report a trackpad
+  // pinch (fractional deltas), zooms about the pointer by the exact factor
+  // exp(-deltaY / 100); every sample keeps its own anchor and timestamp. A
+  // line or page wheel (a mouse notch) scrolls by an eased step; a pixel
+  // wheel (trackpad two-finger scroll, smooth-scrolling mice) pans at once,
+  // so the content follows the fingers. Browsers expose no momentum phase,
+  // so the trackpad's own momentum events keep arriving as pixel pans.
   canvas.addEventListener("wheel", (e) => {
     e.preventDefault();
-    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
     const [x, y] = local(e);
+    const t = num(e.timeStamp);
     if (e.ctrlKey) {
-      push(`zoom ${x} ${y} ${Math.exp(-e.deltaY * unit * 0.01)} ${e.timeStamp}`);
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+      push(`zoom ${x} ${y} ${Math.exp(-e.deltaY * unit * 0.01)} ${t}`);
+    } else if (e.deltaMode === 1 || e.deltaMode === 2) {
+      const unit = e.deltaMode === 1 ? 40 / 3 : 400;
+      // Shift turns a vertical notch horizontal, as browsers do for pages.
+      const [dx, dy] = e.shiftKey && e.deltaX === 0 ? [e.deltaY, 0] : [e.deltaX, e.deltaY];
+      push(`scroll ${dx * unit} ${dy * unit} ${t}`);
     } else {
-      push(`pan ${-e.deltaX * unit} ${-e.deltaY * unit} ${e.timeStamp}`);
+      push(`pan ${-e.deltaX} ${-e.deltaY} ${t}`);
     }
   }, { passive: false });
 
@@ -367,7 +362,14 @@
     return null;
   }
   canvas.addEventListener("keydown", (e) => {
-    if (e.repeat || e.isComposing) return;
+    if (e.isComposing) return;
+    // Held arrows repeat (each repeat is one more eased scroll step).
+    if (e.key.startsWith("Arrow") && !(e.ctrlKey || e.metaKey || e.altKey)) {
+      e.preventDefault();
+      push(`key ${e.key} ${e.timeStamp}`);
+      return;
+    }
+    if (e.repeat) return;
     const c = shortcut(e);
     if (c) {
       e.preventDefault();
@@ -375,6 +377,8 @@
       return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // Navigation (M3): + / - zoom about the centre, 0 goes home, I toggles
+    // eased / immediate; Z is the M0 shortcut.
     if (e.key.length !== 1 || /\s/.test(e.key)) return;
     push(`key ${e.key} ${e.timeStamp}`);
   });

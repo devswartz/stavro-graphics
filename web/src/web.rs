@@ -90,6 +90,30 @@ impl Loop {
                 run_script(format!("stavro.summary({v})"));
                 continue;
             }
+            if line == "viewport-summary" {
+                // Test hook (M3): the displayed and target transforms, the
+                // selection and the navigation counters. The displayed
+                // transform is reported unrounded (the fixture summary rounds
+                // it), so the browser checks can test exactness.
+                let chart = &self.host.chart;
+                let mut v = stavro_graphics_demo::replay::viewport_summary(chart);
+                let t = chart.viewport().transform();
+                v["scale"] = serde_json::json!(t.scale);
+                v["offset"] = serde_json::json!([t.offset.0, t.offset.1]);
+                v["animating"] = serde_json::json!(chart.animating());
+                run_script(format!("stavro.summary({v})"));
+                continue;
+            }
+            if line == "viewport-check" {
+                // Test hook (M3): the shared headless acceptance suite, run
+                // inside this wasm build on the controlled clock.
+                let v = match stavro_graphics_demo::viewport_check::run(&self.host.book) {
+                    Ok(v) => v,
+                    Err(e) => serde_json::json!({ "pass": false, "error": e }),
+                };
+                run_script(format!("stavro.summary({v})"));
+                continue;
+            }
             match self.host.input(line) {
                 Ok(reply) => self.dirty |= reply.redraw,
                 Err(e) => fail(&e),

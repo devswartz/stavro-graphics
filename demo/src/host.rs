@@ -54,6 +54,12 @@ impl Session {
         &self.chart
     }
 
+    /// The part of the view the host shows (view units): text outside it is
+    /// culled and keyboard zooms anchor at its centre.
+    pub fn set_view(&mut self, view: stavro_graphics::Rect) {
+        self.chart.set_view(view);
+    }
+
     /// Dispatch one input sample. Its `now` is the host's monotonic time.
     pub fn input(&mut self, event: Event<'_>, now: Duration) -> Reply {
         self.stats.inputs += 1;

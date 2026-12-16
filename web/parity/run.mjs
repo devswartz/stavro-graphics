@@ -20,6 +20,10 @@
 //    exactly +500 and settle with completions fired and storage freed,
 //    reversed input returns to 0, a paused drag makes no frames, a throw is
 //    caught without a jump, and two idle seconds request no animation frame.
+// 6. Viewport (M3) on each renderer: the shared acceptance suite in wasm,
+//    ctrl-wheel zoom about a fixed cursor, exact 1.1^5, arrow scrolls while
+//    zoomed, a pixel-wheel pan, a touch pinch about its midpoint, a touch
+//    flick caught by a touch-down, and no animation frame in 2 idle seconds.
 //
 // STAVRO_RENDERERS (default "gl cpu") picks the renderers; "gl" fails if the
 // page fell back to the CPU. Chromium gets SwiftShader for WebGL 2 unless
@@ -570,6 +574,171 @@ try {
     };
     console.log("  motion metrics " + JSON.stringify(metrics[`motion-${renderer}-dpr${dpr}`]));
     check(i1.raf === i0.raf && i1.frames === i0.frames, `idle after motion: ${i1.raf - i0.raf} requestAnimationFrame requests and ${i1.frames - i0.frames} frames in ${IDLE_MS / 1000} s`);
+    check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
+    await context.close();
+  }
+  // 6. Viewport (M3) on each renderer with real browser input: the shared
+  // acceptance suite inside this wasm build, five ctrl-wheel zoom samples
+  // about one cursor (each with its own fractional factor), five exact 1.1
+  // samples through the input queue, arrow-key scrolls, a plain-wheel pan,
+  // a two-finger touch pinch about its midpoint, a touch flick caught by a
+  // touch-down, and two idle seconds without an animation frame.
+  for (const renderer of RENDERERS) for (const dpr of [1, 1.25]) {
+    console.log(`viewport (${renderer}) at devicePixelRatio ${dpr}`);
+    const context = await browser.newContext({ viewport: { width: 816, height: 900 }, deviceScaleFactor: dpr, hasTouch: true });
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      window.__raf = 0;
+      const orig = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (cb) => { window.__raf += 1; return orig(cb); };
+    });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    await page.goto(`${base}/index.html?renderer=${renderer}`);
+    await ready(page);
+    await checkRenderer(page, renderer);
+    const cdp = await context.newCDPSession(page);
+    const css = await page.evaluate(() => document.getElementById("chart").getBoundingClientRect().toJSON());
+    const settle = () => page.waitForFunction(() => document.body.dataset.idle || document.body.dataset.error, null, { timeout: 30000 });
+    const vp = async () => { await settle(); return page.evaluate(() => window.stavro.requestViewport()); };
+    const peek = () => page.evaluate(() => window.stavro.requestViewport());
+    const counters = () => page.evaluate(() => ({ raf: window.__raf, frames: Number(document.body.dataset.frames), frameMs: window.stavro.metrics().frameMs.length, latency: window.stavro.metrics().latencyMs.length }));
+    const toPage = (v, [x, y]) => [(x - v.offset[0]) / v.scale, (y - v.offset[1]) / v.scale];
+    const toView = (v, [x, y]) => [v.offset[0] + x * v.scale, v.offset[1] + y * v.scale];
+    const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    await page.evaluate(() => document.getElementById("chart").focus());
+
+    // The shared acceptance suite, run by this wasm build.
+    const suite = await page.evaluate(() => window.stavro.requestViewportCheck());
+    check(suite.pass === true, `the shared viewport suite passes in the browser (${suite.error || "pass"})`);
+    check(suite.five_zooms.every((r) => r.scale === 1.1 * 1.1 * 1.1 * 1.1 * 1.1), "five 10% zooms give the exact product on every schedule");
+
+    // Five real ctrl-wheel samples 50 ms apart about one cursor.
+    const cursor = [400, 420];
+    let v = await vp();
+    const c0 = await counters();
+    // The anchor is where the page saw the wheel (Chromium reports integer
+    // client coordinates, and the canvas may sit at a fractional offset).
+    await page.evaluate(() => {
+      const el = document.getElementById("chart");
+      window.__wheelAt = [];
+      el.addEventListener("wheel", (e) => { const r = el.getBoundingClientRect(); window.__wheelAt.push([e.clientX - r.left, e.clientY - r.top, e.deltaY]); });
+    });
+    // exp(-d/100) = 1.1 up to rounding; Chromium divides CDP wheel deltas by
+    // the device pixel ratio.
+    const d = -100 * Math.log(1.1) * dpr;
+    for (let i = 0; i < 5; i++) {
+      await cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: css.x + cursor[0], y: css.y + cursor[1], deltaX: 0, deltaY: d, modifiers: 2 });
+      if (i < 4) await page.waitForTimeout(50);
+    }
+    const seen = await page.evaluate(() => window.__wheelAt);
+    check(seen.length === 5 && seen.every((p) => p[0] === seen[0][0] && p[1] === seen[0][1]), `five wheel samples at one anchor (${JSON.stringify(seen[0])})`);
+    cursor.splice(0, 2, seen[0][0], seen[0][1]);
+    // Chromium rounds the dispatched delta; the expected zoom is the product
+    // of the factors the page computed from the deltas it received.
+    const expected = seen.reduce((s, p) => s * Math.exp(-p[2] * 0.01), 1);
+    const page0 = toPage(v, cursor);
+    let drift = 0;
+    for (;;) {
+      const p = await peek();
+      drift = Math.max(drift, dist(toView(p, page0), cursor));
+      if (p.settled && !p.animating) break;
+      await page.waitForTimeout(10);
+    }
+    v = await vp();
+    const c1 = await counters();
+    const v_wheel = v.scale;
+    check(Math.abs(v.scale - expected) < 1e-12 && Math.abs(v.scale - 1.61051) < 1e-4, `five ctrl-wheel samples zoom to ${(v.scale * 100).toFixed(4)}% (the product of the received factors, ${expected}; deltaY ${seen[0][2]})`);
+    check(drift < 1e-6, `the document point under the cursor stays put while the zoom eases (worst ${drift.toExponential(2)} CSS px)`);
+    check(c1.frames - c0.frames >= 5, `the zoom eased over ${c1.frames - c0.frames} frames`);
+    const zoomFrames = (await page.evaluate(() => window.stavro.metrics().frameMs)).slice(c0.frameMs, c1.frameMs);
+
+    // Back home, then five exact 1.1 samples through the same input queue.
+    await page.keyboard.press("0");
+    v = await vp();
+    check(v.scale === 1 && v.offset[0] === v.offset[1] && v.target_scale === 1, `0 returns to exactly 100% (${v.scale}, ${v.offset})`);
+    const home = v.offset;
+    await page.evaluate((c) => {
+      const t = performance.now();
+      window.stavro.replay([0, 1, 2, 3, 4].map((i) => `zoom ${c[0]} ${c[1]} 1.1 ${t + 50 * i}`).join("\n"));
+    }, cursor);
+    v = await vp();
+    check(v.scale === 1.1 * 1.1 * 1.1 * 1.1 * 1.1, `five exact 1.1 samples end at ${v.scale} (1.1^5 = 1.61051)`);
+    check(dist(toView(v, [(cursor[0] - home[0]), (cursor[1] - home[1])]), cursor) < 1e-9, "and keep the cursor's document point");
+
+    // Arrow keys scroll by exact steps at this zoom; a plain wheel pans at once.
+    const s0 = v.offset;
+    for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowDown");
+    v = await vp();
+    check(Math.abs(v.offset[1] - (s0[1] - 120)) < 1e-9 && v.offset[0] === s0[0], `three arrow scrolls while zoomed move 120 CSS px (${(s0[1] - v.offset[1]).toFixed(6)})`);
+    const w0 = v.offset;
+    await cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: css.x + cursor[0], y: css.y + cursor[1], deltaX: 0, deltaY: 60 * dpr });
+    v = await peek();
+    check(v.offset[1] === w0[1] - 60 && v.settled, `a pixel wheel pans 60 CSS px at once (${w0[1] - v.offset[1]})`);
+
+    // Two-finger touch pinch: the midpoint's document point stays put.
+    await page.keyboard.press("0");
+    v = await vp();
+    const touch = (type, pts) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: pts.map(([x, y], i) => ({ x: css.x + x, y: css.y + y, id: i })) });
+    await page.evaluate(() => {
+      const el = document.getElementById("chart");
+      window.__downAt = [];
+      el.addEventListener("pointerdown", (e) => { const r = el.getBoundingClientRect(); window.__downAt.push([e.clientX - r.left, e.clientY - r.top]); });
+    });
+    await touch("touchStart", [[350, 400]]);
+    // The midpoint as the page sees it (touch coordinates are whole CSS px).
+    const [seenDown] = await page.evaluate(() => window.__downAt);
+    const mid = [400 + seenDown[0] - 350, 400 + seenDown[1] - 400];
+    const pinchPage = toPage(v, mid);
+    await touch("touchStart", [[350, 400], [450, 400]]);
+    for (let i = 1; i <= 5; i++) await touch("touchMove", [[350 - 10 * i, 400], [450 + 10 * i, 400]]);
+    await touch("touchEnd", []);
+    v = await vp();
+    check(Math.abs(v.scale - 2) < 1e-9, `a two-finger spread from 100 to 200 CSS px zooms to ${(v.scale * 100).toFixed(3)}%`);
+    check(dist(toView(v, pinchPage), mid) < 1e-6, `the pinch midpoint keeps its document point (${dist(toView(v, pinchPage), mid).toExponential(2)})`);
+
+    // A one-finger flick glides; a touch-down catches it where it is shown.
+    const f0 = v.offset;
+    await touch("touchStart", [[300, 600]]);
+    for (let i = 1; i <= 5; i++) { await page.waitForTimeout(16); await touch("touchMove", [[300, 600 - 20 * i]]); }
+    await touch("touchEnd", []);
+    await page.waitForTimeout(60);
+    const gliding = await peek();
+    check(gliding.animating && gliding.offset[1] < f0[1] - 100, `the release keeps gliding (${(f0[1] - gliding.offset[1]).toFixed(1)} CSS px so far)`);
+    await touch("touchStart", [[600, 300]]);
+    const caught = await peek();
+    await page.waitForTimeout(150);
+    const held = await vp();
+    await touch("touchEnd", []);
+    const after = await vp();
+    check(!held.animating && held.offset[1] === caught.offset[1] && after.offset[1] === caught.offset[1], `a touch-down catches the glide and it stays (${caught.offset[1].toFixed(3)})`);
+    check(after.selected === v.selected, "the catching tap does not change the selection");
+
+    // Two idle seconds after navigation: no rAF requests, no frames.
+    await settle();
+    const i0 = await counters();
+    await page.waitForTimeout(IDLE_MS);
+    const i1 = await counters();
+    const m = await page.evaluate(() => window.stavro.metrics());
+    metrics[`viewport-${renderer}-dpr${dpr}`] = {
+      renderer,
+      devicePixelRatio: dpr,
+      wheel_zoom_scale: v_wheel,
+      exact_scale: 1.1 * 1.1 * 1.1 * 1.1 * 1.1,
+      anchor_drift_css_px: drift,
+      zoom_frames: c1.frames - c0.frames,
+      zoom_frame_ms: stats(zoomFrames),
+      input_latency_ms: stats(m.latencyMs),
+      idle_seconds: IDLE_MS / 1000,
+      idle_raf_requests: i1.raf - i0.raf,
+      idle_frames_drawn: i1.frames - i0.frames,
+      wasm_heap_mb: Math.round(m.wasmHeapBytes / 1048.576) / 1000,
+      js_heap_mb: m.jsHeapUsedBytes == null ? null : Math.round(m.jsHeapUsedBytes / 1048.576) / 1000,
+      suite_continuous_settle_after_last_ms: suite.continuous.map((c) => [c.schedule, c.settle_after_last_ms]),
+    };
+    console.log("  viewport metrics " + JSON.stringify(metrics[`viewport-${renderer}-dpr${dpr}`]));
+    check(i1.raf === i0.raf && i1.frames === i0.frames, `idle after navigation: ${i1.raf - i0.raf} requestAnimationFrame requests and ${i1.frames - i0.frames} frames in ${IDLE_MS / 1000} s`);
     check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
     await context.close();
   }

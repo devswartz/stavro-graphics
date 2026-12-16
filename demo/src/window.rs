@@ -43,7 +43,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, Force, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{Key, ModifiersState};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
 pub const TITLE: &str = "Stavro Graphics M0";
@@ -115,6 +115,8 @@ struct Host {
     replays: Vec<String>,
     /// The M2 animation segment's JSON line.
     animation: Option<String>,
+    /// The M3 navigation segment's JSON line.
+    navigation: Option<String>,
     phase: Phase,
     smoke: bool,
     /// Smoke mode: microseconds from an injected input event to its frame
@@ -149,6 +151,7 @@ impl Host {
             ink_latency_us: Vec::new(),
             replays: Vec::new(),
             animation: None,
+            navigation: None,
             phase: Phase::Interactive,
             smoke,
             latency_us: Vec::new(),
@@ -255,6 +258,8 @@ impl Host {
             Event::Key(k) => Line::Key(k.to_owned(), ms),
             Event::Zoom { anchor, factor } => Line::Zoom(anchor, factor, ms),
             Event::Pan { delta } => Line::Pan(delta, ms),
+            Event::Scroll { delta } => Line::Scroll(delta, ms),
+            Event::PanEnd { velocity } => Line::PanEnd(velocity, ms),
             _ => return,
         };
         self.send_line(line);
@@ -281,12 +286,9 @@ impl Host {
             .window
             .inner_size()
             .to_logical::<f64>(g.window.scale_factor());
-        self.router.set_bounds(Rect(
-            0.,
-            0.,
-            size.width,
-            (size.height - toolbar::HEIGHT).max(0.),
-        ));
+        let view = Rect(0., 0., size.width, (size.height - toolbar::HEIGHT).max(0.));
+        self.router.set_bounds(view);
+        self.session.set_view(view);
     }
 
     /// Keyboard shortcuts for the ink controls. Returns true if used.
@@ -411,16 +413,149 @@ impl Host {
             return Err("the second click did not deselect".into());
         }
         let anchor = Point(252., 148.);
+        let page = self.session.chart().transform().to_page(anchor);
         self.inject(Event::Zoom {
             anchor,
             factor: 1.125,
         });
-        let scale = self.session.chart().transform().scale;
-        if (scale - 1.40625).abs() > 1e-9 {
-            return Err(format!("pinch zoom ended at {scale}"));
+        // The zoom eases over 200 ms (M3) about its own anchor.
+        self.run_frames()?;
+        let t = self.session.chart().transform();
+        if (t.scale - 1.40625).abs() > 1e-9 {
+            return Err(format!("pinch zoom ended at {}", t.scale));
+        }
+        let drift = t.to_view(page);
+        if (drift.0 - anchor.0).hypot(drift.1 - anchor.1) > 1e-9 {
+            return Err(format!("pinch zoom moved its anchor to {drift:?}"));
         }
         self.replay_fixtures()?;
-        self.animate()
+        self.animate()?;
+        self.navigate()
+    }
+
+    /// M3 on the real clock: back home with `0`, then five 10% zoom samples
+    /// 50 ms apart about one cursor, then three arrow-key scrolls, each
+    /// eased over 200 ms, with frames at about 60 Hz only while the view
+    /// asks. Checks the exact 1.1^5 product, that the document point under
+    /// the cursor stays put, that the view settles on the first frame at or
+    /// after 200 ms past the last sample, and the scroll distance; records
+    /// per-frame times and input latency.
+    fn navigate(&mut self) -> Result<(), String> {
+        let check = |ok: bool, what: String| if ok { Ok(()) } else { Err(what) };
+        self.inject(Event::Key("0"));
+        self.run_frames()?;
+        let home = self.session.chart().transform();
+        check(
+            home.scale == 1. && home.offset == crate::interact::ORIGIN,
+            format!("0 did not return home: {home:?}"),
+        )?;
+        let cursor = self.word_view_point(PRINT_WORD).ok_or("no print word")?;
+        let page = home.to_page(cursor);
+        let mut frames: Vec<u64> = Vec::new();
+        let mut intervals: Vec<u64> = Vec::new();
+        let mut worst_drift: f64 = 0.;
+        let mut last_frame: Option<Duration> = None;
+        let mut before_settle = Duration::ZERO;
+        let mut last_sample = Duration::ZERO;
+        let began = self.now();
+        let mut samples = 0u32;
+        let mut keys = 0u32;
+        let mut zoomed: Option<Duration> = None;
+        loop {
+            while samples < 5 && self.now() - began >= Duration::from_millis(50) * samples {
+                last_sample = self.now();
+                self.inject(Event::Zoom {
+                    anchor: cursor,
+                    factor: 1.1,
+                });
+                samples += 1;
+            }
+            if samples == 5 && zoomed.is_none() && !self.session.wants_frame() {
+                let settled_at = last_frame.ok_or("no zoom frames")?;
+                let due = last_sample + crate::interact::EASE;
+                check(
+                    settled_at >= due && before_settle < due,
+                    format!(
+                        "zoom settled at {settled_at:?}, not the first frame at or after {due:?}"
+                    ),
+                )?;
+                zoomed = Some(settled_at - last_sample);
+                let t = self.session.chart().transform();
+                check(
+                    t.scale == 1.1 * 1.1 * 1.1 * 1.1 * 1.1,
+                    format!("five 10% zooms ended at {}", t.scale),
+                )?;
+                // Then three arrow-key scrolls 30 ms apart.
+                for _ in 0..3 {
+                    self.inject(Event::Key("ArrowDown"));
+                    keys += 1;
+                    std::thread::sleep(Duration::from_millis(30));
+                }
+                last_sample = self.now();
+            }
+            if keys == 3 && !self.session.wants_frame() {
+                break;
+            }
+            if frames.len() > 600 {
+                return Err("the viewport never settled".into());
+            }
+            std::thread::sleep(FRAME_PERIOD);
+            if !self.session.wants_frame() {
+                continue;
+            }
+            let now = self.now();
+            if let Some(prev) = last_frame {
+                intervals.push((now - prev).as_micros() as u64);
+                before_settle = prev;
+            }
+            last_frame = Some(now);
+            let t = Instant::now();
+            self.session.frame(now);
+            self.session.take_redraw();
+            self.paint();
+            frames.push(t.elapsed().as_micros() as u64);
+            if keys == 0 {
+                let v = self.session.chart().transform().to_view(page);
+                worst_drift = worst_drift.max((v.0 - cursor.0).hypot(v.1 - cursor.1));
+            }
+        }
+        let t = self.session.chart().transform();
+        let scale = 1.1 * 1.1 * 1.1 * 1.1 * 1.1;
+        check(
+            t.scale == scale,
+            format!("scrolling changed the scale to {}", t.scale),
+        )?;
+        let below = t.to_view(page);
+        let scrolled = cursor.1 - below.1;
+        check(
+            (scrolled - 3. * crate::interact::SCROLL_STEP).abs() < 1e-9
+                && (below.0 - cursor.0).abs() < 1e-9,
+            format!("three arrow scrolls moved the page by {scrolled}, not 120"),
+        )?;
+        check(
+            worst_drift < 1e-9,
+            format!("the cursor's document point drifted {worst_drift} during the zoom"),
+        )?;
+        let stats = |v: &mut Vec<u64>| {
+            v.sort_unstable();
+            let ms = |i: usize| v.get(i).map_or(0., |&u| u as f64 / 1000.);
+            let n = v.len();
+            format!(
+                "{{\"frames\": {n}, \"min\": {:.2}, \"median\": {:.2}, \"p95\": {:.2}, \"max\": {:.2}}}",
+                ms(0),
+                ms(n / 2),
+                ms(n.saturating_sub(1) * 95 / 100),
+                ms(n.saturating_sub(1))
+            )
+        };
+        self.navigation = Some(format!(
+            "{{\"navigation\": {{\"zoom_samples\": 5, \"scale\": {}, \"anchor_drift\": {worst_drift:e}, \"zoom_settle_after_last_ms\": {:.1}, \"scrolls\": 3, \"scrolled\": {scrolled}, \"frame_ms\": {}, \"frame_interval_ms\": {}}}}}",
+            t.scale,
+            zoomed.unwrap_or_default().as_secs_f64() * 1000.,
+            stats(&mut frames),
+            stats(&mut intervals),
+        ));
+        Ok(())
     }
 
     /// M2 on the real clock: five +100 moves of the motion tile (M) 50 ms
@@ -530,7 +665,9 @@ impl Host {
         for (name, script, expected) in replay::FIXTURES {
             self.session = Session::new(&config(replay::PAGE_WIDTH), &self.book)
                 .map_err(|e| format!("chart: {e}"))?;
-            self.router = PointerRouter::new(Rect(0., 0., replay::VIEW.0, replay::VIEW.1));
+            let view = Rect(0., 0., replay::VIEW.0, replay::VIEW.1);
+            self.session.set_view(view);
+            self.router = PointerRouter::new(view);
             let lines = replay::parse_script(script).map_err(|e| format!("{name}: {e}"))?;
             let mut i = 0;
             while i < lines.len() {
@@ -597,6 +734,9 @@ impl Host {
             ims(ink.len().saturating_sub(1)),
         );
         if let Some(line) = &self.animation {
+            println!("{line}");
+        }
+        if let Some(line) = &self.navigation {
             println!("{line}");
         }
         println!(
@@ -766,35 +906,72 @@ impl ApplicationHandler for Host {
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::KeyboardInput { event, .. } => {
                 let ctrl = self.mods.control_key() || self.mods.super_key();
-                let plain = !(ctrl || self.mods.alt_key() || self.mods.shift_key());
-                if event.state == ElementState::Pressed && !event.repeat {
-                    if let Key::Character(c) = &event.logical_key {
-                        let shift = self.mods.shift_key();
-                        if (plain || ctrl) && self.ink_key(c.as_str(), ctrl, shift) {
-                        } else if plain {
-                            self.send(Event::Key(c.as_str()));
-                        }
+                let alt = self.mods.alt_key();
+                let plain = !(ctrl || alt || self.mods.shift_key());
+                if event.state != ElementState::Pressed {
+                    return;
+                }
+                // Arrows scroll (M3); a held arrow repeats.
+                if let Key::Named(named) = &event.logical_key {
+                    let arrow = match named {
+                        NamedKey::ArrowUp => Some("ArrowUp"),
+                        NamedKey::ArrowDown => Some("ArrowDown"),
+                        NamedKey::ArrowLeft => Some("ArrowLeft"),
+                        NamedKey::ArrowRight => Some("ArrowRight"),
+                        _ => None,
+                    };
+                    if let (Some(k), false) = (arrow, ctrl || alt) {
+                        self.send(Event::Key(k));
+                    }
+                    return;
+                }
+                if event.repeat {
+                    return;
+                }
+                if let Key::Character(c) = &event.logical_key {
+                    let shift = self.mods.shift_key();
+                    if (plain || ctrl) && self.ink_key(c.as_str(), ctrl, shift) {
+                    } else if !(ctrl || alt) {
+                        // Shift is allowed so `+` (Shift+=) reaches the view.
+                        self.send(Event::Key(c.as_str()));
                     }
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let cursor = self.view_point(self.cursor);
                 let scale = self.scale();
-                let (dx, dy) = match delta {
-                    MouseScrollDelta::LineDelta(x, y) => (f64::from(x), f64::from(y)),
-                    MouseScrollDelta::PixelDelta(p) => {
-                        (p.x / scale / WHEEL_PAN_LINE, p.y / scale / WHEEL_PAN_LINE)
+                // Ctrl + wheel zooms about the cursor (fractional for
+                // pixel deltas). A line delta (a mouse notch) scrolls by an
+                // eased step; a pixel delta (trackpad two-finger scroll,
+                // including the OS's own momentum samples) pans at once so
+                // the content follows the fingers.
+                match delta {
+                    MouseScrollDelta::LineDelta(x, y) if !self.mods.control_key() => {
+                        let (x, y) = if self.mods.shift_key() && x == 0. {
+                            (y, 0.)
+                        } else {
+                            (x, y)
+                        };
+                        self.send(Event::Scroll {
+                            delta: Point(
+                                -f64::from(x) * crate::interact::SCROLL_STEP,
+                                -f64::from(y) * crate::interact::SCROLL_STEP,
+                            ),
+                        });
                     }
-                };
-                if self.mods.control_key() {
-                    self.send(Event::Zoom {
+                    MouseScrollDelta::PixelDelta(p) if !self.mods.control_key() => {
+                        self.send(Event::Pan {
+                            delta: Point(p.x / scale, p.y / scale),
+                        });
+                    }
+                    MouseScrollDelta::LineDelta(_, y) => self.send(Event::Zoom {
                         anchor: cursor,
-                        factor: WHEEL_ZOOM_STEP.powf(dy),
-                    });
-                } else {
-                    self.send(Event::Pan {
-                        delta: Point(dx * WHEEL_PAN_LINE, dy * WHEEL_PAN_LINE),
-                    });
+                        factor: WHEEL_ZOOM_STEP.powf(f64::from(y)),
+                    }),
+                    MouseScrollDelta::PixelDelta(p) => self.send(Event::Zoom {
+                        anchor: cursor,
+                        factor: WHEEL_ZOOM_STEP.powf(p.y / scale / WHEEL_PAN_LINE),
+                    }),
                 }
             }
             // Precision pinch (macOS and touch platforms): its own fractional
