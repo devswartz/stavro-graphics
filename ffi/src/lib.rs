@@ -456,11 +456,13 @@ impl Inner {
         let book = bundled::book().map_err(|e| EngineError::Fonts {
             message: e.to_string(),
         })?;
-        let chart = FixtureChart::new(&config(page_width(page, width)?), &book).map_err(|e| {
-            EngineError::Layout {
-                message: e.to_string(),
-            }
-        })?;
+        let mut chart =
+            FixtureChart::new(&config(page_width(page, width)?), &book).map_err(|e| {
+                EngineError::Layout {
+                    message: e.to_string(),
+                }
+            })?;
+        chart.set_view(graphics::Rect(0., 0., width, height));
         Ok(Self {
             book,
             chart,
@@ -490,6 +492,7 @@ impl Inner {
         self.scale = scale;
         self.router
             .set_bounds(graphics::Rect(0., 0., width, height));
+        self.chart.set_view(graphics::Rect(0., 0., width, height));
         Ok(Reply {
             handled: true,
             repaint: changed,
@@ -761,6 +764,32 @@ impl ChartEngine {
         })
     }
 
+    /// A discrete scroll step (non-precise wheel notch, arrow key) in view
+    /// points, positive y toward the end of the document. The demo eases it.
+    pub fn scroll(&self, dx: f64, dy: f64, time: f64) -> Reply {
+        self.input(move |i| {
+            i.dispatch(
+                Event::Scroll {
+                    delta: Point(dx, dy),
+                },
+                time,
+            )
+        })
+    }
+
+    /// A pan gesture ended with a release velocity (view points per
+    /// second, the [ChartEngine::pan] direction): the demo flings.
+    pub fn pan_end(&self, vx: f64, vy: f64, time: f64) -> Reply {
+        self.input(move |i| {
+            i.dispatch(
+                Event::PanEnd {
+                    velocity: Point(vx, vy),
+                },
+                time,
+            )
+        })
+    }
+
     /// Pointer samples (mouse, touch, pen), routed in the given order. A
     /// down inside the view that the chart claims (ink) sets
     /// [Reply::capture]; every later sample of that contact is drawn, also
@@ -852,6 +881,13 @@ impl ChartEngine {
     /// scale, opacity, colour, live contributions, completions).
     pub fn motion_summary(&self) -> String {
         self.call(|i| replay::motion_summary(i.chart.motion()).to_string())
+            .unwrap_or_default()
+    }
+
+    /// The M3 viewport as JSON (displayed and target transform, settled,
+    /// selected word, navigation counts).
+    pub fn viewport_summary(&self) -> String {
+        self.call(|i| replay::viewport_summary(&i.chart).to_string())
             .unwrap_or_default()
     }
 
@@ -956,6 +992,21 @@ pub fn motion_check() -> Result<String, EngineError> {
         message: e.to_string(),
     })?;
     stavro_graphics_demo::motion_check::run(&book)
+        .map(|v| v.to_string())
+        .map_err(|message| EngineError::Layout { message })
+}
+
+/// Run the M3 viewport checks headless on a controlled clock (five 10%
+/// zooms at several frame rates and late frames, continuous input settling,
+/// changing anchors, reversal, scrolling while zoomed, selection and
+/// ink/text/hit agreement mid-animation, fling and catch, idle). Returns the
+/// JSON report; it carries `"pass": true` when every check held.
+#[uniffi::export]
+pub fn viewport_check() -> Result<String, EngineError> {
+    let book = bundled::book().map_err(|e| EngineError::Fonts {
+        message: e.to_string(),
+    })?;
+    stavro_graphics_demo::viewport_check::run(&book)
         .map(|v| v.to_string())
         .map_err(|message| EngineError::Layout { message })
 }

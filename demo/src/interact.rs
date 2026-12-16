@@ -1,32 +1,135 @@
 //! Interaction state shared by the M0 monospace fixture and the real chart:
-//! page transform, zoom policy, selection highlight and its 200 ms fade.
-//! Only the demo knows what these mean; the library sees plain events.
+//! the page viewport and the navigation policy (M3), the selection
+//! highlight and its 200 ms fade. Only the demo knows what these mean; the
+//! library sees plain events and supplies the [Viewport].
+//!
+//! Navigation policy:
+//!
+//! | Input | Effect |
+//! |---|---|
+//! | [Event::Zoom] (Ctrl + wheel, trackpad or touch pinch) | Relative zoom about the sample's anchor, eased over [EASE] (immediate in immediate mode) |
+//! | [Event::Scroll] (wheel notch), arrow keys | Relative scroll, eased over [EASE] (immediate in immediate mode) |
+//! | [Event::Pan] (drag, trackpad two-finger scroll) | Immediate: content follows the fingers |
+//! | [Event::PanEnd] | Inertial pan from the release velocity ([FLING_RATE], [FLING_REST]) |
+//! | `+` / `=`, `-` | Zoom ×1.1 / ÷1.1 about the view centre, eased |
+//! | `0` | Absolute: back to 100% at the page origin, eased |
+//! | `Z` | Absolute and immediate: toggle 100% / 125% (the M0 shortcut) |
+//! | `I` | Switch zoom and scroll between eased and immediate |
+//! | A contact going down while a fling runs | Catches it where it is shown |
+//!
+//! Scale stays within [MIN_SCALE] and [MAX_SCALE]: a zoom that would cross
+//! a limit is shortened to reach it exactly.
+//!
+//! [Event::Zoom]: stavro_graphics::Event::Zoom
+//! [Event::Scroll]: stavro_graphics::Event::Scroll
+//! [Event::Pan]: stavro_graphics::Event::Pan
+//! [Event::PanEnd]: stavro_graphics::Event::PanEnd
 
-use stavro_graphics::{Point, Reply, Transform};
+use stavro_graphics::anim::{AnimationId, Easing, Outcome};
+use stavro_graphics::viewport::Viewport;
+use stavro_graphics::{Point, Rect, Reply, Transform};
 use std::time::Duration;
 
 pub(crate) const ORIGIN: Point = Point(24., 24.);
 const DURATION: Duration = Duration::from_millis(200);
 
+/// How long one eased zoom or scroll sample takes.
+pub const EASE: Duration = Duration::from_millis(200);
+/// The curve of eased zoom and scroll samples.
+pub const EASING: Easing = Easing::EaseOut;
+/// One `+` / `-` key step.
+pub const ZOOM_STEP: f64 = 1.1;
+/// One arrow key step, in view units.
+pub const SCROLL_STEP: f64 = 40.;
+pub const MIN_SCALE: f64 = 0.25;
+pub const MAX_SCALE: f64 = 8.;
+/// Inertial pan deceleration (1/s) and the speed it stops at (units/s).
+pub const FLING_RATE: f64 = 4.;
+pub const FLING_REST: f64 = 20.;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NavCounts {
+    /// Navigation steps started (zooms, scrolls, pans, flings, destinations).
+    pub started: u64,
+    pub finished: u64,
+    pub cancelled: u64,
+}
+
 pub(crate) struct Interaction {
-    pub transform: Transform,
+    pub viewport: Viewport,
+    /// Eased (default) or immediate zoom and scroll.
+    pub eased: bool,
+    /// The view's size in view units, when the host told us.
+    pub view: Option<Rect>,
     pub selected: bool,
     /// Highlight opacity, 0 through 1.
     pub opacity: f64,
     /// Start time and starting opacity of the running fade.
     fade: Option<(Duration, f64)>,
+    fling: Option<AnimationId>,
+    pub counts: NavCounts,
+    /// Set by M3 input (zoom, scroll, navigation keys), so replay summaries
+    /// of the older fixtures stay unchanged.
+    pub navigated: bool,
+    /// The last contact down caught a fling: its tap is not a click.
+    pub caught: bool,
+}
+
+fn handled(redraw: bool, next_frame: bool) -> Reply {
+    Reply {
+        handled: true,
+        redraw,
+        next_frame,
+        capture: false,
+    }
 }
 
 impl Interaction {
     pub fn new() -> Self {
         Self {
-            transform: Transform {
+            viewport: Viewport::new(Transform {
                 offset: ORIGIN,
                 scale: 1.,
-            },
+            }),
+            eased: true,
+            view: None,
             selected: false,
             opacity: 0.,
             fade: None,
+            fling: None,
+            counts: NavCounts::default(),
+            navigated: false,
+            caught: false,
+        }
+    }
+
+    /// The transform displayed at the latest time seen.
+    pub fn transform(&self) -> Transform {
+        self.viewport.transform()
+    }
+
+    /// Jump to `t` with nothing running (print sheet, tests).
+    pub fn place(&mut self, t: Transform) {
+        self.viewport = Viewport::new(t);
+        self.fling = None;
+    }
+
+    /// Bring the viewport to `now` before an input is hit-tested, so every
+    /// hit uses the transform displayed at the input's own time.
+    pub fn sync(&mut self, now: Duration) {
+        let done = self.viewport.advance(now);
+        self.count(&done);
+    }
+
+    fn count(&mut self, done: &[stavro_graphics::anim::Completion]) {
+        for c in done {
+            match c.outcome {
+                Outcome::Cancelled => self.counts.cancelled += 1,
+                _ => self.counts.finished += 1,
+            }
+            if Some(c.id) == self.fling {
+                self.fling = None;
+            }
         }
     }
 
@@ -46,12 +149,7 @@ impl Interaction {
         self.sample(now);
         self.selected = !self.selected;
         self.fade = Some((now, self.opacity));
-        Reply {
-            handled: true,
-            redraw: true,
-            next_frame: true,
-            capture: false,
-        }
+        handled(true, true)
     }
 
     /// Select a different target: the highlight restarts from zero.
@@ -59,71 +157,165 @@ impl Interaction {
         self.selected = true;
         self.opacity = 0.;
         self.fade = Some((now, 0.));
-        Reply {
-            handled: true,
-            redraw: true,
-            next_frame: true,
-            capture: false,
+        handled(true, true)
+    }
+
+    fn duration(&self) -> Duration {
+        if self.eased {
+            EASE
+        } else {
+            Duration::ZERO
+        }
+    }
+
+    fn started(&mut self, id: Option<AnimationId>) -> Reply {
+        match id {
+            Some(_) => {
+                self.counts.started += 1;
+                handled(true, !self.viewport.is_settled())
+            }
+            None => handled(false, !self.viewport.is_settled()),
+        }
+    }
+
+    /// Where keyboard zooms are anchored: the view centre if known.
+    fn centre(&self) -> Point {
+        match self.view {
+            Some(Rect(x, y, w, h)) => Point(x + w / 2., y + h / 2.),
+            None => self.transform().offset,
         }
     }
 
     pub fn key(&mut self, key: &str, now: Duration) -> Reply {
-        if !key.eq_ignore_ascii_case("z") {
-            return Reply::default();
+        self.sync(now);
+        let arrow = |dx: f64, dy: f64| Some(Point(dx * SCROLL_STEP, dy * SCROLL_STEP));
+        let scroll = match key {
+            "ArrowDown" => arrow(0., 1.),
+            "ArrowUp" => arrow(0., -1.),
+            "ArrowRight" => arrow(1., 0.),
+            "ArrowLeft" => arrow(-1., 0.),
+            _ => None,
+        };
+        if let Some(d) = scroll {
+            return self.scroll(d, now);
         }
-        let scale = if self.transform.scale == 1. { 1.25 } else { 1. };
-        self.zoom(self.transform.offset, scale / self.transform.scale, now)
+        match key {
+            "+" | "=" => self.zoom(self.centre(), ZOOM_STEP, now),
+            "-" | "_" => self.zoom(self.centre(), 1. / ZOOM_STEP, now),
+            "0" => {
+                self.navigated = true;
+                let target = Transform {
+                    offset: ORIGIN,
+                    scale: 1.,
+                };
+                let id = self
+                    .viewport
+                    .animate_to(target, now, self.duration(), EASING);
+                self.started(id)
+            }
+            k if k.eq_ignore_ascii_case("i") => {
+                self.navigated = true;
+                self.eased = !self.eased;
+                handled(false, !self.viewport.is_settled())
+            }
+            k if k.eq_ignore_ascii_case("z") => {
+                let t = self.transform();
+                let scale = if t.scale == 1. { 1.25 } else { 1. };
+                let id = self
+                    .viewport
+                    .zoom_to_easy(scale, t.offset, now, Duration::ZERO, EASING);
+                self.started(id)
+            }
+            _ => Reply::default(),
+        }
     }
 
-    /// Scale about `anchor` (view coordinates), keeping its page point fixed.
-    pub fn zoom(&mut self, anchor: Point, factor: f64, _now: Duration) -> Reply {
-        let old = self.transform;
-        let scale = old.scale * factor;
-        if !scale.is_finite() || scale <= 0. {
+    /// Relative zoom about `anchor` (view coordinates), clamped to the scale
+    /// limits; eased unless immediate mode is on.
+    pub fn zoom(&mut self, anchor: Point, factor: f64, now: Duration) -> Reply {
+        if !(factor.is_finite() && factor > 0. && anchor.0.is_finite() && anchor.1.is_finite()) {
             return Reply::default();
         }
-        let p = old.to_page(anchor);
-        let offset = Point(anchor.0 - scale * p.0, anchor.1 - scale * p.1);
-        if !offset.0.is_finite() || !offset.1.is_finite() {
-            return Reply::default();
-        }
-        self.transform = Transform { offset, scale };
-        Reply {
-            handled: true,
-            redraw: old != self.transform,
-            next_frame: false,
-            capture: false,
-        }
+        self.sync(now);
+        self.navigated = true;
+        let target = self.viewport.target().scale;
+        let factor = (target * factor).clamp(MIN_SCALE, MAX_SCALE) / target;
+        let id = self
+            .viewport
+            .zoom_easy(factor, anchor, now, self.duration(), EASING);
+        self.started(id)
     }
 
-    /// Move the page by `delta` view units. Rejects non-finite deltas.
-    pub fn pan(&mut self, delta: Point, _now: Duration) -> Reply {
+    /// A discrete scroll step (wheel notch, arrow key), eased.
+    pub fn scroll(&mut self, delta: Point, now: Duration) -> Reply {
         if !(delta.0.is_finite() && delta.1.is_finite()) {
             return Reply::default();
         }
-        let old = self.transform;
-        self.transform.offset = Point(old.offset.0 + delta.0, old.offset.1 + delta.1);
-        Reply {
-            handled: true,
-            redraw: old != self.transform,
-            next_frame: false,
-            capture: false,
+        self.sync(now);
+        self.navigated = true;
+        let id = self
+            .viewport
+            .scroll_easy(delta, now, self.duration(), EASING);
+        self.started(id)
+    }
+
+    /// Move the page by `delta` view units at once (direct manipulation).
+    pub fn pan(&mut self, delta: Point, now: Duration) -> Reply {
+        if !(delta.0.is_finite() && delta.1.is_finite()) {
+            return Reply::default();
         }
+        self.sync(now);
+        self.caught = false;
+        let id = self.viewport.pan_by(delta, now);
+        self.started(id)
+    }
+
+    /// A released pan: continue it with inertia.
+    pub fn pan_end(&mut self, velocity: Point, now: Duration) -> Reply {
+        if !(velocity.0.is_finite() && velocity.1.is_finite()) {
+            return Reply::default();
+        }
+        self.sync(now);
+        let id = self.viewport.fling(velocity, FLING_RATE, FLING_REST, now);
+        if id.is_some() {
+            self.fling = id;
+        }
+        self.started(id)
+    }
+
+    /// A contact went down: catch a running fling where it is shown.
+    pub fn catch(&mut self, now: Duration) -> bool {
+        self.sync(now);
+        if self.fling.is_none() {
+            return false;
+        }
+        let done = self.viewport.stop(now);
+        self.count(&done);
+        self.fling = None;
+        true
+    }
+
+    /// True while an inertial pan runs.
+    pub fn flinging(&self) -> bool {
+        self.fling.is_some()
     }
 
     pub fn frame(&mut self, now: Duration) -> Reply {
-        let redraw = self.fade.is_some();
+        let moving = !self.viewport.is_settled();
+        self.sync(now);
+        let redraw = self.fade.is_some() || moving;
         self.sample(now);
         Reply {
             handled: false,
             redraw,
-            next_frame: self.fade.is_some(),
+            next_frame: self.animating(),
             capture: false,
         }
     }
 
-    /// True while a fade is running (the host should keep requesting frames).
+    /// True while a fade or a navigation step runs (the host should keep
+    /// requesting frames).
     pub fn animating(&self) -> bool {
-        self.fade.is_some()
+        self.fade.is_some() || !self.viewport.is_settled()
     }
 }

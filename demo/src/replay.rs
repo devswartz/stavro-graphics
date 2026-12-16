@@ -9,6 +9,8 @@
 //! key <key> <ms>
 //! zoom <x> <y> <factor> <ms>
 //! pan <dx> <dy> <ms>
+//! scroll <dx> <dy> <ms>
+//! panend <vx> <vy> <ms>
 //! pointer <id> <mouse|touch|pen> <down|move|up|cancel> <x> <y> <ms> [p=<0..1>] [tilt=<alt>,<az>] [eraser]
 //! predict <id> <ms> <x>,<y> ...
 //! blur <ms>
@@ -39,6 +41,8 @@ pub enum Line {
     Key(String, f64),
     Zoom(Point, f64, f64),
     Pan(Point, f64),
+    Scroll(Point, f64),
+    PanEnd(Point, f64),
     Pointer(PointerSample, f64),
     Predict(PointerId, Vec<Point>, f64),
     Blur(f64),
@@ -114,6 +118,8 @@ impl Line {
                 arity(4).and_then(|()| Ok(Line::Zoom(Point(num(0)?, num(1)?), num(2)?, num(3)?)))
             }
             "pan" => arity(3).and_then(|()| Ok(Line::Pan(Point(num(0)?, num(1)?), num(2)?))),
+            "scroll" => arity(3).and_then(|()| Ok(Line::Scroll(Point(num(0)?, num(1)?), num(2)?))),
+            "panend" => arity(3).and_then(|()| Ok(Line::PanEnd(Point(num(0)?, num(1)?), num(2)?))),
             "blur" => arity(1).and_then(|()| Ok(Line::Blur(num(0)?))),
             "frame" => arity(1).and_then(|()| Ok(Line::Frame(num(0)?))),
             "pointer" => {
@@ -208,6 +214,8 @@ impl Line {
             | Line::Key(_, ms)
             | Line::Zoom(_, _, ms)
             | Line::Pan(_, ms)
+            | Line::Scroll(_, ms)
+            | Line::PanEnd(_, ms)
             | Line::Pointer(_, ms)
             | Line::Predict(_, _, ms)
             | Line::Blur(ms)
@@ -225,6 +233,8 @@ impl fmt::Display for Line {
             Line::Key(k, ms) => write!(f, "key {k} {ms}"),
             Line::Zoom(p, k, ms) => write!(f, "zoom {} {} {k} {ms}", p.0, p.1),
             Line::Pan(d, ms) => write!(f, "pan {} {} {ms}", d.0, d.1),
+            Line::Scroll(d, ms) => write!(f, "scroll {} {} {ms}", d.0, d.1),
+            Line::PanEnd(v, ms) => write!(f, "panend {} {} {ms}", v.0, v.1),
             Line::Blur(ms) => write!(f, "blur {ms}"),
             Line::Frame(ms) => write!(f, "frame {ms}"),
             Line::Pointer(s, ms) => {
@@ -294,6 +304,14 @@ pub fn apply(chart: &mut FixtureChart, router: &mut PointerRouter, line: &Line) 
             time(*ms),
         ),
         Line::Pan(delta, ms) => dispatch(chart, Event::Pan { delta: *delta }, time(*ms)),
+        Line::Scroll(delta, ms) => dispatch(chart, Event::Scroll { delta: *delta }, time(*ms)),
+        Line::PanEnd(velocity, ms) => dispatch(
+            chart,
+            Event::PanEnd {
+                velocity: *velocity,
+            },
+            time(*ms),
+        ),
         Line::Pointer(s, ms) => router.route(chart, *s, time(*ms)),
         Line::Predict(id, pts, ms) => {
             if router.is_claimed(*id) {
@@ -373,7 +391,37 @@ pub fn ink_summary(chart: &FixtureChart) -> serde_json::Value {
     if chart.motion().visible() {
         summary["motion"] = motion_summary(chart.motion());
     }
+    // The M3 viewport, once a replay has navigated it with eased or
+    // inertial input (Z and pan alone keep the older files unchanged).
+    if chart.navigated() {
+        summary["viewport"] = viewport_summary(chart);
+    }
     summary
+}
+
+/// The viewport after a replay: the transform at the last applied time,
+/// where it is heading and how many navigations started, finished and
+/// were cancelled.
+pub fn viewport_summary(chart: &FixtureChart) -> serde_json::Value {
+    let v = chart.viewport();
+    let (t, to) = (v.transform(), v.target());
+    let n = chart.nav_counts();
+    serde_json::json!({
+        "scale": r6(t.scale),
+        "offset": [r3(t.offset.0), r3(t.offset.1)],
+        "target_scale": r6(to.scale),
+        "target_offset": [r3(to.offset.0), r3(to.offset.1)],
+        "settled": v.is_settled(),
+        "selected": chart.selected_word().map(|w| w.text.clone()),
+        "eased": chart.nav_eased(),
+        "started": n.started,
+        "finished": n.finished,
+        "cancelled": n.cancelled,
+    })
+}
+
+fn r6(x: f64) -> f64 {
+    (x * 1e6).round() / 1e6
 }
 
 /// The motion tile's state in page units: what the motion fixture compares.
@@ -407,7 +455,7 @@ pub const LYRIC_SIZE: f64 = 16.;
 
 /// The bundled fixtures: name, script, expected ink. Embedded so a packaged
 /// app can check them with no files beside it.
-pub const FIXTURES: [(&str, &str, &str); 4] = [
+pub const FIXTURES: [(&str, &str, &str); 5] = [
     (
         "pen",
         include_str!("../../assets/replay/pen.txt"),
@@ -428,6 +476,11 @@ pub const FIXTURES: [(&str, &str, &str); 4] = [
         include_str!("../../assets/replay/motion.txt"),
         include_str!("../../assets/replay/motion.ink.json"),
     ),
+    (
+        "viewport",
+        include_str!("../../assets/replay/viewport.txt"),
+        include_str!("../../assets/replay/viewport.ink.json"),
+    ),
 ];
 
 /// A chart and router as the fixtures expect them.
@@ -443,6 +496,8 @@ impl Replayer {
             measure,
         )
         .map_err(|e| e.to_string())?;
+        let mut chart = chart;
+        chart.set_view(stavro_graphics::Rect(0., 0., VIEW.0, VIEW.1));
         Ok(Self {
             chart,
             router: PointerRouter::new(stavro_graphics::Rect(0., 0., VIEW.0, VIEW.1)),

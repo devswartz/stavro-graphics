@@ -749,7 +749,7 @@ impl FixtureChart {
         &self.staff
     }
     pub fn transform(&self) -> stavro_graphics::Transform {
-        self.state.transform
+        self.state.transform()
     }
     pub fn selected_word(&self) -> Option<&Word> {
         self.selected_word
@@ -758,6 +758,65 @@ impl FixtureChart {
     }
     /// True while the fade runs and the host should keep asking for frames.
     /// The M2 motion tile.
+    /// The view's drawing area in view units: rendering then draws only the
+    /// text runs that meet the visible page region (M3). Without it (print
+    /// sheet, tests) everything is drawn. Keyboard zooms anchor at its centre.
+    pub fn set_view(&mut self, view: Rect) {
+        self.state.view = Some(view);
+    }
+
+    /// The page region visible under the displayed transform, if the view
+    /// size is known.
+    pub fn visible_page(&self) -> Option<Rect> {
+        self.state.view.map(|v| self.state.viewport.visible(v))
+    }
+
+    /// Text runs drawn by the next render, and all text runs.
+    pub fn runs_drawn(&self) -> (usize, usize) {
+        let all = self
+            .title
+            .iter()
+            .chain(&self.subtitle)
+            .chain(&self.italic)
+            .chain(&self.bold)
+            .chain(&self.labels)
+            .chain(&self.chords)
+            .chain(&self.lyrics)
+            .chain(&self.music);
+        let vis = self.visible_page();
+        let (mut drawn, mut total) = (0, 0);
+        for run in all {
+            total += 1;
+            drawn += usize::from(vis.is_none_or(|r| run_meets(run, r)));
+        }
+        (drawn, total)
+    }
+
+    /// The viewport (M3): displayed transform, steps and completions.
+    pub fn viewport(&self) -> &stavro_graphics::viewport::Viewport {
+        &self.state.viewport
+    }
+
+    /// Navigation steps started, finished and cancelled so far.
+    pub fn nav_counts(&self) -> crate::interact::NavCounts {
+        self.state.counts.clone()
+    }
+
+    /// True once M3 input (zoom, scroll, navigation keys) has been seen.
+    pub fn navigated(&self) -> bool {
+        self.state.navigated
+    }
+
+    /// True while an inertial pan runs.
+    pub fn flinging(&self) -> bool {
+        self.state.flinging()
+    }
+
+    /// Eased (true) or immediate zoom and scroll.
+    pub fn nav_eased(&self) -> bool {
+        self.state.eased
+    }
+
     pub fn motion(&self) -> &Motion {
         &self.motion
     }
@@ -790,18 +849,18 @@ impl FixtureChart {
             .and_then(|w| w.rects.first().copied())
             .ok_or_else(|| format!("print word {word:?} is not in the chart"))?;
         let [(upper, _), (lower, scale)] = print_placements(self.width, self.height)?;
-        self.state.transform = stavro_graphics::Transform {
+        self.state.place(stavro_graphics::Transform {
             offset: Point(upper.0, upper.1),
             scale: 1.,
-        };
+        });
         View::render(&self, painter);
-        self.state.transform = stavro_graphics::Transform {
+        self.state.place(stavro_graphics::Transform {
             offset: Point(lower.0, lower.1),
             scale,
-        };
+        });
         let click = self
             .state
-            .transform
+            .transform()
             .to_view(Point(target.0 + target.2 / 2., target.1 + target.3 / 2.));
         let t0 = Duration::from_secs(1);
         let reply = self.on_click(click, t0);
@@ -815,6 +874,24 @@ impl FixtureChart {
         View::render(&self, painter);
         Ok(())
     }
+}
+
+/// True if `run` may draw inside page rectangle `r`: its glyph origins
+/// grown by one em on every side (glyph ink stays within that).
+fn run_meets(run: &PlacedRun, r: Rect) -> bool {
+    let Some(first) = run.glyphs.first() else {
+        return false;
+    };
+    let (mut x0, mut y0) = (first.baseline.0, first.baseline.1);
+    let (mut x1, mut y1) = (x0, y0);
+    for g in &run.glyphs {
+        x0 = x0.min(g.baseline.0);
+        x1 = x1.max(g.baseline.0);
+        y0 = y0.min(g.baseline.1);
+        y1 = y1.max(g.baseline.1);
+    }
+    let em = run.size;
+    x1 + em >= r.0 && x0 - em <= r.0 + r.2 && y1 + em >= r.1 && y0 - em <= r.1 + r.3
 }
 
 /// Lyric size used on the Letter print sheet.
@@ -848,7 +925,7 @@ pub fn print_placements(width: f64, height: f64) -> Result<[Placement; 2], Strin
 impl View for FixtureChart {
     fn render(&self, p: &mut dyn Painter) {
         p.save();
-        p.transform(self.state.transform);
+        p.transform(self.state.transform());
         p.fill(Rect(0., 0., self.width, self.height), PAPER);
         p.save();
         p.clip(Rect(
@@ -867,26 +944,42 @@ impl View for FixtureChart {
                 p.fill(*rect, [r, g, b, a]);
             }
         }
+        let vis = self.visible_page();
+        let shown = |run: &PlacedRun| vis.is_none_or(|r| run_meets(run, r));
         for run in &self.title {
-            run.draw(p, INK);
+            if shown(run) {
+                run.draw(p, INK);
+            }
         }
         for run in &self.subtitle {
-            run.draw(p, MUTED);
+            if shown(run) {
+                run.draw(p, MUTED);
+            }
         }
         for run in &self.italic {
-            run.draw(p, INK);
+            if shown(run) {
+                run.draw(p, INK);
+            }
         }
         for run in &self.bold {
-            run.draw(p, INK);
+            if shown(run) {
+                run.draw(p, INK);
+            }
         }
         for run in &self.labels {
-            run.draw(p, MUTED);
+            if shown(run) {
+                run.draw(p, MUTED);
+            }
         }
         for run in &self.chords {
-            run.draw(p, CHORD);
+            if shown(run) {
+                run.draw(p, CHORD);
+            }
         }
         for run in &self.lyrics {
-            run.draw(p, INK);
+            if shown(run) {
+                run.draw(p, INK);
+            }
         }
         let s = &self.staff;
         for i in 0..5u8 {
@@ -894,7 +987,9 @@ impl View for FixtureChart {
             p.line(Point(s.left, y), Point(s.right, y), s.line_thickness, INK);
         }
         for run in &self.music {
-            run.draw(p, INK);
+            if shown(run) {
+                run.draw(p, INK);
+            }
         }
         p.fill(s.quarter.stem, INK);
         p.fill(s.half.stem, INK);
@@ -905,7 +1000,15 @@ impl View for FixtureChart {
     }
 
     fn on_click(&mut self, at: Point, now: Duration) -> Reply {
-        let Some(hit) = self.word_at(self.state.transform.to_page(at)) else {
+        self.state.sync(now);
+        if std::mem::take(&mut self.state.caught) {
+            // The tap that caught an inertial pan only stops it.
+            return Reply {
+                handled: true,
+                ..Reply::default()
+            };
+        }
+        let Some(hit) = self.word_at(self.state.transform().to_page(at)) else {
             return Reply::default();
         };
         if self.selected_word == Some(hit) {
@@ -932,22 +1035,37 @@ impl View for FixtureChart {
         self.state.pan(delta, now)
     }
 
+    fn on_scroll(&mut self, delta: Point, now: Duration) -> Reply {
+        self.state.scroll(delta, now)
+    }
+
+    fn on_pan_end(&mut self, velocity: Point, now: Duration) -> Reply {
+        self.state.pan_end(velocity, now)
+    }
+
     /// Ink in page units, so strokes stay on the same page points at every
     /// zoom. A contact that starts a stroke asks the host to capture it.
     fn on_pointer(&mut self, sample: PointerSample, now: Duration) -> Reply {
+        // Hits use the transform displayed at the sample's own time. A
+        // contact going down catches an inertial pan where it is shown.
+        self.state.sync(now);
+        if sample.phase == stavro_graphics::PointerPhase::Down {
+            self.state.caught = self.state.catch(now);
+        }
         // The tile takes mouse and touch contacts that land on it while
         // the Select tool is active (a pen always writes).
         if self.ink.tool == crate::ink::Tool::Select || self.motion.dragging() {
-            if let Some(r) = self.motion.pointer(sample, self.state.transform, now) {
+            if let Some(r) = self.motion.pointer(sample, self.state.transform(), now) {
                 return r;
             }
         }
-        self.ink.pointer(sample, self.state.transform, now)
+        self.ink.pointer(sample, self.state.transform(), now)
     }
 
     /// Display-only: drawn after the open stroke, never committed.
-    fn on_predicted(&mut self, id: PointerId, points: &[Point], _now: Duration) -> Reply {
-        self.ink.predict(id, points, self.state.transform)
+    fn on_predicted(&mut self, id: PointerId, points: &[Point], now: Duration) -> Reply {
+        self.state.sync(now);
+        self.ink.predict(id, points, self.state.transform())
     }
 
     fn on_frame(&mut self, now: Duration) -> Reply {

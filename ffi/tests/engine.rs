@@ -157,6 +157,13 @@ fn pinch_samples_apply_in_order_with_fractional_factors_and_a_fixed_focal_point(
     .collect();
     let r = e.zoom(samples);
     assert!(r.handled && r.repaint);
+    // M3: each sample eases over 200 ms; the focal point's page point stays.
+    e.frame(100.1);
+    let mid = state(&e);
+    assert!(mid.zoom > 1. && mid.zoom < 1.61051);
+    let pm = page(&mid);
+    assert!((pm.0 - p0.0).abs() < 1e-9 && (pm.1 - p0.1).abs() < 1e-9);
+    e.frame(100. + 13375e-6 + 0.2);
     let s = state(&e);
     assert!((s.zoom - 1.61051).abs() < 1e-9, "{}", s.zoom);
     let p1 = page(&s);
@@ -178,6 +185,8 @@ fn pinch_samples_apply_in_order_with_fractional_factors_and_a_fixed_focal_point(
     };
     a.zoom(vec![s1, s2]);
     b.zoom(vec![s2, s1]);
+    a.frame(1.2);
+    b.frame(1.2);
     assert_ne!(
         (state(&a).offset_x, state(&a).offset_y),
         (state(&b).offset_x, state(&b).offset_y)
@@ -389,7 +398,7 @@ fn bundled_fonts_load_through_the_platform_font_manager() {
 #[test]
 fn bundled_replay_fixtures_match_through_the_engine() {
     let fixtures = replay_fixtures();
-    assert_eq!(fixtures.len(), 4);
+    assert_eq!(fixtures.len(), 5);
     for f in fixtures {
         let e = engine(PageWidth::Fixed { width: 768. }, 816., 640., 1.);
         e.replay(f.script.clone()).expect("replays");

@@ -65,8 +65,9 @@ impl Host {
     pub fn new(width: f64, height: f64, dpr: f64) -> Result<Self, String> {
         check(width, height, dpr)?;
         let book = bundled::book().map_err(|e| format!("bundled fonts: {e}"))?;
-        let chart = FixtureChart::new(&config(page_width(width), LYRIC_SIZE), &book)
+        let mut chart = FixtureChart::new(&config(page_width(width), LYRIC_SIZE), &book)
             .map_err(|e| e.to_string())?;
+        chart.set_view(Rect(0., 0., width, height));
         Ok(Self {
             book,
             chart,
@@ -93,6 +94,7 @@ impl Host {
         self.css = (width, height);
         self.dpr = dpr;
         self.router.set_bounds(Rect(0., 0., width, height));
+        self.chart.set_view(Rect(0., 0., width, height));
         Ok(changed)
     }
 
@@ -192,6 +194,13 @@ mod tests {
         let before = host.chart.transform().to_page(anchor);
         host.input("zoom 300 200 1.1 1300").unwrap();
         host.input("zoom 300 200 1.0227272727 1301").unwrap();
+        // M3: both ease over 200 ms; the anchor holds on every frame.
+        host.frame(1400.);
+        let mid = host.chart.transform();
+        assert!(mid.scale > 1. && mid.scale < 1.125);
+        let p = mid.to_page(anchor);
+        assert!((p.0 - before.0).abs() < 1e-9 && (p.1 - before.1).abs() < 1e-9);
+        assert!(!host.frame(1501.).next_frame);
         let t = host.chart.transform();
         assert!((t.scale - 1.125).abs() < 1e-9);
         let after = t.to_page(anchor);

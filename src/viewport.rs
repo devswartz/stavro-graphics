@@ -102,6 +102,9 @@ pub struct Viewport {
     steps: Vec<Step>,
     progress: Track<f64>,
     now: Duration,
+    /// Completions produced inside an immediate request, reported by the
+    /// next [Viewport::advance] or [Viewport::stop].
+    pending: Vec<Completion>,
 }
 
 fn finite(p: Point) -> bool {
@@ -119,6 +122,7 @@ impl Viewport {
             steps: Vec::new(),
             progress: Track::new(0.),
             now: Duration::ZERO,
+            pending: Vec::new(),
         }
     }
 
@@ -210,7 +214,8 @@ impl Viewport {
         });
         if duration.is_zero() {
             // Immediate: shown now, folded now if nothing runs before it.
-            self.advance(now);
+            let done = self.advance(now);
+            self.pending = done;
         }
         id
     }
@@ -420,8 +425,9 @@ impl Viewport {
     /// Each completion is reported once.
     pub fn advance(&mut self, now: Duration) -> Vec<Completion> {
         let now = self.clock(now);
-        let done = self.progress.advance(now);
-        for c in &done {
+        let mut done = std::mem::take(&mut self.pending);
+        let fresh = self.progress.advance(now);
+        for c in &fresh {
             if let Some(s) = self.steps.iter_mut().find(|s| s.id == c.id) {
                 s.done = Some(match c.outcome {
                     Outcome::Finished => 1.,
@@ -431,7 +437,11 @@ impl Viewport {
                 });
             }
         }
+        done.extend(fresh);
         self.fold();
+        if done.is_empty() {
+            done = Vec::new();
+        }
         done
     }
 
@@ -559,6 +569,11 @@ mod tests {
         assert_eq!(v.transform().scale, 1.1 * 1.1 * 1.1 * 1.1 * 1.1);
         assert!(close(v.to_page(CURSOR), START.to_page(CURSOR), 1e-12));
         assert_eq!(v.capacity(), 0);
+        // Their completions are reported once, by the next advance.
+        let done = v.advance(ms(10));
+        assert_eq!(done.len(), 5);
+        assert!(done.iter().all(|c| c.outcome == Outcome::Finished));
+        assert!(v.advance(ms(20)).is_empty());
     }
 
     /// Continuous input: a pinch-like stream of fractional factors and

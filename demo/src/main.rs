@@ -24,6 +24,9 @@ usage: stavro-graphics-demo                  open the window
        stavro-graphics-demo --motion-check   run the M2 animation checks headless
                                              on a controlled clock, print the
                                              report (exit 1 on any failure)
+       stavro-graphics-demo --viewport-check run the M3 viewport checks headless
+                                             on a controlled clock, print the
+                                             report (exit 1 on any failure)
        stavro-graphics-demo --replay <file>  replay a file headless, print ink
        stavro-graphics-demo --replay-bless <dir>
                                              rewrite <dir>/*.ink.json from
@@ -34,8 +37,11 @@ usage: stavro-graphics-demo                  open the window
                        Prints the two sample regions as JSON on success.
 
 The window is a winit + softbuffer host with software rendering. Click a word
-to select it (200 ms fade), press Z to toggle 100% / 125%, Ctrl + wheel zooms,
-the wheel pans. The toolbar (or keys V P H E, 1-4 colours, [ ] width, S
+to select it (200 ms fade), press Z to toggle 100% / 125%. M3 viewport:
+Ctrl + wheel or a pinch zooms about the pointer, a wheel notch or an arrow key
+scrolls, a trackpad or a drag pans and a released drag flings (a touch catches
+it), + / - zoom about the centre, 0 eases back to 100%, I switches between
+200 ms easing and immediate. The toolbar (or keys V P H E, 1-4 colours, [ ] width, S
 smoothing, Ctrl+Z / Ctrl+Y) picks the ink tool; a pen always writes.
 The M2 motion tile: M / N move it +100 / -100 (presses overlap), R reverses,
 X cancels, T sends it home, B scale, O opacity, C colour, L eased or velocity
@@ -56,6 +62,7 @@ fn main() -> ExitCode {
         },
         [flag] if flag == "--replay-check" => replay_check(),
         [flag] if flag == "--motion-check" => motion_check(),
+        [flag] if flag == "--viewport-check" => viewport_check(),
         [flag, path] if flag == "--replay" => replay_file(path),
         [flag, dir] if flag == "--replay-bless" => replay_bless(dir),
         #[cfg(feature = "window")]
@@ -98,6 +105,19 @@ fn motion_check() -> ExitCode {
         }
         Err(e) => {
             eprintln!("stavro-graphics-demo: motion check failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn viewport_check() -> ExitCode {
+    match book().and_then(|b| stavro_graphics_demo::viewport_check::run(&b)) {
+        Ok(report) => {
+            println!("{report}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("stavro-graphics-demo: viewport check failed: {e}");
             ExitCode::FAILURE
         }
     }

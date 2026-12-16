@@ -1,0 +1,27 @@
+{
+  "can_redo": false,
+  "can_undo": false,
+  "open": false,
+  "smoothing": false,
+  "strokes": [],
+  "tool": "select",
+  "viewport": {
+    "cancelled": 1,
+    "eased": false,
+    "finished": 40,
+    "offset": [
+      -14.4,
+      38.4
+    ],
+    "scale": 1.1,
+    "selected": "is",
+    "settled": true,
+    "started": 41,
+    "target_offset": [
+      -14.4,
+      38.4
+    ],
+    "target_scale": 1.1
+  },
+  "zoom": 1.1
+}

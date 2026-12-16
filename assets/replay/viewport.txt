@@ -1,0 +1,176 @@
+# M3 viewport fixture: replayed on every target through its own input path.
+# View 816 x 640 at 100%, Select tool. 200 ms ease-out navigation.
+control select 0
+# 1. Five 10% zoom-ins at the cursor (477, 423), over "lamp" (page 453, 399),
+#    one every 50 ms, 60 Hz frames. Settles at 1.1^5 = 161.051% 200 ms after
+#    the last sample; a click mid-zoom at the cursor selects "lamp".
+zoom 477 423 1.1 0
+frame 0.0
+frame 16.667
+frame 33.333
+zoom 477 423 1.1 50
+frame 50.0
+frame 66.667
+frame 83.333
+zoom 477 423 1.1 100
+frame 100.0
+frame 116.667
+click 477 423 120
+frame 133.333
+zoom 477 423 1.1 150
+frame 150.0
+frame 166.667
+frame 183.333
+zoom 477 423 1.1 200
+frame 200.0
+frame 216.667
+frame 233.333
+frame 250.0
+frame 266.667
+frame 283.333
+frame 300.0
+frame 316.667
+frame 333.333
+frame 350.0
+frame 366.667
+frame 383.333
+frame 400.0
+frame 416.667
+frame 433.333
+frame 450.0
+# 2. Three wheel notches down while zoomed, then a click mid-scroll selects
+#    the word shown under the pointer at that moment: "is" (page 483, 397);
+#    under the scroll's destination the same point is between lines.
+scroll 0 40 500
+frame 500.0
+frame 516.667
+scroll 0 40 530
+frame 530.0
+frame 546.667
+scroll 0 40 560
+frame 560.0
+frame 576.667
+click 525 360 600
+frame 600.0
+frame 616.667
+frame 633.333
+frame 650.0
+frame 666.667
+frame 683.333
+frame 700.0
+frame 716.667
+frame 733.333
+frame 750.0
+frame 766.667
+frame 783.333
+frame 800.0
+# 3. Two-finger pinch out about a moving midpoint (touch, unclaimed).
+pointer 21 touch down 300 400 900
+pointer 22 touch down 500 400 905
+pointer 22 touch move 510 401 913
+pointer 21 touch move 294 400 917
+frame 917
+pointer 22 touch move 520 402 921
+pointer 21 touch move 288 400 925
+frame 925
+pointer 22 touch move 530 403 929
+pointer 21 touch move 282 400 933
+frame 933
+pointer 22 touch move 540 404 937
+pointer 21 touch move 276 400 941
+frame 941
+pointer 22 touch move 550 405 945
+pointer 21 touch move 270 400 949
+frame 949
+pointer 22 touch up 550 405 960
+pointer 21 touch up 270 400 962
+frame 962.0
+frame 978.667
+frame 995.333
+frame 1012.0
+frame 1028.667
+frame 1045.333
+frame 1062.0
+frame 1078.667
+frame 1095.333
+frame 1112.0
+frame 1128.667
+frame 1145.333
+frame 1162.0
+frame 1178.667
+frame 1195.333
+# 4. A one-finger throw flings the page; a touch at 1400 ms catches it.
+pointer 23 touch down 400 500 1250
+pointer 23 touch move 400 485 1260
+pointer 23 touch move 400 470 1270
+pointer 23 touch move 400 455 1280
+pointer 23 touch move 400 440 1290
+pointer 23 touch move 400 425 1300
+pointer 23 touch move 400 410 1310
+pointer 23 touch up 400 410 1316
+frame 1316.0
+frame 1332.667
+frame 1349.333
+frame 1366.0
+frame 1382.667
+frame 1399.333
+pointer 24 touch down 600 600 1405
+pointer 24 touch up 600 600 1410
+frame 1410.0
+frame 1426.667
+frame 1443.333
+# 5. Reverse: zoom out twice at a new anchor while easing back in.
+zoom 200 200 1.25 1500
+frame 1500.0
+frame 1516.667
+frame 1533.333
+frame 1550.0
+zoom 600 500 0.8 1560
+zoom 600 500 0.8 1580
+frame 1580.0
+frame 1596.667
+frame 1613.333
+frame 1630.0
+frame 1646.667
+frame 1663.333
+frame 1680.0
+frame 1696.667
+frame 1713.333
+frame 1730.0
+frame 1746.667
+frame 1763.333
+frame 1780.0
+frame 1796.667
+# 6. Key 0 eases back to 100% from the displayed state; a scroll midway adds.
+key 0 1900
+frame 1900.0
+frame 1916.667
+frame 1933.333
+frame 1950.0
+frame 1966.667
+frame 1983.333
+frame 2000.0
+scroll 0 -40 2000
+frame 2000.0
+frame 2016.667
+frame 2033.333
+frame 2050.0
+frame 2066.667
+frame 2083.333
+frame 2100.0
+frame 2116.667
+frame 2133.333
+frame 2150.0
+frame 2166.667
+frame 2183.333
+frame 2200.0
+frame 2216.667
+frame 2233.333
+frame 2250.0
+frame 2266.667
+frame 2283.333
+frame 2300.0
+# 7. Immediate mode (I): a zoom applies at once.
+key i 2400
+zoom 408 320 1.1 2410
+frame 2420

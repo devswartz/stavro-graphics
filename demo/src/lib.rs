@@ -13,12 +13,13 @@ pub mod chart;
 pub mod export;
 pub mod host;
 pub mod ink;
-mod interact;
+pub mod interact;
 pub mod motion;
 pub mod motion_check;
 pub mod pointers;
 pub mod replay;
 pub mod toolbar;
+pub mod viewport_check;
 #[cfg(feature = "window")]
 pub mod window;
 use interact::Interaction;
@@ -81,7 +82,7 @@ impl ChartView {
 
     /// The current page-to-view transform.
     pub fn transform(&self) -> Transform {
-        self.state.transform
+        self.state.transform()
     }
 
     /// Draw both reference states through the normal View implementation.
@@ -92,7 +93,7 @@ impl ChartView {
             (Point(96., 114.), 1., false),
             (Point(43.5, 428.), 1.25, true),
         ] {
-            self.state.transform = Transform { offset, scale };
+            self.state.place(Transform { offset, scale });
             self.state.selected = selected;
             self.state.opacity = if selected { 1. } else { 0. };
             graphics::View::render(&self, painter);
@@ -103,7 +104,7 @@ impl ChartView {
 impl graphics::View for ChartView {
     fn render(&self, painter: &mut dyn graphics::Painter) {
         painter.save();
-        painter.transform(self.state.transform);
+        painter.transform(self.state.transform());
         painter.fill(Rect(0., 0., 420., 200.), [255, 253, 248, 255]);
         painter.save();
         painter.clip(Rect(48., 44., 324., 8.));
@@ -122,7 +123,8 @@ impl graphics::View for ChartView {
     }
 
     fn on_click(&mut self, at: Point, now: Duration) -> Reply {
-        if !self.word.contains(self.state.transform.to_page(at)) {
+        self.state.sync(now);
+        if !self.word.contains(self.state.transform().to_page(at)) {
             return Reply::default();
         }
         self.state.toggle(now)
@@ -134,6 +136,18 @@ impl graphics::View for ChartView {
 
     fn on_zoom(&mut self, anchor: Point, factor: f64, now: Duration) -> Reply {
         self.state.zoom(anchor, factor, now)
+    }
+
+    fn on_scroll(&mut self, delta: Point, now: Duration) -> Reply {
+        self.state.scroll(delta, now)
+    }
+
+    fn on_pan(&mut self, delta: Point, now: Duration) -> Reply {
+        self.state.pan(delta, now)
+    }
+
+    fn on_pan_end(&mut self, velocity: Point, now: Duration) -> Reply {
+        self.state.pan_end(velocity, now)
     }
 
     fn on_frame(&mut self, now: Duration) -> Reply {

@@ -4,6 +4,7 @@ use stavro_graphics as graphics;
 
 use graphics::recording::{self, MonospaceMeasure, Op};
 use graphics::{dispatch, Event, FontId, Point, Rect, Reply, Rgba, TextError, Transform};
+use stavro_graphics_demo::interact::EASE;
 use stavro_graphics_demo::ChartView;
 use std::time::Duration;
 
@@ -143,12 +144,23 @@ fn optional_gesture_preserves_a_fractional_factor_and_its_anchor() {
         anchor,
         factor: 1.125,
     };
-    assert!(send(&mut v, zoom, 0).redraw);
+    // M3: the zoom eases over 200 ms about its anchor; the anchor's page
+    // point stays put on every frame and the factor lands exactly.
+    let r = send(&mut v, zoom, 0);
+    assert!(r.redraw && r.next_frame);
+    for ms in [16, 100, 183] {
+        send(&mut v, Event::Frame, ms);
+        let mid = transform(&v);
+        assert!(mid.scale > 1. && mid.scale < 1.125);
+        let p = mid.to_page(anchor);
+        assert!((p.0 - 228.).abs() < 1e-9 && (p.1 - 124.).abs() < 1e-9);
+    }
+    assert!(!send(&mut v, Event::Frame, 200).next_frame);
     let tx = transform(&v);
     assert_eq!(tx.scale, 1.125);
     assert_eq!(tx.to_page(anchor), Point(228., 124.));
     assert_eq!(tx.to_view(Point(228., 124.)), anchor);
-    assert!(send(&mut v, Event::Click(anchor), 1).handled);
+    assert!(send(&mut v, Event::Click(anchor), 201).handled);
 }
 
 #[test]
@@ -361,6 +373,9 @@ fn zoom_samples_keep_order_time_precision_and_anchor_between_repaints() {
             self.seen.push((now, at, factor));
             self.chart.on_zoom(at, factor, now)
         }
+        fn on_frame(&mut self, now: Duration) -> Reply {
+            self.chart.on_frame(now)
+        }
     }
 
     let mut trace = Trace {
@@ -386,7 +401,13 @@ fn zoom_samples_keep_order_time_precision_and_anchor_between_repaints() {
     }
     assert_eq!(trace.seen, samples);
     assert!(pending);
-    // Read the resulting transform from one render after all five events.
+    // Read the resulting transform from one render after all five events
+    // have eased in (M3: 200 ms after the last sample).
+    dispatch(
+        &mut trace,
+        Event::Frame,
+        Duration::from_micros(13375) + EASE,
+    );
     let tx = transform(&trace.chart);
     assert!((tx.scale - 1.61051).abs() < 1e-12);
     let Point(x, y) = tx.to_view(Point(228.5, 124.25));

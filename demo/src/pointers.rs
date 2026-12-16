@@ -3,7 +3,8 @@
 //! host-side bookkeeping that acts on it, kept here so it is tested once.
 
 use stavro_graphics::{
-    dispatch, Event, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect, Reply, View,
+    dispatch, Event, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect, Reply,
+    VelocityTracker, View,
 };
 use std::time::Duration;
 
@@ -11,7 +12,7 @@ use std::time::Duration;
 /// a tap (a click) when it lifts.
 pub const TAP_SLOP: f64 = 4.;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Track {
     id: PointerId,
     kind: PointerKind,
@@ -19,6 +20,11 @@ struct Track {
     start: Point,
     last: Point,
     moved: bool,
+    /// Pan velocity of an unclaimed single contact, from its timestamps.
+    velocity: VelocityTracker,
+    /// Shared the screen with another contact: once alone again it neither
+    /// taps, pans nor flings.
+    pinched: bool,
 }
 
 /// The capture rule every host shares.
@@ -31,8 +37,13 @@ struct Track {
 /// - An unclaimed contact keeps the host's ordinary behaviour: a single
 ///   contact that lifts within [TAP_SLOP] of where it went down, inside the
 ///   bounds, is an [Event::Click]; a single dragged contact pans
-///   ([Event::Pan]). Further samples of an unclaimed contact are not sent to
-///   the view. A host whose native gestures already do this (UIKit
+///   ([Event::Pan]) and, when it lifts, ends the pan with its release
+///   velocity ([Event::PanEnd], from a [VelocityTracker] over the sample
+///   timestamps). Two unclaimed contacts pinch: each move pans by the
+///   midpoint's movement and zooms about the new midpoint by the change in
+///   their distance ([Event::Zoom]); one of them lifting ends the pinch
+///   (the other does not start panning). Further samples of an unclaimed
+///   contact are not sent to the view. A host whose native gestures already do this (UIKit
 ///   recognizers) can turn the fallback off.
 /// - [PointerRouter::cancel_all] cancels every claimed contact (focus loss,
 ///   the window hidden) so no stroke is left open.
@@ -100,6 +111,8 @@ impl PointerRouter {
                     return Reply::default();
                 }
                 let reply = dispatch(view, Event::Pointer(sample), now);
+                let mut velocity = VelocityTracker::new();
+                velocity.push(sample.at, now);
                 self.active.push(Track {
                     id: sample.id,
                     kind: sample.kind,
@@ -107,7 +120,18 @@ impl PointerRouter {
                     start: sample.at,
                     last: sample.at,
                     moved: false,
+                    velocity,
+                    pinched: false,
                 });
+                if self.active.len() > 1 {
+                    // A contact that ever shared the screen is part of a
+                    // gesture (a pinch, or a second finger on a stroke): it
+                    // no longer taps, pans alone or flings.
+                    for t in self.active.iter_mut().filter(|t| !t.claimed) {
+                        t.moved = true;
+                        t.pinched = true;
+                    }
+                }
                 reply
             }
             (_, None) => Reply::default(),
@@ -119,7 +143,7 @@ impl PointerRouter {
                 let track = if ends {
                     self.active.remove(i)
                 } else {
-                    self.active[i]
+                    self.active[i].clone()
                 };
                 if track.claimed {
                     if !ends {
@@ -140,7 +164,10 @@ impl PointerRouter {
         sample: PointerSample,
         now: Duration,
     ) -> Reply {
-        let single = self.active.iter().all(|t| t.id == track.id);
+        let others: Vec<usize> = (0..self.active.len())
+            .filter(|&j| self.active[j].id != track.id)
+            .collect();
+        let single = others.is_empty();
         let far = {
             let (dx, dy) = (sample.at.0 - track.start.0, sample.at.1 - track.start.1);
             dx.hypot(dy) > TAP_SLOP
@@ -148,20 +175,44 @@ impl PointerRouter {
         match sample.phase {
             PointerPhase::Move => {
                 let moved = track.moved || far;
+                // The partner of a two-finger pinch: the one other
+                // unclaimed contact.
+                let partner = match others[..] {
+                    [j] if !self.active[j].claimed => Some(self.active[j].last),
+                    _ => None,
+                };
                 let t = &mut self.active[i];
                 t.moved = moved;
                 let delta = Point(sample.at.0 - t.last.0, sample.at.1 - t.last.1);
+                let before = t.last;
                 t.last = sample.at;
-                if self.fallback && moved && single && delta != Point(0., 0.) {
+                t.velocity.push(sample.at, now);
+                if !self.fallback || delta == Point(0., 0.) {
+                    return Reply::default();
+                }
+                if let Some(q) = partner {
+                    return pinch(view, before, sample.at, q, now);
+                }
+                if moved && single && !track.pinched {
                     dispatch(view, Event::Pan { delta }, now)
                 } else {
                     Reply::default()
                 }
             }
             PointerPhase::Up => {
-                let tap = !(track.moved || far) && self.bounds.contains(sample.at);
+                let tap = !(track.moved || far || track.pinched) && self.bounds.contains(sample.at);
                 if self.fallback && tap && single {
                     dispatch(view, Event::Click(sample.at), now)
+                } else if self.fallback && single && !track.pinched && (track.moved || far) {
+                    let mut v = track.velocity;
+                    v.push(sample.at, now);
+                    dispatch(
+                        view,
+                        Event::PanEnd {
+                            velocity: v.velocity(),
+                        },
+                        now,
+                    )
                 } else {
                     Reply::default()
                 }
@@ -183,6 +234,32 @@ impl PointerRouter {
         }
         merged
     }
+}
+
+/// One finger of a pinch moved from `from` to `to` while the other stays
+/// at `other`: pan by the midpoint's movement, then zoom about the new
+/// midpoint by the ratio of the distances.
+fn pinch(view: &mut dyn View, from: Point, to: Point, other: Point, now: Duration) -> Reply {
+    let mid = |a: Point| Point((a.0 + other.0) / 2., (a.1 + other.1) / 2.);
+    let dist = |a: Point| (a.0 - other.0).hypot(a.1 - other.1);
+    let (m0, m1) = (mid(from), mid(to));
+    let mut reply = Reply::default();
+    let delta = Point(m1.0 - m0.0, m1.1 - m0.1);
+    if delta != Point(0., 0.) {
+        reply = reply.merge(dispatch(view, Event::Pan { delta }, now));
+    }
+    let (d0, d1) = (dist(from), dist(to));
+    if d0 > 1e-6 && d1 > 1e-6 && d0 != d1 {
+        reply = reply.merge(dispatch(
+            view,
+            Event::Zoom {
+                anchor: m1,
+                factor: d1 / d0,
+            },
+            now,
+        ));
+    }
+    reply
 }
 
 #[cfg(test)]
@@ -212,6 +289,15 @@ mod tests {
         }
         fn on_pan(&mut self, d: Point, _: Duration) -> Reply {
             self.seen.push(format!("pan {} {}", d.0, d.1));
+            Reply::default()
+        }
+        fn on_pan_end(&mut self, v: Point, _: Duration) -> Reply {
+            self.seen
+                .push(format!("panend {} {}", v.0.round(), v.1.round()));
+            Reply::default()
+        }
+        fn on_zoom(&mut self, at: Point, f: f64, _: Duration) -> Reply {
+            self.seen.push(format!("zoom {} {} {}", at.0, at.1, f));
             Reply::default()
         }
     }
@@ -267,8 +353,57 @@ mod tests {
                 "click 12 11",
                 "2 Down 10 10",
                 "pan 10 0",
-                "pan 5 2"
+                "pan 5 2",
+                "panend 0 0"
             ]
+        );
+    }
+
+    fn at(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn a_released_pan_carries_its_velocity() {
+        let mut r = PointerRouter::new(Rect(0., 0., 400., 400.));
+        let mut v = Log::default();
+        r.route(&mut v, s(1, PointerPhase::Down, 100., 100.), at(0));
+        for i in 1..=5u32 {
+            let x = 100. + 10. * f64::from(i);
+            r.route(
+                &mut v,
+                s(1, PointerPhase::Move, x, 100.),
+                at(u64::from(i) * 10),
+            );
+        }
+        r.route(&mut v, s(1, PointerPhase::Up, 160., 100.), at(60));
+        assert_eq!(v.seen.last().unwrap(), "panend 1000 0", "{:?}", v.seen);
+    }
+
+    #[test]
+    fn two_unclaimed_contacts_pinch_about_their_midpoint() {
+        let mut r = PointerRouter::new(Rect(0., 0., 400., 400.));
+        let mut v = Log::default();
+        r.route(&mut v, s(1, PointerPhase::Down, 100., 100.), at(0));
+        r.route(&mut v, s(2, PointerPhase::Down, 200., 100.), at(5));
+        // Finger 2 moves out: distance 100 -> 150, midpoint 150 -> 175.
+        r.route(&mut v, s(2, PointerPhase::Move, 250., 100.), at(10));
+        // Finger 1 moves in step: distance 150 -> 160, midpoint 175 -> 180.
+        r.route(&mut v, s(1, PointerPhase::Move, 110., 100.), at(20));
+        r.route(&mut v, s(2, PointerPhase::Up, 250., 100.), at(30));
+        // The remaining finger neither taps nor flings.
+        r.route(&mut v, s(1, PointerPhase::Move, 112., 100.), at(40));
+        r.route(&mut v, s(1, PointerPhase::Up, 112., 100.), at(50));
+        assert_eq!(
+            v.seen,
+            [
+                "1 Down 100 100",
+                "2 Down 200 100",
+                "pan 25 0",
+                "zoom 175 100 1.5",
+                "pan 5 0",
+                "zoom 180 100 0.9333333333333333",
+            ],
         );
     }
 

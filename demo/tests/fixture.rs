@@ -345,6 +345,9 @@ impl View for Trace {
         self.log.push((factor, anchor, now));
         self.chart.on_zoom(anchor, factor, now)
     }
+    fn on_frame(&mut self, now: Duration) -> stavro_graphics::Reply {
+        self.chart.on_frame(now)
+    }
 }
 
 #[test]
@@ -379,6 +382,14 @@ fn zoom_samples_arrive_in_order_and_keep_the_anchor_fixed() {
         assert_eq!(*f, 1.1_f64.powf(steps));
         assert_eq!(*a, anchor);
     }
+    // M3: each sample eases over 200 ms about its own anchor; the anchor's
+    // page point stays put meanwhile and all five land 200 ms after the last.
+    dispatch(&mut t, Event::Frame, Duration::from_micros(100_000));
+    let mid = t.chart.transform();
+    assert!(mid.scale > 1. && mid.scale < 1.61051);
+    let back = mid.to_page(anchor);
+    assert!((back.0 - page.0).abs() < 1e-9 && (back.1 - page.1).abs() < 1e-9);
+    dispatch(&mut t, Event::Frame, Duration::from_micros(213_375));
     let tx = t.chart.transform();
     assert!((tx.scale - 1.61051).abs() < 1e-9, "{}", tx.scale);
     let back = tx.to_page(anchor);
