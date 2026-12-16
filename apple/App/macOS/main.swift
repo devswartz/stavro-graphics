@@ -8,6 +8,9 @@
 //   ... --replay-check
 // replays the bundled ink recordings through the engine (the same check every
 // target runs) and prints one line per fixture; exit 1 on any difference.
+//   ... --motion-check
+// runs the M2 animation checks headless and prints the JSON report; exit 1
+// on any failure.
 
 import AppKit
 import StavroGraphicsKit
@@ -36,6 +39,16 @@ if args.contains("--replay-check") {
         exit(0)
     } catch {
         FileHandle.standardError.write(Data("replay check failed: \(error)\n".utf8))
+        exit(1)
+    }
+}
+
+if args.contains("--motion-check") {
+    do {
+        print(try MotionCheck.run())
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data("motion check failed: \(error)\n".utf8))
         exit(1)
     }
 }

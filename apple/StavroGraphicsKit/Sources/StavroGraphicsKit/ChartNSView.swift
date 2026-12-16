@@ -164,6 +164,10 @@ public final class ChartNSView: NSView {
                       chars, command: mods.contains(.command), shift: event.modifierFlags.contains(.shift)
                   ).handled {
             return
+        } else if mods.isEmpty, !event.modifierFlags.contains(.shift), !event.isARepeat, chars.count == 1,
+                  controller.key(chars, time: event.timestamp).handled {
+            // The demo's own keys (the M2 motion tile: M N R X T B O C L).
+            return
         } else {
             super.keyDown(with: event)
         }

@@ -528,3 +528,10 @@ fn pen_and_no_pen_paths_predictions_cancel_and_shortcuts() {
     assert_eq!(Some(&state(&e).pen_width), pen_widths().last());
     assert!(!e.shortcut("q".into(), false, false).handled);
 }
+
+#[test]
+fn motion_check_passes_through_the_ffi() {
+    let report = stavro_graphics_ffi::motion_check().expect("motion check");
+    let v: serde_json::Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(v["pass"], true, "{report}");
+}

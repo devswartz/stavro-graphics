@@ -683,6 +683,12 @@ public protocol ChartEngineProtocol: AnyObject, Sendable {
     func key(key: String, time: Double)  -> Reply
     
     /**
+     * The M2 motion tile's state as JSON (position relative to home,
+     * scale, opacity, colour, live contributions, completions).
+     */
+    func motionSummary()  -> String
+    
+    /**
      * Move the page by a view-point delta (drag, pan gesture, scroll).
      */
     func pan(dx: Double, dy: Double, time: Double)  -> Reply
@@ -909,6 +915,19 @@ open func key(key: String, time: Double) -> Reply  {
             self.uniffiCloneHandle(),
         FfiConverterString.lower(key),
         FfiConverterDouble.lower(time),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The M2 motion tile's state as JSON (position relative to home,
+     * scale, opacity, colour, live contributions, completions).
+     */
+open func motionSummary() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_motion_summary(
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -3028,6 +3047,19 @@ public func libraryVersion() -> String  {
 })
 }
 /**
+ * Run the M2 animation acceptance checks headless (controlled clock: five
+ * overlapping moves at several frame rates and late frames, reversed input,
+ * a long burst, property changes and drag/release/catch). Returns the JSON
+ * report; it carries `"pass": true` when every check held.
+ */
+public func motionCheck()throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeEngineError_lift) {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_func_motion_check(uniffiCallStatus
+    )
+})
+}
+/**
  * Pen colours the controls offer.
  */
 public func penPalette() -> [InkColor]  {
@@ -3084,6 +3116,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_stavro_graphics_ffi_checksum_func_library_version() != 29291) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_stavro_graphics_ffi_checksum_func_motion_check() != 4864) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_stavro_graphics_ffi_checksum_func_pen_palette() != 61462) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3112,6 +3147,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_key() != 38979) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_motion_summary() != 6390) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_pan() != 40557) {

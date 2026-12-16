@@ -260,6 +260,10 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
             } else if key.modifierFlags.intersection([.control, .alternate]).isEmpty,
                       controller.shortcut(chars, command: command, shift: shift).handled {
                 handled = true
+            } else if key.modifierFlags.intersection([.command, .control, .alternate, .shift]).isEmpty,
+                      chars.count == 1, controller.key(chars, time: press.timestamp).handled {
+                // The demo's own keys (the M2 motion tile: M N R X T B O C L).
+                handled = true
             }
         }
         if !handled { super.pressesBegan(presses, with: event) }

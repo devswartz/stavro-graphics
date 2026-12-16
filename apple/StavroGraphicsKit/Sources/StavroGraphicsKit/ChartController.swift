@@ -204,6 +204,11 @@ public final class ChartController {
         try? engine.state()
     }
 
+    /// The M2 motion tile as JSON (see `ChartEngine.motionSummary`).
+    public func motionSummary() -> String {
+        engine.motionSummary()
+    }
+
     // MARK: Private
 
     @discardableResult
@@ -240,6 +245,20 @@ public enum ReplayCheck {
             }
             return "replay \(f.name): ok"
         }
+    }
+}
+
+/// The M2 animation acceptance checks, run headless through the engine
+/// with a controlled clock (the same checks every target runs).
+public enum MotionCheck {
+    /// The JSON report; throws unless every check passed.
+    public static func run() throws -> String {
+        let report = try motionCheck()
+        guard let data = report.data(using: .utf8),
+              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              json["pass"] as? Bool == true
+        else { throw EngineError.Layout(message: "motion check failed: \(report)") }
+        return report
     }
 }
 

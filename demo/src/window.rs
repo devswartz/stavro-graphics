@@ -113,6 +113,8 @@ struct Host {
     /// bursts, and ink draw times.
     ink_latency_us: Vec<u64>,
     replays: Vec<String>,
+    /// The M2 animation segment's JSON line.
+    animation: Option<String>,
     phase: Phase,
     smoke: bool,
     /// Smoke mode: microseconds from an injected input event to its frame
@@ -146,6 +148,7 @@ impl Host {
             record: None,
             ink_latency_us: Vec::new(),
             replays: Vec::new(),
+            animation: None,
             phase: Phase::Interactive,
             smoke,
             latency_us: Vec::new(),
@@ -416,7 +419,102 @@ impl Host {
         if (scale - 1.40625).abs() > 1e-9 {
             return Err(format!("pinch zoom ended at {scale}"));
         }
-        self.replay_fixtures()
+        self.replay_fixtures()?;
+        self.animate()
+    }
+
+    /// M2 on the real clock: five +100 moves of the motion tile (M) 50 ms
+    /// apart, each 200 ms, with frames at about 60 Hz only while the view
+    /// asks. Checks the exact +500 sum, that the tile settles on the first
+    /// frame at or after the last finish time, that finished contributions
+    /// were folded and freed and completion fired five times; records the
+    /// per-frame times.
+    fn animate(&mut self) -> Result<(), String> {
+        let motion = self.session.chart().motion();
+        let start = motion.settled_position().0;
+        let done = motion.completions().finished;
+        let began = self.now();
+        let mut presses = 0u32;
+        let mut frames: Vec<u64> = Vec::new();
+        let mut intervals: Vec<u64> = Vec::new();
+        let mut last_frame: Option<Duration> = None;
+        let mut before_settle = Duration::ZERO;
+        loop {
+            while presses < 5 && self.now() - began >= Duration::from_millis(50) * presses {
+                if !self.inject(Event::Key("m")).handled {
+                    return Err("the motion tile ignored M".into());
+                }
+                presses += 1;
+            }
+            if presses == 5 && !self.session.wants_frame() {
+                break;
+            }
+            if frames.len() > 600 {
+                return Err("the motion tile never settled".into());
+            }
+            std::thread::sleep(FRAME_PERIOD);
+            if !self.session.wants_frame() {
+                continue;
+            }
+            let now = self.now();
+            if let Some(prev) = last_frame {
+                intervals.push((now - prev).as_micros() as u64);
+                before_settle = prev;
+            }
+            last_frame = Some(now);
+            let t = Instant::now();
+            self.session.frame(now);
+            self.session.take_redraw();
+            self.paint();
+            frames.push(t.elapsed().as_micros() as u64);
+        }
+        let motion = self.session.chart().motion();
+        let moved = motion.position().0 - start;
+        let end = motion.last_end().ok_or("no motion finish time")?;
+        let settled_at = last_frame.ok_or("no animation frames")?;
+        let check = |ok: bool, what: String| if ok { Ok(()) } else { Err(what) };
+        check(
+            moved == 500.,
+            format!("five +100 moves summed to {moved}, not 500"),
+        )?;
+        check(
+            motion.settled_position().0 == motion.position().0,
+            "the presented position is not the settled one".into(),
+        )?;
+        check(
+            settled_at >= end && before_settle < end,
+            format!("settled at {settled_at:?}, not the first frame at or after {end:?}"),
+        )?;
+        check(
+            motion.active() == 0 && motion.capacity() == 0,
+            format!(
+                "{} contributions left, capacity {}",
+                motion.active(),
+                motion.capacity()
+            ),
+        )?;
+        let fired = motion.completions().finished - done;
+        check(fired == 5, format!("{fired} completions, expected 5"))?;
+        let stats = |v: &mut Vec<u64>| {
+            v.sort_unstable();
+            let ms = |i: usize| v.get(i).map_or(0., |&u| u as f64 / 1000.);
+            let n = v.len();
+            format!(
+                "{{\"frames\": {n}, \"min\": {:.2}, \"median\": {:.2}, \"p95\": {:.2}, \"max\": {:.2}}}",
+                ms(0),
+                ms(n / 2),
+                ms(n.saturating_sub(1) * 95 / 100),
+                ms(n.saturating_sub(1))
+            )
+        };
+        self.animation = Some(format!(
+            "{{\"animation\": {{\"moves\": 5, \"sum\": {moved}, \"settle_ms\": {:.1}, \"finish_ms\": {:.1}, \"completions\": {fired}, \"frame_ms\": {}, \"frame_interval_ms\": {}}}}}",
+            (settled_at - began).as_secs_f64() * 1000.,
+            (end.saturating_sub(began)).as_secs_f64() * 1000.,
+            stats(&mut frames),
+            stats(&mut intervals),
+        ));
+        Ok(())
     }
 
     /// Replay every bundled ink fixture through this host's own pointer
@@ -450,12 +548,9 @@ impl Host {
                     self.paint();
                     self.ink_latency_us.push(began.elapsed().as_micros() as u64);
                 }
-                while self.session.wants_frame() {
-                    let now = self.now();
-                    self.session.frame(now);
-                    self.session.take_redraw();
-                    self.paint();
-                }
+                // Frames come only from the script's own `frame` lines, on
+                // its clock: a wall-clock frame here would jump any running
+                // animation to the end and change what the fixture compares.
             }
             let got = replay::ink_summary(self.session.chart());
             let want: serde_json::Value =
@@ -501,6 +596,9 @@ impl Host {
             ims(p95),
             ims(ink.len().saturating_sub(1)),
         );
+        if let Some(line) = &self.animation {
+            println!("{line}");
+        }
         println!(
             "{{\"host\": \"winit+softbuffer\", \"os\": {:?}, \"window_px\": [{}, {}], \"scale_factor\": {}, \
              \"inputs\": {}, \"draws\": {}, \"draw_ms\": {{\"min\": {min:.2}, \"median\": {median:.2}, \"max\": {max:.2}}}, \

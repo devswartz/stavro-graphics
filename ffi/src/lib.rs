@@ -848,6 +848,13 @@ impl ChartEngine {
             .unwrap_or_default()
     }
 
+    /// The M2 motion tile's state as JSON (position relative to home,
+    /// scale, opacity, colour, live contributions, completions).
+    pub fn motion_summary(&self) -> String {
+        self.call(|i| replay::motion_summary(i.chart.motion()).to_string())
+            .unwrap_or_default()
+    }
+
     /// A display-link frame at `time`.
     pub fn frame(&self, time: f64) -> Reply {
         self.input(move |i| i.dispatch(Event::Frame, time))
@@ -937,6 +944,20 @@ pub fn compare_ink(expected: String, actual: String) -> Option<String> {
         (Err(e), _) => Some(format!("expected: {e}")),
         (_, Err(e)) => Some(format!("actual: {e}")),
     }
+}
+
+/// Run the M2 animation acceptance checks headless (controlled clock: five
+/// overlapping moves at several frame rates and late frames, reversed input,
+/// a long burst, property changes and drag/release/catch). Returns the JSON
+/// report; it carries `"pass": true` when every check held.
+#[uniffi::export]
+pub fn motion_check() -> Result<String, EngineError> {
+    let book = bundled::book().map_err(|e| EngineError::Fonts {
+        message: e.to_string(),
+    })?;
+    stavro_graphics_demo::motion_check::run(&book)
+        .map(|v| v.to_string())
+        .map_err(|message| EngineError::Layout { message })
 }
 
 /// `stavro-graphics-ffi <version>`, for About boxes and smoke tests.

@@ -94,7 +94,40 @@ final class ControllerTests: XCTestCase {
 
     func testBundledReplayFixturesMatchThroughTheEngine() throws {
         let lines = try ReplayCheck.run()
-        XCTAssertEqual(lines.count, 3, "\(lines)")
+        XCTAssertEqual(lines.count, 4, "\(lines)")
+    }
+
+    func testMotionCheckPassesThroughTheEngine() throws {
+        XCTAssertNoThrow(try MotionCheck.run())
+    }
+
+    /// M2 overlap through the controller and its frame pacer: five +100
+    /// moves 50 ms apart, ticks at 60 Hz until the pacer stops. The sum is
+    /// exactly 500 and the display link is released once settled.
+    func testOverlappingMovesSettleAndStopFrames() throws {
+        let c = try ChartController(page: .macWindow, size: CGSize(width: 800, height: 600), scale: 1)
+        var running = false
+        var starts = 0
+        c.onFramesNeeded = { on in running = on; if on { starts += 1 } }
+        let t0 = 10.0
+        var t = t0
+        var ticks = 0
+        for i in 0..<5 {
+            let press = t0 + Double(i) * 0.05
+            while running, t + 1.0 / 60 <= press { t += 1.0 / 60; c.tick(time: t); ticks += 1 }
+            XCTAssertTrue(c.key("m", time: press).handled)
+        }
+        while running, ticks < 1000 { t += 1.0 / 60; c.tick(time: t); ticks += 1 }
+        XCTAssertFalse(running, "frames stop once settled")
+        XCTAssertGreaterThanOrEqual(t - t0, 0.4)
+        XCTAssertLessThan(t - t0, 0.4 + 1.0 / 60 + 1e-9, "settled on the first frame at or after 400 ms")
+        XCTAssertEqual(starts, 1)
+        let json = try JSONSerialization.jsonObject(with: Data(c.motionSummary().utf8)) as? [String: Any]
+        let position = json?["position"] as? [Double]
+        XCTAssertEqual(position, [500, 0], c.motionSummary())
+        XCTAssertEqual(json?["active"] as? Int, 0)
+        XCTAssertEqual(json?["capacity"] as? Int, 0)
+        XCTAssertEqual(json?["finished"] as? Int, 5)
     }
 
     func testPencilPathCapturesAndDrawsWithPressure() throws {

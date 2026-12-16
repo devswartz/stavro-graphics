@@ -114,6 +114,9 @@ function Invoke-Package {
     $exe = Join-Path $extract "$name/$name.exe"
     if (-not (Test-Path $exe)) { throw "extracted archive has no $name.exe" }
     Export-AndValidate $exe $pdf
+    # M2: the animation checks (controlled clock), run by the packaged exe.
+    Push-Location $work
+    try { Invoke-Native $exe @('--motion-check') } finally { Pop-Location }
     if (-not ((Get-Item $archive).Length -gt 0 -and (Get-Item $pdf).Length -gt 0)) { throw 'empty archive or PDF' }
     Write-Host "Archive: $archive"
     Write-Host "PDF: $pdf"

@@ -97,6 +97,8 @@ package() {
   trap 'rm -rf "$tmp"' EXIT
   # M1: the bundled ink recordings, replayed through the app's own engine.
   "$app/Contents/MacOS/Stavro Graphics M0" --replay-check
+  # M2: the animation checks, run through the app's own engine.
+  "$app/Contents/MacOS/Stavro Graphics M0" --motion-check
   (cd "$tmp" && "$app/Contents/MacOS/Stavro Graphics M0" --export-pdf "$pdf" >"$tmp/placements.json")
   validate "$pdf" "$tmp/placements.json"
   echo "Archive: $archive"
@@ -126,6 +128,7 @@ smoke() {
   trap 'rm -rf "$tmp"' EXIT
   # The bundled ink fixtures, replayed headless.
   (cd "$tmp" && "$target_dir/release/stavro-graphics-demo" --replay-check)
+  (cd "$tmp" && "$target_dir/release/stavro-graphics-demo" --motion-check)
   # Fails (non-zero) if the script's checks fail (including the ink fixture
   # replay through the window) or the app requested any idle frame.
   (cd "$tmp" && "$target_dir/release/stavro-graphics-demo" --smoke) | tee "$smoke_json"

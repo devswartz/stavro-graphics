@@ -293,6 +293,11 @@ RustBuffer uniffi_stavro_graphics_ffi_fn_method_chartengine_ink_summary(uint64_t
 RustBuffer uniffi_stavro_graphics_ffi_fn_method_chartengine_key(uint64_t ptr, RustBuffer key, double time, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_METHOD_CHARTENGINE_MOTION_SUMMARY
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_METHOD_CHARTENGINE_MOTION_SUMMARY
+RustBuffer uniffi_stavro_graphics_ffi_fn_method_chartengine_motion_summary(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_METHOD_CHARTENGINE_PAN
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_METHOD_CHARTENGINE_PAN
 RustBuffer uniffi_stavro_graphics_ffi_fn_method_chartengine_pan(uint64_t ptr, double dx, double dy, double time, RustCallStatus *_Nonnull out_status
@@ -362,6 +367,12 @@ RustBuffer uniffi_stavro_graphics_ffi_fn_func_compare_ink(RustBuffer expected, R
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_LIBRARY_VERSION
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_LIBRARY_VERSION
 RustBuffer uniffi_stavro_graphics_ffi_fn_func_library_version(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_MOTION_CHECK
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_MOTION_CHECK
+RustBuffer uniffi_stavro_graphics_ffi_fn_func_motion_check(RustCallStatus *_Nonnull out_status
     
 );
 #endif
@@ -661,6 +672,12 @@ uint16_t uniffi_stavro_graphics_ffi_checksum_func_library_version(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_MOTION_CHECK
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_MOTION_CHECK
+uint16_t uniffi_stavro_graphics_ffi_checksum_func_motion_check(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_PEN_PALETTE
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_PEN_PALETTE
 uint16_t uniffi_stavro_graphics_ffi_checksum_func_pen_palette(void
@@ -718,6 +735,12 @@ uint16_t uniffi_stavro_graphics_ffi_checksum_method_chartengine_ink_summary(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_CHARTENGINE_KEY
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_CHARTENGINE_KEY
 uint16_t uniffi_stavro_graphics_ffi_checksum_method_chartengine_key(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_CHARTENGINE_MOTION_SUMMARY
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_CHARTENGINE_MOTION_SUMMARY
+uint16_t uniffi_stavro_graphics_ffi_checksum_method_chartengine_motion_summary(void
     
 );
 #endif
