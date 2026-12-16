@@ -68,9 +68,11 @@ Costs: the wasm grows from 11.8 MB to 13.7 MB (4.7 MB gzipped), for Ganesh and i
 |---|---|---|
 | Click or tap (≤ 4 px movement) | `click x y t` | `Click` |
 | Ctrl-wheel, or trackpad pinch (which browsers report as ctrl-wheel with fractional deltas) | `zoom ax ay f t`, with `f = exp(-deltaY/100)` | `Zoom`, with the exact fractional factor and pointer anchor of each sample |
-| Two-finger touch pinch | `zoom` (midpoint anchor, distance ratio) and `pan` (midpoint motion) | `Zoom`, `Pan` |
-| Wheel or two-finger scroll, one-finger drag | `pan dx dy t` | `Pan` |
-| An unmodified printable key, no repeat or IME composition (Z toggles 100%/125%) | `key k t` | `Key` |
+| Touch, pen and mouse pointers | `pointer …` lines | `Pointer`; the demo's shared router (`demo/src/pointers.rs`) turns an unclaimed drag into `Pan` and its release into `PanEnd`, and two unclaimed contacts into a pinch (`Pan` by the midpoint motion, then `Zoom` about the midpoint) |
+| Line or page wheel (a mouse notch, `deltaMode` 1 or 2) | `scroll dx dy t` (40/3 CSS px per line, so a 3-line notch is one 40 px arrow step; Shift turns vertical horizontal) | `Scroll`, eased by the demo |
+| Pixel wheel (trackpad two-finger scroll, smooth-scrolling mice) | `pan dx dy t` | `Pan`, immediate. Browsers expose no momentum phase, so a trackpad's own momentum arrives as more pixel pans |
+| Arrow keys (repeats allowed) | `key ArrowDown t` | `Key`, a 40 px eased scroll |
+| An unmodified printable key, no repeat or IME composition (Z toggles 100%/125%, + / - zoom, 0 home, I eased / immediate) | `key k t` | `Key` |
 | `ResizeObserver`, or a change in `devicePixelRatio` | `resize w h dpr` | the host re-wraps (width) or reallocates the surface (dpr) |
 
 Zoom samples are never merged; only consecutive `resize` lines collapse. `devicePixelRatio` changes the raster size only. The logical layout depends on the CSS width alone, and both the parity test (density cases) and a unit test check this.

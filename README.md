@@ -48,7 +48,7 @@ The demo opens a winit window with software rendering; WinUI embedding is M11 (n
 
 1. Download `stavro-graphics-demo-windows-x86_64-<sha>-r<n>.zip` from the run summary and extract it (right-click, **Extract All**) to a folder outside any checkout.
 2. Open PowerShell in that folder: `cd stavro-graphics-demo`.
-3. Open the window with `.\stavro-graphics-demo.exe` (click a word to select it, **Z** toggles 100% / 125%, **Ctrl + wheel** zooms, the wheel pans), or write the print sheet: `.\stavro-graphics-demo.exe --export-pdf C:\Users\you\Desktop\sheet.pdf` (an absolute path). It prints the page placements as one JSON line and needs no GPU or display.
+3. Open the window with `.\stavro-graphics-demo.exe` (click a word to select it, **Z** toggles 100% / 125%, **Ctrl + wheel** or a pinch zooms about the pointer, a wheel notch or an arrow key scrolls, a trackpad or a drag pans and flings, **+** / **-** zoom, **0** goes home, **I** switches eased / immediate), or write the print sheet: `.\stavro-graphics-demo.exe --export-pdf C:\Users\you\Desktop\sheet.pdf` (an absolute path). It prints the page placements as one JSON line and needs no GPU or display.
 4. If Windows SmartScreen warns about the unsigned exe, choose **More info**, then **Run anyway**. If the exe reports a missing `VCRUNTIME140.dll`, install the Microsoft Visual C++ Redistributable (x64).
 
 Print the PDF on US Letter, portrait, **Actual size (100%)**; the upper staff is 4.5 in and the lower 5.625 in.
@@ -72,7 +72,7 @@ The chart runs in the browser from the same Rust source (View, layout, fonts and
 
 1. Download `stavro-graphics-web-<sha>-r<n>.zip` from the **Stavro Graphics M0 · web** run summary and extract it.
 2. Serve the folder over HTTP (browsers do not load WebAssembly from `file://`): `python3 -m http.server 8000` in that folder, then open <http://localhost:8000/>.
-3. Click or tap a word to select it (200 ms fade), ctrl-wheel or pinch to zoom, press Z to toggle 100%/125%, scroll or drag to pan. Resizing the window re-wraps the chart; browser zoom and high-density displays change only the pixel density, never the layout.
+3. Click or tap a word to select it (200 ms fade), ctrl-wheel or pinch to zoom about the pointer (eased over 200 ms), wheel notches and arrow keys scroll, trackpad scroll or a drag pans (a flick glides; a touch catches it), + / - zoom, 0 goes home, I switches eased / immediate, Z toggles 100%/125%. Resizing the window re-wraps the chart; browser zoom and high-density displays change only the pixel density, never the layout.
 
 CI: `.github/workflows/web.yml` (the web ZIP and the parity test on every push and pull request), `.github/workflows/m0-desktop.yml` (Linux and Windows on every push and pull request) and `.github/workflows/apple.yml` (the macOS app, demo PDF and iPad builds on every push).
 
