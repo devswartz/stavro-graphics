@@ -1589,6 +1589,10 @@ impl ApplicationHandler for Host {
                     if let (Some(k), false) = (arrow, ctrl || alt) {
                         self.send(Event::Key(k));
                     }
+                    // Escape closes the print preview and clears focus.
+                    if matches!(named, NamedKey::Escape) && !(ctrl || alt) {
+                        self.send(Event::Key("Escape"));
+                    }
                     return;
                 }
                 if event.repeat {
@@ -1596,7 +1600,14 @@ impl ApplicationHandler for Host {
                 }
                 if let Key::Character(c) = &event.logical_key {
                     let shift = self.mods.shift_key();
-                    if (plain || ctrl) && self.ink_key(c.as_str(), ctrl, shift) {
+                    let m = self.modifiers();
+                    // M9: Ctrl+P (Cmd+P on macOS) opens the print preview.
+                    if m.command && !m.alt && c.eq_ignore_ascii_case("p") {
+                        self.send(Event::ModifiedKey {
+                            key: "p",
+                            modifiers: m,
+                        });
+                    } else if (plain || ctrl) && self.ink_key(c.as_str(), ctrl, shift) {
                     } else if !(ctrl || alt) {
                         // Shift is allowed so `+` (Shift+=) reaches the view.
                         self.send(Event::Key(c.as_str()));

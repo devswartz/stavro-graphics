@@ -10,6 +10,7 @@ use crate::gallery::{Gallery, GALLERY};
 use crate::ink::{Control, Ink};
 use crate::interact::Interaction;
 use crate::motion::Motion;
+use crate::page::{AnnotatedPage, Paper, PrintPreview};
 use crate::text::{TextCard, TEXT_CARD};
 use chordsketch_chordpro::ast::{CommentStyle, DirectiveKind, Line};
 use stavro_graphics::{
@@ -56,6 +57,8 @@ pub enum ChartError {
     Metadata(String),
     /// A bundled image did not decode.
     Image(&'static str),
+    /// The M9 page did not lay out.
+    Page(String),
 }
 
 impl std::fmt::Display for ChartError {
@@ -65,6 +68,7 @@ impl std::fmt::Display for ChartError {
             ChartError::Parse(e) => write!(f, "chart source does not parse: {e}"),
             ChartError::Metadata(e) => write!(f, "SMuFL metadata: {e}"),
             ChartError::Image(e) => write!(f, "bundled image: {e}"),
+            ChartError::Page(e) => write!(f, "M9 page: {e}"),
         }
     }
 }
@@ -292,6 +296,13 @@ pub struct FixtureChart {
     /// The M8 text card, below the book (see
     /// [FixtureChart::text_placement]). Shown and hidden with the gallery.
     text: Option<TextCard>,
+    /// The M9 annotated page, a card below the text card (see
+    /// [FixtureChart::page_placement]). Shown and hidden with the gallery.
+    page: Option<AnnotatedPage>,
+    /// The M9 print preview of the page (Ctrl/Cmd+P), drawn over the whole
+    /// view while open.
+    preview: Option<PrintPreview>,
+    preview_open: bool,
 }
 
 /// Gap between the page and the gallery card, in reference units.
@@ -306,14 +317,14 @@ fn line_bounds(origin: Point, line: &LaidOutLine) -> Rect {
     )
 }
 
-struct Smufl {
-    stem_thickness: f64,
-    staff_line_thickness: f64,
-    black_up_se: (f64, f64),
-    half_down_nw: (f64, f64),
+pub(crate) struct Smufl {
+    pub(crate) stem_thickness: f64,
+    pub(crate) staff_line_thickness: f64,
+    pub(crate) black_up_se: (f64, f64),
+    pub(crate) half_down_nw: (f64, f64),
 }
 
-fn smufl(json: &str) -> Result<Smufl, ChartError> {
+pub(crate) fn smufl(json: &str) -> Result<Smufl, ChartError> {
     let v: serde_json::Value =
         serde_json::from_str(json).map_err(|e| ChartError::Metadata(e.to_string()))?;
     let num = |p: &serde_json::Value, what: &str| {
@@ -412,6 +423,9 @@ impl FixtureChart {
             desk: None,
             book: None,
             text: None,
+            page: None,
+            preview: None,
+            preview_open: false,
         };
 
         let mut y = margin;
@@ -511,6 +525,10 @@ impl FixtureChart {
         let (mw, mh) = crate::board::MASK_SIZE;
         let mask = image_from_rgba(mw, mh, &crate::board::mask_pixels(), 1.)
             .ok_or(ChartError::Image("spotlight mask"))?;
+        chart.page = Some(
+            AnnotatedPage::new(Paper::Letter, measure, photo.clone()).map_err(ChartError::Page)?,
+        );
+        chart.preview = Some(PrintPreview::new(Rect(0., 0., 1024., 768.), measure)?);
         chart.board = Some(Board::new(
             config.text_fonts,
             measure,
@@ -1088,6 +1106,122 @@ impl FixtureChart {
             .then(Affine::from(self.state.transform()))
     }
 
+    /// The M9 annotated page.
+    pub fn page(&self) -> Option<&AnnotatedPage> {
+        self.page.as_ref()
+    }
+
+    /// Where the page card sits in page units, below the text card, scaled
+    /// to the chart's width: `(origin, chart units per point)`.
+    pub fn page_placement(&self) -> (Point, f64) {
+        let b = self.text_bounds();
+        let w = self.page.as_ref().map_or(612., |p| p.size().width);
+        (Point(0., b.1 + b.3 + GALLERY_GAP * self.k), self.width / w)
+    }
+
+    /// The page card's bounds in chart units.
+    pub fn page_bounds(&self) -> Rect {
+        let (o, s) = self.page_placement();
+        let size = self
+            .page
+            .as_ref()
+            .map_or((612., 792.), |p| (p.size().width, p.size().height));
+        Rect(o.0, o.1, size.0 * s, size.1 * s)
+    }
+
+    pub fn page_shown(&self) -> bool {
+        self.visible_page().is_none_or(|r| {
+            let b = self.page_bounds();
+            b.0 <= r.0 + r.2 && r.0 <= b.0 + b.2 && b.1 <= r.1 + r.3 && r.1 <= b.1 + b.3
+        })
+    }
+
+    /// The page placement as a matrix from page points to chart units.
+    pub fn page_matrix(&self) -> Affine {
+        let (o, s) = self.page_placement();
+        Affine::scale(s, s).then(Affine::translate(o.0, o.1))
+    }
+
+    /// The print preview, when open.
+    pub fn preview(&self) -> Option<&PrintPreview> {
+        self.preview.as_ref().filter(|_| self.preview_open)
+    }
+
+    /// Open or close the print preview (Ctrl/Cmd+P). It opens at actual
+    /// size, centred, over the view the host last set.
+    pub fn toggle_preview(&mut self) -> Reply {
+        if self.page.is_none() || !self.show_gallery {
+            return Reply::default();
+        }
+        self.preview_open = !self.preview_open;
+        if let Some(pv) = &mut self.preview {
+            if let Some(v) = self.state.view {
+                pv.set_view(v);
+            }
+            pv.zoom = 1.;
+            pv.offset = Point(0., 0.);
+        }
+        Reply {
+            handled: true,
+            redraw: true,
+            ..Reply::default()
+        }
+    }
+
+    /// Put the page on another paper (the layout moves, unchanged).
+    pub fn set_paper(&mut self, paper: Paper) -> Reply {
+        match &mut self.page {
+            Some(p) if p.paper() != paper => {
+                p.set_paper(paper);
+                Reply {
+                    handled: true,
+                    redraw: true,
+                    ..Reply::default()
+                }
+            }
+            _ => Reply::default(),
+        }
+    }
+
+    /// One event while the preview is open: it is modal, so every event
+    /// is handled here (pointers and clicks are ignored).
+    fn preview_input(&mut self, event: stavro_graphics::Event<'_>) -> Reply {
+        use stavro_graphics::Event;
+        let (Some(pv), Some(page)) = (&mut self.preview, &mut self.page) else {
+            return Reply::default();
+        };
+        let size = page.size();
+        let swallow = Reply {
+            handled: true,
+            ..Reply::default()
+        };
+        match event {
+            Event::Key("Escape") => {
+                self.preview_open = false;
+                Reply {
+                    handled: true,
+                    redraw: true,
+                    ..Reply::default()
+                }
+            }
+            Event::Key(k) if k.eq_ignore_ascii_case("a") => {
+                let other = page.paper().other();
+                page.set_paper(other);
+                pv.offset = Point(0., 0.);
+                Reply {
+                    handled: true,
+                    redraw: true,
+                    ..Reply::default()
+                }
+            }
+            Event::Key(k) => pv.key(k, size).merge(swallow),
+            Event::Zoom { anchor, factor } => pv.zoom_by(anchor, factor, size).merge(swallow),
+            Event::Pan { delta } => pv.pan(delta).merge(swallow),
+            Event::Scroll { delta } => pv.pan(Point(-delta.0, -delta.1)).merge(swallow),
+            _ => swallow,
+        }
+    }
+
     /// Route one event into the text card (in view units).
     fn text_input(&mut self, event: stavro_graphics::Event<'_>) -> Reply {
         if !self.show_gallery {
@@ -1175,6 +1309,9 @@ impl FixtureChart {
     /// sheet, tests) everything is drawn. Keyboard zooms anchor at its centre.
     pub fn set_view(&mut self, view: Rect) {
         self.state.view = Some(view);
+        if let Some(pv) = &mut self.preview {
+            pv.set_view(view);
+        }
     }
 
     /// The page region visible under the displayed transform, if the view
@@ -1356,6 +1493,11 @@ pub fn print_placements(width: f64, height: f64) -> Result<[Placement; 2], Strin
 
 impl View for FixtureChart {
     fn render(&self, p: &mut dyn Painter) {
+        // M9: the open print preview covers the whole view.
+        if let (Some(pv), Some(page)) = (self.preview(), &self.page) {
+            pv.render(page, p);
+            return;
+        }
         // M4: the gallery card below the page, drawn first so ink written
         // over it stays on top. The chart's own block that follows is
         // byte-identical to M0 (demo/tests/m0_ops.rs).
@@ -1409,6 +1551,16 @@ impl View for FixtureChart {
                 p.transform(self.state.transform());
                 p.concat(self.text_matrix());
                 t.render(p);
+                p.restore();
+            }
+        }
+        // M9: the annotated page below the text card, its own block.
+        if let (Some(pg), true) = (&self.page, self.show_gallery) {
+            if self.page_shown() {
+                p.save();
+                p.transform(self.state.transform());
+                p.concat(self.page_matrix());
+                pg.render(p);
                 p.restore();
             }
         }
@@ -1488,6 +1640,9 @@ impl View for FixtureChart {
     }
 
     fn on_click(&mut self, at: Point, now: Duration) -> Reply {
+        if self.preview_open {
+            return self.preview_input(stavro_graphics::Event::Click(at));
+        }
         self.state.sync(now);
         if std::mem::take(&mut self.state.caught) {
             // The tap that caught an inertial pan only stops it.
@@ -1525,6 +1680,9 @@ impl View for FixtureChart {
     }
 
     fn on_key(&mut self, key: &str, now: Duration) -> Reply {
+        if self.preview_open {
+            return self.preview_input(stavro_graphics::Event::Key(key));
+        }
         // M8: the focused text takes keys first (typing, arrows, Escape).
         if self.text_focused() {
             let r = self.text_input(stavro_graphics::Event::Key(key));
@@ -1584,6 +1742,11 @@ impl View for FixtureChart {
                     _ => {}
                 }
             }
+            if self.page.is_some() && key == "9" {
+                // Ease to the page card at 100%.
+                let top = self.page_placement().0 .1;
+                return self.state.go_to(Point(0., top), now);
+            }
             if self.text.is_some() && key == "8" {
                 // Ease to the text card at 100%.
                 let top = self.text_placement().0 .1;
@@ -1604,14 +1767,21 @@ impl View for FixtureChart {
         self.state.key(key, now)
     }
 
-    /// Shift, Alt and Ctrl/Cmd combinations reach the focused text (selection
-    /// keys, undo, select all); the chart itself has none.
+    /// Ctrl/Cmd+P opens and closes the print preview (M9). Otherwise Shift,
+    /// Alt and Ctrl/Cmd combinations reach the focused text (selection
+    /// keys, undo, select all).
     fn on_modified_key(
         &mut self,
         key: &str,
         modifiers: stavro_graphics::Modifiers,
         _now: Duration,
     ) -> Reply {
+        if key.eq_ignore_ascii_case("p") && modifiers.command && !modifiers.alt {
+            return self.toggle_preview();
+        }
+        if self.preview_open {
+            return self.preview_input(stavro_graphics::Event::ModifiedKey { key, modifiers });
+        }
         if !self.text_focused() {
             return Reply::default();
         }
@@ -1619,6 +1789,9 @@ impl View for FixtureChart {
     }
 
     fn on_zoom(&mut self, anchor: Point, factor: f64, now: Duration) -> Reply {
+        if self.preview_open {
+            return self.preview_input(stavro_graphics::Event::Zoom { anchor, factor });
+        }
         // A pinch or ctrl-wheel over the desk's chart zooms that chart.
         let r = self.desk_input(stavro_graphics::Event::Zoom { anchor, factor }, now);
         if r.handled {
@@ -1628,6 +1801,9 @@ impl View for FixtureChart {
     }
 
     fn on_pan(&mut self, delta: Point, now: Duration) -> Reply {
+        if self.preview_open {
+            return self.preview_input(stavro_graphics::Event::Pan { delta });
+        }
         let r = self.desk_input(stavro_graphics::Event::Pan { delta }, now);
         if r.handled {
             return r;
@@ -1636,6 +1812,9 @@ impl View for FixtureChart {
     }
 
     fn on_scroll(&mut self, delta: Point, now: Duration) -> Reply {
+        if self.preview_open {
+            return self.preview_input(stavro_graphics::Event::Scroll { delta });
+        }
         let r = self.desk_input(stavro_graphics::Event::Scroll { delta }, now);
         if r.handled {
             return r;
@@ -1644,6 +1823,9 @@ impl View for FixtureChart {
     }
 
     fn on_pan_end(&mut self, velocity: Point, now: Duration) -> Reply {
+        if self.preview_open {
+            return self.preview_input(stavro_graphics::Event::PanEnd { velocity });
+        }
         let r = self.desk_input(stavro_graphics::Event::PanEnd { velocity }, now);
         if r.handled {
             return r;
@@ -1654,6 +1836,9 @@ impl View for FixtureChart {
     /// Ink in page units, so strokes stay on the same page points at every
     /// zoom. A contact that starts a stroke asks the host to capture it.
     fn on_pointer(&mut self, sample: PointerSample, now: Duration) -> Reply {
+        if self.preview_open {
+            return self.preview_input(stavro_graphics::Event::Pointer(sample));
+        }
         // Hits use the transform displayed at the sample's own time. A
         // contact going down catches an inertial pan where it is shown.
         self.state.sync(now);

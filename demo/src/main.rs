@@ -147,6 +147,7 @@ fn main() -> ExitCode {
         [flag] if flag == "--text-check" => text_check(None),
         [flag, dir] if flag == "--text-check" => text_check(Some(dir)),
         [flag, path] if flag == "--text-png" => text_png(path),
+        [flag, path, paper, dpi] if flag == "--print-png" => print_png(path, paper, dpi),
         [flag, path] if flag == "--replay" => replay_file(path),
         [flag, dir] if flag == "--replay-bless" => replay_bless(dir),
         #[cfg(feature = "window")]
@@ -158,6 +159,25 @@ fn main() -> ExitCode {
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
+        }
+    }
+}
+
+fn print_png(path: &str, paper: &str, dpi: &str) -> ExitCode {
+    use stavro_graphics_demo::page::Paper;
+    let Some(paper) = Paper::parse(paper) else {
+        eprintln!("stavro-graphics-demo: paper is letter or a4");
+        return ExitCode::from(2);
+    };
+    let Ok(dpi) = dpi.parse::<f64>() else {
+        eprintln!("stavro-graphics-demo: bad dpi");
+        return ExitCode::from(2);
+    };
+    match book().and_then(|b| stavro_graphics_demo::print_check::write_one(path, paper, dpi, &b)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("stavro-graphics-demo: {e}");
+            ExitCode::FAILURE
         }
     }
 }
