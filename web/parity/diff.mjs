@@ -5,10 +5,13 @@
 // Tolerances (docs/WEB.md):
 //   - Text, line breaks, glyph IDs, font IDs, colours, op order and counts,
 //     the selected word: exact.
-//   - Path ops (M4): verbs, fill rules, joins, caps and gradient stops are
-//     compared like everything else; their points under the same tolerance.
-//   - Every coordinate, size and scale: |desktop - web| <= 0.01 logical
-//     units (1/100 pt; far below one device pixel at any density).
+//   - Draw-op geometry (M6): every number in a recorded op (fills, lines,
+//     clips, transforms, glyph positions, path points, image and layer
+//     rects, the desk's child placements) is exact; any non-zero
+//     difference fails.
+//   - Layout geometry outside the ops (baselines, anchors, word boxes,
+//     text bounds, staff): |desktop - web| <= 0.01 logical units (1/100 pt;
+//     far below one device pixel at any density).
 // Prints the largest difference per category and exits 1 on any failure.
 import fs from "node:fs";
 
@@ -23,6 +26,7 @@ const web = JSON.parse(fs.readFileSync(b, "utf8"));
 
 // Category of a numeric path, for the report.
 function category(p) {
+  if (/^\$\.desk\./.test(p)) return "desk (M6: nested views)";
   if (/^\$?\.?ink\[/.test(p) || /\.ink\[/.test(p)) return "ink replay (page units)";
   if (/\.lines\[\d+\]\.baselines/.test(p)) return "baselines";
   if (/\.chords\[\d+\]\.at/.test(p)) return "chord anchors";
@@ -40,14 +44,16 @@ function category(p) {
 const max = {};
 const failures = [];
 let compared = 0;
-// Integer fields compared exactly: font IDs (text op field 1), glyph IDs
-// (first entry of each glyph), chord line and byte, codepoints, pixel sizes.
+// Fields compared exactly: every number in a draw op (geometry, font and
+// glyph IDs) and the desk's placements, chord line and byte, codepoints,
+// pixel sizes.
 function textOp(p) {
   return textOps.has(p.replace(/\[1\]$/, ""));
 }
 const textOps = new Set();
 function exact(p) {
-  return /\.ops\[\d+\]\[3\]\[\d+\]\[0\]$/.test(p)
+  return /\.ops\[/.test(p)
+    || /\.placements\[/.test(p)
     || /\.(line|byte|codepoint)$/.test(p)
     || /\.pixels\[\d\]$/.test(p);
 }
@@ -99,7 +105,7 @@ const lineBreaks = desktop.cases.map((c, i) => {
 const glyphs = desktop.cases.reduce((n, c) => n + c.chart.ops.filter((o) => o[0] === "text").reduce((m, o) => m + o[3].length, 0), 0);
 console.log(`cases: ${desktop.cases.map((c) => c.case).join(", ")}; density: ${desktop.density.map((c) => c.case).join(", ")}`);
 console.log(`line breaks: ${lineBreaks.join("; ")}`);
-console.log(`compared ${compared} values (${glyphs} positioned glyphs); tolerance ${TOL} logical units, exact for text/IDs/colours`);
+console.log(`compared ${compared} values (${glyphs} positioned glyphs); draw ops exact, layout tolerance ${TOL} logical units, exact for text/IDs/colours`);
 for (const [k, v] of Object.entries(max).sort()) console.log(`  max |Δ| ${k.padEnd(30)} ${v.toExponential(2)}`);
 const report = { tolerance: TOL, compared, glyphs, max, failures: failures.slice(0, 50), failureCount: failures.length, lineBreaks };
 if (reportFile) fs.writeFileSync(reportFile, JSON.stringify(report, null, 2));

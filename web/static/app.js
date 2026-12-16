@@ -260,6 +260,14 @@
     requestImages() {
       return new Promise((resolve) => { summaryWaiters.push(resolve); push("images-summary"); });
     },
+    // Test hooks (M6): the shared nested-view suite, and the desk's
+    // counters, focus, captures and child positions.
+    requestNestedCheck() {
+      return new Promise((resolve) => { summaryWaiters.push(resolve); push("nested-check"); });
+    },
+    requestNested() {
+      return new Promise((resolve) => { summaryWaiters.push(resolve); push("nested-summary"); });
+    },
     requestViewportCheck() {
       return new Promise((resolve) => { summaryWaiters.push(resolve); push("viewport-check"); });
     },

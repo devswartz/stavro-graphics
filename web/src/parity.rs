@@ -8,6 +8,7 @@
 //! Surface. The dump holds the chart's geometry (line breaks, baselines,
 //! chord anchors, word boxes, staff, noteheads and stems) and every painter
 //! call (glyph IDs and baseline positions, fills, lines, clips, transforms).
+//! The M6 desk case records the nested views after child input.
 
 use crate::host::{config, Host, LYRIC_SIZE};
 use serde_json::{json, Value};
@@ -15,9 +16,11 @@ use stavro_graphics::recording::{Op, Surface};
 use stavro_graphics::{
     dispatch, Event, GradientStop, Layer, Mask, Paint, Path, Point, Rect, Stroke, Verb, View,
 };
+use stavro_graphics::{PointerId, PointerKind, PointerPhase, PointerSample};
 use stavro_graphics_demo::chart::{
     FixtureChart, IPAD_PORTRAIT, MAC_WINDOW, PRINT, PRINT_LYRIC_SIZE,
 };
+use stavro_graphics_demo::desk::Kid;
 use stavro_graphics_demo::replay;
 use stavro_graphics_skia::FontBook;
 use std::time::Duration;
@@ -215,6 +218,68 @@ fn interact(chart: &mut FixtureChart, zoom: f64) -> Result<(), String> {
     Ok(())
 }
 
+/// M6: the desk of nested views after a stroke on the drawing, a zoom of
+/// the chart pane, a note move and the page slide, drawn directly (no
+/// caches), with the children's placements on the card.
+fn desk_case(book: &FontBook) -> Result<Value, String> {
+    let (_, width, lyric) = WIDTHS[1];
+    let mut chart = FixtureChart::new(&config(width, lyric), book).map_err(|e| e.to_string())?;
+    let desk = chart.desk_mut().ok_or("no desk")?;
+    let mut now = Duration::from_secs(1);
+    let step = Duration::from_millis(16);
+    let drag = |desk: &mut stavro_graphics_demo::desk::Desk,
+                k: Kid,
+                from: Point,
+                by: Point,
+                now: &mut Duration| {
+        let at = |p: Point| desk.placement_in_card(k).to_parent.apply(p);
+        let (a, b) = (at(from), at(Point(from.0 + by.0, from.1 + by.1)));
+        for (i, phase) in [
+            PointerPhase::Down,
+            PointerPhase::Move,
+            PointerPhase::Move,
+            PointerPhase::Up,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let t = (i.min(2)) as f64 / 2.;
+            let p = Point(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+            desk.input(
+                Event::Pointer(PointerSample::new(PointerId(5), PointerKind::Pen, phase, p)),
+                *now,
+            );
+            *now += step;
+        }
+    };
+    drag(desk, Kid::Pad, Point(30., 40.), Point(120., 90.), &mut now);
+    drag(desk, Kid::Note, Point(40., 30.), Point(-60., 24.), &mut now);
+    desk.set_focus(Some(Kid::Chart));
+    desk.input(Event::Key("+"), now);
+    desk.toggle_slide(now);
+    now += Duration::from_secs(1);
+    desk.frame(now);
+    if desk.animating() {
+        return Err("the desk did not settle".into());
+    }
+    desk.set_caching(false);
+    let mut surface = Surface::default();
+    desk.render(&mut surface.painter());
+    let placements = Kid::ALL
+        .iter()
+        .map(|&k| {
+            let p = desk.placement_in_card(k);
+            let m = p.to_parent;
+            json!({"kid": k.name(), "matrix": [m.a, m.b, m.c, m.d, m.e, m.f], "clip": rect(p.clip)})
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({
+        "case": "m6-desk",
+        "placements": placements,
+        "ops": surface.ops.iter().map(op).collect::<Vec<_>>(),
+    }))
+}
+
 /// The whole dump: `target` names the build ("desktop" or "web").
 pub fn dump(book: &FontBook, target: &str) -> Result<Value, String> {
     let mut cases = Vec::new();
@@ -264,6 +329,7 @@ pub fn dump(book: &FontBook, target: &str) -> Result<Value, String> {
         "cases": cases,
         "density": density,
         "ink": ink,
+        "desk": desk_case(book)?,
     }))
 }
 

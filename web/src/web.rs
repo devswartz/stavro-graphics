@@ -190,6 +190,83 @@ impl Loop {
                 run_script(format!("stavro.summary({v})"));
                 continue;
             }
+            if line == "nested-check" {
+                // Test hook (M6): the shared nested-view suite (parent move,
+                // clips, routing, capture, cache reuse, agreement, idle,
+                // reference), run inside this wasm build with its CPU raster.
+                let v = match stavro_graphics_demo::nested_check::run(&self.host.book) {
+                    Ok(v) => v,
+                    Err(e) => serde_json::json!({ "pass": false, "error": e }),
+                };
+                run_script(format!("stavro.summary({v})"));
+                continue;
+            }
+            if line == "nested-summary" {
+                // Test hook (M6): the desk's counters, focus and captures,
+                // where its children are on the canvas (CSS px) for real
+                // browser input, and this renderer's offscreen counters.
+                use stavro_graphics_demo::desk::Kid;
+                let chart = &self.host.chart;
+                let desk = chart.desk().map(|d| {
+                    let c = d.counters();
+                    let at = |k: Kid, x: f64, y: f64| {
+                        let p = chart.desk_to_view().apply(
+                            d.placement_in_card(k)
+                                .to_parent
+                                .apply(stavro_graphics::Point(x, y)),
+                        );
+                        [p.0, p.1]
+                    };
+                    let pane = d.kids.chart.viewport().target();
+                    serde_json::json!({
+                        "renders": c.renders,
+                        "refreshes": c.refreshes,
+                        "versions": c.versions,
+                        "cached_draws": c.cached_draws,
+                        "direct_draws": c.direct_draws,
+                        "layouts": c.layouts,
+                        "focus": d.focus().map(Kid::name),
+                        "captures": d.captures().iter().map(|(_, k)| k.name()).collect::<Vec<_>>(),
+                        "slide": d.slide(),
+                        "pad_strokes": d.kids.pad.strokes().len(),
+                        "pad_open": d.kids.pad.open().is_some(),
+                        "pad_cancelled": d.kids.pad.cancelled(),
+                        "pane": [pane.offset.0, pane.offset.1, pane.scale],
+                        "note_at": [d.note_at().0, d.note_at().1],
+                        "note_taps": d.kids.note.taps(),
+                        "points": {
+                            "chart": at(Kid::Chart, 150., 150.),
+                            "pad": at(Kid::Pad, 40., 60.),
+                            "pad_edge": at(Kid::Pad, 20., 150.),
+                            "preview": at(Kid::Preview, 120., 129.),
+                            "note": at(Kid::Note, 70., 36.),
+                        },
+                        "unit": chart.desk_placement().1 * chart.viewport().transform().scale,
+                    })
+                });
+                let o = self.renderer.offscreen_stats();
+                let readbacks = match &self.renderer {
+                    Renderer::Gl(s) => s.readbacks(),
+                    Renderer::Cpu(..) => 0,
+                };
+                let t = chart.viewport().transform();
+                let v = serde_json::json!({
+                    "renderer": if matches!(self.renderer, Renderer::Gl(_)) { "gl" } else { "cpu" },
+                    "desk": desk,
+                    "desk_shown": chart.desk_shown(),
+                    "offscreen": {
+                        "renders": o.renders,
+                        "surfaces_created": o.surfaces_created,
+                        "surfaces_reused": o.surfaces_reused,
+                        "live_surfaces": o.live_surfaces,
+                    },
+                    "readbacks": readbacks,
+                    "transform": [t.offset.0, t.offset.1, t.scale],
+                    "animating": chart.animating(),
+                });
+                run_script(format!("stavro.summary({v})"));
+                continue;
+            }
             if line == "viewport-check" {
                 // Test hook (M3): the shared headless acceptance suite, run
                 // inside this wasm build on the controlled clock.

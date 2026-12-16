@@ -100,9 +100,11 @@ Each case records:
 **Tolerances**
 
 - **Exact:** text and line breaks, glyph and font IDs, colours (including the fade's alpha), op order and counts, chord line and byte offsets, codepoints, and the selected word.
-- **Within 0.01 logical units** (1/100 pt, far below a device pixel at any density): every coordinate, size and scale.
+- **Exact (since M6):** all draw-op geometry, meaning every number in a recorded painter call: fill, line and clip rectangles, transforms, glyph positions, path points, image and layer rectangles, and the M6 desk's child placements. Any non-zero difference fails. Every category had been 0 since M0; M5 reached 0 by snapping the annotation's `sin`/`cos` points. The 0.01 tolerance was hiding one-ulp drift, so it is now gone for ops.
+- **Within 0.01 logical units** (1/100 pt, far below a device pixel at any density): layout geometry outside the ops, namely baselines, chord anchors, word boxes, text bounds and the staff summary. These are 0 too.
+- The renderer pixel tolerances (WebGL 2 against the CPU raster, below) are unchanged.
 
-A negative control confirms the diff is live. It flags a 0.02 glyph shift, a changed glyph ID, a changed font ID and a changed line, and it accepts a 0.005 shift.
+A negative control confirms the diff is live. It flags a 0.02 glyph shift, a changed glyph ID, a changed font ID and a changed line. It also flags a 1e-12 shift in a fill op, a 1e-12 shift in a desk stroke point and a 1e-9 shift in a desk placement. It accepts a 0.005 baseline shift.
 
 **Result (local and CI):** 13,829 values compared, including 1,638 positioned glyphs.
 
