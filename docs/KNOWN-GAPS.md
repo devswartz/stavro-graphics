@@ -98,3 +98,19 @@ Logged, not fixed in M0.
   runtime, Xcode 26.3 offers no iOS destination and `actool` refuses the asset
   catalog. Locally the Swift package and the app sources are checked against
   the iPhoneOS SDK instead (`docs/APPLE.md`).
+- **No native print on Windows or Linux (M9).** The winit host has no print
+  dialog; on those targets the page is printed from the exported PDF
+  (`--print-check <dir>`) in the system's PDF viewer at Actual size. The
+  macOS and iPad apps print the same PDF bytes natively (`PDFDocument`,
+  `UIPrintInteractionController`) from an explicit Print button. A Win32
+  (`PrintDlgEx` and XPS) or GTK print path would be a host-only addition.
+- **The M9 page is one page, not a paginator (M9).** The annotated page is a
+  fixed 522 × 720 pt content box centred on Letter or A4. There is no flow of
+  long content across pages, user-set margins or a scale-to-fit control in
+  the app; the preview's zoom only moves the view, and the native dialogs'
+  own scaling options apply when printing. The M0 PDF sheet remains the
+  multi-page export.
+- **The M9 page's ink is the committed set (M9).** The page prints the
+  annotations in `assets/print/annotations.txt`, so every target draws the
+  same strokes; ink drawn live in the app is not added to it (as with the
+  M0 sheet above).

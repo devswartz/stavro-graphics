@@ -143,6 +143,17 @@ The M1 ink checks (section 3 of `run.mjs`) and the idle check also run on both r
 
 Keys reach the text card only while the engine reports `text_focused` in its ink state, so ink shortcuts (`p`, `h`, `e`, digits) stand aside while it has focus. Renderer parity adds `text` (after **8**) and `textsel` (after a mouse drag) states.
 
+**Printing (M9, section 12)** runs on both renderers:
+
+- `--print-check` inside the wasm build passes (lopdf reopens each PDF in the browser). The wasm build hands its files to the page (`stavro.printFile`), which saves them with `print-check.json` under `m9/`; for the first renderer, and `scripts/web.sh` then runs `scripts/validate-print.py` on them (poppler, as on every other target; see [M9-ACCEPTANCE.md](M9-ACCEPTANCE.md)). The recorded page ops are identical across renderers.
+- **9** shows the page card. Ctrl+P (Meta+P on macOS) opens the **in-app print preview** on Letter at actual size; the page's `keydown` handler takes the shortcut with `preventDefault`, and a stub on `window.print` proves the browser's own print is **never** called. A screenshot is kept (`web-<renderer>-print-preview.png`).
+- `+`, `−` and `0` zoom and reset; `p` leaves the ink tool alone (every key goes to the preview while it is open); `A` switches to A4.
+- The page's **Page PDF** and **Page PNG** buttons download the preview's paper (`Stavro-Graphics-M9-a4-web.pdf`, `-300dpi.png`) through the `print-export` hook; the downloads are checked by name and by their PDF or PNG signature, and the first renderer's are kept beside the suite's files.
+- `A` and Escape close the preview back on Letter; Ctrl+P twice opens and closes it.
+- Frame time, input latency and memory are written as `print-<renderer>` in `web-metrics.json`; two idle seconds make no `requestAnimationFrame` request and draw no frame; the page logs no errors.
+
+The browser's own print (`window.print()`, Ctrl+P's default) is deliberately not used: it would print the canvas at the browser's scaling, with its headers and margins, not the library's page. The downloads are the same PDF and PNG every other target writes.
+
 ### Renderer parity (WebGL 2 against the CPU raster)
 
 The layout dump comes from the recorder, so it is the same for both renderers by construction. To check the pixels the two renderers make, `run.mjs` draws the same states on each, reads them back through the test-only `capture` hook and compares them pixel by pixel, at devicePixelRatio 1, 1.25 and 2: the chart, the selected word after the fade, and ink (a pen stroke with rising pressure and a highlighter stroke) at 125%. The canvases share their width; their heights can differ by the header's wrap (the status line names the renderer), so the rows both frames have are compared.
@@ -192,7 +203,7 @@ The desktop reference is the native Linux build on the CI runner; the macOS and 
 
 `.github/workflows/web.yml` runs on GitHub-hosted `ubuntu-24.04` (free for a public repository) on push, pull request and `workflow_dispatch`. It:
 
-1. installs the wasm target, the system clang, libclang 20 (or 19; Ubuntu 24.04's default 18 is too old), and the Emscripten SDK (cached);
+1. installs the wasm target, poppler-utils (for `scripts/validate-print.py`), the system clang, libclang 20 (or 19; Ubuntu 24.04's default 18 is too old), and the Emscripten SDK (cached);
 2. restores the cached Cargo and `target/web` directories;
 3. runs `STAVRO_INSTALL_BROWSER=1 ./scripts/web.sh package`, which builds, runs the parity diff, the smoke and ink tests on both renderers and the renderer pixel parity, then zips and checks the site. Headless Chromium on the runner has no GPU; `run.mjs` launches it with `--use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist` so WebGL 2 runs on SwiftShader (override with `STAVRO_CHROMIUM_ARGS`; `STAVRO_RENDERERS=cpu` skips WebGL).
 
@@ -201,6 +212,7 @@ It uploads two artifacts:
 - **`stavro-graphics-web-<sha>-r<attempt>.zip`**, the runnable site: `index.html`, `app.js`, `stavro-graphics-web.js`, `stavro_graphics_web.wasm`, the font licences and a one-line `README.txt` on how to serve it;
 - **`stavro-graphics-web-parity-<sha>-r<attempt>`**: both dumps, `parity-report.json` and the screenshots.
 - **`m8-comparison-web-<sha>-r<attempt>`** (since M8): `m8-text-check-*.json`, `m8-geometry-web-*.json` and the text screenshots.
+- **`m9-comparison-web-<sha>-r<attempt>`** (since M9): the print suite's files from inside the wasm build (`m9-*.pdf`, `m9-*.png`, the page ops, `print-check.json`), `poppler-check.json` from `scripts/validate-print.py` and the print preview screenshots.
 
 The run summary links both and prints the parity numbers.
 
