@@ -9,9 +9,12 @@
 //!   window manager to confirm, so the timed frame is the host's own work.
 //! - **Loss**: the CPU path has no device to lose. The host drops its
 //!   softbuffer context and surface (not on macOS, see
-//!   [RECREATE_WINDOW_SURFACE]), its raster surface, readback buffer and
-//!   the offscreen pool, and recreates them, which is what a lost window
-//!   surface costs.
+//!   [RECREATE_WINDOW_SURFACE]), its raster surface and the offscreen
+//!   pool, and recreates them, which is what a lost window surface costs.
+//!   The readback buffer is plain host memory and is kept: freeing and
+//!   reallocating it per loss raised glibc's dynamic mmap threshold, after
+//!   which frame-sized allocations stayed in the heap (+25 MB RSS at run 3
+//!   on Linux).
 
 use crate::chart::FixtureChart;
 use crate::perf_check::{self, Loss, Memory, PerfHost, Target, BACKDROP, VIEW};
@@ -139,7 +142,6 @@ impl PerfHost for WindowHost {
     fn lose(&mut self) -> Result<Loss, String> {
         self.raster = None;
         self.pool = OffscreenPool::new();
-        self.pixels = Vec::new();
         if RECREATE_WINDOW_SURFACE {
             self.surface = soft_surface(&self.window)?;
         }
@@ -162,8 +164,8 @@ impl PerfHost for WindowHost {
 /// never removes it when dropped, so every recreated surface left the old
 /// layer in the window holding its last frame (+3 MB of Core Animation
 /// memory per loss, one loss per run: the growth M10 measured). The macOS
-/// loss still drops and recreates the raster target, the readback buffer
-/// and the offscreen pool.
+/// loss still drops and recreates the raster target and the offscreen
+/// pool.
 const RECREATE_WINDOW_SURFACE: bool = !cfg!(target_os = "macos");
 
 /// Run one present inside an autorelease pool on macOS. softbuffer's
