@@ -36,6 +36,15 @@
 //    and refreshes only its cache into a recycled surface; frame times,
 //    input latency and no animation frame in 2 idle seconds. The board is
 //    also a state of the renderer parity comparison (4).
+// 9. Nested views (M6) on each renderer: the shared nested-view suite in
+//    wasm, then G, J and D ease to the desk; a click focuses the chart
+//    pane and ArrowDown scrolls it, not the document; a real mouse stroke
+//    lands on the drawing and refreshes only its cache; a drag the drawing
+//    captures crosses into the chart pane and focus loss cancels it
+//    cleanly; F slides the page with no child re-render, no offscreen
+//    render and no readback; frame times, input latency and no animation
+//    frame in 2 idle seconds. The desk is also a state of the renderer
+//    parity comparison (4).
 //
 // STAVRO_RENDERERS (default "gl cpu") picks the renderers; "gl" fails if the
 // page fell back to the CPU. Chromium gets SwiftShader for WebGL 2 unless
@@ -98,7 +107,9 @@ const EDGE_OFF_MAX = 0.005; // at most this fraction of edge pixels may be off
 const EDGE_OFF_MAX_PATHS = 0.01;
 // The M5 board adds a resampled photo and blurred shadows (GPU and CPU
 // filter them slightly differently), under the same budget as the gallery.
-const edgeOffMax = (state) => (state === "gallery" || state === "board" ? EDGE_OFF_MAX_PATHS : EDGE_OFF_MAX);
+// The M6 desk holds a zoomed page, strokes and the preview's small type
+// under the same budget.
+const edgeOffMax = (state) => (["gallery", "board", "desk"].includes(state) ? EDGE_OFF_MAX_PATHS : EDGE_OFF_MAX);
 
 // The canvases share a width; their heights can differ by the header's
 // wrap (the status line names the renderer), so the rows both frames have
@@ -186,6 +197,11 @@ async function rendererParity(lamp, ox, oy, scale) {
       await page.waitForFunction(() => !document.body.dataset.idle || document.body.dataset.error, null, { timeout: 5000 }).catch(() => {});
       await settle();
       f.board = await capture(page);
+      // M6: on to the desk of nested views below the board.
+      await page.keyboard.press("d");
+      await page.waitForFunction(() => !document.body.dataset.idle || document.body.dataset.error, null, { timeout: 5000 }).catch(() => {});
+      await settle();
+      f.desk = await capture(page);
       frames[renderer] = f;
       await context.close();
     }
@@ -936,6 +952,136 @@ try {
     };
     console.log("  images metrics " + JSON.stringify(metrics[`images-${renderer}-dpr${dpr}`]));
     check(i1.raf === i0.raf && i1.frames === i0.frames, `idle on the board: ${i1.raf - i0.raf} requestAnimationFrame requests and ${i1.frames - i0.frames} frames in ${IDLE_MS / 1000} s`);
+    check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
+    await context.close();
+  }
+
+  // 9. Nested views (M6) on each renderer.
+  for (const renderer of RENDERERS) for (const dpr of [1, 1.25]) {
+    console.log(`nested views (${renderer}) at devicePixelRatio ${dpr}`);
+    const context = await browser.newContext({ viewport: { width: 816, height: 900 }, deviceScaleFactor: dpr });
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      window.__raf = 0;
+      const orig = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (cb) => { window.__raf += 1; return orig(cb); };
+    });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    await page.goto(`${base}/index.html?renderer=${renderer}`);
+    await ready(page);
+    await checkRenderer(page, renderer);
+    const settle = () => page.waitForFunction(() => document.body.dataset.idle || document.body.dataset.error, null, { timeout: 30000 });
+    const counters = () => page.evaluate(() => ({ raf: window.__raf, frames: Number(document.body.dataset.frames), frameMs: window.stavro.metrics().frameMs.length }));
+    const press = async (key) => {
+      await page.keyboard.press(key);
+      await page.waitForFunction(() => !document.body.dataset.idle || document.body.dataset.error, null, { timeout: 5000 }).catch(() => {});
+      await settle();
+    };
+    const nested = () => page.evaluate(() => window.stavro.requestNested());
+    await page.evaluate(() => document.getElementById("chart").focus());
+
+    const t0 = Date.now();
+    const suite = await page.evaluate(() => window.stavro.requestNestedCheck());
+    const suiteMs = Date.now() - t0;
+    check(suite.pass === true, `the shared nested-view suite passes in the browser (${suite.error || "pass"})`);
+    if (shots && dpr === 1) fs.writeFileSync(path.join(shots, `m6-nested-check-${renderer}.json`), JSON.stringify(suite, null, 2));
+
+    await settle();
+    await press("g");
+    await press("j");
+    await press("d");
+    const s1 = await nested();
+    check(s1.desk_shown && s1.desk && !s1.animating, `D brings the desk into view (renders ${JSON.stringify(s1.desk && s1.desk.refreshes)})`);
+    check(s1.desk.refreshes.every((n) => n >= 1), `each cached child rendered its cache (${JSON.stringify(s1.desk.refreshes)})`);
+    const css = await page.evaluate(() => document.getElementById("chart").getBoundingClientRect().toJSON());
+    const at = (p) => [css.x + p[0], css.y + p[1]];
+    const pts = s1.desk.points;
+    const unit = s1.desk.unit;
+    const doc = s1.transform;
+
+    // Click the chart pane: it takes focus; an arrow key scrolls the pane,
+    // not the document.
+    await page.mouse.click(...at(pts.chart));
+    await settle();
+    const s2 = await nested();
+    check(s2.desk.focus === "chart", `a click on the chart pane focuses it (${s2.desk.focus})`);
+    await press("ArrowDown");
+    const s3 = await nested();
+    check(s3.desk.pane[1] !== s2.desk.pane[1] && JSON.stringify(s3.transform) === JSON.stringify(doc), `ArrowDown scrolls the focused pane (${s2.desk.pane[1]} -> ${s3.desk.pane[1]}), not the document`);
+    check(s3.desk.refreshes[1] === s2.desk.refreshes[1] && s3.desk.refreshes[2] === s2.desk.refreshes[2], `the pane's update leaves the drawing and preview caches alone (${JSON.stringify(s2.desk.refreshes)} -> ${JSON.stringify(s3.desk.refreshes)})`);
+
+    // A real mouse stroke on the drawing.
+    const [px, py] = at(pts.pad);
+    await page.mouse.move(px, py);
+    await page.mouse.down();
+    for (let i = 1; i <= 6; i++) await page.mouse.move(px + 12 * unit * i, py + 9 * unit * i);
+    await page.mouse.up();
+    await settle();
+    const s4 = await nested();
+    check(s4.desk.pad_strokes === s3.desk.pad_strokes + 1 && s4.desk.focus === "pad", `a mouse stroke on the drawing lands there (${s4.desk.pad_strokes} strokes, focus ${s4.desk.focus})`);
+    check(s4.desk.refreshes[0] === s3.desk.refreshes[0] && s4.desk.refreshes[2] === s3.desk.refreshes[2] && s4.desk.refreshes[1] > s3.desk.refreshes[1], `the stroke refreshes only the drawing's cache (${JSON.stringify(s3.desk.refreshes)} -> ${JSON.stringify(s4.desk.refreshes)})`);
+    check(s4.offscreen.surfaces_created === s3.offscreen.surfaces_created, `into its recycled surface (${JSON.stringify(s4.offscreen)})`);
+
+    // A drag the drawing captures, carried over the chart pane, cancelled
+    // by focus loss.
+    await page.mouse.move(...at(pts.pad_edge));
+    await page.mouse.down();
+    await page.mouse.move(...at(pts.chart), { steps: 4 });
+    await settle();
+    const s5 = await nested();
+    check(JSON.stringify(s5.desk.captures) === '["pad"]' && s5.desk.pad_open, `the drawing holds the drag over the chart (${JSON.stringify(s5.desk.captures)})`);
+    check(JSON.stringify(s5.desk.pane) === JSON.stringify(s4.desk.pane), "the chart pane under the captured drag did not move");
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await settle();
+    const s6 = await nested();
+    await page.mouse.up();
+    await settle();
+    const s7 = await nested();
+    check(s6.desk.captures.length === 0 && !s6.desk.pad_open && s6.desk.pad_strokes === s4.desk.pad_strokes && s6.desk.pad_cancelled === s4.desk.pad_cancelled + 1, `focus loss cancels the captured drag cleanly (captures ${s6.desk.captures.length}, strokes ${s6.desk.pad_strokes})`);
+    check(s7.desk.pad_strokes === s6.desk.pad_strokes && JSON.stringify(s7.desk.pane) === JSON.stringify(s4.desk.pane), "the release after the cancel reaches no child");
+
+    // F slides the page: every child moves with it from its cache.
+    const c0 = await counters();
+    await press("f");
+    const c1 = await counters();
+    const s8 = await nested();
+    const m = await page.evaluate(() => window.stavro.metrics());
+    const slideFrames = m.frameMs.slice(c0.frameMs);
+    check(s8.desk.slide > s7.desk.slide, `F slides the page (${s7.desk.slide} -> ${s8.desk.slide})`);
+    check(c1.frames - c0.frames > 2, `the slide draws frames (${c1.frames - c0.frames})`);
+    check(JSON.stringify(s8.desk.refreshes) === JSON.stringify(s7.desk.refreshes) && s8.desk.layouts === s7.desk.layouts, `the slide re-renders no child (${JSON.stringify(s8.desk.refreshes)})`);
+    check(s8.offscreen.renders === s7.offscreen.renders && s8.offscreen.surfaces_created === s7.offscreen.surfaces_created, "the slide renders nothing offscreen and allocates no surface");
+    check(s8.desk.cached_draws - s7.desk.cached_draws >= 3 * (c1.frames - c0.frames), `every slide frame draws the three cached children (${s8.desk.cached_draws - s7.desk.cached_draws} draws, ${c1.frames - c0.frames} frames)`);
+    check(s8.readbacks === 0, `no GPU-to-CPU readback (${s8.readbacks})`);
+    if (shots) await page.screenshot({ path: path.join(shots, `web-${renderer}-dpr${dpr}-desk.png`) });
+
+    const i0 = await counters();
+    await page.waitForTimeout(IDLE_MS);
+    const i1 = await counters();
+    const m2 = await page.evaluate(() => window.stavro.metrics());
+    metrics[`nested-${renderer}-dpr${dpr}`] = {
+      renderer,
+      devicePixelRatio: dpr,
+      suite_ms: suiteMs,
+      suite_reference: suite.reference,
+      slide_frames: c1.frames - c0.frames,
+      slide_frame_ms: stats(slideFrames),
+      refreshes: s8.desk.refreshes,
+      offscreen: s8.offscreen,
+      readbacks: s8.readbacks,
+      // G, J, D, the clicks, ArrowDown, the drags and F are this page's
+      // user input (the suite is a test hook).
+      input_latency: latency(m2.latencyMs, m2.latencyKinds),
+      idle_seconds: IDLE_MS / 1000,
+      idle_raf_requests: i1.raf - i0.raf,
+      idle_frames_drawn: i1.frames - i0.frames,
+      wasm_heap_mb: Math.round(m2.wasmHeapBytes / 1048.576) / 1000,
+      js_heap_mb: m2.jsHeapUsedBytes == null ? null : Math.round(m2.jsHeapUsedBytes / 1048.576) / 1000,
+    };
+    console.log("  nested metrics " + JSON.stringify(metrics[`nested-${renderer}-dpr${dpr}`]));
+    check(i1.raf === i0.raf && i1.frames === i0.frames, `idle on the desk: ${i1.raf - i0.raf} requestAnimationFrame requests and ${i1.frames - i0.frames} frames in ${IDLE_MS / 1000} s`);
     check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
     await context.close();
   }
