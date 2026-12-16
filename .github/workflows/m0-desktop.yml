@@ -83,6 +83,13 @@ jobs:
           path: dist/linux/m6/
           if-no-files-found: error
 
+      - name: Upload the M7 comparison files (curl captures, page curl report)
+        uses: actions/upload-artifact@v7
+        with:
+          name: m7-comparison-linux-x86_64-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/linux/m7/
+          if-no-files-found: error
+
       # Keep the app archive and the printable PDF independently downloadable.
       - name: Upload the verified application
         id: demo
@@ -182,6 +189,13 @@ jobs:
         with:
           name: m6-comparison-${{ matrix.platform }}-${{ github.sha }}-r${{ github.run_attempt }}
           path: dist/${{ matrix.folder }}/m6/
+          if-no-files-found: error
+
+      - name: Upload the M7 comparison files (curl captures, page curl report)
+        uses: actions/upload-artifact@v7
+        with:
+          name: m7-comparison-${{ matrix.platform }}-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/${{ matrix.folder }}/m7/
           if-no-files-found: error
 
       # Keep the app archive and the printable PDF independently downloadable.

@@ -94,6 +94,14 @@ final class ControllerTests: XCTestCase {
         XCTAssertEqual(move["ops_changed"] as? Int, 1)
     }
 
+    func testCurlCheckPassesThroughTheEngine() throws {
+        let report = try CurlCheck.run()
+        let json = try JSONSerialization.jsonObject(with: Data(report.utf8)) as? [String: Any]
+        XCTAssertEqual(json?["pass"] as? Bool, true)
+        let reuse = try XCTUnwrap(json?["reuse"] as? [String: Any])
+        XCTAssertEqual(reuse["page_renders_during_turns"] as? Int, 0)
+    }
+
     func testViewportCheckPassesThroughTheEngine() throws {
         let report = try ViewportCheck.run()
         let json = try JSONSerialization.jsonObject(with: Data(report.utf8)) as? [String: Any]

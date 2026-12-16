@@ -1086,6 +1086,23 @@ pub fn nested_check() -> Result<String, EngineError> {
         .map_err(|message| EngineError::Layout { message })
 }
 
+/// Run the M7 page curl checks headless: the grabbed point follows the
+/// pointer, holds still during a pause and reverses without a jump;
+/// releases at several positions and velocities complete or cancel the
+/// turn; a page is grabbed again during automatic motion; front and back
+/// orientation, page order, shadows and ink at 1x, 1.25x and 2x; no page is
+/// re-rendered during a turn; idle; the reference curl capture. Returns the
+/// JSON report; it carries `"pass": true` when every check held.
+#[uniffi::export]
+pub fn curl_check() -> Result<String, EngineError> {
+    let book = bundled::book().map_err(|e| EngineError::Fonts {
+        message: e.to_string(),
+    })?;
+    stavro_graphics_demo::curl_check::run(&book)
+        .map(|v| v.to_string())
+        .map_err(|message| EngineError::Layout { message })
+}
+
 /// `stavro-graphics-ffi <version>`, for About boxes and smoke tests.
 #[uniffi::export]
 pub fn library_version() -> String {

@@ -45,6 +45,14 @@
 //    render and no readback; frame times, input latency and no animation
 //    frame in 2 idle seconds. The desk is also a state of the renderer
 //    parity comparison (4).
+// 10. Page curl (M7) on each renderer: the shared page curl suite in wasm,
+//    then K eases to the book; a real mouse grabs the right page's edge
+//    and the grabbed point follows every move, holds still (no frame)
+//    during a pause and follows the reversal; released past the spine the
+//    turn completes; A turns it back; no page re-render, no offscreen
+//    render and (WebGL 2) no readback during the turns; frame times, input
+//    latency and no animation frame in 2 idle seconds. The book at rest and
+//    mid-curl are also states of the renderer parity comparison (4).
 //
 // STAVRO_RENDERERS (default "gl cpu") picks the renderers; "gl" fails if the
 // page fell back to the CPU. Chromium gets SwiftShader for WebGL 2 unless
@@ -109,7 +117,7 @@ const EDGE_OFF_MAX_PATHS = 0.01;
 // filter them slightly differently), under the same budget as the gallery.
 // The M6 desk holds a zoomed page, strokes and the preview's small type
 // under the same budget.
-const edgeOffMax = (state) => (["gallery", "board", "desk"].includes(state) ? EDGE_OFF_MAX_PATHS : EDGE_OFF_MAX);
+const edgeOffMax = (state) => (["gallery", "board", "desk", "book", "curl"].includes(state) ? EDGE_OFF_MAX_PATHS : EDGE_OFF_MAX);
 
 // The canvases share a width; their heights can differ by the header's
 // wrap (the status line names the renderer), so the rows both frames have
@@ -202,6 +210,20 @@ async function rendererParity(lamp, ox, oy, scale) {
       await page.waitForFunction(() => !document.body.dataset.idle || document.body.dataset.error, null, { timeout: 5000 }).catch(() => {});
       await settle();
       f.desk = await capture(page);
+      // M7: on to the book below the desk, at rest and mid-curl (the right
+      // page held by a real mouse, its front, back and shadows showing).
+      await page.keyboard.press("k");
+      await page.waitForFunction(() => !document.body.dataset.idle || document.body.dataset.error, null, { timeout: 5000 }).catch(() => {});
+      await settle();
+      f.book = await capture(page);
+      const b = (await page.evaluate(() => window.stavro.requestCurl())).book;
+      const [gx, gy] = [css.x + b.points.grab[0], css.y + b.points.grab[1]];
+      await page.mouse.move(gx, gy);
+      await page.mouse.down();
+      await page.mouse.move(gx - 0.6 * (b.points.grab[0] - b.points.spine[0]), gy - 20, { steps: 6 });
+      await settle();
+      f.curl = await capture(page);
+      await page.mouse.up();
       frames[renderer] = f;
       await context.close();
     }
@@ -1082,6 +1104,127 @@ try {
     };
     console.log("  nested metrics " + JSON.stringify(metrics[`nested-${renderer}-dpr${dpr}`]));
     check(i1.raf === i0.raf && i1.frames === i0.frames, `idle on the desk: ${i1.raf - i0.raf} requestAnimationFrame requests and ${i1.frames - i0.frames} frames in ${IDLE_MS / 1000} s`);
+    check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
+    await context.close();
+  }
+  // 10. Page curl (M7) on each renderer.
+  for (const renderer of RENDERERS) for (const dpr of [1, 1.25]) {
+    console.log(`page curl (${renderer}) at devicePixelRatio ${dpr}`);
+    const context = await browser.newContext({ viewport: { width: 816, height: 900 }, deviceScaleFactor: dpr });
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      window.__raf = 0;
+      const orig = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (cb) => { window.__raf += 1; return orig(cb); };
+    });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    await page.goto(`${base}/index.html?renderer=${renderer}`);
+    await ready(page);
+    await checkRenderer(page, renderer);
+    const settle = () => page.waitForFunction(() => document.body.dataset.idle || document.body.dataset.error, null, { timeout: 30000 });
+    const counters = () => page.evaluate(() => ({ raf: window.__raf, frames: Number(document.body.dataset.frames), frameMs: window.stavro.metrics().frameMs.length }));
+    const press = async (key) => {
+      await page.keyboard.press(key);
+      await page.waitForFunction(() => !document.body.dataset.idle || document.body.dataset.error, null, { timeout: 5000 }).catch(() => {});
+      await settle();
+    };
+    const curl = () => page.evaluate(() => window.stavro.requestCurl());
+    await page.evaluate(() => document.getElementById("chart").focus());
+
+    const t0 = Date.now();
+    const suite = await page.evaluate(() => window.stavro.requestCurlCheck());
+    const suiteMs = Date.now() - t0;
+    check(suite.pass === true, `the shared page curl suite passes in the browser (${suite.error || "pass"})`);
+    if (shots && dpr === 1) fs.writeFileSync(path.join(shots, `m7-curl-check-${renderer}.json`), JSON.stringify(suite, null, 2));
+
+    await settle();
+    await press("k");
+    const s1 = await curl();
+    check(s1.book_shown && s1.book && !s1.animating && s1.book.current === 0, `K brings the book into view at its first page (page ${s1.book && s1.book.current})`);
+    const css = await page.evaluate(() => document.getElementById("chart").getBoundingClientRect().toJSON());
+    const pts = s1.book.points;
+    const inside = (p) => p[0] > 0 && p[1] > 0 && p[0] < css.width && p[1] < css.height;
+    check(inside(pts.grab) && inside(pts.grab_left), `the book's grab points are on the canvas (${JSON.stringify(pts)})`);
+    const at = (p) => [css.x + p[0], css.y + p[1]];
+    const c0 = await counters();
+
+    // A real mouse grabs the right page's edge; the grabbed point follows
+    // each move (to within one CSS pixel: the browser may round mouse
+    // coordinates; the exact follow is the suite's), holds during a pause
+    // and follows the reversal.
+    const [gx, gy] = at(pts.grab);
+    const span = pts.grab[0] - pts.spine[0];
+    await page.mouse.move(gx, gy);
+    await page.mouse.down();
+    let worst = 0;
+    const follow = async (x, y) => {
+      await page.mouse.move(x, y);
+      await settle();
+      const s = await curl();
+      const t = s.book.turn;
+      if (!t) return Infinity;
+      const e = Math.hypot(css.x + t.pointer[0] - x, css.y + t.pointer[1] - y);
+      worst = Math.max(worst, e);
+      return e;
+    };
+    for (let i = 1; i <= 8; i++) await follow(gx - 0.1 * span * i, gy - 3 * i);
+    const s2 = await curl();
+    check(s2.book.turn && s2.book.turn.page === 0 && s2.book.captures === 1, `the drag holds page 0 (${JSON.stringify(s2.book.turn)})`);
+    if (shots) await page.screenshot({ path: path.join(shots, `web-${renderer}-dpr${dpr}-curl.png`) });
+    const p0 = await counters();
+    await page.waitForTimeout(500);
+    const p1 = await counters();
+    const s3 = await curl();
+    check(p1.frames === p0.frames && JSON.stringify(s3.book.turn.pointer) === JSON.stringify(s2.book.turn.pointer), `a paused drag holds still and draws no frame (${p1.frames - p0.frames} frames)`);
+    for (let i = 7; i >= 4; i--) await follow(gx - 0.1 * span * i, gy - 3 * i);
+    for (let i = 5; i <= 16; i++) await follow(gx - 0.1 * span * i, gy - 3 * i);
+    check(worst <= 1, `the grabbed point follows the mouse out, back and over the spine (worst ${worst.toFixed(3)} CSS px)`);
+    await page.mouse.up();
+    await settle();
+    const s4 = await curl();
+    check(s4.book.current === 1 && !s4.book.turn && s4.book.completed === s1.book.completed + 1, `released past the spine, the turn completes (page ${s4.book.current})`);
+
+    // A turns it back as an animation.
+    await press("a");
+    const c1 = await counters();
+    const s5 = await curl();
+    const m = await page.evaluate(() => window.stavro.metrics());
+    const turnFrames = m.frameMs.slice(c0.frameMs);
+    check(s5.book.current === 0 && s5.book.completed === s1.book.completed + 2, `A turns the page back (page ${s5.book.current})`);
+    check(JSON.stringify(s5.book.renders) === JSON.stringify(s1.book.renders) && JSON.stringify(s5.book.refreshes) === JSON.stringify(s1.book.refreshes), `the turns re-render no page (${JSON.stringify(s1.book.refreshes)} -> ${JSON.stringify(s5.book.refreshes)})`);
+    check(s5.offscreen.renders === s1.offscreen.renders && s5.offscreen.surfaces_created === s1.offscreen.surfaces_created, "the turns render nothing offscreen and allocate no surface");
+    check(s5.book.mesh_draws > s1.book.mesh_draws, `the turning page is drawn as meshes (${s5.book.mesh_draws - s1.book.mesh_draws} mesh draws)`);
+    check(s5.readbacks === 0, `no GPU-to-CPU readback (${s5.readbacks})`);
+
+    const i0 = await counters();
+    await page.waitForTimeout(IDLE_MS);
+    const i1 = await counters();
+    const m2 = await page.evaluate(() => window.stavro.metrics());
+    metrics[`curl-${renderer}-dpr${dpr}`] = {
+      renderer,
+      devicePixelRatio: dpr,
+      suite_ms: suiteMs,
+      suite_reference: suite.reference,
+      follow_worst_css_px: Math.round(worst * 1000) / 1000,
+      turn_frames: c1.frames - c0.frames,
+      turn_frame_ms: stats(turnFrames),
+      mesh_draws: s5.book.mesh_draws - s1.book.mesh_draws,
+      refreshes: s5.book.refreshes,
+      offscreen: s5.offscreen,
+      readbacks: s5.readbacks,
+      // K, the mouse drag and A are this page's user input (the suite and
+      // summaries are test hooks).
+      input_latency: latency(m2.latencyMs, m2.latencyKinds),
+      idle_seconds: IDLE_MS / 1000,
+      idle_raf_requests: i1.raf - i0.raf,
+      idle_frames_drawn: i1.frames - i0.frames,
+      wasm_heap_mb: Math.round(m2.wasmHeapBytes / 1048.576) / 1000,
+      js_heap_mb: m2.jsHeapUsedBytes == null ? null : Math.round(m2.jsHeapUsedBytes / 1048.576) / 1000,
+    };
+    console.log("  curl metrics " + JSON.stringify(metrics[`curl-${renderer}-dpr${dpr}`]));
+    check(i1.raf === i0.raf && i1.frames === i0.frames, `idle on the book: ${i1.raf - i0.raf} requestAnimationFrame requests and ${i1.frames - i0.frames} frames in ${IDLE_MS / 1000} s`);
     check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
     await context.close();
   }

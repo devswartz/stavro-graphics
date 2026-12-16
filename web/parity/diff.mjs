@@ -9,6 +9,11 @@
 //     clips, transforms, glyph positions, path points, image and layer
 //     rects, the desk's child placements) is exact; any non-zero
 //     difference fails.
+//   - The M7 book case is draw ops too, so exact: mesh positions,
+//     texture coordinates, indices, the curl's shading and shadow paths
+//     and gradients, and the recorded page pictures. The curl's
+//     trigonometry differs in the last bits between maths libraries; the
+//     demo snaps every curl-derived number to 1/1024 unit, so they agree.
 //   - Layout geometry outside the ops (baselines, anchors, word boxes,
 //     text bounds, staff): |desktop - web| <= 0.01 logical units (1/100 pt;
 //     far below one device pixel at any density).
@@ -27,6 +32,8 @@ const web = JSON.parse(fs.readFileSync(b, "utf8"));
 // Category of a numeric path, for the report.
 function category(p) {
   if (/^\$\.desk\./.test(p)) return "desk (M6: nested views)";
+  if (/^\$\.book\.passes\[\d+\]\.ops\[\d+\]\[4\]\.positions/.test(p)) return "book mesh positions (M7)";
+  if (/^\$\.book\./.test(p)) return "book (M7: page curl)";
   if (/^\$?\.?ink\[/.test(p) || /\.ink\[/.test(p)) return "ink replay (page units)";
   if (/\.lines\[\d+\]\.baselines/.test(p)) return "baselines";
   if (/\.chords\[\d+\]\.at/.test(p)) return "chord anchors";
@@ -53,6 +60,7 @@ function textOp(p) {
 const textOps = new Set();
 function exact(p) {
   return /\.ops\[/.test(p)
+    || /^\$\.book\.pictures\[/.test(p)
     || /\.placements\[/.test(p)
     || /\.(line|byte|codepoint)$/.test(p)
     || /\.pixels\[\d\]$/.test(p);

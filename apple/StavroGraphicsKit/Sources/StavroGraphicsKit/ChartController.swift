@@ -357,6 +357,24 @@ public enum NestedCheck {
     }
 }
 
+/// The M7 page curl checks (the grabbed point follows the pointer, holds
+/// during a pause and reverses without a jump, releases complete or cancel
+/// the turn, a page is grabbed again during automatic motion, orientation,
+/// page order, shadows and ink at several scales, no page re-rendered during
+/// a turn, idle, the reference curl capture), run headless through the
+/// engine: the same checks every target runs.
+public enum CurlCheck {
+    /// The JSON report; throws unless every check passed.
+    public static func run() throws -> String {
+        let report = try curlCheck()
+        guard let data = report.data(using: .utf8),
+              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              json["pass"] as? Bool == true
+        else { throw EngineError.Layout(message: "curl check failed: \(report)") }
+        return report
+    }
+}
+
 extension Frame {
     /// Wrap the opaque RGBA8 frame (top row first) without copying.
     public func makeCGImage() -> CGImage? {

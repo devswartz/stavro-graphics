@@ -682,6 +682,15 @@ fn nested_check_passes_through_the_ffi() {
     assert_eq!(v["idle"]["frames_requested_idle_2s"], 0, "{report}");
 }
 
+#[test]
+fn curl_check_passes_through_the_ffi() {
+    let report = stavro_graphics_ffi::curl_check().expect("curl check");
+    let v: serde_json::Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(v["pass"], true, "{report}");
+    assert_eq!(v["reuse"]["page_renders_during_turns"], 0, "{report}");
+    assert_eq!(v["idle"]["frames_requested_idle_2s"], 0, "{report}");
+}
+
 fn offscreen(e: &ChartEngine) -> serde_json::Value {
     serde_json::from_str(&e.offscreen_summary()).unwrap()
 }

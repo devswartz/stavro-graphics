@@ -167,9 +167,11 @@ impl Curl {
     }
 
     /// Where the seen page ends toward the free side: the cylinder's
-    /// silhouette, `R` from the fold line. Shadows start here.
+    /// silhouette, `R` from the fold line, on the 1/1024 grid the mesh
+    /// vertices use. Shadows start here.
     pub fn silhouette(&self) -> Point {
-        add(self.origin, self.normal, self.radius)
+        let p = add(self.origin, self.normal, self.radius);
+        Point(snap(p.0), snap(p.1))
     }
 }
 

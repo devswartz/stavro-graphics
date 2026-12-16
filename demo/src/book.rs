@@ -88,6 +88,13 @@ fn plus(a: Point, b: Point) -> Point {
 fn len(a: Point) -> f64 {
     a.0.hypot(a.1)
 }
+/// `p` on the 1/1024 grid the mesh vertices use: the shading and shadow
+/// geometry comes from trigonometry, whose last bits differ between maths
+/// libraries; snapped, every target draws the same numbers.
+fn snap_point(p: Point) -> Point {
+    Point(curl::snap(p.0), curl::snap(p.1))
+}
+
 /// A right-page point's place when its page lies turned on the left.
 pub fn mirror(p: Point) -> Point {
     Point(-p.0, p.1)
@@ -658,8 +665,8 @@ impl Book {
         self.mesh_draws.set(self.mesh_draws.get() + 1);
         // The fold darkens the back where it turns.
         let n = c.normal;
-        let edge = plus(c.origin, Point(n.0 * c.radius, n.1 * c.radius));
-        let past = plus(c.origin, Point(-n.0 * c.radius, -n.1 * c.radius));
+        let edge = c.silhouette();
+        let past = snap_point(plus(c.origin, Point(-n.0 * c.radius, -n.1 * c.radius)));
         if c.radius > 0. {
             p.fill_path(
                 &back_outline,
@@ -704,12 +711,12 @@ impl Book {
         let n = c.normal;
         let start = c.silhouette();
         let w = 10. + 26. * lift;
-        let end = plus(start, Point(n.0 * w, n.1 * w));
+        let end = snap_point(plus(start, Point(n.0 * w, n.1 * w)));
         // Only the band itself: a gradient clamps to its end colours, so a
         // wider fill would darken everything behind the fold too.
         let along = Point(-n.1, n.0);
         let l = 2. * (PAGE.0 + PAGE.1);
-        let side = |q: Point, k: f64| plus(q, Point(along.0 * k, along.1 * k));
+        let side = |q: Point, k: f64| snap_point(plus(q, Point(along.0 * k, along.1 * k)));
         let mut band = Path::new();
         band.add_polygon(&[side(start, -l), side(start, l), side(end, l), side(end, -l)]);
         p.save();

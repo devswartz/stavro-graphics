@@ -267,6 +267,89 @@ impl Loop {
                 run_script(format!("stavro.summary({v})"));
                 continue;
             }
+            if line == "curl-check" {
+                // Test hook (M7): the shared page curl suite (follow, pause,
+                // reversal, release, re-grab, orientation, order, shadows,
+                // ink at several scales, reuse, idle, reference), run inside
+                // this wasm build with its CPU raster.
+                let v = match stavro_graphics_demo::curl_check::run(&self.host.book) {
+                    Ok(v) => v,
+                    Err(e) => serde_json::json!({ "pass": false, "error": e }),
+                };
+                run_script(format!("stavro.summary({v})"));
+                continue;
+            }
+            if line == "curl-summary" {
+                // Test hook (M7): the book's page, turn and counters, where
+                // the grab points and the turning page's grabbed point are
+                // on the canvas (CSS px) for real browser input, and this
+                // renderer's offscreen counters.
+                use stavro_graphics_demo::board::PAGE;
+                use stavro_graphics_demo::book::{mirror, Rest};
+                let chart = &self.host.chart;
+                let book = chart.book().map(|card| {
+                    let c = card.counters();
+                    let to_view = card.placement().to_parent.then(chart.book_to_view());
+                    let at = |p: stavro_graphics::Point| {
+                        let v = to_view.apply(p);
+                        [v.0, v.1]
+                    };
+                    let grab = stavro_graphics::Point(PAGE.0 - 6., PAGE.1 * 0.72);
+                    let turn = card.book.turn().map(|t| {
+                        serde_json::json!({
+                            "page": t.page,
+                            "pointer": at(t.pointer.value()),
+                            "heading": t.heading().map(|r| match r {
+                                Rest::Flat => "flat",
+                                Rest::Turned => "turned",
+                            }),
+                        })
+                    });
+                    serde_json::json!({
+                        "current": card.book.current(),
+                        "turn": turn,
+                        "animating": card.animating(),
+                        "captures": card.captures().len(),
+                        "renders": c.renders,
+                        "refreshes": c.refreshes,
+                        "cached_draws": c.cached_draws,
+                        "mesh_draws": c.mesh_draws,
+                        "direct_draws": c.direct_draws,
+                        "grabs": c.grabs,
+                        "regrabs": c.regrabs,
+                        "completed": c.completed,
+                        "cancelled": c.cancelled,
+                        "points": {
+                            "grab": at(grab),
+                            "grab_left": at(mirror(grab)),
+                            "spine": at(stavro_graphics::Point(0., PAGE.1 * 0.6)),
+                        },
+                        "unit": to_view.determinant().abs().sqrt(),
+                    })
+                });
+                let o = self.renderer.offscreen_stats();
+                let readbacks = match &self.renderer {
+                    Renderer::Gl(s) => s.readbacks(),
+                    Renderer::Cpu(..) => 0,
+                };
+                let t = chart.viewport().transform();
+                let v = serde_json::json!({
+                    "renderer": if matches!(self.renderer, Renderer::Gl(_)) { "gl" } else { "cpu" },
+                    "book": book,
+                    "book_shown": chart.book_shown(),
+                    "offscreen": {
+                        "renders": o.renders,
+                        "surfaces_created": o.surfaces_created,
+                        "surfaces_reused": o.surfaces_reused,
+                        "live_surfaces": o.live_surfaces,
+                    },
+                    "readbacks": readbacks,
+                    "transform": [t.offset.0, t.offset.1, t.scale],
+                    "animating": chart.animating(),
+                });
+                run_script(format!("stavro.summary({v})"));
+                continue;
+            }
             if line == "viewport-check" {
                 // Test hook (M3): the shared headless acceptance suite, run
                 // inside this wasm build on the controlled clock.

@@ -107,6 +107,8 @@ package() {
   "$app/Contents/MacOS/Stavro Graphics M0" --images-check
   # M6: the nested-view checks, run through the app's own engine.
   "$app/Contents/MacOS/Stavro Graphics M0" --nested-check
+  # M7: the page curl checks, run through the app's own engine.
+  "$app/Contents/MacOS/Stavro Graphics M0" --curl-check
   (cd "$tmp" && "$app/Contents/MacOS/Stavro Graphics M0" --export-pdf "$pdf" >"$tmp/placements.json")
   validate "$pdf" "$tmp/placements.json"
   echo "Archive: $archive"
@@ -150,6 +152,10 @@ smoke() {
   m6_dir="${STAVRO_M6:-$root/dist/macos/m6}"
   case "$m6_dir" in /*) ;; *) m6_dir="$root/$m6_dir" ;; esac
   (cd "$tmp" && "$target_dir/release/stavro-graphics-demo" --nested-check "$m6_dir")
+  # M7: the page curl checks; saves the curl captures and report.
+  m7_dir="${STAVRO_M7:-$root/dist/macos/m7}"
+  case "$m7_dir" in /*) ;; *) m7_dir="$root/$m7_dir" ;; esac
+  (cd "$tmp" && "$target_dir/release/stavro-graphics-demo" --curl-check "$m7_dir")
   # Fails (non-zero) if the script's checks fail (including the ink fixture
   # replay through the window) or the app requested any idle frame.
   (cd "$tmp" && "$target_dir/release/stavro-graphics-demo" --smoke) | tee "$smoke_json"

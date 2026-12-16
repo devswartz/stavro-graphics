@@ -3121,6 +3121,22 @@ public func compareInk(expected: String, actual: String) -> String?  {
 })
 }
 /**
+ * Run the M7 page curl checks headless: the grabbed point follows the
+ * pointer, holds still during a pause and reverses without a jump;
+ * releases at several positions and velocities complete or cancel the
+ * turn; a page is grabbed again during automatic motion; front and back
+ * orientation, page order, shadows and ink at 1x, 1.25x and 2x; no page is
+ * re-rendered during a turn; idle; the reference curl capture. Returns the
+ * JSON report; it carries `"pass": true` when every check held.
+ */
+public func curlCheck()throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeEngineError_lift) {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_func_curl_check(uniffiCallStatus
+    )
+})
+}
+/**
  * Run the M5 image and offscreen checks headless: cached and directly
  * rendered pages agree at 1x, 1.25x and 2x, moving the cached page repeats
  * no layout or painting, an annotation edit refreshes only its cache, a
@@ -3254,6 +3270,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_func_compare_ink() != 48308) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_func_curl_check() != 35667) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_func_images_check() != 54357) {

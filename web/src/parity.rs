@@ -8,7 +8,9 @@
 //! Surface. The dump holds the chart's geometry (line breaks, baselines,
 //! chord anchors, word boxes, staff, noteheads and stems) and every painter
 //! call (glyph IDs and baseline positions, fills, lines, clips, transforms).
-//! The M6 desk case records the nested views after child input.
+//! The M6 desk case records the nested views after child input; the M7
+//! book case records the page curl mid-turn (front, then back showing),
+//! with the recorded page pictures its meshes sample.
 
 use crate::host::{config, Host, LYRIC_SIZE};
 use serde_json::{json, Value};
@@ -81,9 +83,9 @@ fn op(o: &Op) -> Value {
                 opacity
             ])
         }
-        // Mesh positions come from trigonometry, which differs in the last
-        // bits between platform maths libraries: diff.mjs compares the
-        // numbers of a mesh within a documented tolerance.
+        // Mesh positions come from trigonometry, whose last bits differ
+        // between maths libraries; the demo snaps them to 1/1024 unit, so
+        // diff.mjs compares every number of a mesh exactly.
         Op::Mesh(image, mesh, opacity) => {
             let (w, h) = image.pixel_size();
             json!([
@@ -299,6 +301,74 @@ fn desk_case(book: &FontBook) -> Result<Value, String> {
     }))
 }
 
+/// M7: the book card with the right page grabbed at its edge and held
+/// at two pointer positions (the front curling; past the spine, the back
+/// showing), its pages cached by the recording offscreen at 2 pixels per
+/// unit. Records each pass and the ops of every page picture a mesh
+/// samples, in first-use order.
+fn book_case(book: &FontBook) -> Result<Value, String> {
+    use stavro_graphics::recording::{picture, Offscreen};
+    use stavro_graphics_demo::board::PAGE;
+    let (_, width, lyric) = WIDTHS[1];
+    let mut chart = FixtureChart::new(&config(width, lyric), book).map_err(|e| e.to_string())?;
+    let card = chart.book_mut().ok_or("no book")?;
+    let to_card = card.placement().to_parent;
+    let mut now = Duration::from_secs(1);
+    let mut offscreen = Offscreen::default();
+    let ptr = |phase, p: Point| {
+        Event::Pointer(PointerSample::new(
+            PointerId(9),
+            PointerKind::Mouse,
+            phase,
+            to_card.apply(p),
+        ))
+    };
+    let grab = Point(PAGE.0 - 6., PAGE.1 * 0.72);
+    if !card.input(ptr(PointerPhase::Down, grab), now).capture {
+        return Err("the page edge did not grab".into());
+    }
+    let mut passes = Vec::new();
+    let mut pictures: Vec<(stavro_graphics::ImageId, Value)> = Vec::new();
+    for at in [
+        Point(PAGE.0 * 0.35, PAGE.1 * 0.6),
+        Point(-PAGE.0 * 0.4, PAGE.1 * 0.5),
+    ] {
+        for i in 1..=4 {
+            now += Duration::from_millis(16);
+            let t = i as f64 / 4.;
+            let last = card.book.turn().ok_or("no turn")?.pointer.value();
+            let p = Point(last.0 + (at.0 - last.0) * t, last.1 + (at.1 - last.1) * t);
+            card.input(ptr(PointerPhase::Move, p), now);
+        }
+        card.refresh(&mut offscreen, 2., true)
+            .map_err(|e| e.to_string())?;
+        let mut surface = Surface::default();
+        card.render(&mut surface.painter());
+        for o in &surface.ops {
+            if let Op::Mesh(image, ..) | Op::Image(image, ..) = o {
+                if !pictures.iter().any(|(id, _)| *id == image.id()) {
+                    let pic = picture(image).ok_or("the book drew a non-recorded image")?;
+                    pictures.push((
+                        image.id(),
+                        json!(pic.ops.iter().map(op).collect::<Vec<_>>()),
+                    ));
+                }
+            }
+        }
+        passes.push(json!({
+            "pointer": point(at),
+            "ops": surface.ops.iter().map(op).collect::<Vec<_>>(),
+        }));
+    }
+    card.input(ptr(PointerPhase::Cancel, grab), now);
+    Ok(json!({
+        "case": "m7-book",
+        "passes": passes,
+        "pictures": pictures.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
+        "offscreen": [offscreen.renders, offscreen.surfaces_created],
+    }))
+}
+
 /// The whole dump: `target` names the build ("desktop" or "web").
 pub fn dump(book: &FontBook, target: &str) -> Result<Value, String> {
     let mut cases = Vec::new();
@@ -349,6 +419,7 @@ pub fn dump(book: &FontBook, target: &str) -> Result<Value, String> {
         "density": density,
         "ink": ink,
         "desk": desk_case(book)?,
+        "book": book_case(book)?,
     }))
 }
 

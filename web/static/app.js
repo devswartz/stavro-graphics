@@ -40,7 +40,7 @@
     const r = canvas.getBoundingClientRect();
     return [Math.max(1, r.width), Math.max(1, r.height)];
   }
-  const HOOKS = new Set(["capture", "ink-summary", "motion-summary", "viewport-summary", "viewport-check"]);
+  const HOOKS = new Set(["capture", "ink-summary", "motion-summary", "viewport-summary", "viewport-check", "curl-check", "curl-summary"]);
   function push(line) {
     if (line.startsWith("resize ") && queue.length && queue[queue.length - 1].startsWith("resize ")) {
       queue[queue.length - 1] = line; // consecutive resizes collapse to the last
@@ -267,6 +267,14 @@
     },
     requestNested() {
       return new Promise((resolve) => { summaryWaiters.push(resolve); push("nested-summary"); });
+    },
+    // Test hooks (M7): the shared page curl suite, and the book's page,
+    // turn, counters and grab points.
+    requestCurlCheck() {
+      return new Promise((resolve) => { summaryWaiters.push(resolve); push("curl-check"); });
+    },
+    requestCurl() {
+      return new Promise((resolve) => { summaryWaiters.push(resolve); push("curl-summary"); });
     },
     requestViewportCheck() {
       return new Promise((resolve) => { summaryWaiters.push(resolve); push("viewport-check"); });

@@ -144,6 +144,13 @@ jobs:
           path: dist/macos/m6/
           if-no-files-found: error
 
+      - name: Upload the M7 comparison files (curl captures, page curl report)
+        uses: actions/upload-artifact@v7
+        with:
+          name: m7-comparison-macos-arm64-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/macos/m7/
+          if-no-files-found: error
+
       - name: Upload the macOS app
         id: app
         uses: actions/upload-artifact@v7

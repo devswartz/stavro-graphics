@@ -384,6 +384,12 @@ RustBuffer uniffi_stavro_graphics_ffi_fn_func_bundled_fonts(RustCallStatus *_Non
 RustBuffer uniffi_stavro_graphics_ffi_fn_func_compare_ink(RustBuffer expected, RustBuffer actual, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_CURL_CHECK
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_CURL_CHECK
+RustBuffer uniffi_stavro_graphics_ffi_fn_func_curl_check(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_IMAGES_CHECK
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_IMAGES_CHECK
 RustBuffer uniffi_stavro_graphics_ffi_fn_func_images_check(RustCallStatus *_Nonnull out_status
@@ -707,6 +713,12 @@ uint16_t uniffi_stavro_graphics_ffi_checksum_func_bundled_fonts(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_COMPARE_INK
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_COMPARE_INK
 uint16_t uniffi_stavro_graphics_ffi_checksum_func_compare_ink(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_CURL_CHECK
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_CURL_CHECK
+uint16_t uniffi_stavro_graphics_ffi_checksum_func_curl_check(void
     
 );
 #endif
