@@ -1,0 +1,9 @@
+{
+  "name": "stavro-graphics-web-parity",
+  "private": true,
+  "description": "Runs the Stavro Graphics web build in headless Chromium and compares its layout with the desktop build.",
+  "type": "module",
+  "devDependencies": {
+    "playwright": "1.65.2"
+  }
+}

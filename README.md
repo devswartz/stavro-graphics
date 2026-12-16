@@ -10,6 +10,7 @@ A shared Rust drawing library (View / Painter / Surface on Skia) for Stavro's ap
 | `stavro-graphics-skia` | `skia/` | Skia raster and SkPDF `Surface`s, `SkiaPainter`, SkParagraph-backed `TextMeasure`, bundled fonts. |
 | `stavro-graphics-demo` | `demo/` | The demo views (`ChartView`, the M0 monospace fixture; `FixtureChart`, the real ChordPro chart), the `stavro-graphics-demo` binary and its tests (public APIs only). |
 | `stavro-graphics-ffi` | `ffi/` | UniFFI 0.33 edge crate: `ChartEngine` for Swift hosts. The only crate with (generated) unsafe code; `deny(unsafe_code)`. |
+| `stavro-graphics-web` | `web/` | Web host: the same `FixtureChart` compiled to `wasm32-unknown-emscripten`, a canvas page, and the desktop/web layout parity test ([docs/WEB.md](docs/WEB.md)). `forbid(unsafe_code)`. |
 | Swift package and apps | `apple/` | `StavroGraphicsKit` (`ChartNSView`, `ChartUIView`, SwiftUI wrapper), the macOS and iPad apps "Stavro Graphics M0" ([apple/README.md](apple/README.md)). |
 
 ```sh
@@ -22,6 +23,11 @@ cargo test --workspace --locked   # PDF test needs poppler-utils (pdfinfo, pdffo
 ./scripts/linux.sh export   # dist/linux/Stavro-Graphics-M0-linux.pdf, validated with poppler
 stavro-graphics-demo --export-pdf out.pdf   # headless, no display or GPU
 ./scripts/macos.sh check|build|package|export   # macOS: tests, XCFramework + app, .app tar.gz + PDFs
+```
+
+```sh
+./scripts/web.sh test      # wasm build + desktop/web layout parity + headless Chromium smoke test (needs emsdk, Node)
+./scripts/web.sh package   # the above, then dist/web/stavro-graphics-web.zip
 ```
 
 ```powershell
@@ -56,7 +62,15 @@ Download `Stavro-Graphics-M0-macos-arm64-<sha>-r<n>.tar.gz` from the **Stavro Gr
 
 If macOS 15 or later offers no **Open** in the dialog, use **System Settings > Privacy & Security > Open Anyway**.
 
-CI: `.github/workflows/m0-desktop.yml` (Linux and Windows on every push and pull request) and `.github/workflows/apple.yml` (the macOS app, demo PDF and iPad builds on every push).
+### Web (browser)
+
+The chart runs in the browser from the same Rust source (View, layout, fonts and sample content), compiled to WebAssembly. Details, parity numbers and tolerances: [docs/WEB.md](docs/WEB.md).
+
+1. Download `stavro-graphics-web-<sha>-r<n>.zip` from the **Stavro Graphics M0 · web** run summary and extract it.
+2. Serve the folder over HTTP (browsers do not load WebAssembly from `file://`): `python3 -m http.server 8000` in that folder, then open <http://localhost:8000/>.
+3. Click or tap a word to select it (200 ms fade), ctrl-wheel or pinch to zoom, press Z to toggle 100%/125%, scroll or drag to pan. Resizing the window re-wraps the chart; browser zoom and high-density displays change only the pixel density, never the layout.
+
+CI: `.github/workflows/web.yml` (the web ZIP and the parity test on every push and pull request), `.github/workflows/m0-desktop.yml` (Linux and Windows on every push and pull request) and `.github/workflows/apple.yml` (the macOS app, demo PDF and iPad builds on every push).
 
 The fixture chart is `assets/fixture/chart.cho` (original ChordPro, parsed with `chordsketch-chordpro` 0.10.0, parser crate only). The print sheet puts the chart at 100% in the upper region and at 125% with the word "lamp" selected below it on US Letter; the placement is `print_placements` in `demo/src/chart.rs`.
 

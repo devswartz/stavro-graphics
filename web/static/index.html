@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stavro Graphics M0</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #e2e0dc; font: 13px/1.4 system-ui, sans-serif; color: #20272f; }
+  body { display: flex; flex-direction: column; }
+  header { padding: 6px 12px; display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap; }
+  header h1 { font-size: 15px; margin: 0; }
+  #status.error { color: #b22234; font-weight: 600; }
+  #chart { flex: 1; width: 100%; min-height: 0; display: block; touch-action: none; outline: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Stavro Graphics M0</h1>
+  <span id="status">Loading…</span>
+  <span>Click or tap a word to select it · ctrl-wheel or pinch to zoom · Z toggles 100%/125% · scroll or drag to pan</span>
+</header>
+<canvas id="chart" tabindex="0" aria-label="Stavro Graphics M0 chart"></canvas>
+<script src="app.js"></script>
+<script src="stavro-graphics-web.js"></script>
+</body>
+</html>

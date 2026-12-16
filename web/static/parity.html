@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Stavro Graphics M0 parity dump</title></head>
+<body>
+<pre id="out">running…</pre>
+<script>
+  // Runs the wasm build with --parity: the shared layout dump, printed to
+  // stdout. web/parity/run.mjs reads window.parity from headless Chromium.
+  window.parity = { lines: [], done: false, error: null };
+  window.Module = {
+    arguments: ["--parity"],
+    print: (s) => window.parity.lines.push(s),
+    printErr: (s) => console.warn(s),
+    onAbort: (what) => { window.parity.error = "abort: " + what; window.parity.done = true; },
+    postRun: [() => {
+      window.parity.done = true;
+      document.getElementById("out").textContent = "done: " + window.parity.lines.join("").length + " bytes";
+    }],
+  };
+</script>
+<script src="stavro-graphics-web.js"></script>
+</body>
+</html>

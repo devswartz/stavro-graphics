@@ -1,0 +1,121 @@
+name: Stavro Graphics M0 · web
+
+# The demo chart compiled to wasm32-unknown-emscripten (docs/WEB.md). Builds
+# the wasm host, runs the layout parity test against the desktop build and the
+# browser smoke test in headless Chromium, then uploads a runnable web ZIP.
+# GitHub-hosted Ubuntu only (free for public repositories).
+"on":
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Web / wasm32-emscripten
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      EMSDK_VERSION: "6.0.9"
+      STAVRO_WEB_ZIP: dist/web/stavro-graphics-web-${{ github.sha }}-r${{ github.run_attempt }}.zip
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust wasm target
+        run: rustup target add wasm32-unknown-emscripten
+
+      - name: Install host packages (Skia build and bindgen)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang libclang-dev python3 pkg-config \
+            libfontconfig1-dev libfreetype-dev
+
+      - name: Restore the Emscripten SDK
+        id: emsdk-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/emsdk
+          key: emsdk-${{ runner.os }}-${{ env.EMSDK_VERSION }}
+
+      - name: Install the Emscripten SDK
+        if: steps.emsdk-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git ~/emsdk
+          ~/emsdk/emsdk install "$EMSDK_VERSION"
+
+      - name: Activate the Emscripten SDK
+        run: |
+          ~/emsdk/emsdk activate "$EMSDK_VERSION"
+          source ~/emsdk/emsdk_env.sh
+          echo "EMSDK=$EMSDK" >> "$GITHUB_ENV"
+          echo "$PATH" | tr ':' '\n' | grep -F "$HOME/emsdk" >> "$GITHUB_PATH"
+          emcc --version | head -1
+
+      # Skia built from source for wasm is the slow part (~25 CPU-minutes);
+      # the cache key covers everything that changes its build.
+      - name: Restore the Cargo registry and build directories
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/web
+            target/release
+          key: web-${{ runner.os }}-emsdk${{ env.EMSDK_VERSION }}-${{ hashFiles('Cargo.lock', 'scripts/web.sh') }}
+          restore-keys: |
+            web-${{ runner.os }}-emsdk${{ env.EMSDK_VERSION }}-
+
+      - name: Build, parity test, browser smoke test and package
+        env:
+          STAVRO_INSTALL_BROWSER: "1"
+        run: ./scripts/web.sh package
+
+      - name: Check the staged ZIP before uploading
+        run: |
+          test -s "$STAVRO_WEB_ZIP"
+          python3 -I -m zipfile -l "$STAVRO_WEB_ZIP"
+
+      - name: Upload the runnable web ZIP
+        id: zip
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.STAVRO_WEB_ZIP }}
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload the parity report and screenshots
+        id: report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: stavro-graphics-web-parity-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/web/parity
+          if-no-files-found: warn
+
+      - name: Summarise
+        if: always()
+        env:
+          ZIP_URL: ${{ steps.zip.outputs.artifact-url }}
+          REPORT_URL: ${{ steps.report.outputs.artifact-url }}
+        run: |
+          {
+            echo '### Stavro Graphics · web (wasm32-emscripten)'
+            echo
+            [ -z "$ZIP_URL" ] || echo "- Runnable web ZIP: $ZIP_URL (unzip, serve the folder over HTTP, open index.html)"
+            [ -z "$REPORT_URL" ] || echo "- Parity report and screenshots: $REPORT_URL"
+            if [ -f dist/web/parity/parity-report.json ]; then
+              echo
+              echo '```'
+              python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); print("compared", r["compared"], "values,", r["glyphs"], "glyphs, tolerance", r["tolerance"], "logical units, failures", r["failureCount"]); [print(f"max |d| {k}: {v:g}") for k,v in sorted(r["max"].items())]' dist/web/parity/parity-report.json
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

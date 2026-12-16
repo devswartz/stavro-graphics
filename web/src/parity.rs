@@ -1,0 +1,171 @@
+//! The layout dump the web parity test compares. The desktop build of this
+//! crate and its wasm build run this same function; `web/parity/diff.mjs`
+//! compares the two JSON documents with the tolerances in docs/WEB.md.
+//!
+//! Each case lays the fixture out at a page width, optionally zooms to 125%
+//! through the view's own shortcut, selects a word with a real click and
+//! lets the fade finish, then records one render pass with the recorder
+//! Surface. The dump holds the chart's geometry (line breaks, baselines,
+//! chord anchors, word boxes, staff, noteheads and stems) and every painter
+//! call (glyph IDs and baseline positions, fills, lines, clips, transforms).
+
+use crate::host::{config, Host, LYRIC_SIZE};
+use serde_json::{json, Value};
+use stavro_graphics::recording::{Op, Surface};
+use stavro_graphics::{dispatch, Event, Point, Rect, View};
+use stavro_graphics_demo::chart::{
+    FixtureChart, IPAD_PORTRAIT, MAC_WINDOW, PRINT, PRINT_LYRIC_SIZE,
+};
+use stavro_graphics_skia::FontBook;
+use std::time::Duration;
+
+/// The word clicked in every case.
+pub const WORD: &str = "lamp";
+/// Page widths and lyric sizes compared.
+pub const WIDTHS: [(&str, f64, f64); 3] = [
+    (PRINT.0, PRINT.1, PRINT_LYRIC_SIZE),
+    (IPAD_PORTRAIT.0, IPAD_PORTRAIT.1, LYRIC_SIZE),
+    (MAC_WINDOW.0, MAC_WINDOW.1, LYRIC_SIZE),
+];
+/// Zoom levels, reached with the view's `z` shortcut.
+pub const ZOOMS: [f64; 2] = [1., 1.25];
+/// Device pixel ratios fed to the host for the density cases.
+pub const DPRS: [f64; 3] = [1., 1.25, 2.];
+
+fn rect(r: Rect) -> Value {
+    json!([r.0, r.1, r.2, r.3])
+}
+fn point(p: Point) -> Value {
+    json!([p.0, p.1])
+}
+
+fn op(o: &Op) -> Value {
+    match o {
+        Op::Save => json!(["save"]),
+        Op::Restore => json!(["restore"]),
+        Op::Map(t) => json!(["map", t.offset.0, t.offset.1, t.scale]),
+        Op::Clip(r) => json!(["clip", r.0, r.1, r.2, r.3]),
+        Op::Fill(r, c) => json!(["fill", r.0, r.1, r.2, r.3, c]),
+        Op::Line(a, b, w, c) => json!(["line", a.0, a.1, b.0, b.1, w, c]),
+        Op::Text(f, size, glyphs, c) => json!([
+            "text",
+            f.0,
+            size,
+            glyphs
+                .iter()
+                .map(|g| json!([g.id, g.baseline.0, g.baseline.1]))
+                .collect::<Vec<_>>(),
+            c
+        ]),
+    }
+}
+
+/// Geometry and one recorded render pass of `chart`.
+pub fn snapshot(chart: &FixtureChart) -> Value {
+    let staff = chart.staff();
+    let note = |n: &stavro_graphics_demo::chart::Note| json!({"codepoint": n.codepoint as u32, "origin": point(n.origin), "stem": rect(n.stem)});
+    let mut surface = Surface::default();
+    chart.render(&mut surface.painter());
+    let t = chart.transform();
+    json!({
+        "page": [chart.page_size().0, chart.page_size().1],
+        "transform": [t.offset.0, t.offset.1, t.scale],
+        "lines": chart.lyric_lines().iter().map(|l| json!({"text": l.text, "baselines": l.baselines})).collect::<Vec<_>>(),
+        "chords": chart.chords().iter().map(|c| json!({"name": c.name, "line": c.line, "byte": c.byte, "at": point(c.at)})).collect::<Vec<_>>(),
+        "words": chart.words().iter().map(|w| json!({"text": w.text, "rects": w.rects.iter().map(|r| rect(*r)).collect::<Vec<_>>()})).collect::<Vec<_>>(),
+        "text": chart.text_elements().iter().map(|e| json!({"role": format!("{:?}", e.role), "text": e.text, "bounds": rect(e.bounds)})).collect::<Vec<_>>(),
+        "staff": {
+            "left": staff.left, "right": staff.right, "top": staff.top,
+            "space": staff.space, "line_thickness": staff.line_thickness,
+            "quarter": note(&staff.quarter), "half": note(&staff.half),
+        },
+        "selected": chart.selected_word().map(|w| w.text.clone()),
+        "ops": surface.ops.iter().map(op).collect::<Vec<_>>(),
+    })
+}
+
+/// Zoom with the shortcut, click [WORD], and finish the fade.
+fn interact(chart: &mut FixtureChart, zoom: f64) -> Result<(), String> {
+    let t0 = Duration::from_secs(1);
+    if zoom != 1. {
+        dispatch(chart, Event::Key("z"), t0);
+        if chart.transform().scale != zoom {
+            return Err(format!("zoom shortcut gave {}", chart.transform().scale));
+        }
+    }
+    let r = chart
+        .words()
+        .iter()
+        .find(|w| w.text == WORD)
+        .and_then(|w| w.rects.first().copied())
+        .ok_or_else(|| format!("{WORD:?} is not in the chart"))?;
+    let at = chart
+        .transform()
+        .to_view(Point(r.0 + r.2 / 2., r.1 + r.3 / 2.));
+    if !dispatch(chart, Event::Click(at), t0).handled {
+        return Err("the click on the word was not handled".into());
+    }
+    dispatch(chart, Event::Frame, t0 + Duration::from_millis(200));
+    if chart.animating() {
+        return Err("the fade did not finish".into());
+    }
+    Ok(())
+}
+
+/// The whole dump: `target` names the build ("desktop" or "web").
+pub fn dump(book: &FontBook, target: &str) -> Result<Value, String> {
+    let mut cases = Vec::new();
+    for (name, width, lyric) in WIDTHS {
+        for zoom in ZOOMS {
+            let mut chart =
+                FixtureChart::new(&config(width, lyric), book).map_err(|e| e.to_string())?;
+            interact(&mut chart, zoom)?;
+            cases.push(json!({
+                "case": format!("{name}@{}%", zoom * 100.),
+                "width": width, "zoom": zoom,
+                "chart": snapshot(&chart),
+            }));
+        }
+    }
+    // Display density: the web host at one CSS width and several pixel
+    // ratios. The logical layout must not move.
+    let mut density = Vec::new();
+    for dpr in DPRS {
+        let host = Host::new(816., 640., dpr)?;
+        density.push(json!({
+            "case": format!("host-816css@dpr{dpr}"),
+            "dpr": dpr,
+            "pixels": [host.pixel_size().0, host.pixel_size().1],
+            "chart": snapshot(&host.chart),
+        }));
+    }
+    Ok(json!({
+        "schema": 1,
+        "target": target,
+        "word": WORD,
+        "cases": cases,
+        "density": density,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stavro_graphics_skia::fonts::bundled;
+
+    #[test]
+    fn dump_covers_every_case_and_density_keeps_layout() {
+        let book = bundled::book().unwrap();
+        let d = dump(&book, "desktop").unwrap();
+        assert_eq!(d["cases"].as_array().unwrap().len(), 6);
+        let density = d["density"].as_array().unwrap();
+        for case in density {
+            assert_eq!(case["chart"], density[0]["chart"], "{}", case["case"]);
+            assert_eq!(case["chart"]["selected"], Value::Null);
+        }
+        for case in d["cases"].as_array().unwrap() {
+            assert_eq!(case["chart"]["selected"], json!(WORD));
+            assert!(case["chart"]["ops"].as_array().unwrap().len() > 20);
+        }
+    }
+}
