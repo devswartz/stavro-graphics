@@ -69,6 +69,13 @@ jobs:
           path: dist/linux/m4/
           if-no-files-found: error
 
+      - name: Upload the M5 comparison files (board capture, image report)
+        uses: actions/upload-artifact@v7
+        with:
+          name: m5-comparison-linux-x86_64-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/linux/m5/
+          if-no-files-found: error
+
       # Keep the app archive and the printable PDF independently downloadable.
       - name: Upload the verified application
         id: demo
@@ -154,6 +161,13 @@ jobs:
         with:
           name: m4-comparison-${{ matrix.platform }}-${{ github.sha }}-r${{ github.run_attempt }}
           path: dist/${{ matrix.folder }}/m4/
+          if-no-files-found: error
+
+      - name: Upload the M5 comparison files (board capture, image report)
+        uses: actions/upload-artifact@v7
+        with:
+          name: m5-comparison-${{ matrix.platform }}-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/${{ matrix.folder }}/m5/
           if-no-files-found: error
 
       # Keep the app archive and the printable PDF independently downloadable.

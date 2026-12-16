@@ -57,3 +57,16 @@ fn cached_board_replaces_page_painting_with_one_image() {
     assert_eq!(board.page().renders(), page_renders + 2);
     assert_eq!(board.caches(), (None, None));
 }
+
+#[test]
+fn a_board_out_of_view_keeps_no_fresh_caches() {
+    use stavro_graphics::Rect;
+    let book = bundled::book().unwrap();
+    let mut chart = FixtureChart::new(&ChartConfig::bundled(768., 16.), &book).unwrap();
+    // A window at the top of the page: the board, far below, is not shown.
+    chart.set_view(Rect(0., 0., 816., 640.));
+    assert!(!chart.board_shown());
+    let mut pool = OffscreenPool::new();
+    chart.refresh_caches(&mut pool.raster(&book), 1.).unwrap();
+    assert_eq!(pool.stats().renders, 0);
+}

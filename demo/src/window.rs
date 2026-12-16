@@ -34,7 +34,7 @@ use stavro_graphics::{
     Event, Painter, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect, Transform,
     View,
 };
-use stavro_graphics_skia::{fonts::bundled, FontBook, RasterSurface};
+use stavro_graphics_skia::{fonts::bundled, FontBook, OffscreenPool, RasterSurface};
 use std::io::Write;
 use std::num::NonZeroU32;
 use std::rc::Rc;
@@ -117,6 +117,10 @@ struct Host {
     animation: Option<String>,
     /// The M3 navigation segment's JSON line.
     navigation: Option<String>,
+    /// The M5 images segment's JSON line.
+    images: Option<String>,
+    /// Offscreen surfaces for the view's caches (CPU raster here).
+    offscreen: OffscreenPool,
     phase: Phase,
     smoke: bool,
     /// Smoke mode: microseconds from an injected input event to its frame
@@ -154,6 +158,8 @@ impl Host {
             replays: Vec::new(),
             animation: None,
             navigation: None,
+            images: None,
+            offscreen: OffscreenPool::new(),
             phase: Phase::Interactive,
             smoke,
             latency_us: Vec::new(),
@@ -184,6 +190,11 @@ impl Host {
         };
         let began = Instant::now();
         let scale = gfx.window.scale_factor();
+        // M5: re-render stale offscreen caches first (usually nothing).
+        let mut offscreen = self.offscreen.raster(&self.book);
+        if let Err(e) = self.session.refresh_caches(&mut offscreen, scale) {
+            return self.fail(format!("offscreen: {e}"));
+        }
         let Some(mut raster) = RasterSurface::new(size.width, size.height, scale) else {
             return self.fail("could not create a raster surface".into());
         };
@@ -434,7 +445,104 @@ impl Host {
         }
         self.replay_fixtures()?;
         self.animate()?;
-        self.navigate()
+        self.navigate()?;
+        self.images()
+    }
+
+    /// M5 on the real clock: G then J ease to the image board; Y slides the
+    /// cached page 168 units over 400 ms with frames at about 60 Hz while
+    /// the view asks; W edits the annotation. Checks that the slide ran no
+    /// text layout, rendered no page or annotation and allocated no
+    /// surface, that the edit refreshed only the annotation into its own
+    /// recycled surface; records frame times. The board stays on screen for
+    /// the idle seconds that follow.
+    fn images(&mut self) -> Result<(), String> {
+        let check = |ok: bool, what: String| if ok { Ok(()) } else { Err(what) };
+        self.inject(Event::Key("g"));
+        self.run_frames()?;
+        self.inject(Event::Key("j"));
+        self.run_frames()?;
+        let board = self.session.chart().board().ok_or("no image board")?;
+        let before = board.counters();
+        let pool = self.offscreen.stats();
+        check(
+            board.caches().0.is_some() && board.caches().1.is_some(),
+            "the board's caches were not rendered".into(),
+        )?;
+        let mut frames: Vec<u64> = Vec::new();
+        if !self.inject(Event::Key("y")).handled {
+            return Err("the board ignored Y".into());
+        }
+        let mut guard = 0;
+        while self.session.wants_frame() {
+            std::thread::sleep(FRAME_PERIOD);
+            let now = self.now();
+            let t = Instant::now();
+            self.session.frame(now);
+            self.session.take_redraw();
+            self.paint();
+            frames.push(t.elapsed().as_micros() as u64);
+            guard += 1;
+            if guard > 300 {
+                return Err("the slide never settled".into());
+            }
+        }
+        let board = self.session.chart().board().ok_or("no image board")?;
+        let after = board.counters();
+        let moved = self.offscreen.stats();
+        check(
+            board.slide() == crate::board::SLIDE,
+            format!("the page slid to {}", board.slide()),
+        )?;
+        check(
+            after.layouts == before.layouts
+                && after.page_renders == before.page_renders
+                && after.annotation_renders == before.annotation_renders
+                && moved.renders == pool.renders
+                && moved.surfaces_created == pool.surfaces_created,
+            format!("the slide repainted cached content: {before:?} -> {after:?}, {pool:?} -> {moved:?}"),
+        )?;
+        let cached_draws = after.cached_draws - before.cached_draws;
+        check(
+            cached_draws as usize > frames.len(),
+            format!("{cached_draws} cached draws for {} frames", frames.len()),
+        )?;
+        self.inject(Event::Key("w"));
+        self.run_frames()?;
+        let edited = self
+            .session
+            .chart()
+            .board()
+            .ok_or("no image board")?
+            .counters();
+        let pool_edit = self.offscreen.stats();
+        check(
+            edited.annotation_refreshes == after.annotation_refreshes + 1
+                && edited.page_refreshes == after.page_refreshes
+                && pool_edit.surfaces_created == moved.surfaces_created
+                && pool_edit.surfaces_reused == moved.surfaces_reused + 1,
+            format!("the edit refreshed {after:?} -> {edited:?}, {moved:?} -> {pool_edit:?}"),
+        )?;
+        frames.sort_unstable();
+        let ms = |i: usize| frames.get(i).map_or(0., |&u| u as f64 / 1000.);
+        let n = frames.len();
+        self.images = Some(format!(
+            "{{\"images\": {{\"slide_frames\": {n}, \"cached_draws\": {cached_draws}, \"layouts_while_moving\": {}, \"page_renders_while_moving\": {}, \"offscreen_renders_while_moving\": {}, \"surfaces_created_while_moving\": {}, \"edit_refreshed\": {{\"page\": false, \"annotation\": true}}, \"offscreen\": {{\"renders\": {}, \"surfaces_created\": {}, \"surfaces_reused\": {}, \"live_surfaces\": {}}}, \"cache_scale\": {}, \"frame_ms\": {{\"frames\": {n}, \"min\": {:.2}, \"median\": {:.2}, \"p95\": {:.2}, \"max\": {:.2}}}}}}}",
+            after.layouts - before.layouts,
+            after.page_renders - before.page_renders,
+            moved.renders - pool.renders,
+            moved.surfaces_created - pool.surfaces_created,
+            pool_edit.renders,
+            pool_edit.surfaces_created,
+            pool_edit.surfaces_reused,
+            pool_edit.live_surfaces,
+            self.session.chart().board().map_or(0., |b| b.cache_scale()),
+            ms(0),
+            ms(n / 2),
+            ms(n.saturating_sub(1) * 95 / 100),
+            ms(n.saturating_sub(1)),
+        ));
+        Ok(())
     }
 
     /// M3 on the real clock: back home with `0`, then five 10% zoom samples
@@ -729,6 +837,16 @@ impl Host {
             .as_ref()
             .map(|g| g.window.inner_size())
             .unwrap_or_default();
+        // The first input may pay one-off costs; the rest are steady.
+        let first = self.latency_us.first().map_or(0., |&u| u as f64 / 1000.);
+        let mut steady = self.latency_us.get(1..).unwrap_or_default().to_vec();
+        steady.sort_unstable();
+        let sms = |i: usize| steady.get(i).map_or(0., |&u| u as f64 / 1000.);
+        let (smin, smed, smax) = (
+            sms(0),
+            sms(steady.len() / 2),
+            sms(steady.len().saturating_sub(1)),
+        );
         let mut lat = self.latency_us.clone();
         lat.sort_unstable();
         let lms = |i: usize| lat.get(i).map_or(0., |&u| u as f64 / 1000.);
@@ -753,10 +871,13 @@ impl Host {
         if let Some(line) = &self.navigation {
             println!("{line}");
         }
+        if let Some(line) = &self.images {
+            println!("{line}");
+        }
         println!(
             "{{\"host\": \"winit+softbuffer\", \"os\": {:?}, \"window_px\": [{}, {}], \"scale_factor\": {}, \
              \"inputs\": {}, \"draws\": {}, \"draw_ms\": {{\"min\": {min:.2}, \"median\": {median:.2}, \"max\": {max:.2}}}, \
-             \"input_latency_ms\": {{\"samples\": {}, \"min\": {lmin:.2}, \"median\": {lmed:.2}, \"max\": {lmax:.2}}}, \"rss_mb\": {}, \"idle_seconds\": {IDLE_SECONDS}, \"idle_frames_requested\": {idle_frames}, \"idle_draws\": {idle_draws}}}",
+             \"input_latency_ms\": {{\"samples\": {}, \"min\": {lmin:.2}, \"median\": {lmed:.2}, \"max\": {lmax:.2}, \"first\": {first:.2}, \"steady\": {{\"min\": {smin:.2}, \"median\": {smed:.2}, \"max\": {smax:.2}}}}}, \"rss_mb\": {}, \"idle_seconds\": {IDLE_SECONDS}, \"idle_frames_requested\": {idle_frames}, \"idle_draws\": {idle_draws}}}",
             std::env::consts::OS,
             size.width,
             size.height,

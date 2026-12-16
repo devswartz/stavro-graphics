@@ -830,6 +830,15 @@ impl FixtureChart {
         Rect(o.0, o.1, BOARD.0 * s, BOARD.1 * s)
     }
 
+    /// True when the board meets the visible page region (or the view
+    /// size is unknown): it is drawn, and its caches are kept.
+    pub fn board_shown(&self) -> bool {
+        self.visible_page().is_none_or(|r| {
+            let b = self.board_bounds();
+            b.0 <= r.0 + r.2 && r.0 <= b.0 + b.2 && b.1 <= r.1 + r.3 && r.1 <= b.1 + b.3
+        })
+    }
+
     /// The board placement as a matrix from board to page units.
     pub fn board_matrix(&self) -> Affine {
         let (o, s) = self.board_placement();
@@ -846,7 +855,9 @@ impl FixtureChart {
     /// Bring the board's caches up to date before drawing a frame at
     /// `device_scale` pixels per view unit. Content edits re-render at
     /// once; a zoom change re-renders when the viewport comes to rest, so a
-    /// zoom step reuses the old pixels and the rest frame is exact.
+    /// zoom step reuses the old pixels and the rest frame is exact. A board
+    /// scrolled out of view is not refreshed (its old caches stay until it
+    /// is shown again).
     pub fn refresh_caches(
         &mut self,
         offscreen: &mut dyn stavro_graphics::Offscreen,
@@ -854,8 +865,9 @@ impl FixtureChart {
     ) -> Result<crate::board::Refreshed, stavro_graphics::OffscreenError> {
         let scale = self.board_pixel_scale(device_scale);
         let settled = self.state.viewport.is_settled();
+        let shown = self.board_shown();
         match &mut self.board {
-            Some(b) if self.show_gallery => b.refresh(offscreen, scale, settled),
+            Some(b) if self.show_gallery && shown => b.refresh(offscreen, scale, settled),
             _ => Ok(Default::default()),
         }
     }
@@ -1072,11 +1084,7 @@ impl View for FixtureChart {
         }
         // M5: the images board below the gallery, its own block.
         if let (Some(b), true) = (&self.board, self.show_gallery) {
-            let shown = self.visible_page().is_none_or(|r| {
-                let b = self.board_bounds();
-                b.0 <= r.0 + r.2 && r.0 <= b.0 + b.2 && b.1 <= r.1 + r.3 && r.1 <= b.1 + b.3
-            });
-            if shown {
+            if self.board_shown() {
                 p.save();
                 p.transform(self.state.transform());
                 p.concat(self.board_matrix());

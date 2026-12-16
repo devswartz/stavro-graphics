@@ -60,7 +60,9 @@ usage: stavro-graphics-demo                  open the window
 
 The window is a winit + softbuffer host with software rendering. Click a word
 to select it (200 ms fade), press Z to toggle 100% / 125%, G to ease to the
-M4 path gallery below the page. M3 viewport:
+M4 path gallery below the page, J to the M5 image board below it (Y slides
+the cached page, W edits its annotation, U turns the page cache off and on).
+M3 viewport:
 Ctrl + wheel or a pinch zooms about the pointer, a wheel notch or an arrow key
 scrolls, a trackpad or a drag pans and a released drag flings (a touch catches
 it), + / - zoom about the centre, 0 eases back to 100%, I switches between

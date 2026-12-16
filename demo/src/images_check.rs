@@ -388,11 +388,20 @@ fn zoom(book: &FontBook) -> Result<Value, String> {
     let device = 1.;
     let mut c = chart(book)?;
     let mut pool = OffscreenPool::new();
+    // A window-sized view: `J` brings the board into it (only a board in
+    // view keeps its caches).
+    c.set_view(Rect(0., 0., 816., 640.));
+    let mut now = Duration::from_secs(1);
+    dispatch(&mut c, Event::Key("j"), now);
+    while c.animating() {
+        now += FRAME;
+        dispatch(&mut c, Event::Frame, now);
+    }
+    ensure!(c.board_shown(), "J did not bring the board into view");
     refresh(&mut c, &mut pool, book, device)?;
     let start = pool.stats();
     let t0 = Duration::from_secs(2);
     // `+`: an eased zoom step about the view's centre (`z` jumps).
-    c.set_view(Rect(0., 0., 816., 640.));
     let r = dispatch(&mut c, Event::Key("+"), t0);
     ensure!(r.next_frame, "the zoom step did not start");
     let mut now = t0;

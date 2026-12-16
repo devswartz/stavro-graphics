@@ -130,6 +130,13 @@ jobs:
           path: dist/macos/m4/
           if-no-files-found: error
 
+      - name: Upload the M5 comparison files (board capture, image report)
+        uses: actions/upload-artifact@v7
+        with:
+          name: m5-comparison-macos-arm64-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/macos/m5/
+          if-no-files-found: error
+
       - name: Upload the macOS app
         id: app
         uses: actions/upload-artifact@v7

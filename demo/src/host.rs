@@ -110,6 +110,16 @@ impl Session {
         std::mem::take(&mut self.redraw)
     }
 
+    /// Bring the view's offscreen caches up to date before a draw pass at
+    /// `device_scale` pixels per logical unit (M5).
+    pub fn refresh_caches(
+        &mut self,
+        offscreen: &mut dyn stavro_graphics::Offscreen,
+        device_scale: f64,
+    ) -> Result<crate::board::Refreshed, stavro_graphics::OffscreenError> {
+        self.chart.refresh_caches(offscreen, device_scale)
+    }
+
     /// Record one finished draw pass.
     pub fn drew(&mut self, took: Duration) {
         self.stats.frames_drawn += 1;

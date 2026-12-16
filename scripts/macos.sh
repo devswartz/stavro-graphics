@@ -138,6 +138,10 @@ smoke() {
   m4_dir="${STAVRO_M4:-$root/dist/macos/m4}"
   case "$m4_dir" in /*) ;; *) m4_dir="$root/$m4_dir" ;; esac
   (cd "$tmp" && "$target_dir/release/stavro-graphics-demo" --paths-check "$m4_dir")
+  # M5: the image and offscreen checks; saves the board capture and report.
+  m5_dir="${STAVRO_M5:-$root/dist/macos/m5}"
+  case "$m5_dir" in /*) ;; *) m5_dir="$root/$m5_dir" ;; esac
+  (cd "$tmp" && "$target_dir/release/stavro-graphics-demo" --images-check "$m5_dir")
   # Fails (non-zero) if the script's checks fail (including the ink fixture
   # replay through the window) or the app requested any idle frame.
   (cd "$tmp" && "$target_dir/release/stavro-graphics-demo" --smoke) | tee "$smoke_json"
