@@ -42,7 +42,7 @@ use stavro_graphics::viewport::Viewport;
 use stavro_graphics::{
     Affine, Cap, Direction, FontId, GradientStop, Image, Join, Layer, Offscreen, OffscreenError,
     Paint, Painter, Paragraph, Path, Point, PointerId, PointerKind, PointerPhase, PointerSample,
-    Rect, Reply, Rgba, Shadow, Stroke, TextError, TextMeasure, TextSpan, TextStyle, Transform,
+    Rect, Reply, Rgba, Stroke, TextError, TextMeasure, TextSpan, TextStyle, Transform,
     VelocityTracker, View,
 };
 use stavro_graphics_skia::fonts::bundled;
@@ -528,6 +528,57 @@ impl View for PageView<'_> {
 }
 
 /// Draw one ink stroke as [Ink] does (raw path).
+/// A curled page from its cached image `im`: the front mesh, the lifted
+/// back's soft shadow, paper and the back mesh. Returns the mesh draws.
+fn draw_sheet(p: &mut dyn Painter, im: &Image, c: &Curl, lift: f64) -> u64 {
+    let tex = im.size().0 / PAGE.0;
+    let Sheet {
+        front,
+        back,
+        back_outline,
+    } = curl::sheet(c, PAGE, tex);
+    let mut meshes = 0;
+    if !front.is_empty() {
+        p.draw_mesh(im, &front, 1.);
+        meshes += 1;
+    }
+    if back.is_empty() {
+        return meshes;
+    }
+    // The lifted back casts a soft shadow below it: the outline, offset
+    // down, filled and then stroked wide at lower alpha for a soft rim.
+    // A blurred layer (as the M7 book draws) cost about 40% of a turn
+    // frame on the CPU renderers; this costs two path draws.
+    if lift > 0. {
+        let a = 70. * lift;
+        p.save();
+        p.transform(Transform {
+            offset: Point(0., 3. * lift),
+            scale: 1.,
+        });
+        p.fill_path(&back_outline, &[0, 0, 0, (0.6 * a).round() as u8].into());
+        p.stroke_path(
+            &back_outline,
+            &Stroke::new(10. * lift).join(Join::Round),
+            &[0, 0, 0, (0.3 * a).round() as u8].into(),
+        );
+        p.restore();
+    }
+    p.fill_path(&back_outline, &PAPER.into());
+    p.draw_mesh(im, &back, BACK_SHOW);
+    meshes + 1
+}
+
+/// The back of a page lying turned on the left: paper with the page's
+/// cached image `im` showing through, mirrored.
+fn draw_back(p: &mut dyn Painter, im: &Image) {
+    p.fill(Rect(-PAGE.0, 0., PAGE.0, PAGE.1), PAPER);
+    p.save();
+    p.concat(Affine::scale(-1., 1.));
+    p.draw_image(im, im.bounds(), Rect(0., 0., PAGE.0, PAGE.1), BACK_SHOW);
+    p.restore();
+}
+
 fn draw_stroke(p: &mut dyn Painter, s: &InkStroke) {
     let path = s.path(false);
     let uniform = s.kind == crate::ink::StrokeKind::Highlighter
@@ -818,6 +869,12 @@ impl DocView {
         }
     }
 
+    /// Page renders and mesh draws so far (cheap: no document walk), for
+    /// attributing a slow frame.
+    pub fn work_counts(&self) -> (u64, u64) {
+        (self.renders, self.mesh_draws.get())
+    }
+
     /// The scroll's page-to-view transform now.
     pub fn transform(&self) -> Transform {
         self.viewport.transform()
@@ -1052,6 +1109,63 @@ impl DocView {
     /// Drop the cached layouts too (a memory warning).
     pub fn purge_layouts(&mut self) -> usize {
         self.layouts.borrow_mut().clear().len()
+    }
+
+    /// Draw, once, every kind of operation the document's frames use that
+    /// a page-cache draw at rest does not: cached pages scaled up and down
+    /// (a zoom in progress), a turned page's back, a lifted curl with its
+    /// cast shadow and sheet. Nothing here changes the document; the host
+    /// clears and draws a real frame over it. A GPU host calls this after
+    /// creating a context, so the first use of these draws (shader
+    /// programs, textures) lands in that frame and not in the first frame
+    /// of a pinch or a page drag. The web suite counts the cost in its
+    /// recovery frame, which is reported but not budgeted.
+    pub fn warm_up(&self, p: &mut dyn Painter) {
+        // A cached page image if one is visible: programs are keyed by the
+        // image's format, so the photo alone compiles the wrong ones.
+        let im = self
+            .visible_pages()
+            .find_map(|i| self.cache.peek(&i))
+            .map_or(&self.photo, |c| &c.image);
+        // The scroll's own frame as a pinch or a zoom out draws it: page
+        // shadows, cached pages and the thumb at a fractional scale.
+        let counters = [
+            &self.cached_draws,
+            &self.stale_draws,
+            &self.direct_draws,
+            &self.mesh_draws,
+        ];
+        let saved = counters.map(Cell::get);
+        let painted = (self.painted_last.get(), self.painted_max.get());
+        for k in [1.06, 0.5] {
+            p.save();
+            p.transform(Transform {
+                offset: Point(0., 0.),
+                scale: k,
+            });
+            self.render_scroll(p);
+            p.restore();
+        }
+        self.render_spread(p);
+        for (c, v) in counters.into_iter().zip(saved) {
+            c.set(v);
+        }
+        self.painted_last.set(painted.0);
+        self.painted_max.set(painted.1);
+        p.save();
+        p.transform(self.spread_transform());
+        draw_back(p, im);
+        let grab = Point(PAGE.0 - 20., PAGE.1 * 0.6);
+        for to in [
+            Point(PAGE.0 * 0.3, PAGE.1 * 0.55),
+            Point(-PAGE.0 * 0.4, PAGE.1 * 0.5),
+        ] {
+            if let Some(c) = curl_for(grab, to) {
+                self.draw_cast_shadow(p, &c, 0.5);
+                draw_sheet(p, im, &c, 0.5);
+            }
+        }
+        p.restore();
     }
 
     /// The host's drawing area changed (resize). A fitted document keeps
@@ -1639,6 +1753,13 @@ impl DocView {
     }
 
     fn draw_turned(&self, p: &mut dyn Painter, page: usize) {
+        // A page lying turned shows its back: paper with the page showing
+        // through, mirrored. One image draw, not a page-sized mesh.
+        if let Some(cached) = self.cached(page) {
+            draw_back(p, &cached.image);
+            self.cached_draws.set(self.cached_draws.get() + 1);
+            return;
+        }
         let c = Curl::solve(Point(PAGE.0, 0.), Point(-PAGE.0, 0.), 0.).expect("a fold");
         self.draw_curled(p, page, &c, 0.);
     }
@@ -1661,33 +1782,8 @@ impl DocView {
             self.direct_draws.set(self.direct_draws.get() + 1);
             return;
         };
-        let im = &cached.image;
-        let tex = im.size().0 / PAGE.0;
-        let Sheet {
-            front,
-            back,
-            back_outline,
-        } = curl::sheet(c, PAGE, tex);
-        if !front.is_empty() {
-            p.draw_mesh(im, &front, 1.);
-            self.mesh_draws.set(self.mesh_draws.get() + 1);
-        }
-        if back.is_empty() {
-            return;
-        }
-        let mut layer = Layer::opacity(1.);
-        if lift > 0. {
-            layer = layer.shadow(Shadow {
-                offset: Point(0., 3. * lift),
-                blur: 10. * lift,
-                color: [0, 0, 0, (70. * lift).round() as u8],
-            });
-        }
-        p.save_layer(&layer);
-        p.fill_path(&back_outline, &PAPER.into());
-        p.draw_mesh(im, &back, BACK_SHOW);
-        self.mesh_draws.set(self.mesh_draws.get() + 1);
-        p.restore();
+        let meshes = draw_sheet(p, &cached.image, c, lift);
+        self.mesh_draws.set(self.mesh_draws.get() + meshes);
     }
 
     fn draw_cast_shadow(&self, p: &mut dyn Painter, c: &Curl, lift: f64) {
