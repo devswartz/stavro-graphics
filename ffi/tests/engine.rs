@@ -687,7 +687,7 @@ fn the_engine_refreshes_the_board_caches_only_when_needed() {
     e.render().unwrap();
     assert_eq!(offscreen(&e)["renders"], 0, "the board is out of view");
     let mut t = 0.;
-    let mut settle = |e: &ChartEngine, t: &mut f64| {
+    let settle = |e: &ChartEngine, t: &mut f64| {
         for _ in 0..60 {
             *t += 1. / 60.;
             e.frame(*t);
