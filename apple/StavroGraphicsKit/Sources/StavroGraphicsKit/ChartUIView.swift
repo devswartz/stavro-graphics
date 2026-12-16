@@ -11,7 +11,7 @@ import UIKit
 /// - One- or two-finger pan (and trackpad scroll) pans.
 /// - Apple Pencil draws ink: force / maximumPossibleForce is the pressure.
 ///   Coalesced touches are sent as one ordered batch per event; predicted
-///   touches stay in Swift (not sent, M5 draws no prediction).
+///   touches stay in Swift (not sent; predicted samples are M1 stylus and ink).
 /// - A CADisplayLink exists only while the engine wants frames.
 @MainActor
 public final class ChartUIView: UIView, UIGestureRecognizerDelegate {

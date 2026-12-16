@@ -74,6 +74,9 @@ struct Host {
     mods: ModifiersState,
     phase: Phase,
     smoke: bool,
+    /// Smoke mode: microseconds from an injected input event to its frame
+    /// being presented (handler, redraw decision, CPU raster, present call).
+    latency_us: Vec<u64>,
     status: i32,
     error: Option<String>,
 }
@@ -96,6 +99,7 @@ impl Host {
             mods: ModifiersState::empty(),
             phase: Phase::Interactive,
             smoke,
+            latency_us: Vec::new(),
             status: 0,
             error: None,
         })
@@ -236,14 +240,24 @@ impl Host {
         let at = self
             .word_view_point(text)
             .ok_or_else(|| format!("word {text:?} not in the chart"))?;
-        let now = self.now();
-        let reply = self.session.input(Event::Click(at), now);
+        let reply = self.inject(Event::Click(at));
         if !reply.handled {
             return Err(format!("click on {text:?} was not handled"));
         }
+        Ok(())
+    }
+
+    /// Dispatch one scripted event through the host's handlers and present
+    /// the frame it asks for, recording the time from the injected event to
+    /// the presented frame.
+    fn inject(&mut self, event: Event<'_>) -> stavro_graphics::Reply {
+        let began = Instant::now();
+        let now = self.now();
+        let reply = self.session.input(event, now);
         self.session.take_redraw();
         self.paint();
-        Ok(())
+        self.latency_us.push(began.elapsed().as_micros() as u64);
+        reply
     }
 
     /// The recorded input sequence: select, zoom by key, deselect at the
@@ -258,10 +272,7 @@ impl Host {
         if self.session.chart().selected_word().is_none() {
             return Err("the word is not selected after the fade".into());
         }
-        let now = self.now();
-        self.session.input(Event::Key("Z"), now);
-        self.session.take_redraw();
-        self.paint();
+        self.inject(Event::Key("Z"));
         if self.session.chart().transform().scale != 1.25 {
             return Err("Z did not zoom to 125%".into());
         }
@@ -271,16 +282,10 @@ impl Host {
             return Err("the second click did not deselect".into());
         }
         let anchor = Point(252., 148.);
-        let now = self.now();
-        self.session.input(
-            Event::Zoom {
-                anchor,
-                factor: 1.125,
-            },
-            now,
-        );
-        self.session.take_redraw();
-        self.paint();
+        self.inject(Event::Zoom {
+            anchor,
+            factor: 1.125,
+        });
         let scale = self.session.chart().transform().scale;
         if (scale - 1.40625).abs() > 1e-9 {
             return Err(format!("pinch zoom ended at {scale}"));
@@ -297,17 +302,22 @@ impl Host {
             .as_ref()
             .map(|g| g.window.inner_size())
             .unwrap_or_default();
+        let mut lat = self.latency_us.clone();
+        lat.sort_unstable();
+        let lms = |i: usize| lat.get(i).map_or(0., |&u| u as f64 / 1000.);
+        let (lmin, lmed, lmax) = (lms(0), lms(lat.len() / 2), lms(lat.len().saturating_sub(1)));
         let rss = memory_stats::memory_stats().map(|m| m.physical_mem as f64 / 1_048_576.);
         println!(
             "{{\"host\": \"winit+softbuffer\", \"os\": {:?}, \"window_px\": [{}, {}], \"scale_factor\": {}, \
              \"inputs\": {}, \"draws\": {}, \"draw_ms\": {{\"min\": {min:.2}, \"median\": {median:.2}, \"max\": {max:.2}}}, \
-             \"rss_mb\": {}, \"idle_seconds\": {IDLE_SECONDS}, \"idle_frames_requested\": {idle_frames}, \"idle_draws\": {idle_draws}}}",
+             \"input_latency_ms\": {{\"samples\": {}, \"min\": {lmin:.2}, \"median\": {lmed:.2}, \"max\": {lmax:.2}}}, \"rss_mb\": {}, \"idle_seconds\": {IDLE_SECONDS}, \"idle_frames_requested\": {idle_frames}, \"idle_draws\": {idle_draws}}}",
             std::env::consts::OS,
             size.width,
             size.height,
             self.scale(),
             self.session.stats.inputs,
             self.session.stats.frames_drawn,
+            lat.len(),
             rss.map_or("null".into(), |m| format!("{m:.1}")),
         );
         if idle_frames != 0 {

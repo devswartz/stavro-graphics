@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# macOS workflow for Stavro Graphics (M0 demo + M5 native AppKit app).
+# macOS workflow for Stavro Graphics (M0 demo + M0 hosting: the native AppKit app).
 #   ./scripts/macos.sh check     fmt, clippy -D warnings, FontMgr test FIRST,
 #                                workspace tests, Swift bindings drift check
 #   ./scripts/macos.sh build     XCFramework, xcodegen, unsigned macOS app
@@ -10,6 +10,10 @@
 #                                target (docs/REVISIONS.md), the demo binary is
 #                                the headless exporter.
 #   ./scripts/macos.sh export    headless demo --export-pdf, validated
+#   ./scripts/macos.sh smoke     scripted winit window run of the demo (--smoke):
+#                                input replay, input-to-present latency, frame
+#                                time, memory, frames requested in 2 idle seconds
+#                                (JSON to STAVRO_SMOKE, default dist/macos/smoke.json)
 #
 # Environment:
 #   STAVRO_APPLE_TARGETS  Rust targets for the XCFramework
@@ -110,10 +114,24 @@ export_pdf() {
   echo "PDF: $pdf"
 }
 
+smoke() {
+  cargo build --release --locked -p stavro-graphics-demo
+  smoke_json="${STAVRO_SMOKE:-$root/dist/macos/smoke.json}"
+  case "$smoke_json" in /*) ;; *) smoke_json="$root/$smoke_json" ;; esac
+  mkdir -p "$(dirname "$smoke_json")"
+  target_dir="${CARGO_TARGET_DIR:-$root/target}"
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  # Fails (non-zero) if the script's checks fail or the app requested any idle frame.
+  (cd "$tmp" && "$target_dir/release/stavro-graphics-demo" --smoke) | tee "$smoke_json"
+  test -s "$smoke_json"
+}
+
 case "${1:-}" in
   check) check ;;
   build) build ;;
   package) package ;;
   export) export_pdf ;;
-  *) echo "usage: $0 {check|build|package|export}" >&2; exit 2 ;;
+  smoke) smoke ;;
+  *) echo "usage: $0 {check|build|package|export|smoke}" >&2; exit 2 ;;
 esac

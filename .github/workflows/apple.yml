@@ -1,4 +1,4 @@
-# Stavro Graphics M5: the engine inside native Apple views.
+# Stavro Graphics (M0 hosting): the engine inside native Apple views.
 #
 # This is the only macOS CI: scripts/macos.sh check and package (the native
 # AppKit app, its tar.gz and its own validated PDF) plus the demo PDF and the
@@ -91,6 +91,14 @@ jobs:
 
       - name: Headless demo --export-pdf on macOS, validated
         run: STAVRO_PDF="$DEMO_PDF" ./scripts/macos.sh export
+
+      # The winit demo window on the macOS runner's GUI session, replaying the
+      # same recorded input as the Linux and Windows runs (docs/M0-ACCEPTANCE.md).
+      - name: Frame time, memory, idle frames and input latency (window smoke run)
+        run: |
+          set -euo pipefail
+          STAVRO_SMOKE=dist/macos/smoke.json ./scripts/macos.sh smoke
+          { printf '### Window smoke run · macos-arm64\n\n```json\n'; cat dist/macos/smoke.json; printf '```\n\n'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: iPad app, iOS Simulator build (unsigned)
         run: |

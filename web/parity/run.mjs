@@ -37,7 +37,15 @@ function check(ok, what) {
   console.log("  ok  " + what);
 }
 
-const browser = await chromium.launch();
+const stats = (v) => {
+  const a = [...v].sort((x, y) => x - y);
+  const f = (x) => Math.round(x * 100) / 100;
+  return a.length ? { n: a.length, min: f(a[0]), median: f(a[a.length >> 1]), max: f(a[a.length - 1]) } : { n: 0 };
+};
+const metrics = {};
+const IDLE_MS = 2000;
+
+const browser = await chromium.launch(process.env.STAVRO_CHROMIUM_ARGS ? { args: process.env.STAVRO_CHROMIUM_ARGS.split(" ") } : {});
 let failed = false;
 try {
   // 1. The layout dump from the wasm build.
@@ -64,6 +72,12 @@ try {
     console.log(`index.html at devicePixelRatio ${dpr}`);
     const context = await browser.newContext({ viewport: { width: 816, height: 900 }, deviceScaleFactor: dpr });
     const page = await context.newPage();
+    // Count every requestAnimationFrame request the page makes (idle check).
+    await page.addInitScript(() => {
+      window.__raf = 0;
+      const orig = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (cb) => { window.__raf += 1; return orig(cb); };
+    });
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
@@ -116,9 +130,30 @@ try {
     const s4 = await state();
     check(!s4.error && s4.w === Math.ceil(s4.css.width * dpr), `resized to ${s4.css.width} CSS px and redrew`);
     if (shots) await page.screenshot({ path: path.join(shots, `web-dpr${dpr}-narrow.png`) });
+    // Idle: nothing may request a frame for two seconds after the last repaint.
+    await settle();
+    const idle0 = await page.evaluate(() => ({ raf: window.__raf, frames: Number(document.body.dataset.frames) }));
+    await page.waitForTimeout(IDLE_MS);
+    const idle1 = await page.evaluate(() => ({ raf: window.__raf, frames: Number(document.body.dataset.frames) }));
+    const m = await page.evaluate(() => window.stavro.metrics());
+    metrics[`dpr${dpr}`] = {
+      devicePixelRatio: dpr,
+      frames: m.frames,
+      frame_ms: stats(m.frameMs),
+      input_latency_ms: stats(m.latencyMs),
+      wasm_heap_mb: Math.round(m.wasmHeapBytes / 1048.576) / 1000,
+      js_heap_used_mb: m.jsHeapUsedBytes == null ? null : Math.round(m.jsHeapUsedBytes / 1048.576) / 1000,
+      idle_seconds: IDLE_MS / 1000,
+      idle_raf_requests: idle1.raf - idle0.raf,
+      idle_frames_drawn: idle1.frames - idle0.frames,
+    };
+    console.log("  web metrics " + JSON.stringify(metrics[`dpr${dpr}`]));
+    check(idle1.raf === idle0.raf && idle1.frames === idle0.frames, `idle: ${idle1.raf - idle0.raf} requestAnimationFrame requests and ${idle1.frames - idle0.frames} frames in ${IDLE_MS / 1000} s`);
+    check(m.latencyMs.length >= 3, `measured input latency over ${m.latencyMs.length} events`);
     check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
     await context.close();
   }
+  if (shots) fs.writeFileSync(path.join(shots, "web-metrics.json"), JSON.stringify(metrics, null, 2));
 } catch (e) {
   failed = true;
   console.error(e.message || e);

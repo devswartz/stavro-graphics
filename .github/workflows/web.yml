@@ -123,6 +123,13 @@ jobs:
             echo
             [ -z "$ZIP_URL" ] || echo "- Runnable web ZIP: $ZIP_URL (unzip, serve the folder over HTTP, open index.html)"
             [ -z "$REPORT_URL" ] || echo "- Parity report and screenshots: $REPORT_URL"
+            if [ -f dist/web/parity/web-metrics.json ]; then
+              echo
+              echo 'Browser smoke run (headless Chromium, CPU Skia in wasm): frame time, memory, idle frames in 2 s, input latency (event to frame copied to the canvas):'
+              echo '```json'
+              cat dist/web/parity/web-metrics.json
+              echo '```'
+            fi
             if [ -f dist/web/parity/parity-report.json ]; then
               echo
               echo '```'

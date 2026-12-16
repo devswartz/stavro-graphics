@@ -1,4 +1,4 @@
-# Accessibility plan (M5: stub plus plan)
+# Accessibility plan (M0 hosting: stub plus plan)
 
 Per `docs/REVISIONS.md`, M0 needs only the hooks and a plan. The chart is one
 drawn image, so without help VoiceOver sees an empty view.

@@ -12,6 +12,13 @@
   let page = null;
   let frames = 0;
   let failed = false;
+  // Measurements for the CI smoke run (web/parity/run.mjs reads
+  // stavro.metrics). They only record; nothing here schedules frames.
+  const pendingInputs = []; // performance.now() of input not yet presented
+  const latencyMs = []; // input event -> its frame copied to the canvas
+  const frameMs = []; // input drained -> frame copied (handle + raster + copy)
+  let tickAt = 0;
+  let wasmHeapBytes = 0;
 
   function cssSize() {
     const r = canvas.getBoundingClientRect();
@@ -23,6 +30,7 @@
     } else {
       queue.push(line);
     }
+    if (!line.startsWith("resize ")) pendingInputs.push(performance.now());
     delete document.body.dataset.idle;
     if (resume) {
       const r = resume;
@@ -46,6 +54,7 @@
       return `${w} ${h} ${devicePixelRatio}`;
     },
     take() {
+      tickAt = performance.now();
       const s = queue.join("\n");
       queue.length = 0;
       return s;
@@ -71,9 +80,24 @@
       }
       const bytes = new Uint8ClampedArray(heap.buffer, address, w * h * 4).slice();
       ctx.putImageData(new ImageData(bytes, w, h), 0, 0);
+      const done = performance.now();
+      frameMs.push(done - tickAt);
+      if (pendingInputs.length) latencyMs.push(done - pendingInputs[0]);
+      pendingInputs.length = 0;
       frames += 1;
+      wasmHeapBytes = heap.buffer.byteLength;
       document.body.dataset.frames = String(frames);
       report();
+    },
+    metrics() {
+      const m = performance.memory; // Chromium only
+      return {
+        frames,
+        frameMs: frameMs.slice(),
+        latencyMs: latencyMs.slice(),
+        wasmHeapBytes,
+        jsHeapUsedBytes: m ? m.usedJSHeapSize : null,
+      };
     },
     fail(message) {
       failed = true;
