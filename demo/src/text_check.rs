@@ -1610,6 +1610,84 @@ fn compare(want: &Pixels, got: &Pixels) -> Result<Value, String> {
     }))
 }
 
+/// What host smoke runs and browser tests press, in view units: a caret
+/// inside block 0's second line (a click between two characters), and
+/// carets inside block 1's first and third lines (a drag across the
+/// wrapped right-to-left block).
+pub struct Probes {
+    pub click: (Caret, Point),
+    pub drag_from: (Caret, Point),
+    pub drag_to: (Caret, Point),
+}
+
+/// The caret after the second grapheme of `line` in block `b`, and where
+/// it is seen.
+fn inner_caret(c: &FixtureChart, b: usize, line: usize) -> Result<(Caret, Point), String> {
+    let p = para(c, b)?;
+    let g = p
+        .graphemes
+        .iter()
+        .filter(|g| g.line == line)
+        .nth(1)
+        .ok_or_else(|| format!("block {b} line {line} has fewer than 2 graphemes"))?;
+    let caret = p
+        .caret(Caret::downstream(g.range.end))
+        .ok_or_else(|| format!("block {b} has no caret at {}", g.range.end))?;
+    Ok((caret, caret_view(c, b, caret)?))
+}
+
+pub fn probes(c: &FixtureChart) -> Result<Probes, String> {
+    Ok(Probes {
+        click: inner_caret(c, 0, 1)?,
+        drag_from: inner_caret(c, 1, 0)?,
+        drag_to: inner_caret(c, 1, 2)?,
+    })
+}
+
+/// The text card's state for host tests: focus, caret, anchor, selection,
+/// the blocks' text, layouts, undo depth, notice, the caret and selection
+/// boxes on screen (view units) and the [probes].
+pub fn summary(c: &FixtureChart) -> Value {
+    let Some(card) = c.text() else {
+        return json!({ "card": false });
+    };
+    let to_view = c.text_to_view();
+    let view_rect = |r: Rect| {
+        let a = to_view.apply(Point(r.0, r.1));
+        let b = to_view.apply(Point(r.0 + r.2, r.1 + r.3));
+        [a.0, a.1, b.0 - a.0, b.1 - a.1]
+    };
+    let caret = |k: Caret| json!([k.offset, format!("{:?}", k.affinity).to_lowercase()]);
+    let probe = |(k, p): (Caret, Point)| json!({ "offset": k.offset, "at": [p.0, p.1] });
+    let probes = probes(c).map(|p| {
+        json!({
+            "click": probe(p.click),
+            "drag_from": probe(p.drag_from),
+            "drag_to": probe(p.drag_to),
+        })
+    });
+    let sel = card.selection();
+    let (undo, redo) = card.undo_depth();
+    json!({
+        "card": true,
+        "shown": c.text_shown(),
+        "focused": c.text_focused(),
+        "focus": card.focus,
+        "caret": caret(card.caret),
+        "anchor": caret(card.anchor),
+        "selection": [sel.start, sel.end],
+        "texts": card.blocks.iter().map(|b| b.doc.text.clone()).collect::<Vec<_>>(),
+        "layouts": card.layouts,
+        "undo": [undo, redo],
+        "notice": card.notice.as_ref().map(|n| format!("{n:?}")),
+        "caret_box": card.caret_box().map(view_rect),
+        "selection_boxes": card.selection_boxes().into_iter().map(view_rect).collect::<Vec<_>>(),
+        "probes": probes.unwrap_or_else(|e| json!({ "error": e })),
+        "transform": [c.transform().offset.0, c.transform().offset.1, c.transform().scale],
+        "animating": c.animating(),
+    })
+}
+
 pub fn run(fonts: &FontBook) -> Result<Value, String> {
     let chords = chords_on_syllables(&chart(fonts)?)?;
     Ok(json!({
@@ -1640,5 +1718,76 @@ mod tests {
         let fonts = bundled::book().unwrap();
         let v = run(&fonts).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(v["pass"], true);
+    }
+}
+
+#[cfg(test)]
+mod host_sequence {
+    //! The browser section's key and mouse sequence (web/parity/run.mjs,
+    //! section 11) against the same chart, so its expectations hold here.
+    use super::*;
+    use stavro_graphics_skia::fonts::bundled;
+
+    #[test]
+    fn web_sequence_holds() {
+        let fonts = bundled::book().unwrap();
+        let (mut c, mut now) = at_text(&fonts, 1.).unwrap();
+        let pr = probes(&c).unwrap();
+        mouse_click(&mut c, &mut now, pr.click.1, Modifiers::default());
+        settle(&mut c, &mut now).unwrap();
+        let s = summary(&c);
+        assert_eq!(s["caret"][0], pr.click.0.offset);
+        for _ in 0..3 {
+            key(&mut c, &mut now, "ArrowRight");
+        }
+        let s3 = summary(&c);
+        assert_ne!(s3["caret"][0], s["caret"][0]);
+        mkey(
+            &mut c,
+            &mut now,
+            "ArrowDown",
+            Modifiers {
+                shift: true,
+                ..Default::default()
+            },
+        );
+        let s4 = summary(&c);
+        assert!(s4["selection"][1].as_u64() > s4["selection"][0].as_u64());
+        assert!(s4["selection_boxes"].as_array().unwrap().len() >= 2);
+        key(&mut c, &mut now, "ArrowUp");
+        key(&mut c, &mut now, "End");
+        let s5 = summary(&c);
+        assert_eq!(s5["caret"][1], "upstream", "{s5}");
+        assert_eq!(s5["selection"][0], s5["selection"][1]);
+        key(&mut c, &mut now, "Home");
+        let s6 = summary(&c);
+        assert_eq!(s6["caret"][1], "downstream", "{s6}");
+        assert!(s6["caret"][0].as_u64() < s5["caret"][0].as_u64());
+        mouse_drag(&mut c, &mut now, &[pr.drag_from.1, pr.drag_to.1], 10);
+        settle(&mut c, &mut now).unwrap();
+        let s7 = summary(&c);
+        let (lo, hi) = (
+            pr.drag_from.0.offset.min(pr.drag_to.0.offset),
+            pr.drag_from.0.offset.max(pr.drag_to.0.offset),
+        );
+        assert_eq!(s7["focus"], 1);
+        assert_eq!(s7["selection"], json!([lo, hi]), "{s7}");
+        mouse_click(&mut c, &mut now, pr.click.1, Modifiers::default());
+        let before = summary(&c)["texts"][0].as_str().unwrap().to_string();
+        key(&mut c, &mut now, "p");
+        let s8 = summary(&c);
+        assert_eq!(s8["texts"][0].as_str().unwrap().len(), before.len() + 1);
+        mkey(
+            &mut c,
+            &mut now,
+            "z",
+            Modifiers {
+                command: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(summary(&c)["texts"][0].as_str().unwrap(), before);
+        key(&mut c, &mut now, "Escape");
+        assert_eq!(summary(&c)["focused"], false);
     }
 }

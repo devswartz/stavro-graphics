@@ -68,6 +68,8 @@ impl Host {
         let mut chart = FixtureChart::new(&config(page_width(width), LYRIC_SIZE), &book)
             .map_err(|e| e.to_string())?;
         chart.set_view(Rect(0., 0., width, height));
+        // M8: the text card re-lays out its edits with the same fonts.
+        chart.set_text_measure(std::rc::Rc::new(book.clone()));
         Ok(Self {
             book,
             chart,
@@ -124,6 +126,9 @@ impl Host {
             "can_undo": ink.can_undo(),
             "can_redo": ink.can_redo(),
             "pen_seen": ink.pen_seen(),
+            // M8: while the text card has focus the page sends keys as
+            // text keys (no ink shortcuts).
+            "text_focused": self.chart.text_focused(),
         })
         .to_string()
     }

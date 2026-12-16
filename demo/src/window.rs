@@ -563,7 +563,6 @@ impl Host {
     /// presented. Records frame times, input latency (first and steady)
     /// and memory. The card stays on screen for the idle seconds.
     fn text(&mut self) -> Result<(), String> {
-        use stavro_graphics::{Affinity, Caret};
         let check = |ok: bool, what: String| if ok { Ok(()) } else { Err(what) };
         self.inject(Event::Key("8"));
         self.run_frames()?;
@@ -572,48 +571,10 @@ impl Host {
         let mut frames: Vec<u64> = Vec::new();
         let chart = self.session.chart();
         check(chart.text_shown(), "8 did not show the text card".into())?;
-        let to_view = chart.text_to_view();
+        let probes = crate::text_check::probes(chart)?;
+        let (target, click) = probes.click;
+        let ((from, drag0), (to, drag1)) = (probes.drag_from, probes.drag_to);
         let card = chart.text().ok_or("no text card")?;
-        let at = |b: usize, c: Caret| -> Result<Point, String> {
-            let blk = &card.blocks[b];
-            let r = blk
-                .para
-                .caret_rect(c)
-                .ok_or_else(|| format!("{c:?} is not a caret of block {b}"))?;
-            Ok(to_view.apply(Point(
-                blk.origin.0 + r.x,
-                blk.origin.1 + (r.top + r.bottom) / 2.,
-            )))
-        };
-        let p0 = &card.blocks[0].para;
-        check(p0.lines.len() >= 2, "block 0 does not wrap".into())?;
-        // After line 1's second grapheme (inside the line, not at a wrap).
-        let second = p0
-            .graphemes
-            .iter()
-            .filter(|g| g.line == 1)
-            .nth(1)
-            .ok_or("line 1 has fewer than 2 graphemes")?;
-        let target = Caret {
-            offset: second.range.end,
-            affinity: Affinity::Downstream,
-        };
-        let target = p0
-            .caret(target)
-            .ok_or("no caret after line 1's second grapheme")?;
-        let click = at(0, target)?;
-        let p1 = &card.blocks[1].para;
-        check(p1.lines.len() >= 3, "block 1 has fewer than 3 lines".into())?;
-        let inside = |line: usize| {
-            p1.graphemes
-                .iter()
-                .filter(|g| g.line == line)
-                .nth(1)
-                .and_then(|g| p1.caret(Caret::downstream(g.range.end)))
-                .ok_or_else(|| format!("block 1 line {line} has no inner caret"))
-        };
-        let (from, to) = (inside(0)?, inside(2)?);
-        let (drag0, drag1) = (at(1, from)?, at(1, to)?);
         let original = card.blocks[0].doc.text.clone();
         let mut timed = |h: &mut Self, f: &mut dyn FnMut(&mut Self) -> stavro_graphics::Reply| {
             let t = Instant::now();
