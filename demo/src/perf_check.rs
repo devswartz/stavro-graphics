@@ -62,6 +62,8 @@ pub const IDLE: Duration = Duration::from_secs(2);
 /// Background outside the pages.
 pub const BACKDROP: [u8; 4] = [226, 224, 220, 255];
 const SETTLE_LIMIT: u32 = 900;
+/// Slow frames listed in the report.
+pub const SLOWEST: usize = 12;
 
 /// A budgeted target (`docs/M10-BUDGETS.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,6 +220,16 @@ pub enum Step {
 }
 
 /// Gesture names, indexed by the numbers in [Step]; the same per run.
+/// One of the slowest frames: its time, run (0-based), gesture, frame
+/// number and the page renders and mesh draws it did.
+struct Slow {
+    ms: f64,
+    run: usize,
+    gesture: Option<usize>,
+    frame: u64,
+    work: (u64, u64),
+}
+
 pub const GESTURES: [&str; 19] = [
     "sparks",
     "scroll",
@@ -385,6 +397,13 @@ pub struct PerfRun {
     failures: Vec<String>,
     view: (f64, f64),
     inputs: u64,
+    /// The gesture the last input belonged to (frames after it, while the
+    /// view animates, are attributed to it).
+    last_gesture: Option<usize>,
+    /// The slowest frames: (ms, run, gesture, frame index).
+    slow: Vec<Slow>,
+    /// Page renders and mesh draws of the last presented frame.
+    work: (u64, u64),
 }
 
 fn ms(d: Duration) -> f64 {
@@ -507,11 +526,18 @@ impl PerfRun {
             failures: Vec::new(),
             view: VIEW,
             inputs: 0,
+            last_gesture: None,
+            slow: Vec::new(),
+            work: (0, 0),
         })
     }
 
     pub fn chart(&self) -> &FixtureChart {
         &self.chart
+    }
+
+    fn work_counts(&self) -> (u64, u64) {
+        self.chart.document().map_or((0, 0), DocView::work_counts)
     }
 
     fn doc(&self) -> Result<&DocView, String> {
@@ -586,6 +612,26 @@ impl PerfRun {
         Ok(Progress::Done(self.report(host)?))
     }
 
+    /// Keep the [SLOWEST] frames with the gesture they belong to, so a slow
+    /// frame's cause is visible in the report.
+    fn note_slow(&mut self, took: f64, run: usize) {
+        if self.slow.len() == SLOWEST && self.slow.last().is_some_and(|s| s.ms >= took) {
+            return;
+        }
+        let at = self.slow.partition_point(|s| s.ms >= took);
+        self.slow.insert(
+            at,
+            Slow {
+                ms: took,
+                run,
+                gesture: self.last_gesture,
+                frame: self.frame_count,
+                work: self.work,
+            },
+        );
+        self.slow.truncate(SLOWEST);
+    }
+
     fn latency(&mut self, gesture: usize, took: f64) {
         if self.seen.insert(gesture) {
             self.first.push((gesture, took));
@@ -638,9 +684,16 @@ impl PerfRun {
         if !redraw {
             return Ok(false);
         }
+        let work0 = self.work_counts();
         host.present(&mut self.chart)?;
         let took = ms(t0.elapsed());
+        let work1 = self.work_counts();
+        self.work = (work1.0 - work0.0, work1.1 - work0.1);
         self.frames[run].push(took);
+        if gesture.is_some() {
+            self.last_gesture = gesture;
+        }
+        self.note_slow(took, run);
         if let Some(g) = gesture {
             self.latency(g, took);
         }
@@ -1020,6 +1073,14 @@ impl PerfRun {
             "open_document_ms": round2(self.open_ms),
             "wall_seconds": round2(self.started.map_or(0., |s| s.elapsed().as_secs_f64())),
             "frame_ms": summary(&all),
+            "slowest_frames": self.slow.iter().map(|s| json!({
+                "ms": round2(s.ms),
+                "run": s.run + 1,
+                "gesture": s.gesture.and_then(|g| GESTURES.get(g % 100).copied()),
+                "frame": s.frame,
+                "page_renders": s.work.0,
+                "mesh_draws": s.work.1,
+            })).collect::<Vec<_>>(),
             "latency_ms": {
                 "first": {
                     "gestures": first.len(),
