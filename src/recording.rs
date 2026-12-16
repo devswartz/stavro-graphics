@@ -4,6 +4,9 @@
 //! glyph IDs and real rendering come from a renderer backend.
 
 use crate::image::{pixel_size, Image, Layer, OffscreenError};
+#[cfg(test)]
+use crate::Caret;
+use crate::{validate_spans, Cluster, Direction, Paragraph, ParagraphLine, TextSpan};
 use crate::{
     Affine, FontId, Glyph, LaidOutLine, Mesh, Paint, Painter, Path, Point, Rect, Rgba, ShapedGlyph,
     ShapedRun, Stroke, TextError, TextLayout, TextMeasure, TextStyle, Transform,
@@ -314,11 +317,118 @@ impl TextMeasure for MonospaceMeasure {
             }],
         })
     }
+
+    /// Every `char` is one cluster of `advance` units in its span's first
+    /// face; lines break only at `\n` (no wrapping, no bidi). A
+    /// right-to-left base is not supported: [TextError::InvalidStyle].
+    fn paragraph(
+        &self,
+        text: &str,
+        spans: &[TextSpan<'_>],
+        base: Direction,
+        max_width: f64,
+    ) -> Result<Paragraph, TextError> {
+        validate_spans(text, spans, max_width)?;
+        if base != Direction::Ltr {
+            return Err(TextError::InvalidStyle);
+        }
+        let size = spans
+            .iter()
+            .map(|s| s.style.size)
+            .fold(0., f64::max)
+            .max(1.);
+        let (ascent, descent) = (size * 0.8, size * 0.2);
+        let mut lines = vec![ParagraphLine::default()];
+        let mut clusters = Vec::new();
+        let mut x = 0.;
+        for (byte, ch) in text.char_indices() {
+            if self.missing.contains(&ch) {
+                return Err(TextError::MissingGlyph { ch, byte });
+            }
+            let li = lines.len() - 1;
+            let span = spans
+                .iter()
+                .find(|s| s.range.contains(&byte))
+                .ok_or(TextError::InvalidStyle)?;
+            let w = if ch == '\n' { 0. } else { self.advance };
+            clusters.push(Cluster {
+                range: byte..byte + ch.len_utf8(),
+                line: li,
+                x0: x,
+                x1: x + w,
+                rtl: false,
+            });
+            if ch == '\n' {
+                lines[li].width = x;
+                lines.push(ParagraphLine::default());
+                x = 0.;
+                continue;
+            }
+            let font = span.style.fonts[0];
+            let glyph = ShapedGlyph {
+                id: Self::glyph_id(ch),
+                x,
+                y: 0.,
+                cluster: byte,
+            };
+            let runs = &mut lines[li].runs;
+            match runs.last_mut() {
+                Some(r) if r.font == font && r.size == span.style.size => r.glyphs.push(glyph),
+                _ => runs.push(ShapedRun {
+                    font,
+                    size: span.style.size,
+                    glyphs: vec![glyph],
+                }),
+            }
+            x += w;
+        }
+        let last = lines.len() - 1;
+        lines[last].width = x;
+        for (i, l) in lines.iter_mut().enumerate() {
+            l.top = i as f64 * (ascent + descent);
+            l.bottom = l.top + ascent + descent;
+            l.baseline = l.top + ascent;
+        }
+        let colors = spans.iter().map(|s| (s.range.clone(), s.color)).collect();
+        Ok(Paragraph::new(text, base, lines, clusters, colors))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn monospace_paragraphs_break_at_newlines_and_refuse_rtl() {
+        let m = MonospaceMeasure::new(10.);
+        let span = |r: std::ops::Range<usize>, size| TextSpan {
+            range: r,
+            style: TextStyle {
+                fonts: &[FontId(1)],
+                size,
+            },
+            color: [1, 2, 3, 255],
+        };
+        let p = m
+            .paragraph(
+                "ab\ncd",
+                &[span(0..2, 10.), span(2..5, 20.)],
+                Direction::Ltr,
+                100.,
+            )
+            .unwrap();
+        assert_eq!(p.lines.len(), 2);
+        assert_eq!(p.lines[1].range, 3..5);
+        assert_eq!(p.caret_rect(Caret::upstream(5)).unwrap().x, 20.);
+        assert_eq!(p.color_at(4), [1, 2, 3, 255]);
+        let mut s = Surface::default();
+        p.draw(&mut s.painter(), Point(0., 0.));
+        assert_eq!(s.ops.len(), 2, "one call per face and size");
+        assert_eq!(
+            m.paragraph("a", &[span(0..1, 10.)], Direction::Rtl, 100.),
+            Err(TextError::InvalidStyle)
+        );
+    }
 
     #[test]
     fn top_level_blocks_splits_a_pass_into_its_parts() {

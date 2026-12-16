@@ -6,7 +6,7 @@
 //! line metrics. A view can cache it, anchor chords to byte offsets, and draw
 //! it through any [Painter](crate::Painter) without knowing the renderer.
 
-use crate::{FontId, Glyph, GlyphId, Painter, Point, Rgba};
+use crate::{Direction, FontId, Glyph, GlyphId, Painter, Paragraph, Point, Rgba, TextSpan};
 use std::ops::Range;
 
 /// Font selection for one layout request.
@@ -24,13 +24,28 @@ pub struct TextStyle<'a> {
 pub trait TextMeasure {
     /// Shape `text` and break it into lines no wider than `max_width`
     /// logical units. Pass `f64::INFINITY` for a single unbroken line
-    /// (explicit `\n` still breaks). Left-to-right text only in M0.
+    /// (explicit `\n` still breaks). Left-to-right, single-style text; use
+    /// [TextMeasure::paragraph] for rich or bidirectional text.
     fn layout(
         &self,
         text: &str,
         style: TextStyle<'_>,
         max_width: f64,
     ) -> Result<TextLayout, TextError>;
+
+    /// Shape, bidi-reorder and break a rich paragraph: `spans` style
+    /// consecutive ranges of `text` (see [validate_spans](crate::validate_spans)), lines are no
+    /// wider than `max_width` (`f64::INFINITY`: break only at hard line
+    /// breaks) and align to the start edge of `base`. The result carries the
+    /// glyph runs and the cluster boxes that caret positions, hit testing
+    /// and selection use, so drawing and selecting share one measurement.
+    fn paragraph(
+        &self,
+        text: &str,
+        spans: &[TextSpan<'_>],
+        base: Direction,
+        max_width: f64,
+    ) -> Result<Paragraph, TextError>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -8,3 +8,7 @@ publish = false
 resolver = "2"
 members = ["demo", "skia", "ffi", "ffi/uniffi-bindgen", "web"]
 default-members = [".", "demo", "skia", "ffi"]
+
+[dependencies]
+# Grapheme clusters (UAX #29) for caret positions and selection.
+unicode-segmentation = "1.14"
