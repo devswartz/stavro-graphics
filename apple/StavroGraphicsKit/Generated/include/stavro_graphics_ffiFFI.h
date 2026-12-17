@@ -414,6 +414,11 @@ RustBuffer uniffi_stavro_graphics_ffi_fn_method_chartengine_access_action(uint64
 RustBuffer uniffi_stavro_graphics_ffi_fn_method_chartengine_access_tree(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_METHOD_CHARTENGINE_AREA_KEY
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_METHOD_CHARTENGINE_AREA_KEY
+RustBuffer uniffi_stavro_graphics_ffi_fn_method_chartengine_area_key(uint64_t ptr, RustBuffer key, int8_t shift, int8_t alt, int8_t command, double time, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_METHOD_CHARTENGINE_COMMAND
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_METHOD_CHARTENGINE_COMMAND
 RustBuffer uniffi_stavro_graphics_ffi_fn_method_chartengine_command(uint64_t ptr, RustBuffer id, double time, RustCallStatus *_Nonnull out_status
@@ -427,6 +432,11 @@ RustBuffer uniffi_stavro_graphics_ffi_fn_method_chartengine_controls(uint64_t pt
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_METHOD_CHARTENGINE_FOCUS
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_METHOD_CHARTENGINE_FOCUS
 RustBuffer uniffi_stavro_graphics_ffi_fn_method_chartengine_focus(uint64_t ptr, int8_t focused, double time, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_METHOD_CHARTENGINE_TAKES_SHORTCUT
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_METHOD_CHARTENGINE_TAKES_SHORTCUT
+int8_t uniffi_stavro_graphics_ffi_fn_method_chartengine_takes_shortcut(uint64_t ptr, RustBuffer key, int8_t shift, int8_t alt, int8_t command, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_INIT_CALLBACK_VTABLE_PERFPRESENTER
@@ -534,6 +544,12 @@ RustBuffer uniffi_stavro_graphics_ffi_fn_func_text_geometry(RustCallStatus *_Non
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_VIEWPORT_CHECK
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_VIEWPORT_CHECK
 RustBuffer uniffi_stavro_graphics_ffi_fn_func_viewport_check(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_ALTERNATE_SHORTCUTS
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_ALTERNATE_SHORTCUTS
+RustBuffer uniffi_stavro_graphics_ffi_fn_func_alternate_shortcuts(RustCallStatus *_Nonnull out_status
     
 );
 #endif
@@ -923,6 +939,12 @@ uint16_t uniffi_stavro_graphics_ffi_checksum_func_viewport_check(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_ALTERNATE_SHORTCUTS
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_ALTERNATE_SHORTCUTS
+uint16_t uniffi_stavro_graphics_ffi_checksum_func_alternate_shortcuts(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_COMMAND_CATALOG
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_COMMAND_CATALOG
 uint16_t uniffi_stavro_graphics_ffi_checksum_func_command_catalog(void
@@ -1109,6 +1131,12 @@ uint16_t uniffi_stavro_graphics_ffi_checksum_method_chartengine_access_tree(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_CHARTENGINE_AREA_KEY
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_CHARTENGINE_AREA_KEY
+uint16_t uniffi_stavro_graphics_ffi_checksum_method_chartengine_area_key(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_CHARTENGINE_COMMAND
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_CHARTENGINE_COMMAND
 uint16_t uniffi_stavro_graphics_ffi_checksum_method_chartengine_command(void
@@ -1124,6 +1152,12 @@ uint16_t uniffi_stavro_graphics_ffi_checksum_method_chartengine_controls(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_CHARTENGINE_FOCUS
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_CHARTENGINE_FOCUS
 uint16_t uniffi_stavro_graphics_ffi_checksum_method_chartengine_focus(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_CHARTENGINE_TAKES_SHORTCUT
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_CHARTENGINE_TAKES_SHORTCUT
+uint16_t uniffi_stavro_graphics_ffi_checksum_method_chartengine_takes_shortcut(void
     
 );
 #endif

@@ -440,9 +440,6 @@ struct Inner {
     renders: u64,
     /// M11: the hosting view has keyboard focus.
     focused: bool,
-    /// M11: cards to go back and forward to (Navigate ▸ Back / Forward).
-    back: Vec<&'static str>,
-    forward: Vec<&'static str>,
     /// M11 live counts: this worker, its window surface, its offscreens.
     _worker: app::Live,
     surface_live: Option<app::Live>,
@@ -518,8 +515,6 @@ impl Inner {
             layouts: 1,
             renders: 0,
             focused: false,
-            back: vec![],
-            forward: vec![],
             _worker: app::Live::new(&app::LIVE_WORKERS),
             surface_live: None,
             offscreens_counted: 0,

@@ -830,18 +830,27 @@ public protocol ChartEngineProtocol: AnyObject, Sendable {
     func zoom(samples: [ZoomSample])  -> Reply
     
     /**
-     * Perform an accessibility action on node `id`.
+     * Perform an assistive technology's action on node `id`.
      */
     func accessAction(id: UInt64, action: AccessAction, time: Double)  -> Reply
     
     /**
-     * The accessibility tree in view points (see [AccessNode]).
+     * The accessibility tree in view points.
      */
-    func accessTree()  -> [AccessNode]
+    func accessTree()  -> AccessTree
     
     /**
-     * Run catalog command `id` ([command_catalog]); same effect as its
-     * shortcut. `handled` is false when unknown or disabled.
+     * M11 key routing (the core area's): text card first, then the
+     * catalog's plain-key shortcuts and the chart's own keys. Keys use the
+     * portable names (`"+"`, `"S"`, `"ArrowUp"`, `"Escape"`). `handled`
+     * false leaves the key to the host.
+     */
+    func areaKey(key: String, shift: Bool, alt: Bool, command: Bool, time: Double)  -> Reply
+    
+    /**
+     * Run catalog command `id` ([command_catalog]); the same effect as its
+     * shortcut. `handled` is false for an unknown id; a disabled command
+     * runs as a no-op.
      */
     func command(id: String, time: Double)  -> Reply
     
@@ -852,8 +861,15 @@ public protocol ChartEngineProtocol: AnyObject, Sendable {
     
     /**
      * The hosting view became (or stopped being) the keyboard focus.
+     * Focus-out cancels every contact (an open stroke is dropped).
      */
     func focus(focused: Bool, time: Double)  -> Reply
+    
+    /**
+     * True if the focused text card takes `key` with these modifiers, so
+     * the host must not run its menu accelerator for it.
+     */
+    func takesShortcut(key: String, shift: Bool, alt: Bool, command: Bool)  -> Bool
     
 }
 /**
@@ -1313,7 +1329,7 @@ open func zoom(samples: [ZoomSample]) -> Reply  {
 }
     
     /**
-     * Perform an accessibility action on node `id`.
+     * Perform an assistive technology's action on node `id`.
      */
 open func accessAction(id: UInt64, action: AccessAction, time: Double) -> Reply  {
     return try!  FfiConverterTypeReply_lift(try! rustCall() {
@@ -1328,10 +1344,10 @@ open func accessAction(id: UInt64, action: AccessAction, time: Double) -> Reply 
 }
     
     /**
-     * The accessibility tree in view points (see [AccessNode]).
+     * The accessibility tree in view points.
      */
-open func accessTree() -> [AccessNode]  {
-    return try!  FfiConverterSequenceTypeAccessNode.lift(try! rustCall() {
+open func accessTree() -> AccessTree  {
+    return try!  FfiConverterTypeAccessTree_lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_stavro_graphics_ffi_fn_method_chartengine_access_tree(
             self.uniffiCloneHandle(),uniffiCallStatus
@@ -1340,8 +1356,29 @@ open func accessTree() -> [AccessNode]  {
 }
     
     /**
-     * Run catalog command `id` ([command_catalog]); same effect as its
-     * shortcut. `handled` is false when unknown or disabled.
+     * M11 key routing (the core area's): text card first, then the
+     * catalog's plain-key shortcuts and the chart's own keys. Keys use the
+     * portable names (`"+"`, `"S"`, `"ArrowUp"`, `"Escape"`). `handled`
+     * false leaves the key to the host.
+     */
+open func areaKey(key: String, shift: Bool, alt: Bool, command: Bool, time: Double) -> Reply  {
+    return try!  FfiConverterTypeReply_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_area_key(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(key),
+        FfiConverterBool.lower(shift),
+        FfiConverterBool.lower(alt),
+        FfiConverterBool.lower(command),
+        FfiConverterDouble.lower(time),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Run catalog command `id` ([command_catalog]); the same effect as its
+     * shortcut. `handled` is false for an unknown id; a disabled command
+     * runs as a no-op.
      */
 open func command(id: String, time: Double) -> Reply  {
     return try!  FfiConverterTypeReply_lift(try! rustCall() {
@@ -1368,6 +1405,7 @@ open func controls()throws  -> ControlState  {
     
     /**
      * The hosting view became (or stopped being) the keyboard focus.
+     * Focus-out cancels every contact (an open stroke is dropped).
      */
 open func focus(focused: Bool, time: Double) -> Reply  {
     return try!  FfiConverterTypeReply_lift(try! rustCall() {
@@ -1376,6 +1414,23 @@ open func focus(focused: Bool, time: Double) -> Reply  {
             self.uniffiCloneHandle(),
         FfiConverterBool.lower(focused),
         FfiConverterDouble.lower(time),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * True if the focused text card takes `key` with these modifiers, so
+     * the host must not run its menu accelerator for it.
+     */
+open func takesShortcut(key: String, shift: Bool, alt: Bool, command: Bool) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_takes_shortcut(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(key),
+        FfiConverterBool.lower(shift),
+        FfiConverterBool.lower(alt),
+        FfiConverterBool.lower(command),uniffiCallStatus
     )
 })
 }
@@ -1429,58 +1484,53 @@ public func FfiConverterTypeChartEngine_lift(_ handle: UInt64) throws -> ChartEn
 
 
 /**
- * One accessibility node. Bounds are in view points (top-left origin, y
- * down) at the current zoom and pan; only nodes meeting the view are
- * listed, in reading order, parents before children. Ids are stable while
- * the layout is (zoom and pan keep them; a re-wrap may renumber words).
+ * One node of [AccessTree]. Bounds are in view points (top-left origin,
+ * y down) after zoom and pan; they may lie outside the view. Text offsets
+ * are UTF-16 code units of `value` (an NSRange / UITextRange's units).
  */
 public struct AccessNode: Equatable, Hashable {
     public var id: UInt64
     public var parent: UInt64?
     public var role: AccessRole
+    /**
+     * A heading's level (1 is the most important), 0 otherwise.
+     */
+    public var level: UInt32
     public var label: String
     public var description: String
     public var bounds: Bounds
-    /**
-     * Heading level (1 title, 2 section), 0 otherwise.
-     */
-    public var level: UInt32
     public var actions: [AccessAction]
     public var focused: Bool
     public var selected: Bool
     /**
-     * A text area's text (blocks joined by newlines).
+     * A text input's text.
      */
     public var value: String?
-    /**
-     * A text area's selection in UTF-16 units of `value` (NSRange).
-     */
+    public var caret: UInt32
     public var selectionStart: UInt32
     public var selectionLength: UInt32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: UInt64, parent: UInt64?, role: AccessRole, label: String, description: String, bounds: Bounds, 
+    public init(id: UInt64, parent: UInt64?, role: AccessRole, 
         /**
-         * Heading level (1 title, 2 section), 0 otherwise.
-         */level: UInt32, actions: [AccessAction], focused: Bool, selected: Bool, 
+         * A heading's level (1 is the most important), 0 otherwise.
+         */level: UInt32, label: String, description: String, bounds: Bounds, actions: [AccessAction], focused: Bool, selected: Bool, 
         /**
-         * A text area's text (blocks joined by newlines).
-         */value: String?, 
-        /**
-         * A text area's selection in UTF-16 units of `value` (NSRange).
-         */selectionStart: UInt32, selectionLength: UInt32) {
+         * A text input's text.
+         */value: String?, caret: UInt32, selectionStart: UInt32, selectionLength: UInt32) {
         self.id = id
         self.parent = parent
         self.role = role
+        self.level = level
         self.label = label
         self.description = description
         self.bounds = bounds
-        self.level = level
         self.actions = actions
         self.focused = focused
         self.selected = selected
         self.value = value
+        self.caret = caret
         self.selectionStart = selectionStart
         self.selectionLength = selectionLength
     }
@@ -1504,14 +1554,15 @@ public struct FfiConverterTypeAccessNode: FfiConverterRustBuffer {
                 id: FfiConverterUInt64.read(from: &buf), 
                 parent: FfiConverterOptionUInt64.read(from: &buf), 
                 role: FfiConverterTypeAccessRole.read(from: &buf), 
+                level: FfiConverterUInt32.read(from: &buf), 
                 label: FfiConverterString.read(from: &buf), 
                 description: FfiConverterString.read(from: &buf), 
                 bounds: FfiConverterTypeBounds.read(from: &buf), 
-                level: FfiConverterUInt32.read(from: &buf), 
                 actions: FfiConverterSequenceTypeAccessAction.read(from: &buf), 
                 focused: FfiConverterBool.read(from: &buf), 
                 selected: FfiConverterBool.read(from: &buf), 
                 value: FfiConverterOptionString.read(from: &buf), 
+                caret: FfiConverterUInt32.read(from: &buf), 
                 selectionStart: FfiConverterUInt32.read(from: &buf), 
                 selectionLength: FfiConverterUInt32.read(from: &buf)
         )
@@ -1521,14 +1572,15 @@ public struct FfiConverterTypeAccessNode: FfiConverterRustBuffer {
         FfiConverterUInt64.write(value.id, into: &buf)
         FfiConverterOptionUInt64.write(value.parent, into: &buf)
         FfiConverterTypeAccessRole.write(value.role, into: &buf)
+        FfiConverterUInt32.write(value.level, into: &buf)
         FfiConverterString.write(value.label, into: &buf)
         FfiConverterString.write(value.description, into: &buf)
         FfiConverterTypeBounds.write(value.bounds, into: &buf)
-        FfiConverterUInt32.write(value.level, into: &buf)
         FfiConverterSequenceTypeAccessAction.write(value.actions, into: &buf)
         FfiConverterBool.write(value.focused, into: &buf)
         FfiConverterBool.write(value.selected, into: &buf)
         FfiConverterOptionString.write(value.value, into: &buf)
+        FfiConverterUInt32.write(value.caret, into: &buf)
         FfiConverterUInt32.write(value.selectionStart, into: &buf)
         FfiConverterUInt32.write(value.selectionLength, into: &buf)
     }
@@ -1547,6 +1599,120 @@ public func FfiConverterTypeAccessNode_lift(_ buf: RustBuffer) throws -> AccessN
 #endif
 @Sendable public func FfiConverterTypeAccessNode_lower(_ value: AccessNode) -> RustBuffer {
     return FfiConverterTypeAccessNode.lower(value)
+}
+
+
+/**
+ * The core [core_access::AccessTree]: nodes in reading order, root first.
+ */
+public struct AccessTree: Equatable, Hashable {
+    public var nodes: [AccessNode]
+    public var focus: UInt64?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(nodes: [AccessNode], focus: UInt64?) {
+        self.nodes = nodes
+        self.focus = focus
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension AccessTree: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAccessTree: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AccessTree {
+        return
+            try AccessTree(
+                nodes: FfiConverterSequenceTypeAccessNode.read(from: &buf), 
+                focus: FfiConverterOptionUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: AccessTree, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeAccessNode.write(value.nodes, into: &buf)
+        FfiConverterOptionUInt64.write(value.focus, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAccessTree_lift(_ buf: RustBuffer) throws -> AccessTree {
+    return try FfiConverterTypeAccessTree.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAccessTree_lower(_ value: AccessTree) -> RustBuffer {
+    return FfiConverterTypeAccessTree.lower(value)
+}
+
+
+/**
+ * A second key for a catalog command (`=` for zoom in, Cmd+Y for redo).
+ */
+public struct AlternateShortcut: Equatable, Hashable {
+    public var shortcut: Shortcut
+    public var command: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(shortcut: Shortcut, command: String) {
+        self.shortcut = shortcut
+        self.command = command
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension AlternateShortcut: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAlternateShortcut: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AlternateShortcut {
+        return
+            try AlternateShortcut(
+                shortcut: FfiConverterTypeShortcut.read(from: &buf), 
+                command: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: AlternateShortcut, into buf: inout [UInt8]) {
+        FfiConverterTypeShortcut.write(value.shortcut, into: &buf)
+        FfiConverterString.write(value.command, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAlternateShortcut_lift(_ buf: RustBuffer) throws -> AlternateShortcut {
+    return try FfiConverterTypeAlternateShortcut.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAlternateShortcut_lower(_ value: AlternateShortcut) -> RustBuffer {
+    return FfiConverterTypeAlternateShortcut.lower(value)
 }
 
 
@@ -1617,32 +1783,48 @@ public func FfiConverterTypeBounds_lift(_ buf: RustBuffer) throws -> Bounds {
 
 public struct CommandInfo: Equatable, Hashable {
     /**
-     * Stable id, e.g. `navigate.gallery`, `pen.tool.pen`.
+     * The core catalog id, e.g. `navigate.gallery`, `pen.highlighter`.
      */
     public var id: String
     public var label: String
     public var group: CommandGroup
     public var kind: CommandKind
     /**
-     * The radio set (`card`, `tool`, `color`, `width`), empty otherwise.
+     * The set a command belongs to: `card` (navigation to a card; not
+     * checked, the card in view is [ControlState::card]), `tool`, `color`
+     * or `width` (a toolbar builds one popup or segmented control per
+     * set); empty otherwise.
      */
     public var radio: String
+    /**
+     * For `color` and `width` radios, the index into [crate::pen_palette]
+     * or [crate::pen_widths].
+     */
+    public var index: UInt32?
     public var shortcut: Shortcut?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(
         /**
-         * Stable id, e.g. `navigate.gallery`, `pen.tool.pen`.
+         * The core catalog id, e.g. `navigate.gallery`, `pen.highlighter`.
          */id: String, label: String, group: CommandGroup, kind: CommandKind, 
         /**
-         * The radio set (`card`, `tool`, `color`, `width`), empty otherwise.
-         */radio: String, shortcut: Shortcut?) {
+         * The set a command belongs to: `card` (navigation to a card; not
+         * checked, the card in view is [ControlState::card]), `tool`, `color`
+         * or `width` (a toolbar builds one popup or segmented control per
+         * set); empty otherwise.
+         */radio: String, 
+        /**
+         * For `color` and `width` radios, the index into [crate::pen_palette]
+         * or [crate::pen_widths].
+         */index: UInt32?, shortcut: Shortcut?) {
         self.id = id
         self.label = label
         self.group = group
         self.kind = kind
         self.radio = radio
+        self.index = index
         self.shortcut = shortcut
     }
 
@@ -1667,6 +1849,7 @@ public struct FfiConverterTypeCommandInfo: FfiConverterRustBuffer {
                 group: FfiConverterTypeCommandGroup.read(from: &buf), 
                 kind: FfiConverterTypeCommandKind.read(from: &buf), 
                 radio: FfiConverterString.read(from: &buf), 
+                index: FfiConverterOptionUInt32.read(from: &buf), 
                 shortcut: FfiConverterOptionTypeShortcut.read(from: &buf)
         )
     }
@@ -1677,6 +1860,7 @@ public struct FfiConverterTypeCommandInfo: FfiConverterRustBuffer {
         FfiConverterTypeCommandGroup.write(value.group, into: &buf)
         FfiConverterTypeCommandKind.write(value.kind, into: &buf)
         FfiConverterString.write(value.radio, into: &buf)
+        FfiConverterOptionUInt32.write(value.index, into: &buf)
         FfiConverterOptionTypeShortcut.write(value.shortcut, into: &buf)
     }
 }
@@ -1759,21 +1943,24 @@ public func FfiConverterTypeCommandState_lift(_ buf: RustBuffer) throws -> Comma
 
 
 /**
- * What a host's controls show.
+ * What a host's controls show (the core's `area::ControlState` plus every
+ * command's state, so one call validates a whole menu bar).
  */
 public struct ControlState: Equatable, Hashable {
     /**
-     * The card in view (`chart`, `gallery`, `board`, `desk`, `book`,
-     * `text`, `page`).
+     * The card in view ([Card::name]: `chart`, `gallery`, ..., `document`).
      */
     public var card: String
-    public var canBack: Bool
-    public var canForward: Bool
-    public var zoom: Double
-    public var eased: Bool
+    public var zoomPercent: Double
     public var tool: InkTool
-    public var penColor: InkColor
-    public var penWidth: Double
+    /**
+     * Index into the palette, if the pen colour is one of it.
+     */
+    public var color: UInt32?
+    /**
+     * Index into the widths, if the pen width is one of them.
+     */
+    public var width: UInt32?
     public var smoothing: Bool
     /**
      * Undo/redo of whatever Edit ▸ Undo acts on now (the focused text
@@ -1781,9 +1968,17 @@ public struct ControlState: Equatable, Hashable {
      */
     public var canUndo: Bool
     public var canRedo: Bool
+    public var eased: Bool
+    public var printPreview: Bool
+    public var document: Bool
+    /**
+     * The hosting view has keyboard focus.
+     */
+    public var hasFocus: Bool
+    /**
+     * The text card has focus (it takes every key, Cmd+Z included).
+     */
     public var textFocused: Bool
-    public var previewOpen: Bool
-    public var focused: Bool
     /**
      * Every catalog command, in catalog order.
      */
@@ -1793,30 +1988,40 @@ public struct ControlState: Equatable, Hashable {
     // declare one manually.
     public init(
         /**
-         * The card in view (`chart`, `gallery`, `board`, `desk`, `book`,
-         * `text`, `page`).
-         */card: String, canBack: Bool, canForward: Bool, zoom: Double, eased: Bool, tool: InkTool, penColor: InkColor, penWidth: Double, smoothing: Bool, 
+         * The card in view ([Card::name]: `chart`, `gallery`, ..., `document`).
+         */card: String, zoomPercent: Double, tool: InkTool, 
+        /**
+         * Index into the palette, if the pen colour is one of it.
+         */color: UInt32?, 
+        /**
+         * Index into the widths, if the pen width is one of them.
+         */width: UInt32?, smoothing: Bool, 
         /**
          * Undo/redo of whatever Edit ▸ Undo acts on now (the focused text
          * card's edits, otherwise the ink).
-         */canUndo: Bool, canRedo: Bool, textFocused: Bool, previewOpen: Bool, focused: Bool, 
+         */canUndo: Bool, canRedo: Bool, eased: Bool, printPreview: Bool, document: Bool, 
+        /**
+         * The hosting view has keyboard focus.
+         */hasFocus: Bool, 
+        /**
+         * The text card has focus (it takes every key, Cmd+Z included).
+         */textFocused: Bool, 
         /**
          * Every catalog command, in catalog order.
          */commands: [CommandState]) {
         self.card = card
-        self.canBack = canBack
-        self.canForward = canForward
-        self.zoom = zoom
-        self.eased = eased
+        self.zoomPercent = zoomPercent
         self.tool = tool
-        self.penColor = penColor
-        self.penWidth = penWidth
+        self.color = color
+        self.width = width
         self.smoothing = smoothing
         self.canUndo = canUndo
         self.canRedo = canRedo
+        self.eased = eased
+        self.printPreview = printPreview
+        self.document = document
+        self.hasFocus = hasFocus
         self.textFocused = textFocused
-        self.previewOpen = previewOpen
-        self.focused = focused
         self.commands = commands
     }
 
@@ -1837,38 +2042,36 @@ public struct FfiConverterTypeControlState: FfiConverterRustBuffer {
         return
             try ControlState(
                 card: FfiConverterString.read(from: &buf), 
-                canBack: FfiConverterBool.read(from: &buf), 
-                canForward: FfiConverterBool.read(from: &buf), 
-                zoom: FfiConverterDouble.read(from: &buf), 
-                eased: FfiConverterBool.read(from: &buf), 
+                zoomPercent: FfiConverterDouble.read(from: &buf), 
                 tool: FfiConverterTypeInkTool.read(from: &buf), 
-                penColor: FfiConverterTypeInkColor.read(from: &buf), 
-                penWidth: FfiConverterDouble.read(from: &buf), 
+                color: FfiConverterOptionUInt32.read(from: &buf), 
+                width: FfiConverterOptionUInt32.read(from: &buf), 
                 smoothing: FfiConverterBool.read(from: &buf), 
                 canUndo: FfiConverterBool.read(from: &buf), 
                 canRedo: FfiConverterBool.read(from: &buf), 
+                eased: FfiConverterBool.read(from: &buf), 
+                printPreview: FfiConverterBool.read(from: &buf), 
+                document: FfiConverterBool.read(from: &buf), 
+                hasFocus: FfiConverterBool.read(from: &buf), 
                 textFocused: FfiConverterBool.read(from: &buf), 
-                previewOpen: FfiConverterBool.read(from: &buf), 
-                focused: FfiConverterBool.read(from: &buf), 
                 commands: FfiConverterSequenceTypeCommandState.read(from: &buf)
         )
     }
 
     public static func write(_ value: ControlState, into buf: inout [UInt8]) {
         FfiConverterString.write(value.card, into: &buf)
-        FfiConverterBool.write(value.canBack, into: &buf)
-        FfiConverterBool.write(value.canForward, into: &buf)
-        FfiConverterDouble.write(value.zoom, into: &buf)
-        FfiConverterBool.write(value.eased, into: &buf)
+        FfiConverterDouble.write(value.zoomPercent, into: &buf)
         FfiConverterTypeInkTool.write(value.tool, into: &buf)
-        FfiConverterTypeInkColor.write(value.penColor, into: &buf)
-        FfiConverterDouble.write(value.penWidth, into: &buf)
+        FfiConverterOptionUInt32.write(value.color, into: &buf)
+        FfiConverterOptionUInt32.write(value.width, into: &buf)
         FfiConverterBool.write(value.smoothing, into: &buf)
         FfiConverterBool.write(value.canUndo, into: &buf)
         FfiConverterBool.write(value.canRedo, into: &buf)
+        FfiConverterBool.write(value.eased, into: &buf)
+        FfiConverterBool.write(value.printPreview, into: &buf)
+        FfiConverterBool.write(value.document, into: &buf)
+        FfiConverterBool.write(value.hasFocus, into: &buf)
         FfiConverterBool.write(value.textFocused, into: &buf)
-        FfiConverterBool.write(value.previewOpen, into: &buf)
-        FfiConverterBool.write(value.focused, into: &buf)
         FfiConverterSequenceTypeCommandState.write(value.commands, into: &buf)
     }
 }
@@ -2278,8 +2481,8 @@ public func FfiConverterTypeInkColor_lift(_ buf: RustBuffer) throws -> InkColor 
 
 
 /**
- * Process-wide counts of what chart engines hold. After every engine is
- * released all are back to their baseline (0 unless the host keeps one).
+ * Process-wide counts of what chart engines and drawing areas hold. After
+ * every engine is released all are back to their baseline.
  */
 public struct LiveCounts: Equatable, Hashable {
     /**
@@ -2298,6 +2501,15 @@ public struct LiveCounts: Equatable, Hashable {
      * Offscreen cache surfaces held by engines (M5 board caches).
      */
     public var offscreens: Int64
+    /**
+     * The core's [area::live]: drawing areas, their raster and offscreen
+     * surfaces, document cache entries and bytes.
+     */
+    public var areas: Int64
+    public var areaRasterSurfaces: Int64
+    public var areaOffscreenSurfaces: Int64
+    public var cacheEntries: Int64
+    public var cacheBytes: Int64
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2313,11 +2525,20 @@ public struct LiveCounts: Equatable, Hashable {
          */surfaces: Int64, 
         /**
          * Offscreen cache surfaces held by engines (M5 board caches).
-         */offscreens: Int64) {
+         */offscreens: Int64, 
+        /**
+         * The core's [area::live]: drawing areas, their raster and offscreen
+         * surfaces, document cache entries and bytes.
+         */areas: Int64, areaRasterSurfaces: Int64, areaOffscreenSurfaces: Int64, cacheEntries: Int64, cacheBytes: Int64) {
         self.engines = engines
         self.workers = workers
         self.surfaces = surfaces
         self.offscreens = offscreens
+        self.areas = areas
+        self.areaRasterSurfaces = areaRasterSurfaces
+        self.areaOffscreenSurfaces = areaOffscreenSurfaces
+        self.cacheEntries = cacheEntries
+        self.cacheBytes = cacheBytes
     }
 
     
@@ -2339,7 +2560,12 @@ public struct FfiConverterTypeLiveCounts: FfiConverterRustBuffer {
                 engines: FfiConverterInt64.read(from: &buf), 
                 workers: FfiConverterInt64.read(from: &buf), 
                 surfaces: FfiConverterInt64.read(from: &buf), 
-                offscreens: FfiConverterInt64.read(from: &buf)
+                offscreens: FfiConverterInt64.read(from: &buf), 
+                areas: FfiConverterInt64.read(from: &buf), 
+                areaRasterSurfaces: FfiConverterInt64.read(from: &buf), 
+                areaOffscreenSurfaces: FfiConverterInt64.read(from: &buf), 
+                cacheEntries: FfiConverterInt64.read(from: &buf), 
+                cacheBytes: FfiConverterInt64.read(from: &buf)
         )
     }
 
@@ -2348,6 +2574,11 @@ public struct FfiConverterTypeLiveCounts: FfiConverterRustBuffer {
         FfiConverterInt64.write(value.workers, into: &buf)
         FfiConverterInt64.write(value.surfaces, into: &buf)
         FfiConverterInt64.write(value.offscreens, into: &buf)
+        FfiConverterInt64.write(value.areas, into: &buf)
+        FfiConverterInt64.write(value.areaRasterSurfaces, into: &buf)
+        FfiConverterInt64.write(value.areaOffscreenSurfaces, into: &buf)
+        FfiConverterInt64.write(value.cacheEntries, into: &buf)
+        FfiConverterInt64.write(value.cacheBytes, into: &buf)
     }
 }
 
@@ -2723,8 +2954,8 @@ public func FfiConverterTypeReply_lift(_ buf: RustBuffer) throws -> Reply {
 
 
 /**
- * A command's keyboard shortcut: a portable key name (`"g"`, `"+"`,
- * `"ArrowLeft"`) and modifiers; `command` is Cmd on Apple, Ctrl elsewhere.
+ * A command's keyboard shortcut: a portable key name (`"g"`, `"+"`, `"["`)
+ * and modifiers; `command` is Cmd on Apple, Ctrl elsewhere.
  */
 public struct Shortcut: Equatable, Hashable {
     public var key: String
@@ -2985,25 +3216,17 @@ public func FfiConverterTypeZoomSample_lift(_ buf: RustBuffer) throws -> ZoomSam
 }
 
 
+/**
+ * [core_access::AccessAction].
+ */
 
 public enum AccessAction: Equatable, Hashable {
     
-    /**
-     * Activate (a word: select it, as a click at its centre does).
-     */
-    case press
-    /**
-     * Give the node keyboard focus (the text card).
-     */
+    case click
     case focus
-    /**
-     * Zoom in (the root).
-     */
     case increment
-    /**
-     * Zoom out (the root).
-     */
     case decrement
+    case scrollIntoView
 
 
 
@@ -3025,13 +3248,15 @@ public struct FfiConverterTypeAccessAction: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
         
-        case 1: return .press
+        case 1: return .click
         
         case 2: return .focus
         
         case 3: return .increment
         
         case 4: return .decrement
+        
+        case 5: return .scrollIntoView
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -3041,7 +3266,7 @@ public struct FfiConverterTypeAccessAction: FfiConverterRustBuffer {
         switch value {
         
         
-        case .press:
+        case .click:
             writeInt(&buf, Int32(1))
         
         
@@ -3055,6 +3280,10 @@ public struct FfiConverterTypeAccessAction: FfiConverterRustBuffer {
         
         case .decrement:
             writeInt(&buf, Int32(4))
+        
+        
+        case .scrollIntoView:
+            writeInt(&buf, Int32(5))
         
         }
     }
@@ -3077,27 +3306,20 @@ public func FfiConverterTypeAccessAction_lift(_ buf: RustBuffer) throws -> Acces
 
 
 
+/**
+ * [core_access::AccessRole]; a heading's level is [AccessNode::level].
+ */
 
 public enum AccessRole: Equatable, Hashable {
     
-    /**
-     * The chart area itself (the root).
-     */
+    case document
     case group
     case heading
     case staticText
-    /**
-     * A selectable lyric word.
-     */
     case button
-    /**
-     * The M8 text card.
-     */
-    case textArea
-    /**
-     * The staff: notes described in words.
-     */
     case image
+    case figure
+    case textInput
 
 
 
@@ -3119,17 +3341,21 @@ public struct FfiConverterTypeAccessRole: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
         
-        case 1: return .group
+        case 1: return .document
         
-        case 2: return .heading
+        case 2: return .group
         
-        case 3: return .staticText
+        case 3: return .heading
         
-        case 4: return .button
+        case 4: return .staticText
         
-        case 5: return .textArea
+        case 5: return .button
         
         case 6: return .image
+        
+        case 7: return .figure
+        
+        case 8: return .textInput
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -3139,28 +3365,36 @@ public struct FfiConverterTypeAccessRole: FfiConverterRustBuffer {
         switch value {
         
         
-        case .group:
+        case .document:
             writeInt(&buf, Int32(1))
         
         
-        case .heading:
+        case .group:
             writeInt(&buf, Int32(2))
         
         
-        case .staticText:
+        case .heading:
             writeInt(&buf, Int32(3))
         
         
-        case .button:
+        case .staticText:
             writeInt(&buf, Int32(4))
         
         
-        case .textArea:
+        case .button:
             writeInt(&buf, Int32(5))
         
         
         case .image:
             writeInt(&buf, Int32(6))
+        
+        
+        case .figure:
+            writeInt(&buf, Int32(7))
+        
+        
+        case .textInput:
+            writeInt(&buf, Int32(8))
         
         }
     }
@@ -3190,10 +3424,10 @@ public func FfiConverterTypeAccessRole_lift(_ buf: RustBuffer) throws -> AccessR
 
 public enum CommandGroup: Equatable, Hashable {
     
-    case edit
-    case view
     case navigate
+    case view
     case pen
+    case edit
 
 
 
@@ -3215,13 +3449,13 @@ public struct FfiConverterTypeCommandGroup: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
         
-        case 1: return .edit
+        case 1: return .navigate
         
         case 2: return .view
         
-        case 3: return .navigate
+        case 3: return .pen
         
-        case 4: return .pen
+        case 4: return .edit
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -3231,7 +3465,7 @@ public struct FfiConverterTypeCommandGroup: FfiConverterRustBuffer {
         switch value {
         
         
-        case .edit:
+        case .navigate:
             writeInt(&buf, Int32(1))
         
         
@@ -3239,11 +3473,11 @@ public struct FfiConverterTypeCommandGroup: FfiConverterRustBuffer {
             writeInt(&buf, Int32(2))
         
         
-        case .navigate:
+        case .pen:
             writeInt(&buf, Int32(3))
         
         
-        case .pen:
+        case .edit:
             writeInt(&buf, Int32(4))
         
         }
@@ -4179,6 +4413,30 @@ public func FfiConverterCallbackInterfacePerfPresenter_lift(_ handle: UInt64) th
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionUInt32: FfiConverterRustBuffer {
+    typealias SwiftType = UInt32?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterUInt32.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterUInt32.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionUInt64: FfiConverterRustBuffer {
     typealias SwiftType = UInt64?
 
@@ -4317,6 +4575,31 @@ fileprivate struct FfiConverterSequenceTypeAccessNode: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeAccessNode.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeAlternateShortcut: FfiConverterRustBuffer {
+    typealias SwiftType = [AlternateShortcut]
+
+    public static func write(_ value: [AlternateShortcut], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeAlternateShortcut.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [AlternateShortcut] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [AlternateShortcut]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeAlternateShortcut.read(from: &buf))
         }
         return seq
     }
@@ -4821,7 +5104,17 @@ public func viewportCheck()throws  -> String  {
 })
 }
 /**
- * Every command an embedded chart offers, in menu order.
+ * The catalog's alternate keys ([cmds::ALTERNATE_SHORTCUTS]).
+ */
+public func alternateShortcuts() -> [AlternateShortcut]  {
+    return try!  FfiConverterSequenceTypeAlternateShortcut.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_func_alternate_shortcuts(uniffiCallStatus
+    )
+})
+}
+/**
+ * Every command an embedded chart offers, in the core catalog's order.
  */
 public func commandCatalog() -> [CommandInfo]  {
     return try!  FfiConverterSequenceTypeCommandInfo.lift(try! rustCall() {
@@ -4833,10 +5126,11 @@ public func commandCatalog() -> [CommandInfo]  {
 /**
  * The M11 engine check, headless (no window): the create → first frame →
  * click → key → dispose loop of `docs/M11-BUDGETS.md` (5 warm-up, 50
- * measured) with live counts after every dispose, every catalog command
- * run, each shortcut against its command, and the accessibility tree.
- * Lifecycle times are judged by the host check that presents frames;
- * here they are reported. Returns JSON with `"pass"`.
+ * measured) with live counts after every dispose, every enabled catalog
+ * command handled, every shortcut giving the same state as its command,
+ * and the accessibility tree's roles and validity. Lifecycle times are
+ * judged by the host check that presents frames; here they are reported.
+ * Returns JSON with `"pass"`.
  */
 public func integrationCheck()throws  -> String  {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeEngineError_lift) {
@@ -4925,10 +5219,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_stavro_graphics_ffi_checksum_func_viewport_check() != 49287) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_stavro_graphics_ffi_checksum_func_command_catalog() != 40081) {
+    if (uniffi_stavro_graphics_ffi_checksum_func_alternate_shortcuts() != 44783) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_stavro_graphics_ffi_checksum_func_integration_check() != 45676) {
+    if (uniffi_stavro_graphics_ffi_checksum_func_command_catalog() != 25160) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_func_integration_check() != 42835) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_func_live_counts() != 4797) {
@@ -5012,19 +5309,25 @@ private let initializationResult: InitializationResult = {
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_zoom() != 50121) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_access_action() != 53653) {
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_access_action() != 1402) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_access_tree() != 5815) {
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_access_tree() != 3306) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_command() != 33986) {
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_area_key() != 21313) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_command() != 29582) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_controls() != 57257) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_focus() != 56080) {
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_focus() != 11405) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_takes_shortcut() != 58621) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_constructor_chartengine_new() != 16305) {

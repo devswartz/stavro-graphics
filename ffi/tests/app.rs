@@ -1,6 +1,6 @@
-//! M11: the application-shell API (catalog, controls, focus, accessibility
-//! tree, live counts, disposal). One test function, because the live counts
-//! are process-wide and the test harness runs functions in parallel.
+//! M11: the application-shell API (catalog, controls, focus and key routing,
+//! accessibility tree, live counts, disposal). One test function, because
+//! the live counts are process-wide and the harness runs tests in parallel.
 #![forbid(unsafe_code)]
 
 use stavro_graphics_ffi::*;
@@ -14,37 +14,44 @@ fn settle(e: &ChartEngine, from: f64) -> f64 {
     t + 0.5
 }
 
-/// A command and its shortcut give identical state and identical frames.
-fn same(a: &ChartEngine, b: &ChartEngine) {
-    let (sa, sb) = (a.state().unwrap(), b.state().unwrap());
-    assert_eq!(
-        (sa.zoom, sa.offset_x, sa.offset_y),
-        (sb.zoom, sb.offset_x, sb.offset_y)
-    );
-    assert_eq!(a.controls().unwrap(), b.controls().unwrap());
-    assert!(
-        a.render().unwrap().rgba == b.render().unwrap().rgba,
-        "frames differ"
-    );
+fn node(e: &ChartEngine, id: u64) -> AccessNode {
+    e.access_tree()
+        .nodes
+        .into_iter()
+        .find(|n| n.id == id)
+        .unwrap_or_else(|| panic!("node {id}"))
 }
 
 #[test]
 fn application_shell() {
     let base = live_counts();
-    assert_eq!(
-        base,
-        LiveCounts {
-            engines: 0,
-            workers: 0,
-            surfaces: 0,
-            offscreens: 0
-        }
-    );
+    assert_eq!(base.engines, 0);
+    assert_eq!(base.workers, 0);
+    assert_eq!(base.surfaces, 0);
 
-    // Catalog: unique ids, every group, every command known to controls().
+    // Catalog: the core's ids exactly, every group, radio sets derived.
     let cat = command_catalog();
-    let ids: std::collections::BTreeSet<_> = cat.iter().map(|c| c.id.clone()).collect();
-    assert_eq!(ids.len(), cat.len(), "duplicate ids");
+    let ids: Vec<_> = cat.iter().map(|c| c.id.as_str()).collect();
+    for id in [
+        "navigate.chart",
+        "navigate.gallery",
+        "navigate.next",
+        "navigate.previous",
+        "view.zoom-in",
+        "view.zoom-125",
+        "view.print-preview",
+        "pen.highlighter",
+        "pen.color-blue",
+        "pen.width-thick",
+        "pen.smoothing",
+        "edit.undo",
+        "edit.redo",
+        "edit.clear",
+    ] {
+        assert!(ids.contains(&id), "{id} not in {ids:?}");
+    }
+    let unique: std::collections::BTreeSet<_> = ids.iter().collect();
+    assert_eq!(unique.len(), ids.len(), "duplicate ids");
     for g in [
         CommandGroup::Edit,
         CommandGroup::View,
@@ -53,137 +60,144 @@ fn application_shell() {
     ] {
         assert!(cat.iter().any(|c| c.group == g), "{g:?}");
     }
+    let radio = |id: &str| cat.iter().find(|c| c.id == id).unwrap().radio.clone();
+    assert_eq!(radio("navigate.gallery"), "card");
+    assert_eq!(radio("pen.eraser"), "tool");
+    assert_eq!(radio("pen.color-red"), "color");
+    assert_eq!(radio("pen.width-thin"), "width");
+    assert_eq!(radio("edit.undo"), "");
+    assert!(!alternate_shortcuts().is_empty());
 
-    let a = ChartEngine::new(PageWidth::MacWindow, 900., 700., 2.).unwrap();
-    let b = ChartEngine::new(PageWidth::MacWindow, 900., 700., 2.).unwrap();
+    let a = ChartEngine::new(PageWidth::FollowView, 900., 700., 2.).unwrap();
+    let b = ChartEngine::new(PageWidth::FollowView, 900., 700., 2.).unwrap();
     a.render().unwrap();
-    assert_eq!(live_counts().engines, 2);
-    assert_eq!(live_counts().workers, 2);
-    assert_eq!(live_counts().surfaces, 1);
+    assert_eq!(live_counts().engines, base.engines + 2);
+    assert_eq!(live_counts().workers, base.workers + 2);
+    assert_eq!(live_counts().surfaces, base.surfaces + 1);
     let c = a.controls().unwrap();
     assert_eq!(c.commands.len(), cat.len());
     assert_eq!(c.card, "chart");
-    assert!(!c.can_back);
+    let state =
+        |c: &ControlState, id: &str| c.commands.iter().find(|s| s.id == id).cloned().unwrap();
+    assert!(!state(&c, "navigate.previous").enabled);
+    assert!(state(&c, "navigate.next").enabled);
+    assert!(!state(&c, "edit.undo").enabled);
 
-    // Command vs shortcut: navigation, zoom, eased, pen.
+    // Command vs shortcut through the area key routing: identical state
+    // and identical frames.
     let mut t = 1.;
-    for (id, key) in [
-        ("navigate.gallery", "g"),
-        ("view.zoom_in", "+"),
-        ("view.zoom_out", "-"),
-        ("view.zoom_125", "z"),
-        ("view.eased", "i"),
-        ("navigate.chart", "0"),
-    ] {
+    for c in &cat {
+        let Some(s) = &c.shortcut else { continue };
+        if c.id == "view.print-preview" || c.id == "edit.clear" {
+            continue;
+        }
         t += 1.;
-        assert!(a.command(id.into(), t).handled, "{id}");
-        assert!(b.key(key.into(), t).handled, "{key}");
+        let ra = a.command(c.id.clone(), t);
+        let rb = b.area_key(s.key.clone(), s.shift, s.alt, s.command, t);
+        assert_eq!(ra.handled, rb.handled, "{}", c.id);
         let ta = settle(&a, t);
         settle(&b, t);
         t = ta;
-        let (sa, sb) = (a.state().unwrap(), b.state().unwrap());
-        assert_eq!(
-            (sa.zoom, sa.offset_x, sa.offset_y),
-            (sb.zoom, sb.offset_x, sb.offset_y),
-            "{id}"
-        );
+        assert_eq!(a.controls().unwrap(), b.controls().unwrap(), "{}", c.id);
+        assert_eq!(a.viewport_summary(), b.viewport_summary(), "{}", c.id);
     }
-    for (id, key) in [
-        ("pen.tool.pen", "p"),
-        ("pen.color.2", "2"),
-        ("pen.smoothing", "s"),
-    ] {
-        assert!(a.command(id.into(), t).handled);
-        assert!(b.shortcut(key.into(), false, false).handled);
-    }
-    // Back/forward history from the navigation commands above.
-    let c = a.controls().unwrap();
-    assert_eq!(c.card, "chart");
-    assert!(c.can_back);
-    assert!(c
-        .commands
-        .iter()
-        .any(|s| s.id == "pen.tool.pen" && s.checked));
-    assert!(c
-        .commands
-        .iter()
-        .any(|s| s.id == "pen.color.2" && s.checked));
+    assert!(
+        a.render().unwrap().rgba == b.render().unwrap().rgba,
+        "frames differ"
+    );
+    // Previous/next walk the cards.
     t += 1.;
-    assert!(a.command("navigate.back".into(), t).handled);
+    a.command("navigate.chart".into(), t);
+    t = settle(&a, t);
+    assert!(a.command("navigate.next".into(), t).handled);
     t = settle(&a, t);
     assert_eq!(a.controls().unwrap().card, "gallery");
-    assert!(a.controls().unwrap().can_forward);
-    assert!(a.command("navigate.forward".into(), t).handled);
+    assert!(a.command("navigate.previous".into(), t).handled);
     t = settle(&a, t);
     assert_eq!(a.controls().unwrap().card, "chart");
-    // b went g, 0 too: identical but for history.
-    let (sa, sb) = (a.state().unwrap(), b.state().unwrap());
-    assert_eq!(
-        (sa.zoom, sa.offset_x, sa.offset_y),
-        (sb.zoom, sb.offset_x, sb.offset_y)
-    );
+    // Radio checks follow commands.
+    a.command("pen.highlighter".into(), t);
+    a.command("pen.color-blue".into(), t);
+    let c = a.controls().unwrap();
+    assert!(state(&c, "pen.highlighter").checked);
+    assert!(!state(&c, "pen.pen").checked);
+    assert!(state(&c, "pen.color-blue").checked);
+    assert_eq!(c.tool, InkTool::Highlighter);
 
-    // Accessibility: headings, text, word buttons; pressing a word selects it.
+    // Accessibility: a document root, headings, word buttons; Click on a
+    // word selects it; bounds follow zoom.
+    a.command("view.zoom-actual".into(), t);
+    t = settle(&a, t);
     let tree = a.access_tree();
-    assert_eq!(tree[0].role, AccessRole::Group);
+    assert_eq!(tree.nodes[0].role, AccessRole::Document);
+    assert!(tree.nodes[0].actions.contains(&AccessAction::Increment));
     assert!(tree
+        .nodes
         .iter()
         .any(|n| n.role == AccessRole::Heading && n.level == 1));
+    assert!(tree.nodes.iter().any(|n| n.role == AccessRole::Figure));
     let word = tree
+        .nodes
         .iter()
         .find(|n| n.role == AccessRole::Button)
         .expect("a word")
         .clone();
     assert!(!word.selected);
     t += 1.;
-    assert!(a.access_action(word.id, AccessAction::Press, t).handled);
-    let pressed = a
-        .access_tree()
-        .into_iter()
-        .find(|n| n.id == word.id)
-        .unwrap();
-    assert!(pressed.selected, "{pressed:?}");
-    assert_eq!(
-        a.state().unwrap().selected_word.as_deref(),
-        Some(word.label.as_str())
-    );
-    // Zoom follows: the word's bounds scale.
+    assert!(a.access_action(word.id, AccessAction::Click, t).handled);
+    assert!(node(&a, word.id).selected);
     t += 1.;
+    let z0 = a.controls().unwrap().zoom_percent;
     assert!(a.access_action(1, AccessAction::Increment, t).handled);
     t = settle(&a, t);
-    let zoomed = a
+    let z1 = a.controls().unwrap().zoom_percent;
+    assert!(z1 > z0, "{z0} -> {z1}");
+    let zoomed = node(&a, word.id);
+    let k = z1 / z0;
+    assert!(
+        (zoomed.bounds.width - word.bounds.width * k).abs() < 1e-6,
+        "{} vs {} x {k}",
+        zoomed.bounds.width,
+        word.bounds.width
+    );
+    // Rewrap: a narrower view keeps a valid tree with the words.
+    a.resize(500., 700., 2.).unwrap();
+    assert!(a
         .access_tree()
-        .into_iter()
-        .find(|n| n.id == word.id)
-        .unwrap();
-    let k = a.state().unwrap().zoom;
-    assert!(k > 1.);
-    assert!((zoomed.bounds.width - word.bounds.width * k).abs() < 1e-6);
+        .nodes
+        .iter()
+        .any(|n| n.role == AccessRole::Button));
+    a.resize(900., 700., 2.).unwrap();
 
-    // Text card: focus through the tree, value and selection.
+    // Text card: focus through the tree, value and selection in UTF-16.
     t += 1.;
+    a.command("view.zoom-actual".into(), t);
     a.command("navigate.text".into(), t);
     t = settle(&a, t);
-    let area = a
+    let input = a
         .access_tree()
+        .nodes
         .into_iter()
-        .find(|n| n.role == AccessRole::TextArea)
-        .expect("text area");
-    assert!(area.value.as_deref().is_some_and(|v| !v.is_empty()));
+        .find(|n| n.role == AccessRole::TextInput)
+        .expect("text input");
+    assert!(input.value.as_deref().is_some_and(|v| !v.is_empty()));
     a.focus(true, t);
-    assert!(a.access_action(area.id, AccessAction::Focus, t).handled);
-    assert!(a.controls().unwrap().text_focused);
-    let area = a
-        .access_tree()
-        .into_iter()
-        .find(|n| n.role == AccessRole::TextArea)
-        .unwrap();
-    assert!(area.focused);
-    // Losing focus leaves the text and cancels contacts.
+    assert!(a.access_action(input.id, AccessAction::Focus, t).handled);
+    let c = a.controls().unwrap();
+    assert!(c.text_focused && c.has_focus);
+    assert!(node(&a, input.id).focused);
+    // The text card takes Cmd+Z; plain keys type.
+    assert!(a.takes_shortcut("z".into(), false, false, true));
+    assert!(!a.takes_shortcut("p".into(), false, false, true));
+    assert!(a.area_key("x".into(), false, false, false, t).handled);
+    let typed = node(&a, input.id);
+    assert_ne!(typed.value, input.value);
+    assert!(a.controls().unwrap().can_undo);
+    assert!(a.command("edit.undo".into(), t).handled);
+    assert_eq!(node(&a, input.id).value, input.value);
     a.focus(false, t + 0.1);
-    assert!(!a.controls().unwrap().text_focused);
+    assert!(!a.controls().unwrap().has_focus);
 
-    same(&b, &b);
     // Disposal releases everything, and the worker is joined by then.
     drop(a);
     drop(b);
