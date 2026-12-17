@@ -238,6 +238,18 @@ m11() {
       mv "$d/m11-gtk-linux.json" "$d/m11-gtk-linux-cairo-scale$s.json"
     fi
   done
+  # Cold create on a warm Mesa disk shader cache, reported unjudged beside
+  # the judged run (which on a fresh runner also pays llvmpipe compiling
+  # GSK's shaders). The cache was filled by the earlier, separate smoke
+  # processes above; this process does no warming of its own, so its first
+  # create is still the first of the process.
+  d="$m11_dir/gtk-warm-mesa-cache-scale1"
+  mkdir -p "$d"
+  du -sk "${XDG_CACHE_HOME:-$HOME/.cache}"/mesa_shader_cache* >"$d/mesa-cache-before.txt" 2>&1 || true
+  dbus-run-session -- "${xvfb[@]}" "$gtk" --smoke "$d" --unjudged >"$d/log.txt" 2>&1 || rc=1
+  if [ -f "$d/m11-gtk-linux.json" ]; then
+    mv "$d/m11-gtk-linux.json" "$d/m11-gtk-linux-warm-mesa-cache-scale1.json"
+  fi
   dbus-run-session -- "${xvfb[@]}" python3 -I "$root/scripts/linux-a11y.py" "$gtk" "$m11_dir/a11y/m11-a11y-linux.json" \
     >"$m11_dir/a11y/log.txt" 2>&1 || rc=1
   for f in "$m11_dir"/gtk-scale1/log.txt "$m11_dir"/gtk-scale2/log.txt "$m11_dir"/a11y/log.txt; do
