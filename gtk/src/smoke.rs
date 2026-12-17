@@ -979,20 +979,25 @@ async fn steps(
         .iter()
         .map(|u| *u as f64 / 1000.)
         .collect();
-    let (n, d) = c.tiles.iter().fold((0u64, 0u64), |(n, d), t| {
-        (n + u64::from(t.0), d + u64::from(t.1))
-    });
-    let rebuilt_fraction = (d > 0).then(|| n as f64 / d as f64);
+    let (n, d) = c
+        .tiles
+        .iter()
+        .fold((0, 0), |(n, d), t| (n + t.changed, d + t.total));
+    let changed_fraction = (d > 0).then(|| n as f64 / d as f64);
+    let tiled_renders = c.tiles.iter().filter(|t| t.tiled).count();
     r.check("frame_time", !frames.is_empty() && fm.iter().zip(FRAME_MS).all(|(v, b)| *v <= b),
         json!({"frames": frames.len(), "median": fm[0], "p95": fm[1], "p99": fm[2], "max": fmax, "budget": FRAME_MS,
             "render_ms": {"count": renders.len(), "median": pct(&renders, 50.), "p95": pct(&renders, 95.),
                 "engine_render_rgba": stats(c.raster_micros.iter().map(|u| *u as f64 / 1000.)),
                 "host_tile_diff_and_textures": stats(c.render_micros.iter().zip(&c.raster_micros).map(|(r, x)| r.saturating_sub(*x) as f64 / 1000.))},
             "tiles": {"tile_px": crate::tiles::TILE,
-                "per_frame": c.tiles.last().map(|t| t.1),
-                "rebuilt_per_render": stats(c.tiles.iter().map(|t| f64::from(t.0))),
-                "rebuilt_fraction_of_all": rebuilt_fraction,
-                "note": "each render compares the frame with the tiles and gives only the changed tiles a new texture; unchanged tiles keep their GdkTexture, which GSK does not upload again"},
+                "grid_tiles": c.tiles.last().map(|t| t.total),
+                "changed_per_render": stats(c.tiles.iter().map(|t| t.changed as f64)),
+                "changed_fraction_of_all": changed_fraction,
+                "textures_per_render": stats(c.tiles.iter().map(|t| t.textures as f64)),
+                "renders_presented_as_tiles": tiled_renders,
+                "renders_presented_as_one_texture": c.tiles.len() - tiled_renders,
+                "note": "each render compares the frame with the previous one tile by tile; with only some tiles changed it is presented as tiles and only those get a new texture (unchanged tiles keep their GdkTexture, which GSK does not upload again); with every tile changed it is one texture"},
             "split_ms": {
                 "stavro_own": stats(c.frame_own_micros.iter().map(|u| *u as f64 / 1000.)),
                 "gtk_gsk": stats(c.frame_micros.iter().zip(&c.frame_own_micros).map(|(f, o)| f.saturating_sub(*o) as f64 / 1000.)),
@@ -1348,7 +1353,7 @@ fn render_tiles(
 
 /// The tiled frame against the same frame as one texture, through the GSK
 /// renderer, at integer and fractional scales: a fresh area, a click on a
-/// word (a small change: only some tiles are rebuilt) and a zoom.
+/// word (a small change: presented as tiles) and a zoom.
 fn tile_seams(
     window: &gtk::ApplicationWindow,
     book: &stavro_graphics_skia::FontBook,
@@ -1391,7 +1396,8 @@ fn tile_seams(
             let b = render_tiles(&renderer, &whole, size, scale, origin)?;
             let differing = a.chunks(4).zip(b.chunks(4)).filter(|(p, q)| p != q).count();
             rows.push(json!({"scale": scale, "size": [size.0, size.1], "step": step, "frame_px": [f.width, f.height],
-                "one_to_one": exact, "tiles_rebuilt": update.rebuilt, "tiles": update.total,
+                "one_to_one": exact, "tiles_changed": update.changed, "tiles": update.total,
+                "textures_made": update.textures, "presented_as_tiles": update.tiled,
                 "pixels": a.len() / 4, "differing_pixels": differing,
                 "identical": a.len() == b.len() && differing == 0, "renderer": renderer_name}));
         }

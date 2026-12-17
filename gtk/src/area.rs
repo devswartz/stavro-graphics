@@ -89,8 +89,9 @@ pub struct AreaCounters {
     /// back into its RGBA buffer), microseconds; the rest is the host's
     /// tiles: comparing them with the frame and rebuilding the changed ones.
     pub raster_micros: Vec<u64>,
-    /// Tiles given a new texture by each render, and tiles in the frame.
-    pub tiles: Vec<(u32, u32)>,
+    /// Each render's tile update: grid tiles changed, tiles in the grid,
+    /// textures made, and whether the frame is now presented as tiles.
+    pub tiles: Vec<tiles::Update>,
     /// Pointer samples sent.
     pub pointer_samples: u64,
     /// Tick callbacks installed.
@@ -474,7 +475,7 @@ impl StavroArea {
                 c.renders += 1;
                 c.render_micros.push(took.as_micros() as u64);
                 c.raster_micros.push(rastered.as_micros() as u64);
-                c.tiles.push((update.rebuilt as u32, update.total as u32));
+                c.tiles.push(update);
                 c.first_render.get_or_insert((began, began + took));
             }
             Err(e) => self.fail(e),

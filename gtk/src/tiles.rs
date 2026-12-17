@@ -1,12 +1,16 @@
 //! Tiled presentation of the area's CPU frame.
 //!
-//! The frame is split into fixed `TILE`×`TILE` device-pixel tiles, each its
-//! own `gdk::MemoryTexture`. After every render the tiles are compared with
-//! the new frame's bytes; only the tiles that changed get a new texture.
-//! An unchanged tile keeps the same `GdkTexture` object, so the GSK renderer
-//! finds it in its texture cache and does not upload it again (before this,
-//! the host built one full-window texture per frame, about 10 MB at scale 2,
-//! and GSK uploaded all of it every frame).
+//! After every render the new frame is compared with the previous one in
+//! fixed `TILE`×`TILE` device-pixel tiles. If only some tiles changed (a
+//! pen stroke, a caret, a selection) the frame is presented as one
+//! `gdk::MemoryTexture` per tile and only the changed tiles get a new
+//! texture; an unchanged tile keeps the same `GdkTexture` object, so the
+//! GSK renderer finds it in its texture cache and does not upload it
+//! again. If every tile changed (a first frame, a resize, a scroll, a zoom)
+//! the frame is one texture, since one upload is cheaper than many; an
+//! unchanged frame keeps its texture. (Before, the host built one
+//! full-window texture per frame, about 10 MB at scale 2, and GSK uploaded
+//! all of it every frame.)
 //!
 //! Tiles are only used where the frame maps 1:1 onto device pixels (the
 //! frame's pixel size is exactly the area's logical size times the device
@@ -17,6 +21,9 @@
 //! frame, a tile edge would clamp where one texture interpolates across it,
 //! so the frame stays one texture drawn exactly as before (it is still
 //! reused when the frame did not change).
+//!
+//! One texture is drawn over the same rectangle as before; tiles are drawn
+//! over their share of it.
 
 use gtk::prelude::*;
 use gtk::{gdk, glib, graphene};
@@ -69,6 +76,15 @@ pub fn cut(frame: &[u8], width: u32, r: Rect) -> Vec<u8> {
     out
 }
 
+/// True if region `r` differs between two RGBA frames `width` pixels wide.
+pub fn differs_in(a: &[u8], b: &[u8], width: u32, r: Rect) -> bool {
+    let (stride, row) = (width as usize * 4, r.w as usize * 4);
+    (0..r.h as usize).any(|i| {
+        let at = (r.y as usize + i) * stride + r.x as usize * 4;
+        a[at..at + row] != b[at..at + row]
+    })
+}
+
 /// True if region `r` of `frame` differs from `tile` (the region's bytes).
 pub fn differs(frame: &[u8], width: u32, r: Rect, tile: &[u8]) -> bool {
     let (stride, row) = (width as usize * 4, r.w as usize * 4);
@@ -109,18 +125,24 @@ impl Tile {
 /// What one update did.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Update {
-    /// Tiles given a new texture.
-    pub rebuilt: usize,
+    /// Grid tiles whose bytes changed (all of them for a first frame or a
+    /// new size).
+    pub changed: usize,
     /// Tiles in the grid.
     pub total: usize,
+    /// Textures made (each one GSK uploads).
+    pub textures: usize,
+    /// The frame is now presented as tiles (false: one texture).
+    pub tiled: bool,
 }
 
-/// The textures of the last frame presented.
+/// The textures of the last frame presented: one texture covering the
+/// frame, or one per grid tile.
 #[derive(Default)]
 pub struct Tiles {
     width: u32,
     height: u32,
-    whole: bool,
+    tiled: bool,
     tiles: Vec<Tile>,
 }
 
@@ -133,35 +155,54 @@ impl Tiles {
         self.tiles.clear();
     }
 
-    /// Bring the textures up to `frame` (`width`×`height` RGBA): rebuild the
-    /// tiles whose bytes changed, keep the rest. `whole` draws the frame as
-    /// one texture (see the module notes).
-    pub fn update(&mut self, frame: &[u8], width: u32, height: u32, whole: bool) -> Update {
-        let total = if whole {
-            1
+    /// Bring the textures up to `frame` (`width`×`height` RGBA).
+    ///
+    /// The frame is compared with the previous one tile by tile. When every
+    /// tile changed (a first frame, a new size, a scroll or a zoom) it is
+    /// one texture: one upload is cheaper than many. When only some changed,
+    /// it is tiles and only the changed ones get a new texture (the first
+    /// such frame after a whole one builds every tile once). `whole_only`
+    /// (the frame does not map 1:1 onto device pixels, see the module
+    /// notes) always keeps one texture.
+    pub fn update(&mut self, frame: &[u8], width: u32, height: u32, whole_only: bool) -> Update {
+        let cells = grid(width, height, false);
+        let total = cells.len();
+        let same_size = !self.tiles.is_empty() && (width, height) == (self.width, self.height);
+        let changed: Vec<usize> = if !same_size {
+            (0..total).collect()
+        } else if self.tiled {
+            (0..total)
+                .filter(|i| differs(frame, width, cells[*i], &self.tiles[*i].bytes))
+                .collect()
         } else {
-            width.div_ceil(TILE) as usize * height.div_ceil(TILE) as usize
+            let prev = &self.tiles[0].bytes;
+            (0..total)
+                .filter(|i| differs_in(frame, prev, width, cells[*i]))
+                .collect()
         };
-        if self.tiles.is_empty() || (width, height, whole) != (self.width, self.height, self.whole)
-        {
-            (self.width, self.height, self.whole) = (width, height, whole);
-            self.tiles = grid(width, height, whole)
-                .into_iter()
-                .map(|r| Tile::new(frame, width, r))
-                .collect();
-            return Update {
-                rebuilt: total,
-                total,
-            };
-        }
-        let mut rebuilt = 0;
-        for t in &mut self.tiles {
-            if differs(frame, width, t.rect, &t.bytes) {
-                *t = Tile::new(frame, width, t.rect);
-                rebuilt += 1;
+        let mut textures = 0;
+        if changed.is_empty() && !(whole_only && self.tiled) {
+            // Nothing to do: every texture is still current.
+        } else if whole_only || changed.len() == total {
+            (self.width, self.height, self.tiled) = (width, height, false);
+            self.tiles = vec![Tile::new(frame, width, grid(width, height, true)[0])];
+            textures = 1;
+        } else if self.tiled {
+            for i in &changed {
+                self.tiles[*i] = Tile::new(frame, width, cells[*i]);
             }
+            textures = changed.len();
+        } else {
+            self.tiled = true;
+            self.tiles = cells.iter().map(|r| Tile::new(frame, width, *r)).collect();
+            textures = total;
         }
-        Update { rebuilt, total }
+        Update {
+            changed: changed.len(),
+            total,
+            textures,
+            tiled: self.tiled,
+        }
     }
 
     /// Append the frame to `snapshot`, filling the area's logical
