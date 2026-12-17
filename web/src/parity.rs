@@ -429,7 +429,7 @@ pub fn dump(book: &FontBook, target: &str) -> Result<Value, String> {
             "case": format!("host-816css@dpr{dpr}"),
             "dpr": dpr,
             "pixels": [host.pixel_size().0, host.pixel_size().1],
-            "chart": snapshot(&host.chart),
+            "chart": snapshot(host.chart()),
         }));
     }
     // Ink: every bundled replay fixture through the web host's own input
@@ -441,7 +441,7 @@ pub fn dump(book: &FontBook, target: &str) -> Result<Value, String> {
         for line in replay::parse_script(script)? {
             host.input(&line.to_string())?;
         }
-        let got = replay::ink_summary(&host.chart);
+        let got = replay::ink_summary(host.chart());
         let want: Value =
             serde_json::from_str(expected).map_err(|e| format!("{name}.ink.json: {e}"))?;
         replay::compare(&want, &got, 1e-3).map_err(|e| format!("replay {name}: {e}"))?;

@@ -3,51 +3,67 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Stavro Graphics M0</title>
+<title>Stavro Graphics M11</title>
 <style>
   html, body { margin: 0; height: 100%; background: #e2e0dc; font: 13px/1.4 system-ui, sans-serif; color: #20272f; }
   body { display: flex; flex-direction: column; }
   header { padding: 6px 12px; display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap; }
   header h1 { font-size: 15px; margin: 0; }
   #status.error { color: #b22234; font-weight: 600; }
-  #toolbar { display: flex; gap: 4px; padding: 4px 12px; flex-wrap: wrap; align-items: center; }
-  #toolbar button { font: inherit; padding: 3px 8px; border: 1px solid #9a968f; background: #f6f5f2; border-radius: 4px; }
+  /* The toolbar is built from the engine's command catalog (app.js). Every
+     control is a native HTML control: Tab moves between groups' controls,
+     arrows move inside a radio group, Enter/Space press buttons. */
+  #toolbar { display: flex; gap: 6px 14px; padding: 4px 12px; flex-wrap: wrap; align-items: center; }
+  #toolbar fieldset { display: flex; gap: 4px; align-items: center; margin: 0; padding: 0; border: 0; min-width: 0; }
+  #toolbar legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  #toolbar button, #toolbar select, #toolbar .choice span { font: inherit; padding: 3px 8px; border: 1px solid #767168; background: #f6f5f2; color: #20272f; border-radius: 4px; }
+  #toolbar button:disabled { color: #6b665f; background: #ebe9e5; border-color: #b8b4ac; }
   #toolbar button[aria-pressed="true"] { background: #20272f; color: #fff; }
-  #toolbar .swatch { width: 26px; height: 22px; }
-  #toolbar .sep { width: 10px; }
-  #chart { flex: 1; width: 100%; min-height: 0; display: block; touch-action: none; outline: none; }
+  #toolbar .choice { position: relative; display: inline-block; }
+  #toolbar .choice input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+  #toolbar .choice span { display: inline-block; pointer-events: none; }
+  #toolbar .choice input:checked + span { background: #20272f; color: #fff; }
+  #toolbar .choice.swatch span { width: 18px; height: 16px; padding: 3px; color: transparent; }
+  #toolbar .choice.swatch input:checked + span { outline: 2px solid #20272f; outline-offset: 1px; border-color: #fff; }
+  #toolbar .check { display: inline-flex; gap: 4px; align-items: center; }
+  #toolbar output { min-width: 4ch; text-align: center; font-variant-numeric: tabular-nums; }
+  #toolbar :focus-visible, .area:focus-visible { outline: 3px solid #0b57d0; outline-offset: 2px; }
+  #toolbar .choice input:focus-visible + span { outline: 3px solid #0b57d0; outline-offset: 2px; }
+  #areas { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+  #extras { display: flex; gap: 6px; }
+  #extras:empty { display: none; }
+  #extras .area { flex: 1; height: 220px; }
+  /* The drawing area: the canvas and its accessibility mirror in one
+     focusable element. */
+  .area { position: relative; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
+  #primary { display: flex; }
+  .area canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+  .area:focus-visible, .area:focus-within { outline: 3px solid #0b57d0; outline-offset: -3px; }
+  .mirror { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  .mirror * { position: absolute; margin: 0; padding: 0; border: 0; background: transparent; color: transparent; font: 12px sans-serif; overflow: hidden; pointer-events: none; }
+  .live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  footer { padding: 4px 12px 8px; font-size: 12px; color: #3a424b; }
+  @media (forced-colors: active) { .area:focus-within { outline-color: Highlight; } }
 </style>
 </head>
 <body>
 <header>
-  <h1>Stavro Graphics M0</h1>
-  <span id="status">Loading…</span>
-  <span>Write with a pen, mouse or finger · Select tool: click a word, drag or flick to pan · wheel or arrows scroll · ctrl-wheel, pinch or + / - zoom · 0 home · I eased/immediate · Z toggles 100%/125% · G path gallery · J image board (Y slide, W edit, U cache) · D nested views (F slide, Escape unfocus) · K book: drag a page edge over the spine to turn it (Q / A turn forward / back)</span>
+  <h1>Stavro Graphics M11</h1>
+  <span id="status" role="status">Loading…</span>
 </header>
-<div id="toolbar" role="toolbar" aria-label="Ink">
-  <button data-line="select" data-key="v" aria-pressed="true" title="Select (V)">Select</button>
-  <button data-line="pen" data-key="p" aria-pressed="false" title="Pen (P)">Pen</button>
-  <button data-line="highlighter" data-key="h" aria-pressed="false" title="Highlighter (H)">Highlighter</button>
-  <button data-line="eraser" data-key="e" aria-pressed="false" title="Eraser (E)">Eraser</button>
-  <span class="sep"></span>
-  <button class="swatch" data-line="color 178,34,52" data-key="1" aria-pressed="true" title="Red (1)" style="background:#b22234"></button>
-  <button class="swatch" data-line="color 24,84,160" data-key="2" aria-pressed="false" title="Blue (2)" style="background:#1854a0"></button>
-  <button class="swatch" data-line="color 32,39,47" data-key="3" aria-pressed="false" title="Ink (3)" style="background:#20272f"></button>
-  <button class="swatch" data-line="color 40,140,70" data-key="4" aria-pressed="false" title="Green (4)" style="background:#288c46"></button>
-  <span class="sep"></span>
-  <button data-line="width 1" aria-pressed="false" title="Thin ([)">Thin</button>
-  <button data-line="width 2" aria-pressed="true" title="Medium">Medium</button>
-  <button data-line="width 4" aria-pressed="false" title="Thick (])">Thick</button>
-  <button data-line="smooth" aria-pressed="false" title="Smoothing (S)">Smooth</button>
-  <span class="sep"></span>
-  <button data-line="undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
-  <button data-line="redo" title="Redo (Ctrl+Y)" disabled>Redo</button>
-  <button data-line="clear" title="Clear">Clear</button>
-  <span class="sep"></span>
-  <button data-export="pdf" title="The annotated page as PDF, in the paper the print preview shows (Ctrl/Cmd+P; A toggles Letter/A4). Print it at Actual size.">Page PDF</button>
-  <button data-export="png" title="The annotated page as a 300 dpi PNG">Page PNG</button>
+<div id="toolbar" role="toolbar" aria-label="Drawing controls"></div>
+<div id="areas">
+  <div class="area" id="primary" data-area="0" tabindex="0" role="application" aria-roledescription="drawing area" aria-label="Drawing area 1: chart, staff and text card">
+    <canvas id="chart" tabindex="-1" aria-hidden="true"></canvas>
+    <div class="mirror" role="group" aria-label="Drawing area contents"></div>
+    <div class="live" role="status" aria-live="polite" aria-atomic="true"></div>
+  </div>
+  <div id="extras"></div>
 </div>
-<canvas id="chart" tabindex="0" aria-label="Stavro Graphics M0 chart"></canvas>
+<footer>
+  Write with a pen, mouse or finger · Select tool: click a word, drag or flick to pan · wheel or arrows scroll · ctrl-wheel, pinch or + / - zoom · 0 home · I eased/immediate · Z toggles 100%/125% · G path gallery · J image board (Y slide, W edit, U cache) · D nested views (F slide, Escape unfocus) · K book: drag a page edge over the spine to turn it (Q / A turn forward / back) · 8 text card · 9 print preview (Ctrl/Cmd+P).
+  Keys act on the drawing area while it has focus; Tab moves to and from the controls.
+</footer>
 <script src="app.js"></script>
 <script src="stavro-graphics-web.js"></script>
 </body>

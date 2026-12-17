@@ -16,10 +16,19 @@
 #                               (PDFs, PNGs, preview capture and report to $STAVRO_M9,
 #                               default dist/linux/m9, validated with poppler),
 #                               then run the scripted window (--smoke) under a virtual display
-#                               and save its timings to $STAVRO_SMOKE
+#                               and save its timings to $STAVRO_SMOKE; with GTK 4 present
+#                               (pkg-config gtk4; required when STAVRO_GTK=1) the archive
+#                               also carries the M11 GTK host, stavro-graphics-gtk
+#   ./scripts/linux.sh m11      the M11 checks into $STAVRO_M11 (default dist/linux/m11):
+#                               --integration-check and --regression-check (headless), the
+#                               GTK host's --smoke under Xvfb at scale 1 and GDK_SCALE=2,
+#                               and scripts/linux-a11y.py over AT-SPI; the step summary is
+#                               scripts/regression-summary.py over the folder
 # Prerequisites: Rust (rustup), a C/C++ toolchain, clang, and poppler-utils
 # (pdfinfo, pdffonts, pdftotext, pdftoppm) plus python3 for validation.
 # The smoke run needs a display: an existing $DISPLAY, or xvfb-run (xvfb + xauth).
+# M11 also needs libgtk-4-dev, xdotool, dbus (dbus-run-session), at-spi2-core,
+# python3-gi and gir1.2-atspi-2.0.
 # Skia is downloaded as a prebuilt binary by skia-bindings on first build.
 set -euo pipefail
 
@@ -40,6 +49,14 @@ m8_dir="${STAVRO_M8:-$root/dist/linux/m8}"
 case "$m8_dir" in /*) ;; *) m8_dir="$root/$m8_dir" ;; esac
 m9_dir="${STAVRO_M9:-$root/dist/linux/m9}"
 case "$m9_dir" in /*) ;; *) m9_dir="$root/$m9_dir" ;; esac
+m11_dir="${STAVRO_M11:-$root/dist/linux/m11}"
+case "$m11_dir" in /*) ;; *) m11_dir="$root/$m11_dir" ;; esac
+
+with_gtk() {
+  if pkg-config --exists gtk4 2>/dev/null; then return 0; fi
+  if [ "${STAVRO_GTK:-}" = 1 ]; then echo "STAVRO_GTK=1 but GTK 4 is missing (apt install libgtk-4-dev)" >&2; exit 1; fi
+  return 1
+}
 
 # Run the scripted window (input replay, two idle seconds, timings). Prints the
 # JSON line, writes it to $2, and fails if the app requested any idle frame.
@@ -87,6 +104,11 @@ package() {
   stage="$work/stage/$name"
   mkdir -p "$stage" "$(dirname "$archive")" "$(dirname "$pdf")"
   cp target/release/stavro-graphics-demo "$stage/"
+  if with_gtk; then
+    # M11: the drawing area embedded in a native GTK 4 window.
+    cargo build --release --locked -p stavro-graphics-gtk
+    cp target/release/stavro-graphics-gtk "$stage/"
+  fi
   # Fonts are embedded in the binary; ship them and their licences alongside for redistribution.
   cp -R assets/fonts "$stage/fonts"
   [ ! -f LICENSE ] || cp LICENSE "$stage/"
@@ -138,6 +160,13 @@ Motion tile (M2): M / N move it +100 / -100 (presses overlap), R reverses,
 X cancels, T redirects home, B scale, O opacity, C colour, L switches the
 release between eased and velocity; drag the tile and release to throw it.
 
+M11 (when present): ./stavro-graphics-gtk opens the same chart as a drawing
+area inside a native GTK 4 window (header bar, card list, zoom, pen toolbar,
+main menu with every command and its shortcut; File > New Window opens
+another). It needs GTK 4.14 or later (libgtk-4-1). ./stavro-graphics-gtk
+--smoke DIR runs its scripted checks (needs xdotool) and writes
+DIR/m11-gtk-linux.json.
+
 The fonts are compiled into the binary; fonts/ holds copies and licences.
 It needs an X11 or Wayland session and these shared libraries, which every
 desktop distribution ships: libc, libfontconfig1, libfreetype6, libX11,
@@ -178,9 +207,49 @@ RUNEOF
   echo "PDF: $pdf"
 }
 
+# M11: every check runs and leaves its report even if an earlier one failed;
+# the exit status is nonzero if any failed.
+m11() {
+  cargo build --release --locked -p stavro-graphics-demo -p stavro-graphics-gtk
+  demo="$root/target/release/stavro-graphics-demo"
+  gtk="$root/target/release/stavro-graphics-gtk"
+  rm -rf "$m11_dir"
+  mkdir -p "$m11_dir/integration" "$m11_dir/regression" "$m11_dir/gtk-scale1" "$m11_dir/gtk-scale2" "$m11_dir/a11y"
+  rc=0
+  "$demo" --integration-check "$m11_dir/integration" >"$m11_dir/integration/stdout.txt" || rc=1
+  "$demo" --regression-check "$m11_dir/regression" >"$m11_dir/regression/stdout.txt" || rc=1
+  # The GTK host in the real main loop, on its own session and accessibility
+  # bus, with real X input (XTEST through xdotool). The screen is large
+  # enough for the window at GDK_SCALE=2.
+  xvfb=(xvfb-run -a -s "-screen 0 3200x2400x24")
+  dbus-run-session -- "${xvfb[@]}" "$gtk" --smoke "$m11_dir/gtk-scale1" >"$m11_dir/gtk-scale1/log.txt" 2>&1 || rc=1
+  GDK_SCALE=2 dbus-run-session -- "${xvfb[@]}" "$gtk" --smoke "$m11_dir/gtk-scale2" >"$m11_dir/gtk-scale2/log.txt" 2>&1 || rc=1
+  if [ -f "$m11_dir/gtk-scale2/m11-gtk-linux.json" ]; then
+    mv "$m11_dir/gtk-scale2/m11-gtk-linux.json" "$m11_dir/gtk-scale2/m11-gtk-linux-scale2.json"
+  fi
+  # The same smoke on GSK's Cairo renderer, reported unjudged beside the
+  # judged default-renderer runs (the split of each number into Stavro's
+  # own work and GSK presentation is in both reports).
+  for s in 1 2; do
+    d="$m11_dir/gtk-cairo-scale$s"
+    mkdir -p "$d"
+    GSK_RENDERER=cairo GDK_SCALE=$s dbus-run-session -- "${xvfb[@]}" "$gtk" --smoke "$d" --unjudged >"$d/log.txt" 2>&1 || rc=1
+    if [ -f "$d/m11-gtk-linux.json" ]; then
+      mv "$d/m11-gtk-linux.json" "$d/m11-gtk-linux-cairo-scale$s.json"
+    fi
+  done
+  dbus-run-session -- "${xvfb[@]}" python3 -I "$root/scripts/linux-a11y.py" "$gtk" "$m11_dir/a11y/m11-a11y-linux.json" \
+    >"$m11_dir/a11y/log.txt" 2>&1 || rc=1
+  for f in "$m11_dir"/gtk-scale1/log.txt "$m11_dir"/gtk-scale2/log.txt "$m11_dir"/a11y/log.txt; do
+    echo "== $f"; grep -E '^(FAIL|smoke:|a11y:)' "$f" || true
+  done
+  return $rc
+}
+
 case "${1:-}" in
   check) check ;;
   export) export_pdf ;;
   package) package ;;
-  *) echo "usage: $0 {check|export|package}" >&2; exit 2 ;;
+  m11) m11 ;;
+  *) echo "usage: $0 {check|export|package|m11}" >&2; exit 2 ;;
 esac
