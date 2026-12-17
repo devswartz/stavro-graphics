@@ -44,4 +44,11 @@
 - [x] M3.03 Four adapters, clock oracle, regressions and private preview
 - [ ] M3.04 Device verification
 
-Keep M4 through M11 queued.
+## M4 · Vector paths
+
+- [ ] M4.01 Public contract, renderer and installed SDK
+- [ ] M4.02 Vector sheet with music comparison and plan
+- [ ] M4.03 Four hosts, regression checks and evidence
+- [ ] M4.04 Physical verification
+
+Keep M5 through M11 queued.
