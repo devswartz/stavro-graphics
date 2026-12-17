@@ -1339,6 +1339,111 @@ impl FixtureChart {
         }
     }
 
+    /// The page-unit top of `card`, if the chart shows it (M11). The chart
+    /// itself is at 0; the document is not on the page.
+    pub fn card_top(&self, card: crate::commands::Card) -> Option<f64> {
+        use crate::commands::Card;
+        let cards = self.show_gallery;
+        match card {
+            Card::Chart => Some(0.),
+            Card::Gallery => {
+                (cards && self.gallery.is_some()).then(|| self.gallery_placement().0 .1)
+            }
+            Card::Board => (cards && self.board.is_some()).then(|| self.board_placement().0 .1),
+            Card::Desk => (cards && self.desk.is_some()).then(|| self.desk_placement().0 .1),
+            Card::Book => (cards && self.book.is_some()).then(|| self.book_placement().0 .1),
+            Card::Text => (cards && self.text.is_some()).then(|| self.text_placement().0 .1),
+            Card::Page => (cards && self.page.is_some()).then(|| self.page_placement().0 .1),
+            Card::Document => None,
+        }
+    }
+
+    /// The card in view (M11): the open document, else the last card in
+    /// page order whose top is at or above the page point under the view's
+    /// content origin, where the viewport is heading (so a command issued
+    /// while a step eases sees its destination).
+    pub fn current_card(&self) -> crate::commands::Card {
+        use crate::commands::Card;
+        if self.document_open {
+            return Card::Document;
+        }
+        let y = self
+            .state
+            .viewport
+            .target()
+            .to_page(crate::interact::ORIGIN)
+            .1;
+        Card::PAGE_ORDER
+            .into_iter()
+            .filter(|c| self.card_top(*c).is_some_and(|top| top <= y + 0.5))
+            .last()
+            .unwrap_or(Card::Chart)
+    }
+
+    /// Ease to `card` at 100 %, its top at the view's content origin, as
+    /// its navigation key does (`G`, `J`, `D`, `K`, `8`, `9`); the chart
+    /// itself as `0`. [Card::Document] opens or closes the document (`7`).
+    /// Unlike the key, this works while the text or a desk child has focus
+    /// (a menu command is not a typed character). The open document or
+    /// print preview is closed first.
+    pub fn show_card(&mut self, card: crate::commands::Card, now: Duration) -> Reply {
+        use crate::commands::Card;
+        if card == Card::Document {
+            return self.toggle_document();
+        }
+        let Some(top) = self.card_top(card) else {
+            return Reply::default();
+        };
+        let mut r = Reply::default();
+        if self.document_open {
+            r = self.toggle_document();
+        }
+        if self.preview_open {
+            r = r.merge(self.toggle_preview());
+        }
+        r.merge(self.state.go_to(Point(0., top), now))
+    }
+
+    /// A zoom or navigation key (`+`, `-`, `0`, `Z`, `I`, arrows) for the
+    /// page itself, as a menu command: it bypasses the focused text and desk
+    /// child. The open document and print preview are modal and take it.
+    pub fn view_key(&mut self, key: &str, now: Duration) -> Reply {
+        if self.document_open || self.preview_open {
+            return stavro_graphics::dispatch(self, stavro_graphics::Event::Key(key), now);
+        }
+        self.state.key(key, now)
+    }
+
+    /// True while zoom and scroll ease (key `I` toggles).
+    pub fn eased(&self) -> bool {
+        self.state.eased
+    }
+
+    /// True if the 100-page document can open (the host gave a measure).
+    pub fn document_available(&self) -> bool {
+        self.document.is_some() || (self.doc_measure.is_some() && self.doc_photo.is_some())
+    }
+
+    /// The document's counters, open or closed, once it was created.
+    pub fn document_stats(&self) -> Option<crate::doc::DocStats> {
+        self.document.as_ref().map(|d| d.stats())
+    }
+
+    /// True while the print preview is open.
+    pub fn preview_open(&self) -> bool {
+        self.preview_open
+    }
+
+    /// True while the 100-page document is open.
+    pub fn document_open(&self) -> bool {
+        self.document_open
+    }
+
+    /// The index of the selected word (M11 accessibility ids).
+    pub fn selected_word_index(&self) -> Option<usize> {
+        self.selected_word.filter(|_| self.state.selected)
+    }
+
     pub fn words(&self) -> &[Word] {
         &self.words
     }
@@ -1752,6 +1857,19 @@ impl View for FixtureChart {
             redraw: leave.redraw,
             ..Reply::default()
         })
+    }
+
+    fn access(&self, tree: &mut stavro_graphics::access::AccessTree) {
+        crate::chart_access::build(self, tree);
+    }
+
+    fn on_access_action(
+        &mut self,
+        id: stavro_graphics::access::AccessId,
+        action: stavro_graphics::access::AccessAction,
+        now: Duration,
+    ) -> Reply {
+        crate::chart_access::action(self, id, action, now)
     }
 
     fn on_key(&mut self, key: &str, now: Duration) -> Reply {
