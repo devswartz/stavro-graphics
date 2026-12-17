@@ -117,6 +117,25 @@ usage: stavro-graphics-demo                  open the window
                                              against docs/M10-BUDGETS.md and print
                                              the report (exit 1 on a miss); with
                                              a dir, also save m10-perf-<os>.json
+       stavro-graphics-demo --integration-check [dir]
+                                             run the M11 embedding checks headless
+                                             (the DrawingArea every native host
+                                             embeds: M0 parity, commands, focus
+                                             routing, accessibility, display
+                                             change, gestures, 5 + 50 create and
+                                             dispose cycles, idle), judge them
+                                             against docs/M11-BUDGETS.md and print
+                                             the report (exit 1 on a miss); with
+                                             a dir, also save
+                                             m11-integration-<os>.json
+       stavro-graphics-demo --regression-check [dir]
+                                             run every headless suite in-process
+                                             (replay, motion, viewport, paths,
+                                             images, nested, curl, text, print,
+                                             integration) and print a pass/fail
+                                             table (exit 1 on a failure); with a
+                                             dir, also save regression-<os>.json
+                                             and regression-<os>.md
        stavro-graphics-demo --replay <file>  replay a file headless, print ink
        stavro-graphics-demo --replay-bless <dir>
                                              rewrite <dir>/*.ink.json from
@@ -176,6 +195,18 @@ fn main() -> ExitCode {
         [flag] if flag == "--print-check" => print_check(None),
         [flag, dir] if flag == "--print-check" => print_check(Some(dir)),
         [flag, path, paper, dpi] if flag == "--print-png" => print_png(path, paper, dpi),
+        [flag] if flag == "--integration-check" => {
+            stavro_graphics_demo::integration_check::main(None, &mut memory_bytes)
+        }
+        [flag, dir] if flag == "--integration-check" => {
+            stavro_graphics_demo::integration_check::main(Some(dir.as_ref()), &mut memory_bytes)
+        }
+        [flag] if flag == "--regression-check" => {
+            stavro_graphics_demo::regression_check::main(None, &mut memory_bytes)
+        }
+        [flag, dir] if flag == "--regression-check" => {
+            stavro_graphics_demo::regression_check::main(Some(dir.as_ref()), &mut memory_bytes)
+        }
         [flag, path] if flag == "--replay" => replay_file(path),
         [flag, dir] if flag == "--replay-bless" => replay_bless(dir),
         #[cfg(feature = "window")]
@@ -245,6 +276,27 @@ fn print_png(path: &str, paper: &str, dpi: &str) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// This process's memory in bytes for the M11 growth row: the physical
+/// footprint on macOS (departure 13, read with vmmap), the resident set
+/// elsewhere. `None` (the row fails) without the window feature's reader.
+fn memory_bytes() -> Option<u64> {
+    if cfg!(target_os = "macos") {
+        let mb = stavro_graphics_demo::perf_check::vm_summary()?["phys_footprint_mb"].as_f64()?;
+        return Some((mb * 1_048_576.) as u64);
+    }
+    resident_bytes()
+}
+
+#[cfg(feature = "window")]
+fn resident_bytes() -> Option<u64> {
+    memory_stats::memory_stats().map(|m| m.physical_mem as u64)
+}
+
+#[cfg(not(feature = "window"))]
+fn resident_bytes() -> Option<u64> {
+    None
 }
 
 fn book() -> Result<stavro_graphics_skia::FontBook, String> {
