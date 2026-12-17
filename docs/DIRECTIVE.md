@@ -247,9 +247,15 @@ Use the offscreen content from M5. A textured mesh is one possible implementatio
 
 **Pass when** exported files reopen successfully, preserve page dimensions, and match the reference layout. Print the PDFs at actual size on the same printer and overlay the sheets. Measure a known line and compare text wrapping, chord anchors, stem joins, and handwriting. Record any rasterized regions and why they were needed.
 
+## M9.5 — Public API refinement and compatibility
+
+**Demonstrate** a small consumer that creates a surface, draws a view with paths, brushes and formatted text, handles input, and exports the same content using the documented public SDK. Provide named, typed operations for everyday tasks in C, C++, Swift and TypeScript. Keep command encoding and renderer details behind the interface. Document ownership, error handling, coordinate units, threading, teardown and host-driven redraws.
+
+**Pass when** clean consumers on Windows, macOS, Linux and WebAssembly use the same pinned SDK candidate through the applicable bindings. Require matching layout and interaction results, M0–M9 regressions, invalid-input and lifetime tests, and compatibility checks against the previously accepted public contract. Preserve ABI 1 for compatible additions. Explicitly version and document any unavoidable break and test the migration. Verify continuous and event-driven hosts retain scheduling and presentation. Record example code, API reference, compatibility policy and review results before M10.
+
 ## M10 — Performance and resource management
 
-**Demonstrate** scrolling, zooming, annotating, resizing, and turning pages in a 100-page document with 100,000 characters, thousands of vector objects, hundreds of strokes, images, and concurrent animations. Exercise graphics resource loss and recovery where supported.
+**Demonstrate** scrolling, zooming, annotating, resizing, and turning pages in a 100-page document with 100,000 characters, thousands of vector objects, hundreds of strokes, images, and concurrent animations. Run this workload through the M9.5 public interface. Exercise graphics resource loss and recovery where supported.
 
 **Pass when** each target meets the agreed frame-time, input-latency, and memory budgets on named reference hardware. Set budgets before testing using earlier measurements. Report typical and slow frames, peak memory, cache behavior, and idle activity. Repeat the workload to detect growing resource use. Verify recovery preserves the document and annotations.
 
@@ -257,7 +263,7 @@ Use the offscreen content from M5. A textured mesh is one possible implementatio
 
 **Demonstrate** the drawing area embedded in a native application on each desktop and in a web page. Use platform controls for navigation, pen settings, and zoom. Exercise keyboard focus, accessibility, display changes, resizing, and repeated creation and disposal of drawing areas.
 
-**Pass when** each host feels native and the same page still passes the M0 visual comparisons. Keyboard shortcuts reach the focused component, platform controls work alongside drawing gestures, and closing a view releases its resources. Run the complete M0–M11 regression suite on all four targets.
+**Pass when** each host feels native and the same page still passes the M0 visual comparisons. Keyboard shortcuts reach the focused component, platform controls work alongside drawing gestures, and closing a view releases its resources. Run the complete M0–M11 regression suite, including M9.5 public consumer checks, on all four targets.
 
 ## Milestone review
 

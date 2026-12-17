@@ -44,3 +44,7 @@ Keep the public SDK tree independent of application content. The host supplies e
 ## M7 · Page curl
 
 Scott authorized M7 via Actions. Expose textured triangles with per-vertex light and opacity over cached surfaces. Keep cylindrical geometry, page order, ink, velocity thresholds and turn duration in Lab. Preserve the host clock, cancellation, frame scheduling and presentation boundary.
+
+## M9.5 · Public API refinement before performance testing
+
+Scott requested a dedicated public API milestone. M8 and M9 establish the text and output requirements. M9.5 reviews the complete developer workflow while preserving the public-only boundary required at every earlier milestone. M10 measures the interface applications will call, and M11 uses it for integration. SDK packages own the bindings and rendering. Lab owns acceptance scenarios and document policy. Hosts own the loop, input and presentation. Existing milestone numbers and release gates stay in place.
