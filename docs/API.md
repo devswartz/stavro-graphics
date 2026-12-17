@@ -123,3 +123,22 @@ New or resized nodes are dirty. Repositioning or scaling leaves cached content i
 ABI 1 extends raster batches with `[38, slot, triangle_count, 0, 0, 0, 0, 0]`. Follow with three vertex records per triangle in paint order. Each record is `[x, y, u, v, light, opacity, 0, 0]`. Destination positions are signed 1/64 pixel values within ±8192 pixels. Source coordinates in 1/64 pixel range from zero to the full slot extents inclusive. Texture edges clamp. Light modulates RGB and opacity scales premultiplied RGBA, both from 0 to 255 with 255 neutral.
 
 Either winding works. Zero-area triangles do nothing. Shared edges use a half-open pixel-center rule. Attributes interpolate affinely, with bilinear texture filtering and source-over compositing inside the active clip. Up to 2730 triangles per command, subject to the existing batch size and 32 million covered mesh samples per render including child passes. Invalid batches roll back slot changes. The caller supplies geometry, shading, orientation and order.
+
+### Paragraphs · 0.1.0-dev.1.7
+
+ABI 1 adds sg_text(context, op, a, b, c, d). One transient paragraph per owner-thread context. The application owns source, edits, selection and undo. Pass zero in unused fields. Positions use signed 1/64 point units, text offsets count Unicode scalars, indices are zero based. Invalid context returns -1. Invalid requests return -2. Read color as unsigned bits.
+
+| Op | Input | Result |
+|---|---|---|
+| 0 | — | Reset, returns 0 |
+| 1 | scalar, preferred font, size, RGBA | Append, returns 0 and invalidates layout |
+| 2 | width | Shape and wrap, returns cell count |
+| 3 | — | Glyph count |
+| 4 | visual cell, field | Fields 0–7 are start, exclusive end, left, advance, line, RTL flag, resolved font and cluster ID |
+| 5 | glyph, field | Fields 0–7 are font, glyph ID, x, baseline offset down, size, RGBA, line and cluster start |
+| 6 | line, signed x, preferred visual side | Nearest stop. At a tie prefer 0 for a left edge or 1 for a right edge |
+| 7 | scalar boundary, logical affinity | Stop for the following grapheme (0) or preceding grapheme (1). An unavailable affinity returns -2 |
+
+Stop = 2 × visual cell + visual side. XOR side with the RTL flag for logical affinity. At line wraps and direction changes preserve affinity along with the logical offset. Adjacent cells may share a screen position. For selection intersect logical ranges with cells and paint each visible interval. The caller supplies line baselines. Draw the returned glyphs using command [6, x, y, size, font, RGBA, glyph ID, 0] with the same font and a common display transform.
+
+One paragraph, 1–4096 non-control scalars, size 1–256 points, width 1–8192 points. Use the first scalar style of each extended grapheme. Missing coverage tries registered faces in order for the entire grapheme. Unsupported input fails. OpenType shaping uses Rustybuzz on same-style directional runs within words. Whitespace provides preferred breaks, otherwise wrap between clusters. A ligature shares its advance evenly among graphemes. Combining marks have no separate caret. This initial contract covers positive-advance outline text and space-delimited wrapping. It does not implement general Unicode line breaking, vertical text, emoji sequences or a rich-text editor.

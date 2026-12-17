@@ -1,4 +1,5 @@
 export interface Graphics {
+  sg_text(id:number,op:number,a:number,b:number,c:number,d:number):number;
   memory: WebAssembly.Memory;
   sg_abi(): number;
   sg_version(): number;

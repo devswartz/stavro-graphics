@@ -2,6 +2,7 @@ import StavroC
 
 /// Create and release on the host UI thread.
 public final class GraphicsContext {
+    public func text(_ op:UInt32, _ a:UInt32 = 0, _ b:UInt32 = 0, _ c:UInt32 = 0, _ d:UInt32 = 0) -> Int32 { sg_text(handle,op,a,b,c,d) }
     public let handle: SGContext
     public init?() {
         handle = sg_create(1)

@@ -7,3 +7,6 @@ publish = false
 [dependencies]
 ab_glyph_rasterizer = "=0.1.8"
 ttf-parser = { version = "=0.25.1", default-features = false, features = ["std", "variable-fonts"] }
+rustybuzz = "=0.20.1"
+unicode-bidi = "=0.3.18"
+unicode-segmentation = "=1.12.0"

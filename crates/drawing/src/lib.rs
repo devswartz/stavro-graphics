@@ -7,6 +7,7 @@ use ttf_parser::{Face, OutlineBuilder};
 pub mod animation;
 mod layers;
 pub mod nodes;
+pub mod text;
 pub use layers::Layers;
 mod pdf;
 mod vector;
@@ -148,6 +149,14 @@ impl View for [Command] {
                     }
                     p.paint(parts[0].0, color, parts);
                 }
+                6 if (1..=32768).contains(&w) && extra > 0 && extra <= 65535 => p.outlined(
+                    x,
+                    y,
+                    w as f32 / 64.,
+                    h,
+                    ttf_parser::GlyphId(extra as u16),
+                    color,
+                )?,
                 3 if (1..=32768).contains(&w) => p.glyph(x, y, w as f32 / 64., h, extra, color)?,
                 _ => return Err(Error::Invalid),
             }
@@ -274,6 +283,21 @@ impl Painter<'_> {
         let glyph = font.glyph_index(ch).ok_or(Error::MissingGlyph)?;
         if ch.is_whitespace() {
             return Ok(());
+        }
+        self.outlined(x, y, size, id, glyph, color)
+    }
+    fn outlined(
+        &mut self,
+        x: f32,
+        y: f32,
+        size: f32,
+        id: u32,
+        glyph: ttf_parser::GlyphId,
+        color: u32,
+    ) -> Result<()> {
+        let font = self.fonts.face(id)?;
+        if glyph.0 >= font.number_of_glyphs() {
+            return Err(Error::Invalid);
         }
         let k = size / font.units_per_em() as f32;
         let mut path = Path {

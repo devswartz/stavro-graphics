@@ -10,6 +10,7 @@ const ABI: u32 = 1;
 static NEXT: AtomicU32 = AtomicU32::new(1);
 #[derive(Default)]
 struct Context {
+    text: stavro_drawing::text::Layout,
     nodes: stavro_drawing::nodes::Nodes,
     tracks: [stavro_drawing::animation::Track; 16],
     viewport: stavro_drawing::viewport::Viewport,
@@ -256,4 +257,41 @@ fn independent_trees() {
     assert_eq!(sg_destroy(a), 0);
     assert!(node(a, 2, 0).is_nan());
     assert_eq!(sg_destroy(b), 0);
+}
+
+#[no_mangle]
+pub extern "C" fn sg_text(id: u32, op: u32, a: u32, b: u32, c: u32, d: u32) -> i32 {
+    with(id, -1, |ctx| {
+        let t = &mut ctx.text;
+        match op {
+            0 => {
+                *t = Default::default();
+                0
+            }
+            1 => t.push(a, b, c, d).map_or(-2, |_| 0),
+            2 => t
+                .build(&ctx.fonts, a as i32)
+                .map_or(-2, |_| t.cells.len() as i32),
+            3 => t.glyphs.len() as i32,
+            4 | 5 => {
+                let rows = if op == 4 { &t.cells } else { &t.glyphs };
+                rows.get(a as usize)
+                    .and_then(|r| r.get(b as usize))
+                    .copied()
+                    .unwrap_or(-2)
+            }
+            6 => t.hit(a as i32, b as i32, c as i32).map_or(-2, |v| v as i32),
+            7 => t.caret(a as i32, b as i32).map_or(-2, |v| v as i32),
+            _ => -2,
+        }
+    })
+}
+#[test]
+fn text_is_local() {
+    let a = sg_create(1);
+    assert_eq!(sg_text(a, 1, 97, 1, 1024, 0), 0);
+    assert_eq!(sg_text(a, 2, 10240, 0, 0, 0), -2);
+    assert_eq!(sg_text(a, 4, 0, 99, 0, 0), -2);
+    assert_eq!(sg_destroy(a), 0);
+    assert_eq!(sg_text(a, 3, 0, 0, 0, 0), -1);
 }

@@ -5,6 +5,7 @@
 extern "C" {
 #endif
 typedef uint32_t SGContext;
+int32_t sg_text(SGContext id,uint32_t op,uint32_t a,uint32_t b,uint32_t c,uint32_t d);
 uint32_t sg_abi(void);
 const char *sg_version(void);
 const char *sg_commit(void);
