@@ -320,7 +320,8 @@ jobs:
             [ -s "$f" ] || { printf '### M11 · %s\n\n**FAIL**: no report\n\n' "$(basename "$f")" >> "$GITHUB_STEP_SUMMARY"; continue; }
             python -I -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); print("### M11 · %s · %s\n" % (sys.argv[1].rsplit("/",1)[-1], "pass" if d["pass"] else "FAIL")); [print("- %s %s" % ("pass" if c["pass"] else "**FAIL**", c["name"])) for c in d["checks"]]; print()' "$f" >> "$GITHUB_STEP_SUMMARY"
           done
-          python -I scripts/regression-summary.py "$d" | tee -a "$GITHUB_STEP_SUMMARY"
+          # Appends its own table to $GITHUB_STEP_SUMMARY; exits 1 on any failed suite or host result.
+          python -I scripts/regression-summary.py "$d"
 
       - name: Upload the M11 comparison files (shell smoke, UI Automation, integration and regression reports)
         if: ${{ !cancelled() }}
