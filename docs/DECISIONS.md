@@ -22,3 +22,7 @@ Scott approved the preview 29 Windows, Linux and Wasm versions and reported a su
 ## M3 · Viewport
 
 Keep ordered transforms in the SDK behind additive ABI 1 sg_view. Lab owns scale limits, gesture interpretation, inertia policy and the displayed sheet. Hosts translate events and schedule draws. Hit testing uses the visible transform. Export preserves page coordinates.
+
+## M4 · Vector paths
+
+Scott authorized M4 while leaving M3.04 open. Extend the public display list under ABI 1. The portable renderer builds contours before raster or PDF output. Defer the mesh interface to M7. Lab owns plate layout and glyph choice. Hosts only select the tool, present and export.

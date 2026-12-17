@@ -46,9 +46,9 @@
 
 ## M4 · Vector paths
 
-- [ ] M4.01 Public contract, renderer and installed SDK
-- [ ] M4.02 Vector sheet with music comparison and plan
-- [ ] M4.03 Four hosts, regression checks and evidence
+- [x] M4.01 Public contract, renderer and installed SDK
+- [x] M4.02 Vector sheet with music comparison and plan
+- [x] M4.03 Four hosts, regression checks and evidence
 - [ ] M4.04 Physical verification
 
 Keep M5 through M11 queued.

@@ -16,3 +16,7 @@ M2.05 awaits real displays and physical input. The motion demonstrator uses hori
 ## M3 · Viewport
 
 Physical M3 wheel, trackpad, pinch, inertia and visual quality remain unverified. Hosted results do not certify hardware. [Device checklist](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M3/MANUAL.md)
+
+## M4 · Vector paths
+
+Physical M4 displays and print remain unverified. The vector scopes support rotation and uniform scale. Apply rectangular clips before rotating. Curve output uses line segments. [Checklist](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M4/MANUAL.md)
