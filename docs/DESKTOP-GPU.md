@@ -1,7 +1,8 @@
 # Desktop GPU rendering (Windows, Linux)
 
-The winit window of `stavro-graphics-demo` draws on the GPU through **Skia
-Ganesh over OpenGL** on Windows and Linux. The CPU path is kept: the Skia raster
+The winit window of `stavro-graphics-demo` and the M11 winit shell (the
+Windows host, also built on Linux) draw on the GPU through **Skia Ganesh over
+OpenGL** on Windows and Linux. The CPU path is kept: the Skia raster
 surface copied into the window through softbuffer. It is chosen with
 `--renderer=cpu`, and it is used automatically whenever GPU set-up fails. The
 web page already renders through WebGL 2 ([WEB.md](WEB.md)). The native Apple
@@ -102,6 +103,43 @@ call a bogus `eglGetCurrentDisplay` while listing extensions and crash; this
 happened under GLX. So the loader gives Skia `egl*` pointers only on an EGL
 display.
 
+## The M11 shell (several windows)
+
+The shell (`demo/src/shell.rs`, `--shell` and the Windows default) opens one
+OS window per document, and each window gets its own target:
+- **GPU:** a `GlWindow` with its own GL context and Skia `DirectContext`.
+- **CPU:** the softbuffer surface and raster strip, as before.
+
+The renderer is chosen per window:
+- `auto` tries the GPU for each new window until one attempt fails. After
+  that, every later window goes straight to the CPU, and the reason is kept
+  in `renderer_why`.
+- `gpu` makes a failed window an error.
+- `cpu` never tries GL.
+
+Because several contexts are alive at once:
+- `GlWindow::make_current` (safe glutin API) runs before each window's pass,
+  and again before a closing window's area drops its GPU cache images.
+- `GlWindow`'s `Drop` makes its own context current before its fields drop.
+  Skia then frees its objects in the right context, whichever window was
+  drawn last.
+
+Neither change adds `unsafe`; the two approved calls above are unchanged.
+
+A GPU pass in the shell:
+1. Refresh the area's caches as GL render targets (`GlSurface::offscreen`).
+2. Clear to the backdrop.
+3. Draw the toolbar strip, clipped to its band.
+4. Draw the area, translated below the strip and clipped to it.
+5. Present.
+
+Nothing is read back. The shell smoke report adds `renderer`,
+`renderer_requested`, `renderer_why` and the `gpu` object.
+
+`--perf-check` (M10) stays on the CPU renderer: it rejects `--renderer=gpu`
+and `--renderer=cpu`, so the M10 budgets keep measuring the path they were
+set for.
+
 ## What CI runs
 
 `m0-desktop.yml` runs every window smoke run in full:
@@ -131,6 +169,15 @@ On the GPU, each smoke run also checks:
     - the M0 page at 100%;
     - the M5 board drawn directly;
     - the GPU's cached board against its direct board.
+
+**M11 shell.** The judged M11 Windows run (`windows.ps1 m11`, `m11/`) runs
+the shell on `auto`. On the runner's GDI GL that is the **CPU fallback**
+(`renderer_why`: `GPU unavailable: no current GL context for Skia`). An
+informational step (`continue-on-error`, artifact `m11-renderers-*`) also
+runs the shell smoke with `--renderer=gpu` and `--renderer=cpu`:
+- on Windows, with the Mesa llvmpipe DLLs as above;
+- on Linux, the winit shell under xvfb. The Linux M11 host is the GTK app,
+  which this branch does not change.
 
 The headless checks (`--replay-check`, `--motion-check`, `--viewport-check`,
 `--paths-check`, `--images-check`) do not use a window renderer, and they run
@@ -169,6 +216,106 @@ What the numbers show:
   mapped.
 - Real-GPU numbers are a hands-on row.
 
+## After the merge onto main (M11)
+
+The branch was merged onto main `9d7504b`, the M11 judged tree, and measured
+at `09fdbb9`:
+- desktop run 50106727739;
+- web run 50106727475;
+- Apple run 50106728606.
+
+The comparison is against main's runs on `b0c925c`: desktop 49971219716, web
+49971219718 and Apple 49971219730. The hosted runners have **no GPU**:
+- Every judged desktop row below measures the **CPU** path. M10 is CPU only.
+  The judged M11 Windows shell is `auto`, which falls back to the CPU on GDI.
+- "GPU" rows are Skia Ganesh on Mesa llvmpipe.
+
+### Judged rows (M10 `--perf-check`, M11 `--regression-check` and hosts)
+
+| Target | Row | Budget | Main (b0c925c) | Branch (09fdbb9) | Result |
+|---|---|---|---|---|---|
+| Windows | M10 frame median / p95 / p99 (ms), CPU | 25 / 50 / 100 | 8.48 / 12.81 / 15.40 | 13.69 / 18.97 / 22.27 | PASS |
+| Windows | M10 latency first p95 / steady median (ms) | 100 / 33 | 15.23 / 6.46 | 23.03 / 10.27 | PASS |
+| Windows | M10 peak RSS (MB) | 192 | 143.95 | 141.66 | PASS |
+| Linux | M10 frame median / p95 / p99 (ms), CPU | 25 / 50 / 100 | 10.76 / 15.17 / 17.54 | 11.06 / 15.81 / 18.07 | PASS |
+| Linux | M10 latency first p95 / steady median (ms) | 100 / 33 | 17.16 / 8.42 | 18.85 / 8.53 | PASS |
+| Linux | M10 peak RSS (MB) | 192 | 146.53 | 150.76 | PASS |
+| macOS | M10 winit / app frame median (ms) | 33 | 10.49 / 12.67 | 12.26 / 12.99 | PASS |
+| Web GL | M10 frame median / p95 / p99 (ms) | 16 / 50 / 100 | 11.6 / 19.9 / 26.2 | 11.2 / 18.3 / 22.6 | PASS |
+| Web CPU | M10 frame median / p95 / p99 (ms) | 120 / 200 / 300 | 64.9 / 98.7 / 135.4 | 69.9 / 101.3 / 134.2 | PASS |
+| Windows, Linux, macOS | M11 `--regression-check` (M2–M11, 10 suites) | all pass | pass | pass | PASS |
+| Windows | M11 shell (`auto`, CPU fallback): frame median / p95 / p99 (ms) | 25 / 50 / 100 | 2.05 / 5.03 / 5.77 | 3.40 / 7.69 / 8.75 | PASS |
+| Windows | M11 shell warm create median / p95, cold (ms) | 150 / 250, 500 | 36.4 / 39.7, 77.6 | 47.5 / 50.2, 125.2 | PASS |
+| Windows | M11 UI Automation, integration | pass | pass | pass | PASS |
+| Web GL / CPU | M11 area frame p95, nearest rank (ms) | 50 / 200 | 8.4 / 45.1 | 11.1 / 33.4 | PASS |
+| Linux | M11 GTK at `GDK_SCALE=2` | see M11-BUDGETS | FAIL (frame, first-input, warm create) | FAIL: frame 28.68 / 64.51 / 107.88, first-input max 115.09, warm create median 194.05 | **FAIL** (as on main) |
+
+What the judged rows show:
+- **The only judged FAIL is the GTK Linux host at scale 2.** That host is
+  not part of this branch (`gtk/` is unchanged). It is the same honest FAIL
+  as on main ([M11-ACCEPTANCE.md](M11-ACCEPTANCE.md)).
+- **The runner CPUs differ between runs, and that explains the deltas.**
+  Windows M10 ran on an AMD EPYC 9V45 on main and an Intel Xeon Platinum
+  8573C on the branch (an EPYC 7763 in the first branch run, 50102535559).
+  The M10 window code is unchanged CPU code.
+- **No budget was changed.**
+
+### Informational rows: GPU on Mesa llvmpipe (not judged)
+
+Window smoke (`--smoke`, 1000 × 700, run 50106727739):
+
+| Runner | Renderer | Draw median / max (ms) | Latency first / steady median (ms) | RSS (MB) |
+|---|---|---|---|---|
+| Linux | GPU (llvmpipe, GLX) | 4.57 / 1210 | 3.07 / 6.70 | 293.9 |
+| Linux | CPU | 6.50 / 36.8 | 5.45 / 8.93 | 55.9 |
+| Linux | fallback (`GALLIUM_DRIVER=none`) | 6.66 / 36.9 | 4.55 / 9.09 | 105.5 |
+| Windows | GPU (llvmpipe, WGL) | 6.30 / 2476 | 5.50 / 7.45 | 249.8 |
+| Windows | CPU | 8.69 / 42.1 | 6.91 / 9.49 | 60.2 |
+| Windows | auto (GDI GL → CPU) | 8.39 / 42.4 | 5.44 / 9.57 | 60.1 |
+
+Every smoke run passes, including the 0-readback and GPU/CPU parity checks.
+
+The M11 shell smoke against the M11 budgets:
+
+| Runner | Renderer | Frame median / p95 / p99 (ms) | Warm create median / p95 (ms) | Cold (ms) | Growth over 50 cycles (MB, ≤ 8) | Result |
+|---|---|---|---|---|---|---|
+| Windows | CPU | 3.40 / 7.88 / 8.91 | 47.5 / 51.3 | 111.1 | pass | PASS |
+| Windows | GPU (llvmpipe) | 5.20 / **353.7** / **358.1** | **436.5** / **445.3** | **600.5** | **23.2** | **FAIL** (frame p95/p99, warm, cold, growth) |
+| Linux (winit) | CPU | 2.89 / 5.21 / 6.17 | 23.4 / 24.9 | 38.5 | 0.0 | PASS |
+| Linux (winit) | GPU (llvmpipe) | 3.17 / 24.73 / 26.56 | 51.2 / 53.2 | 107.3 | **12.2** | **FAIL** (growth) |
+
+The first branch run (50102535559, commit 1a92265) had the same pattern:
+- Windows GPU: frame p95 412.6 ms, warm create 491.3 ms and cold 648.9 ms
+  failed; growth 4.1 MB passed.
+- Linux GPU: passed every row, with growth 5.65 MB.
+
+Why the GPU shell misses on llvmpipe:
+- **First paint of each window.** Every new window has a fresh GL context
+  and Skia `DirectContext`, so its first paint compiles Skia's GL programs
+  again.
+  - The shell's frame-time row counts every paint of the run, including the
+    first paint of each of the 55 lifecycle windows (about 18% of the 298
+    frames). On Windows llvmpipe a compile costs about 400 ms, so p95 and
+    p99 land on those first paints, and so does warm create.
+  - On Linux the same rows pass. Mesa's on-disk shader cache is the likely
+    reason; it is not verified on Windows.
+- **Memory growth** is driver warm-up, not a leak, and it varies by run
+  (Linux 5.65 MB, then 12.2 MB). A local 200-cycle trace on Linux llvmpipe
+  plateaued from about cycle 25 (RSS 227.4 MB, then flat to cycle 200).
+  Area, surface and cache counts return to baseline after every close in
+  every run.
+- **These are honest FAILs on a software GL.** The budgets are unchanged.
+  The judged Windows M11 row is the CPU fallback, which passes.
+
+A real GPU driver keeps its own shader cache, so it may not show either
+miss. That is a hands-on row below. If it does show them, two host changes
+would address the per-window compile:
+- one shared GL context (or a Skia persistent program cache) across the
+  shell's windows;
+- reusing one `DirectContext`.
+
+Neither is needed for the CPU fallback.
+
 ## Hands-on (PENDING)
 
 CI proves the GPU path only on a software GL. These rows need real hardware:
@@ -180,6 +327,8 @@ CI proves the GPU path only on a software GL. These rows need real hardware:
 | Interactive feel with vsync: fade, zoom easing, fling, the M5 slide | PENDING | PENDING |
 | Resize, and a move between monitors with different scale factors (the surface follows; text stays sharp) | PENDING | PENDING |
 | A machine with no usable GL falls back to the CPU and is usable | PENDING | PENDING |
+| **Devon's PC (real GPU):** `stavro-graphics-demo.exe --shell-smoke <dir> --renderer=gpu`, then `--renderer=cpu`. Record the `gpu` object, frame p95 and p99, warm and cold create, and memory growth against the M11 budgets; then use Ctrl+N and Ctrl+W with several windows open | PENDING | — |
+| M11 shell on a real GPU: several windows open, resize, close, and the fallback when GL is missing | PENDING | PENDING (winit shell) |
 
 ## Known limits
 

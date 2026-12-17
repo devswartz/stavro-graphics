@@ -88,6 +88,14 @@ Logged, not fixed in M0.
   CPU). CI runs that path on Mesa llvmpipe; real drivers, vsync feel and
   multi-monitor scale changes are hands-on rows ([DESKTOP-GPU.md](DESKTOP-GPU.md)).
   The winit demo on macOS stays on the CPU (Metal is the Apple hosts' task).
+  On llvmpipe the M11 shell on `--renderer=gpu` misses the shell budgets:
+  - Windows: frame p95 and p99, warm and cold create, and memory growth.
+  - Linux: memory growth.
+
+  The cause is a fresh GL context per window, which recompiles Skia's
+  programs and warms up the driver. It is informational: the judged Windows
+  M11 run is the CPU fallback, which passes. A shared context is the fix if a
+  real GPU shows it too.
 - **Offscreen caches on Apple are CPU raster.** The Apple hosts render
   through the CPU raster surface, so their board caches are raster images
   too (no GPU, nothing to read back). WebGL 2 keeps its caches as textures
