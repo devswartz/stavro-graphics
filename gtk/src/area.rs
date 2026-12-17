@@ -367,6 +367,7 @@ impl StavroArea {
     }
 
     fn render(&self) {
+        const _: () = assert!(stavro_graphics_demo::area::BACKDROP[3] == 255);
         let imp = self.imp();
         let began = Instant::now();
         let scale = self.device_scale();
@@ -381,7 +382,12 @@ impl StavroArea {
                 gdk::MemoryTexture::new(
                     f.width as i32,
                     f.height as i32,
-                    gdk::MemoryFormat::R8g8b8a8,
+                    // The frame is cleared to the opaque BACKDROP, so every
+                    // pixel has alpha 255 and the unpremultiplied bytes are
+                    // also the premultiplied ones: tagging them premultiplied
+                    // lets GTK upload them as they are instead of converting
+                    // every pixel of every frame.
+                    gdk::MemoryFormat::R8g8b8a8Premultiplied,
                     &bytes,
                     f.width as usize * 4,
                 )
