@@ -40,3 +40,7 @@ Scott requires host-owned scheduling. The SDK must never start an application lo
 ## M6 · Nested views
 
 Keep the public SDK tree independent of application content. The host supplies events and owns scheduling. Lab defines the page hierarchy, focus order, cancellation rollback, drawing resolution and cache slots. Translation reuses surfaces. Zoom rebuilds the chart for sharper text. Density changes rebuild all five surfaces.
+
+## M7 · Page curl
+
+Scott authorized M7 via Actions. Expose textured triangles with per-vertex light and opacity over cached surfaces. Keep cylindrical geometry, page order, ink, velocity thresholds and turn duration in Lab. Preserve the host clock, cancellation, frame scheduling and presentation boundary.

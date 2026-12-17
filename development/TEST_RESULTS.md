@@ -91,3 +91,11 @@ Scott approved the preview 29 Windows, Linux and Wasm versions and reported a su
 ## December 17, 2026 · Manual acceptance
 
 On December 17, 2026, Scott approved M5.5 and M6 on Windows, macOS, Linux and WebAssembly. M5.5.04 and M6.04 are closed. Separate iPad, Pencil and device-specific measurements remain unreported.
+
+## M7 · Page curl
+
+[SDK run 50072893388](https://github.com/scott1717/stavro-graphics/actions/runs/50072893388) passed five jobs on `8f3497ce1aaedad96cfa7411f5a74f374c796ea3` (0.1.0-dev.1.6, ABI 1). [Lab run 50074079054](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50074079054) passed eleven jobs on `58adf7c334d0dbcdfd7323d86cab54b51f982a22`. Windows, macOS, Linux and WebAssembly used the same private SDK pin.
+
+[Private preview 66](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m7-preview-66) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M7/REPORT.md) · [Manual checks](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M7/MANUAL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M7/USAGE.md)
+
+[Initial red test](https://github.com/scott1717/stavro-graphics/actions/runs/50072630602). [First Lab build](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50073850799) caught a duplicate export. Gesture cancellation now has its own name and preserves the animation contract. The successful run measures the projected material grip. All four application archives matched release digests. The four proof artifacts and comparison artifact matched their workflow digests. 44 replay frames per target, exact render and state parity at two densities and idle checks.

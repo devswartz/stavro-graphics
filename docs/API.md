@@ -77,7 +77,7 @@ Use sg_render with ABI 1. Each command has an opcode, six data words and a final
 |20|New closed rectangle x,y,width,height,radius|
 |21|Linear gradient x1,y1,x2,y2,end color. Next fill supplies start color with equal opacity.|
 
-Start each vector block with 10. Complete the paint before changing scope. Nest to 32 levels, combined scale 0.01–128. Use positive dimensions up to 8192 points, strokes up to 128 points and moderate dash counts. Complex geometry is bounded. Curves flatten in device space for both destinations. The contour stage precedes coverage and can accommodate later deformation. Mesh API deferred to M7.
+Start each vector block with 10. Complete the paint before changing scope. Nest to 32 levels, combined scale 0.01–128. Use positive dimensions up to 8192 points, strokes up to 128 points and moderate dash counts. Complex geometry is bounded. Curves flatten in device space for both destinations. The contour stage precedes coverage and can accommodate later deformation. See Textured triangles below for the M7 raster mesh interface.
 
 ### Images and offscreen surfaces · 0.1.0-dev.1.3
 
