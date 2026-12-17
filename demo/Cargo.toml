@@ -8,7 +8,7 @@ publish = false
 # The native window host (winit + softbuffer, software rendering). The FFI
 # crate and the headless tests do not need it.
 default = ["window"]
-window = ["dep:winit", "dep:softbuffer", "dep:memory-stats", "dep:objc2", "dep:objc2-quartz-core"]
+window = ["dep:winit", "dep:softbuffer", "dep:memory-stats", "dep:objc2", "dep:objc2-quartz-core", "dep:accesskit", "dep:accesskit_winit", "dep:rfd"]
 
 [dependencies]
 winit = { version = "0.30", optional = true }
@@ -27,6 +27,17 @@ lopdf = { version = "0.48", default-features = false }
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6", optional = true }
 objc2-quartz-core = { version = "0.3", optional = true, default-features = false, features = ["std", "CATransaction"] }
+
+# M11 Windows shell: UI Automation through AccessKit, the native save dialog
+# (rfd). accesskit itself is plain
+# data and builds everywhere so the tree mapping is tested on every host.
+[target.'cfg(windows)'.dependencies]
+accesskit_winit = { version = "0.34", optional = true, default-features = false, features = ["rwh_06"] }
+rfd = { version = "0.18", optional = true, default-features = false }
+
+[dependencies.accesskit]
+version = "0.25"
+optional = true
 
 [[bin]]
 name = "stavro-graphics-demo"
