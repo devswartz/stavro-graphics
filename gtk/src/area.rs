@@ -40,7 +40,7 @@ thread_local! {
 }
 
 /// The bundled faces, loaded once per process and shared by every area.
-fn book() -> Result<FontBook, String> {
+pub fn book() -> Result<FontBook, String> {
     BOOK.with(|b| {
         let mut b = b.borrow_mut();
         if b.is_none() {
@@ -87,6 +87,26 @@ pub struct AreaCounters {
     pub pointer_samples: u64,
     /// Tick callbacks installed.
     pub tick_installs: u64,
+    /// Frames the frame clock painted after a render of this area.
+    pub presents: u64,
+    /// When the area was made and when its first frame was presented.
+    pub created: Option<Instant>,
+    pub first_present: Option<Instant>,
+    /// Frame time: from the first work of a frame (input delivery or a
+    /// tick) to the frame clock's after-paint, microseconds.
+    pub frame_micros: Vec<u64>,
+    /// Input latency: (gesture, microseconds) from the input's event time
+    /// (the X server's monotonic milliseconds) to the after-paint of the
+    /// frame that shows it.
+    pub latencies: Vec<(u64, u64)>,
+    /// Inputs whose event time was not on the monotonic clock (measured
+    /// from delivery instead).
+    pub latency_from_delivery: u64,
+}
+
+/// Microseconds on the monotonic clock (the X server's time base on Linux).
+fn mono_us() -> i64 {
+    glib::monotonic_time()
 }
 
 mod imp {
@@ -106,6 +126,15 @@ mod imp {
         pub error: RefCell<Option<String>>,
         pub access: RefCell<access::Nodes>,
         pub scale_handler: RefCell<Option<(gdk::Surface, glib::SignalHandlerId)>>,
+        pub paint_handler: RefCell<Option<(gdk::FrameClock, glib::SignalHandlerId)>>,
+        /// The gesture the next inputs belong to (set by the smoke run).
+        pub gesture: Cell<u64>,
+        /// The oldest input not yet presented (monotonic µs).
+        pub pending_input: Cell<Option<i64>>,
+        /// The pending input, once rendered (waiting for after-paint).
+        pub rendered_input: Cell<Option<(u64, i64)>>,
+        pub frame_began: Cell<Option<Instant>>,
+        pub rendered: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -152,6 +181,9 @@ mod imp {
             }
             if let Some((surface, id)) = self.scale_handler.take() {
                 surface.disconnect(id);
+            }
+            if let Some((clock, id)) = self.paint_handler.take() {
+                clock.disconnect(id);
             }
             self.access.borrow_mut().clear();
             while let Some(child) = self.obj().first_child() {
@@ -217,11 +249,23 @@ mod imp {
                 });
                 self.scale_handler.replace(Some((surface, id)));
             }
+            if let Some(clock) = area.frame_clock() {
+                let weak = area.downgrade();
+                let id = clock.connect_after_paint(move |_| {
+                    if let Some(a) = weak.upgrade() {
+                        a.presented();
+                    }
+                });
+                self.paint_handler.replace(Some((clock, id)));
+            }
         }
 
         fn unrealize(&self) {
             if let Some((surface, id)) = self.scale_handler.take() {
                 surface.disconnect(id);
+            }
+            if let Some((clock, id)) = self.paint_handler.take() {
+                clock.disconnect(id);
             }
             self.parent_unrealize();
         }
@@ -259,6 +303,7 @@ impl StavroArea {
         let core = DrawingArea::new((1000., 600.), 1., book()?)
             .map_err(|e| format!("chart: {e}"))?;
         area.imp().core.replace(Some(core));
+        area.imp().counters.borrow_mut().created = Some(Instant::now());
         area.sync_access();
         Ok(area)
     }
@@ -340,11 +385,68 @@ impl StavroArea {
             Ok(t) => {
                 imp.texture.replace(Some(t));
                 imp.stale.set(false);
+                imp.rendered.set(true);
+                if let Some(t) = imp.pending_input.take() {
+                    imp.rendered_input.set(Some((imp.gesture.get(), t)));
+                }
                 let mut c = imp.counters.borrow_mut();
                 c.renders += 1;
                 c.render_micros.push(began.elapsed().as_micros() as u64);
             }
             Err(e) => self.fail(e),
+        }
+    }
+
+    /// The frame clock painted: close the frame and the input it showed.
+    fn presented(&self) {
+        let imp = self.imp();
+        if !imp.rendered.replace(false) {
+            return;
+        }
+        let now = Instant::now();
+        let mut c = imp.counters.borrow_mut();
+        c.presents += 1;
+        c.first_present.get_or_insert(now);
+        if let Some(began) = imp.frame_began.take() {
+            c.frame_micros.push(now.duration_since(began).as_micros() as u64);
+        }
+        if let Some((gesture, at)) = imp.rendered_input.take() {
+            c.latencies.push((gesture, (mono_us() - at).max(0) as u64));
+        }
+    }
+
+    /// Start a new gesture for the latency split (first vs steady).
+    pub fn begin_gesture(&self) {
+        let g = &self.imp().gesture;
+        g.set(g.get() + 1);
+    }
+
+    /// An input arrived with GDK event time `event_ms` (0 if unknown).
+    fn stamp(&self, event_ms: u32) {
+        let imp = self.imp();
+        let now = mono_us();
+        imp.frame_began.set(Some(imp.frame_began.get().unwrap_or_else(Instant::now)));
+        if imp.pending_input.get().is_some() || imp.rendered_input.get().is_some() {
+            return;
+        }
+        // X server time is CLOCK_MONOTONIC in milliseconds, truncated to 32 bits.
+        let now_ms = (now / 1000) as u32;
+        let age_ms = now_ms.wrapping_sub(event_ms);
+        let at = if event_ms != 0 && age_ms < 10_000 {
+            now - i64::from(age_ms) * 1000
+        } else {
+            imp.counters.borrow_mut().latency_from_delivery += 1;
+            now
+        };
+        imp.pending_input.set(Some(at));
+    }
+
+    /// Forget an input that the area did not take.
+    fn unstamp(&self) {
+        let imp = self.imp();
+        if !imp.stale.get() && imp.tick.borrow().is_none() {
+            imp.pending_input.take();
+            imp.frame_began.take();
         }
     }
 
@@ -358,6 +460,10 @@ impl StavroArea {
         if redraw {
             imp.stale.set(true);
             self.queue_draw();
+        } else if !frames && !imp.stale.get() {
+            // Nothing to show for this input: it opens no frame.
+            imp.pending_input.take();
+            imp.frame_began.take();
         }
         if frames {
             self.ensure_ticking();
@@ -377,6 +483,7 @@ impl StavroArea {
         let id = self.add_tick_callback(|area, _clock| {
             let imp = area.imp();
             imp.counters.borrow_mut().ticks += 1;
+            imp.frame_began.set(Some(imp.frame_began.get().unwrap_or_else(Instant::now)));
             let more = area
                 .with_core(|c| {
                     c.frame(now());
@@ -460,6 +567,7 @@ impl StavroArea {
             #[weak(rename_to = area)]
             self,
             move |g, x, y| {
+                area.stamp(g.current_event_time());
                 let kind = match g.current_event_device().map(|d| d.source()) {
                     Some(gdk::InputSource::Pen) => {
                         // The stylus gesture reports pens with their axes.
@@ -483,6 +591,7 @@ impl StavroArea {
             #[weak(rename_to = area)]
             self,
             move |g, dx, dy| {
+                area.stamp(g.current_event_time());
                 let imp = area.imp();
                 let Some(kind) = imp.drag_kind.get() else { return };
                 let (x, y) = imp.drag_start.get();
@@ -496,6 +605,7 @@ impl StavroArea {
             #[weak(rename_to = area)]
             self,
             move |g, dx, dy| {
+                area.stamp(g.current_event_time());
                 let imp = area.imp();
                 let Some(kind) = imp.drag_kind.take() else { return };
                 let (x, y) = imp.drag_start.get();
@@ -534,6 +644,7 @@ impl StavroArea {
             #[weak(rename_to = area)]
             self,
             move |g, x, y| {
+                area.stamp(g.current_event_time());
                 if !area.has_focus() {
                     area.grab_focus();
                 }
@@ -544,6 +655,7 @@ impl StavroArea {
             #[weak(rename_to = area)]
             self,
             move |g, x, y| {
+                area.stamp(g.current_event_time());
                 // Older samples first, in order (coalesced by the OS).
                 if let Some(log) = g.backlog() {
                     let n = log.len();
@@ -566,6 +678,7 @@ impl StavroArea {
             #[weak(rename_to = area)]
             self,
             move |g, x, y| {
+                area.stamp(g.current_event_time());
                 area.pointer(pen(g, PointerPhase::Up, x, y));
             }
         ));
@@ -583,6 +696,7 @@ impl StavroArea {
             #[weak(rename_to = area)]
             self,
             move |g, scale| {
+                area.stamp(g.current_event_time());
                 let last = area.imp().zoom_last.replace(scale);
                 if last > 0. && scale > 0. && scale != last {
                     let (x, y) = g.bounding_box_center().unwrap_or(area.imp().cursor.get());
@@ -613,6 +727,7 @@ impl StavroArea {
             #[upgrade_or]
             glib::Propagation::Proceed,
             move |c, dx, dy| {
+                area.stamp(c.current_event_time());
                 let ctrl = c
                     .current_event_state()
                     .contains(gdk::ModifierType::CONTROL_MASK);
@@ -656,13 +771,15 @@ impl StavroArea {
             self,
             #[upgrade_or]
             glib::Propagation::Proceed,
-            move |_, keyval, _code, state| {
+            move |c, keyval, _code, state| {
                 let Some(name) = key_name(keyval) else {
                     return glib::Propagation::Proceed;
                 };
+                area.stamp(c.current_event_time());
                 if area.key(&name, Self::modifiers(state)) {
                     glib::Propagation::Stop
                 } else {
+                    area.unstamp();
                     glib::Propagation::Proceed
                 }
             }

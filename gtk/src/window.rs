@@ -19,8 +19,7 @@
 
 use crate::area::StavroArea;
 use gtk::prelude::*;
-use gtk::{gdk, gio, glib};
-use stavro_graphics::Modifiers;
+use gtk::{gio, glib};
 use stavro_graphics_demo::commands::{
     Card, Command, CommandInfo, Group, Kind, Shortcut, ALTERNATE_SHORTCUTS, CATALOG,
 };
@@ -503,14 +502,5 @@ pub fn sync(b: &Built) {
     let pct = format!("{:.0}%", s.zoom_percent);
     if b.zoom_label.text() != pct {
         b.zoom_label.set_text(&pct);
-    }
-}
-
-/// The modifiers of an accelerator, as the area takes them.
-pub fn modifiers(m: gdk::ModifierType) -> Modifiers {
-    Modifiers {
-        shift: m.contains(gdk::ModifierType::SHIFT_MASK),
-        alt: m.contains(gdk::ModifierType::ALT_MASK),
-        command: m.contains(gdk::ModifierType::CONTROL_MASK),
     }
 }

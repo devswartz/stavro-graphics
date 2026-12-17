@@ -13,6 +13,8 @@ mod access;
 #[cfg(target_os = "linux")]
 mod area;
 #[cfg(target_os = "linux")]
+mod parity;
+#[cfg(target_os = "linux")]
 mod smoke;
 #[cfg(target_os = "linux")]
 mod window;
@@ -69,6 +71,7 @@ fn main() -> std::process::ExitCode {
         let smoke_result = smoke_result.clone();
         app.connect_activate(move |app| {
             window::install_accels(app);
+            let started = std::time::Instant::now();
             match window::build(app) {
                 Ok(b) => {
                     b.window.present();
@@ -78,7 +81,7 @@ fn main() -> std::process::ExitCode {
                         // Keep the app alive while the script runs.
                         let hold = app.hold();
                         glib::MainContext::default().spawn_local(async move {
-                            let ok = smoke::run(&app, b, &dir).await;
+                            let ok = smoke::run(&app, b, &dir, started).await;
                             smoke_result.replace(Some(ok));
                             drop(hold);
                             app.quit();
