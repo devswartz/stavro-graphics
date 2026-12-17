@@ -79,6 +79,16 @@ Zoom samples are never merged; only consecutive `resize` lines collapse. `device
 
 The web has no stylus samples yet. A `pointerType == "pen"` mapping to `Event::Stylus` is a natural addition, but nothing requires it in M0.
 
+### The M11 host: drawing areas, toolbar and ARIA mirror
+
+Since M11 the page hosts the demo's shared `DrawingArea` (`demo/src/area.rs`), the same unit the Windows, GTK and Apple hosts embed. `web/src/host.rs` turns input lines into calls on it (pointer samples, keys, catalog commands, focus and accessibility actions), and the area routes each key to the text card, a catalog shortcut or the chart.
+
+- **Several areas.** The page starts with one area and can add more ("New drawing area", "Close drawing area"). Each area has its own canvas, context, input queue and engine in the wasm build. `app.js` sends `@new` and `@close` lines, and once Rust has dropped the area's engine and surface, `disposed()` releases the WebGL context (`WEBGL_lose_context`), the canvas and every listener. All areas share one `FontBook` per thread (`bundled::book()`), because Skia's HarfBuzz face cache would otherwise keep every closed area's fonts alive ([KNOWN-GAPS.md](KNOWN-GAPS.md)).
+- **Toolbar.** The HTML toolbar (`#toolbar`) is built from the engine's command catalog (33 commands), not written by hand. Navigation buttons and a card select, zoom buttons with a zoom `output`, tool and colour radio groups, a width select, toggles, undo and redo. The engine's control state is reflected back after every change (checked, enabled, zoom percent). The toolbar acts on the area that last had focus.
+- **Focus and keys.** Each area is a focusable `role="application"` element; the canvas itself is `aria-hidden`. Keys go to the area only while it has focus, in input order. A toolbar control that has focus keeps its own keys (Enter, Space, arrows in a radio group).
+- **ARIA mirror.** The area's `AccessTree` is mirrored as DOM nodes under the area (headings with levels, paragraphs, the lyric words as buttons that select, the staff as an image with its description, the text card's blocks as multi-line textboxes with their values). A click on a mirror node becomes an `AccessAction` on the engine. The caret and selection are named in the textbox's `aria-description`, because ARIA has no caret for a non-editable DOM node. A polite live region announces changes.
+- **Device pixel ratio.** A `devicePixelRatio` change resizes only the backing store; the logical layout is unchanged.
+
 ## Parity test
 
 `web/src/parity.rs` writes one JSON dump. The native build (`stavro-graphics-web --parity`) produces the **desktop** reference. The wasm build produces the **web** dump, running in headless Chromium through `parity.html` and Playwright (`web/parity/run.mjs`).
@@ -168,6 +178,17 @@ The browser's own print (`window.print()`, Ctrl+P's default) is deliberately not
   - two idle seconds after the suite make a `requestAnimationFrame` request or draw a frame;
   - the page logs an error.
 
+**Native integration (M11, section 14)** runs on both renderers, in a 1100 × 900 CSS px page:
+
+- **Shared check.** `stavro.requestIntegrationCheck()` runs `--integration-check` inside the wasm build (parity, commands, focus routing, accessibility, display change, gestures, 5 + 50 create and dispose cycles, idle; see [M11-ACCEPTANCE.md](M11-ACCEPTANCE.md)). Its report must pass.
+- **Toolbar and keys.** Every toolbar control is named and has the expected role. Tab walks the controls to the area; `+` zooms on the focused area but not on a focused toolbar button; arrows move within the tool group; Enter presses a button. A toolbar click during a pen drag must leave the controls working.
+- **Accessibility.** The ARIA snapshot (`m11-aria-<renderer>.txt`) and the mirror's HTML (`m11-mirror-<renderer>.html`) are saved. Clicking a word in the mirror must select it in the engine. axe-core (`@axe-core/playwright`) fails the run on any serious or critical violation; moderate findings are reported.
+- **Lifecycle.** 5 warm-up and 50 measured cycles of "New drawing area", first frame and close, through the page's own buttons. The run fails unless live areas and canvases return to baseline after every close, the wasm heap grows at most 8 MB between the end of the warm-up and the end of the loop (the growth after cycle 10 is printed as a diagnostic), no "too many WebGL contexts" warning appears, and the first area's canvas is still laid out.
+- **Display change.** devicePixelRatio 2, 1.25 and 1 mid-session must keep the logical size and resize only the backing store.
+- **Frame time and latency.** The area's frame times (min, median, max; no p95 or p99) and the first and steady input latency are recorded. The create and dispose times, frame time and latency are **recorded, not gated**, by section 14; they are judged against [M11-BUDGETS.md](M11-BUDGETS.md) in [M11-ACCEPTANCE.md](M11-ACCEPTANCE.md).
+- **Idle.** Two idle seconds with no `requestAnimationFrame` request and no frame.
+- The report is `m11-web-<renderer>.json`, with a screenshot (`m11-web-<renderer>.png`).
+
 ### Renderer parity (WebGL 2 against the CPU raster)
 
 The layout dump comes from the recorder, so it is the same for both renderers by construction. To check the pixels the two renderers make, `run.mjs` draws the same states on each, reads them back through the test-only `capture` hook and compares them pixel by pixel, at devicePixelRatio 1, 1.25 and 2: the chart, the selected word after the fade, and ink (a pen stroke with rising pressure and a highlighter stroke) at 125%. The canvases share their width; their heights can differ by the header's wrap (the status line names the renderer), so the rows both frames have are compared.
@@ -228,6 +249,7 @@ It uploads two artifacts:
 - **`m8-comparison-web-<sha>-r<attempt>`** (since M8): `m8-text-check-*.json`, `m8-geometry-web-*.json` and the text screenshots.
 - **`m9-comparison-web-<sha>-r<attempt>`** (since M9): the print suite's files from inside the wasm build (`m9-*.pdf`, `m9-*.png`, the page ops, `print-check.json`), `poppler-check.json` from `scripts/validate-print.py` and the print preview screenshots.
 - **`m10-comparison-web-<sha>-r<attempt>`** (since M10): `m10-perf-web-gl.json` and `m10-perf-web-cpu.json`, the performance reports with growth per run, recovery and idle. `scripts/perf-summary.py` prints their budget tables in the run summary.
+- **`m11-comparison-web-<sha>-r<attempt>`** (since M11): `m11-web-gl.json` and `m11-web-cpu.json` (section 14 with the in-wasm integration report), the ARIA snapshots, the mirror HTML, the screenshots and `web-metrics.json`. `scripts/regression-summary.py` adds the regression table to the run summary.
 
 The run summary links both and prints the parity numbers.
 

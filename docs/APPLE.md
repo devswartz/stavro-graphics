@@ -15,7 +15,7 @@ stavro-graphics (portable, forbid unsafe)
                  ├ StavroGraphicsCore   pure Swift: gesture maths, frame pacing
                  ├ StavroGraphicsFFI    generated UniFFI Swift
                  └ StavroGraphicsKit    ChartController, ChartNSView, ChartUIView,
-                                        ChartViewRepresentable, accessibility stub
+                                        ChartViewRepresentable, ChartAccessibility
                     ├ Stavro Graphics M0 (macOS app)             apple/App/macOS
                     └ Stavro Graphics M0 (iPad app)              apple/App/iOS
 ```
@@ -148,7 +148,52 @@ the plist and drop hand-written keys. The iOS plist has `UILaunchScreen`
 (an empty dict), `CFBundleIconName` and an opaque 1024×1024 RGB `AppIcon`
 (`scripts/make-app-icon.py`).
 
-Accessibility is a stub with a plan: [apple/ACCESSIBILITY.md](../apple/ACCESSIBILITY.md).
+### M11: native menus, toolbars, accessibility and windows
+
+Since M11 both apps host the demo's shared `DrawingArea` through the FFI and
+build their controls from its command catalog (33 commands with ids, labels,
+groups, shortcuts and check or radio state, `ChartCommands.swift`), so a menu
+item, a toolbar control and a shortcut give identical state and ops.
+
+macOS:
+
+- **Menus.** File (New Window ⌘N, Close ⌘W, Export PDF… ⇧⌘E, Export Page…,
+  Print… ⌥⌘P), Edit (the catalog's undo, redo and clear, plus Cut, Copy,
+  Paste and Select All for text fields), View, Navigate, Pen and Window.
+  Every catalog command is an item with the catalog's key equivalent, and
+  `validateMenuItem` sets enabled and check state from the engine. ⌘P is
+  the catalog's print preview, so the system print panel takes ⌥⌘P.
+- **Toolbar.** An `NSToolbar` with navigation (previous, next), a card
+  popup, zoom with a percent readout, a tool segment, colour and width
+  popups, and undo and redo. No toolbar control takes first responder, so
+  the chart keeps the keyboard.
+- **Keys.** Plain shortcuts reach the chart only while it is first
+  responder. The text card takes typing and ⌘Z; the open print preview
+  takes its plain keys.
+- **Windows.** ⌘N opens another window with its own engine; ⌘W closes it,
+  and its engine, views and controller are released.
+- **Accessibility.** The area's tree is exposed as `NSAccessibilityElement`s
+  per node: headings, the lyric words as buttons (`AXPress` selects), the
+  staff image with its description, the text blocks as `AXTextArea`s with
+  value and selected range, increment and decrement on the document. See
+  [apple/ACCESSIBILITY.md](../apple/ACCESSIBILITY.md).
+- **`--integration-check [dir]`** (`apple/App/macOS/IntegrationCheck.swift`)
+  drives the app in real `NSWindow`s and writes
+  `m11-integration-macos-app.json`: the FFI's own integration check, 5 + 50
+  window create and close cycles with live counts and physical-footprint
+  growth, three windows at once, menus, toolbar, keys, accessibility, a
+  backing-scale change and live resizes, frame time, latency and idle. It
+  is judged against [M11-BUDGETS.md](M11-BUDGETS.md); results are in
+  [M11-ACCEPTANCE.md](M11-ACCEPTANCE.md).
+
+iPad:
+
+- **Toolbar.** Previous Card, a card menu, Next, the pen controls, and on
+  the right Zoom Out, the zoom percent (tapping it returns to actual size),
+  Zoom (Z), Zoom In, Export PDF, Export Page and Print.
+- **Accessibility.** A flat list of `UIAccessibilityElement`s from the same
+  tree, the root adjustable for zoom. Touch, Pencil, the toolbar and
+  VoiceOver are hands-on rows, pending on Devon's iPad.
 
 ## Building
 
@@ -180,6 +225,8 @@ same thing is not built twice. It does the following, in order:
 7. Runs the demo PDF export.
 8. Builds the iOS Simulator and unsigned iOS device builds.
 9. Uploads the app tar.gz (`Stavro-Graphics-M0-macos-arm64-<sha>-r<attempt>.tar.gz`) and both PDFs.
+10. Runs the M10 performance suite (the demo window and the app through the FFI) and uploads `m10-comparison-macos-arm64-<sha>-r<attempt>`.
+11. Runs the M11 checks: the core's `--integration-check` and `--regression-check`, then the app's own `--integration-check`, and uploads `m11-comparison-macos-<sha>-r<attempt>` (`m11-integration-macos.json`, `regression-macos.json` and `.md`, `app/m11-integration-macos-app.json`) whether or not they pass.
 
 The `testflight` job is **enabled** and **dispatch-only**: it runs only on `workflow_dispatch`, never on push or pull requests (so never with a fork's code). Start a build by hand with `gh workflow run apple.yml -R devswartz/stavro-graphics --ref main`. It does the following:
 

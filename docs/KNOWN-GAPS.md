@@ -46,11 +46,6 @@ Logged, not fixed in M0.
   Hyphenation needs dictionaries per language and a soft-hyphen policy in
   the `TextMeasure` facade. Korean `keep-all` (above) is the same kind of
   policy.
-- **Text focus on the web is learnt one tick late (M8).** `app.js` routes
-  keys to the text card when the engine's last `ink_state` says the card
-  has focus. A key pressed within the same event-loop tick as the click
-  that focused the card can still be read as an ink shortcut. Real typing
-  is far slower; the browser tests wait for the frame.
 - **No on-screen keyboard on iPad (M8).** `ChartUIView` takes hardware
   keyboard presses (`pressesBegan`) but does not adopt `UIKeyInput`, so
   focusing the text card does not bring up the software keyboard. Caret
@@ -61,11 +56,14 @@ Logged, not fixed in M0.
 - **Ctrl+letter is not typed on macOS (M8).** The shared Swift `TextKey`
   rules drop Control combinations (they are Emacs bindings in Cocoa text
   views, which the card does not implement); Cmd is the shortcut modifier.
-- **The paragraph's accessibility role is `Section` (M8).** The FFI maps
-  the demo's `Paragraph` text role to the existing Swift `Section` role, so
-  VoiceOver reads the text but not the caret or the selection. Text
-  accessibility (`UIAccessibilityReadingContent`, `NSAccessibility` text
-  ranges, ARIA on the web) is M11.
+- **Text caret and selection reach only some screen readers (M11).** The
+  rich-text blocks are text inputs on every host, with their value. The caret
+  and selection are native text ranges on macOS (`AXTextArea` value and
+  selected range) and in GTK (`GtkAccessibleText`). On Windows the AccessKit
+  node carries the value only (no UIA `TextPattern` selection). On the web the
+  textbox's `aria-description` names the caret and selection in words, not as
+  a DOM selection. On iPad the element has the value but does not adopt
+  `UIAccessibilityReadingContent` or `UITextInput`.
 - **Selection by long press and handles (M8).** Touch places the caret by
   tap and drags it by starting on the caret; there is no long-press word
   selection, loupe or pair of selection handles yet. Pencil follows the
@@ -92,8 +90,6 @@ Logged, not fixed in M0.
 - **Ink is not printed.** The PDF sheet is built from a fresh chart, so
   Pencil ink and the current zoom/pan are not part of the export; it always
   prints the fixed comparison sheet.
-- **Accessibility is a stub** (see `apple/ACCESSIBILITY.md`): no change
-  notifications or actions, and not yet tried with VoiceOver.
 - **The iPad app target is built only in CI.** Without an iOS platform
   runtime, Xcode 26.3 offers no iOS destination and `actool` refuses the asset
   catalog. Locally the Swift package and the app sources are checked against
@@ -167,3 +163,45 @@ Logged, not fixed in M0.
   already-turned page's back is the page image mirrored, not a separate
   render. The M7 book (`book.rs`) and its `--curl-check` keep the full
   shadow; only the 100-page document uses the cheaper one.
+- **Windows menus are visible to screen readers through MSAA, not UIA
+  (M11).** The native menu bar (muda, a Win32 `HMENU`) does not appear as a
+  UIA `MenuBar` in the window's tree, and UIA sees the open F10 drop-down as
+  an unnamed `Pane` (class `#32768`). AccessKit answers `WM_GETOBJECT` for the
+  UIA root and `OBJID_CLIENT`; `OBJID_MENU` falls through to `DefWindowProc`,
+  so MSAA exposes the menu bar with every menu by name and the drop-down's
+  rows by name. Both MSAA views are judged in CI (`scripts/windows-uia.ps1`),
+  and the UIA gaps are recorded in its report (`screen_reader`). A judged
+  check that the drop-down is a UIA `Menu` with named `MenuItem`s failed in
+  CI (run 49957331633) and was replaced by the two MSAA checks; the UIA gap
+  stays open. NVDA reads
+  MSAA menus; Narrator may announce an unnamed pane. There is no cheap safe
+  fix: it would mean answering `OBJID_MENU` with our own provider. Narrator
+  and NVDA are pending hands-on rows in
+  [M11-ACCEPTANCE.md](M11-ACCEPTANCE.md).
+- **Windows has no toolbar while native menus are on (M11).** With the
+  default `native-menu` feature, the Windows window has a menu bar and a
+  context menu but no toolbar; the drawn tool strip is shown only in a build
+  without native menus. Every toolbar command is in the menus with its
+  shortcut.
+- **Hosts must share one FontBook per thread (M11).** Skia's HarfBuzz face
+  cache (`gHBFaceCache`, 100 entries) keeps typefaces alive, and
+  `purge_all_caches` does not clear it, so loading the bundled fonts per area
+  grew the web heap 17.56 MB over the create/dispose loop (87.56 →
+  105.12 MB). `bundled::book()` now loads them once per thread, which fixes
+  this. The Apple FFI runs one engine thread per window, so it still loads
+  one book per window. Its memory row passes, but a host that makes many
+  threads, each loading its own fonts, would grow.
+- **GTK presentation dominates frame time under llvmpipe (M11).** On the CI
+  runner (no GPU, Mesa llvmpipe), GSK's upload and presentation of the
+  area's frame costs more than Stavro's own render, most of all at
+  `GDK_SCALE=2`. The judged GTK rows and their causes are in
+  [M11-ACCEPTANCE.md](M11-ACCEPTANCE.md). A real GPU is a pending hands-on
+  row.
+- **The area renders on the CPU in every native host (M11).** GTK uploads
+  each frame as a texture, Windows presents through softbuffer, and the
+  Apple hosts set a CPU image on the layer. Only WebGL draws on the GPU.
+- **The web page has two moderate axe findings (M11).** axe-core reports
+  `landmark-one-main` (the page has no `main` landmark) and `region` (content
+  outside a landmark), one node each, on both renderers. Section 14 fails only
+  on serious or critical findings; these two are page structure around the
+  drawing area, not the area's mirror.
