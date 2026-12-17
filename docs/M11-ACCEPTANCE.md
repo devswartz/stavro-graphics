@@ -2,37 +2,71 @@
 
 This file covers roadmap M11, "Native integration" ([ROADMAP.md](ROADMAP.md)). The budgets were committed before any measuring code existed ([M11-BUDGETS.md](M11-BUDGETS.md), commit 0b659a7) and were not changed afterwards. A milestone is complete only when **all four targets pass**.
 
-**Result: M11 does not pass yet.** Windows, macOS and both web renderers pass every judged row they measure, but the web GL area's frame p95 and p99 are not measured by section 14 yet (below). Linux fails one row: the GTK host's frame median at `GDK_SCALE=2` on llvmpipe (32.0 ms against 25), an honest FAIL with its p95 and p99 within budget. Every other Linux row passes. The hands-on rows are pending.
+**Result: M11 does not pass.** Measured on `b0c925c`, one commit, with every CI run on it:
 
-**Revision under test:** `6fb69d6`, the combined M11 tree: the native application integration branch with the Windows shell (winit, native menus, AccessKit and the UIA test) and the web fix for the per-area heap growth merged in. The next commit fills in this file's results and changes no code.
+| Target | Result | Run |
+| --- | --- | --- |
+| Windows | **PASS** (every judged row) | desktop 49971219716, Windows job |
+| Linux | **FAIL**: the GTK host at `GDK_SCALE=2` on llvmpipe misses 4 figures in 3 rows. Frame median **25.41** (≤ 25) and p95 **58.63** (≤ 50); first-input latency max **107.98** (≤ 100); warm create median **184.21** (≤ 150). Every other Linux row passes, including the core, the regression, the AT-SPI walk and the whole GTK smoke at scale 1 | desktop 49971219716, Linux job |
+| macOS | **PASS** (every judged row) | apple 49971219730 |
+| Web GL | **PASS** (every judged row, frame p95 and p99 now measured) | web 49971219718 |
+| Web CPU | **PASS** (every judged row) | web 49971219718 |
+| iPad (extra) | simulator and device builds **pass**; hands-on rows pending | apple 49971219730 |
 
-**CI runs (this revision), all on hosted runners:**
-- Desktop (Windows and Linux): run 49962749582, **failure**. Windows passed every step. Linux passed every M0–M10 step, the headless core's `--integration-check`, `--regression-check` and the AT-SPI walk. It failed only the judged GTK smoke, then on an empty Mesa shader cache: create at scale 1, and frame time and steady input latency at `GDK_SCALE=2`. Those GTK figures are superseded by run 49964550573 (next line).
-- Web (WebGL 2 and CPU): run 49962749642, success. Parity sections 1–14 passed on both renderers. The M10 WebGL 2 frame median was 13.1 ms (budget 16).
-- **Linux GTK rows: desktop run 49964550573 at `7d441f8`**, the GTK performance work, now merged into this tree. That run's only failing step is the judged GTK smoke at `GDK_SCALE=2`, on its frame median. Every Linux GTK figure in this file is from it; the GTK smoke figures of run 49962749582 are superseded.
-- Apple (macOS demo and app, iPad build): run 49962749550, **success**: the macOS demo's M0–M10 steps, the core's `--integration-check` and `--regression-check`, the AppKit app's own `--integration-check` and the iPad simulator and device builds all passed. TestFlight was not dispatched.
+The hands-on rows below are pending.
+
+**Revision under test:** `b0c925c`. This is the combined M11 tree (`6fb69d6` and the GTK performance work `7d441f8`), with:
+- section 14's frame percentiles (`a17b278`);
+- main at `5b27748` merged in. The merge brings the M10 flake fixes: the overdraw cuts in `demo/src/doc.rs` and `skia/src/gl.rs`, M10 departure 15 (macOS growth) in `demo/src/perf_check.rs`, and the **Runner CPU** line in `scripts/perf-summary.py`.
+
+The next commit fills in this file's results and changes no code.
+
+**CI runs on `b0c925c`.** All three were triggered by the push and run on hosted runners. None was rerun.
+
+| Run | Workflow | Conclusion | Runner CPU (the summary's **Runner CPU** line) |
+| --- | --- | --- | --- |
+| 49971219716 | Desktop (Windows and Linux) | **failure**: Windows passed every step. Linux failed one step, "M11 integration, regression, GTK host and AT-SPI checks", on the GTK smoke at scale 2. Every M0–M10 step passed. | Windows: AMD EPYC 9V45, 4 logical cores. Linux: AMD EPYC 7763, 4 logical cores |
+| 49971219718 | Web (WebGL 2 and CPU) | success: sections 1–14 on both renderers | AMD EPYC 9V74, 4 logical cores |
+| 49971219730 | Apple (macOS demo and app, iPad build) | success: the macOS demo's M0–M10 steps; the core's `--integration-check` and `--regression-check`; the AppKit app's own `--integration-check`; the iPad simulator and device builds. TestFlight was not dispatched. | Apple M1 (Virtual), 3 logical cores |
+
+Runs 49970079277, 49970079726 and 49970079664 (on `61be586`, before the main merge) were superseded before completion.
 
 **Web GL frame median (M10 budget 16 ms) in every combined-tree web run:**
 
-| Run | Revision | M10 WebGL 2 frame median | Result |
-| --- | --- | --- | --- |
-| 49962749642 | 6fb69d6 | 13.1 ms | pass |
+| Run | Revision | M10 WebGL 2 frame median | Runner CPU | Result |
+| --- | --- | --- | --- | --- |
+| 49960194019 | f1672f2 (Windows shell branch) | 16.7 ms | AMD EPYC 7763 | **FAIL** |
+| 49962749642 | 6fb69d6 | 13.1 ms | Intel Xeon 6975P-C | pass |
+| 49966130707, attempt 1 | a17b278 | 16.7 ms | AMD EPYC 7763 | **FAIL** |
+| 49966130707, attempt 2 | a17b278 | 12.9 ms | Intel Xeon 6975P-C | pass |
+| **49971219718** | **b0c925c** (measured) | **11.6 ms** | AMD EPYC 9V74 | **pass** |
 
-The same median missed on a branch run of the Windows shell before the combined tree: 16.7 ms in web run 49960194019 (f1672f2), a FAIL on that run. Across M10 and M11 runs the median has measured 13.1 to 16.7 ms on SwiftShader. That is a run-to-run spread of 3.6 ms, against a 16 ms budget. This is recorded, not waived: a run over 16 ms is a fail.
+Across these runs the median spans 11.6 to 16.7 ms on SwiftShader, a spread of 5.1 ms against a 16 ms budget. Both misses were on an AMD EPYC 7763. Attempt 2 of 49966130707 was a rerun on a branch run, not on the measured commit; it does not cancel attempt 1, which stays a FAIL. The measured commit includes main's two overdraw cuts. M10-ACCEPTANCE ("Two flaky misses on 56b5e46") shows that the cuts lowered the median on every SKU measured again, the 7763 from 16.6 to 15.1 ms. This run drew an EPYC 9V74, so the cuts have not yet been measured on the 7763 in an M11 run. A run over 16 ms is a fail; nothing here is waived ([KNOWN-GAPS.md](KNOWN-GAPS.md), runner-SKU risk).
 
 Earlier runs on the M11 code, and what changed after them:
-- **Windows growth, f075c97.** Desktop run 49945610628 measured **144 MB** of RSS growth over the 50 Windows shell cycles (Linux 0). Every cycle ran inside one winit callback, so Windows never pumped the destroyed windows' messages, and their teardown (about one client-sized frame each) never ran. bf6a1c4 opens each area in one event-loop turn and closes it in the next (departure 16). Windows has measured between −2.82 and +4.27 MB since.
+- **Windows growth, f075c97.** Desktop run 49945610628 measured **144 MB** of RSS growth over the 50 Windows shell cycles (Linux 0). Every cycle ran inside one winit callback, so Windows never pumped the destroyed windows' messages, and their teardown (about one client-sized frame each) never ran. bf6a1c4 opens each area in one event-loop turn and closes it in the next (departure 16). Windows shell growth has measured between −2.82 and +4.27 MB since.
 - **Windows UIA hang, bf6a1c4.** Desktop run 49947785324 hung for 30 minutes after the word check. `SendKeys.SendWait` waits for the foreground window to take the key, and the decoy form lived on the script's own thread, which did not pump messages. d7c7a0a moves the decoy into its own process, with a 5-minute watchdog and a timeout per step (departure 19).
-- **Windows UIA menu check, 0ab4ba7.** Desktop run 49957331633 added a judged check: "screen reader: the F10 drop-down is a UIA Menu with named MenuItems". It **failed**: UIA sees the drop-down as an unnamed `Pane` (class `#32768`), and the window's UIA tree has no `MenuBar`. The check was replaced, not dropped silently. 2f330c9 judges what a screen reader gets through MSAA, the menu bar (`OBJID_MENU`) with every menu by name, and f1672f2 adds the F10 drop-down (`MENUPOPUP`) with its rows by name. The UIA gaps stay open, are recorded in the report's `screen_reader` block (`gap_uia_menu_bar`, `gap_uia_dropdown_items`), and are in [KNOWN-GAPS.md](KNOWN-GAPS.md). The UIA script has run 13 checks (590ee94, run 49956498796), then 14 (0ab4ba7 with the failing check; 18fc499, run 49958021068, with the MSAA menu bar instead), then **15** (f1672f2 and this revision). A sixteenth, "script ran to the end", is written only when the script throws.
+- **Windows UIA menu check, 0ab4ba7.** Desktop run 49957331633 added a judged check: "screen reader: the F10 drop-down is a UIA Menu with named MenuItems".
+  - **It failed.** UIA sees the drop-down as an unnamed `Pane` (class `#32768`), and the window's UIA tree has no `MenuBar`.
+  - **It was replaced, not dropped silently.** 2f330c9 judges what a screen reader gets through MSAA: the menu bar (`OBJID_MENU`) with every menu by name. f1672f2 adds the F10 drop-down (`MENUPOPUP`) with its rows by name.
+  - **The UIA gaps stay open.** They are recorded in the report's `screen_reader` block (`gap_uia_menu_bar`, `gap_uia_dropdown_items`) and in [KNOWN-GAPS.md](KNOWN-GAPS.md).
+  - **Check count.** The UIA script has run 13 checks (590ee94, run 49956498796), then 14 (0ab4ba7 with the failing check; 18fc499, run 49958021068, with the MSAA menu bar instead), then **15** (f1672f2 and this revision). A sixteenth, "script ran to the end", is written only when the script throws.
 - **Web heap growth.** The web host built a new `FontBook` for each area. Skia's HarfBuzz face cache (100 faces, not cleared by `purge_all_caches`) kept every closed area's fonts, so the wasm heap grew **17.56 MB** over the loop (87.56 → 105.12 MB), a FAIL. 6f74f29 loads the bundled fonts once per thread (departure 21). Section 14 now measures 0 MB on both renderers. 2281a8e keeps the judged row at the budget as written. The growth after cycle 10 is reported beside it as a diagnostic only (departure 20).
-- **The GTK host under llvmpipe.** 3db662e, 988eea8 and 5c8273d measure frame time as M10 defines it and split each number into Stavro's own work and GTK/GSK. They upload frames premultiplied and run an unjudged Cairo-renderer smoke beside the judged default. On `6fb69d6` (run 49962749582) the GTK smoke failed cold create at scale 1 (980.8 ms, an empty Mesa shader cache), and frame median 27.14 and steady latency 36.45 ms at scale 2. The GTK performance work then:
+- **Web section 14 frame percentiles, a17b278.** Until then section 14 reported the area's frame time as min, median and max only, so the web GL area's p95 and p99 were **not measured** on `6fb69d6`: its max, 143.7 ms, is over the p99 budget. a17b278 computes median, p95 and p99 by nearest rank and judges them against the M10 web budgets. A missing reading fails. In the branch run the values were GL 3 / 10.2 / 74 and CPU 21.2 / 40.3 / 115 ms.
+- **The GTK host under llvmpipe.** 3db662e, 988eea8 and 5c8273d measure frame time as M10 defines it and split each number into Stavro's own work and GTK/GSK. They upload frames premultiplied and run an unjudged Cairo-renderer smoke beside the judged default. On `6fb69d6` (run 49962749582) the GTK smoke failed cold create at scale 1 (980.8 ms, an empty Mesa shader cache), and frame median 27.14 and steady latency 36.45 ms at scale 2. The GTK performance work (`7d441f8`) then:
   - presents the area in 256 px tiles and uploads only the changed tiles, or one texture when every tile changed (adaptive);
   - judges the first create on a Mesa shader cache filled by a prior launch (departure 22);
   - samples memory after the host's own window has drawn (departure 29).
 
-  Before tiling (run 49952273666) the scale-2 frame was 37.1 / 50.4 / 127.8 ms. Tiling alone pushed the scale-2 warm create to 152.8–156.2 ms (FAIL); the adaptive one-texture policy brought it back. In run 49961775940 the scale-2 frame median was 26.3 ms; in the final run, 49964550573, it is 32.0 ms.
+  Before tiling (run 49952273666) the scale-2 frame was 37.1 / 50.4 / 127.8 ms. Tiling alone pushed the scale-2 warm create to 152.8–156.2 ms (FAIL); the adaptive one-texture policy brought it back. The scale-2 frame median was 26.3 ms in run 49961775940 and 32.04 ms in run 49964550573 (`7d441f8`, on an Intel Xeon 6975P-C). It is 25.41 ms on the measured commit. "The GTK rows" below compares the last two.
 
-Cell values: **pass** (ran in CI on that target and met the budget), **FAIL** (ran and missed), **pending** (needs Devon's hardware), **n/a** (no such path), **not measured** (the check exists but does not compute that figure).
+Cell values:
+- **pass**: ran in CI on that target and met the budget.
+- **FAIL**: ran and missed.
+- **pending**: needs Devon's hardware.
+- **n/a**: no such path.
+
+Every judged figure on `b0c925c` is measured; no cell is "not measured".
 
 ## What is under test
 
@@ -75,73 +109,109 @@ The hosted runners of [M10-ACCEPTANCE.md](M10-ACCEPTANCE.md): `windows-2025`, `u
 
 ## Budgets against measurements
 
-All times in ms. Budgets in brackets.
+All times in ms. Budgets in brackets. Every figure is from the runs on `b0c925c` listed above.
 
 ### Create → first frame and dispose (50 measured cycles after 5 warm-up)
 
 | Target | Cold | Warm median / p95 (max) | Dispose median / p95 (max) | Result |
 | --- | --- | --- | --- | --- |
-| Windows shell (WS) | 110.5 (≤ 500) | 47.5 / 50.2 (≤ 150 / 250; max 52.9) | 0.99 / 2.12 (≤ 20 / 50; max 2.45) | pass |
-| Windows core (I) | 57.6 | 30.6 / 34.6 | 0.83 / 1.21 | pass |
-| Linux GTK, scale 1 (G) | first create, Mesa cache filled by a prior launch: 221.7 (≤ 500; departure 22). Empty cache: **1518** (FAIL on a fresh llvmpipe cache, reported, not judged) | 113.4 / 122.7 (≤ 150 / 250; max 128.8) | 5.89 / 6.56 (≤ 20 / 50; max 6.57) | pass |
-| Linux GTK, scale 2 (G) | first create, cache filled: 265.0 (≤ 500) | 140.1 / 154.0 (≤ 150 / 250; max 162.6) | 6.90 / 7.38 (≤ 20 / 50; max 7.50) | pass |
-| Linux core (I) | 21.7 | 12.2 / 12.8 (max 13.0) | 0.35 / 0.37 | pass |
-| macOS app (M) | 244.5 (≤ 600) | 70.4 / 87.0 (≤ 200 / 300) | 9.9 / 18.3 (≤ 20 / 50) | pass |
-| macOS FFI engine (M) | 52.6 | 34.8 / 42.9 | 0.44 / 0.70 | pass |
-| macOS core (I) | 43.0 | 13.2 / 17.7 (max 19.2) | 0.15 / 0.25 (max 0.34) | pass |
-| Web GL page (W) | not measured | 64 / max 88 (≤ 300 / 500) | 43 / max 61 (≤ 50 / 100) | pass |
-| Web GL core in wasm (I) | 53 (≤ 1000) | 32.4 / 33.7 | 0.1 / 0.2 | pass |
-| Web CPU page (W) | not measured | 44 / max 110 (≤ 400 / 600) | 43 / max 78 (≤ 50 / 100) | pass |
-| Web CPU core in wasm (I) | 40.8 (≤ 1000) | 32.1 / 32.9 | 0.1 / 0.2 | pass |
+| Windows shell (WS) | 77.6 (≤ 500) | 36.37 / 39.70 (≤ 150 / 250; max 41.42) | 0.90 / 1.35 (≤ 20 / 50; max 2.62) | pass |
+| Windows core (I) | 41.29 | 23.02 / 29.85 (max 43.63) | 0.64 / 0.81 | pass |
+| Linux GTK, scale 1 (G) | first create, Mesa cache filled by a prior launch: 312.9 (≤ 500; departure 22). Empty cache: **2022.1** (FAIL on a fresh llvmpipe cache, reported, not judged) | 138.39 / 151.42 (≤ 150 / 250; max 158.71) | 6.05 / 6.85 (≤ 20 / 50; max 7.56) | pass |
+| Linux GTK, scale 2 (G) | first create, cache filled: 358.5 (≤ 500) | **184.21** / 193.29 (≤ 150 / 250; max 207.15) | 6.66 / 7.38 (≤ 20 / 50; max 8.30) | **FAIL** (warm median); p95, cold and dispose pass |
+| Linux core (I) | 33.66 | 20.65 / 21.19 (max 21.33) | 0.51 / 0.57 (max 0.60) | pass |
+| macOS app (M) | 328.83 (≤ 600) | 88.33 / 106.6 (≤ 200 / 300) | 11.34 / 18.65 (≤ 20 / 50) | pass |
+| macOS FFI engine (M) | 53.08 | 39.16 / 50.06 | 0.47 / 0.96 | pass |
+| macOS core (I) | 32.50 | 15.03 / 17.12 (max 18.29) | 0.19 / 0.27 (max 0.29) | pass |
+| Web GL page (W) | n/a (see below) | 74 / max 95 (≤ 300 / 500) | 47 / max 68 (≤ 50 / 100) | pass |
+| Web GL core in wasm (I) | 59 (≤ 1000) | 34 / 35.2 | 0.1 / 0.2 | pass |
+| Web CPU page (W) | n/a (see below) | 61 / max 143 (≤ 400 / 600) | 38 / max 83 (≤ 50 / 100) | pass |
+| Web CPU core in wasm (I) | 43.4 (≤ 1000) | 33 / 33.9 | 0.1 / 0.1 | pass |
 
-Section 14 times the page's own cycle with the browser clock: creating an area until its first frame is counted, and closing it until the live count is back. It reports the median and max, not p95. A max within the p95 budget bounds the p95. The page's first area is created at load, so the page has no separate cold figure. The judged cold create is the core's in the wasm build.
+Section 14 times the page's own cycle with the browser clock. It counts from creating an area until its first frame, and from closing it until the live count is back. It reports the median and max, not p95. A max within the p95 budget bounds the p95. The page's first area is created at load, so the page has no separate cold figure. The judged cold create is the core's in the wasm build.
+
+The scale-2 warm create split at the median, by phase:
+
+| Run (revision, runner CPU) | Warm median | GTK window and widgets | Area construct | First render | Realize | GTK present, layout and GSK (rest) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 49964550573 (`7d441f8`, Intel Xeon 6975P-C) | 140.09 (pass) | 10.51 | 14.84 | 8.68 | 10.28 | 95.3 |
+| 49971219716 (`b0c925c`, AMD EPYC 7763) | **184.21** | 24.59 | 18.28 | 8.77 | 13.20 | 117.91 |
 
 ### Live resources, growth and idle
 
 | Target | Live after every dispose | Growth over 50 cycles (≤ 8 MB) | Idle: frames in 2 s at rest (0) | Result |
 | --- | --- | --- | --- | --- |
-| Windows | back to baseline after every dispose, 0 leaks (WS); core areas, surfaces, offscreens, cache entries and bytes 0 → 0 (I) | RSS −2.82 MB (63.84 → 61.03, one cycle per event-loop turn); core +0.66 MB | 0 frames, 0 OS repaints | pass |
-| Linux | GTK: 55 cycles, 0 mismatches at both scales (G); core 0 → 0 (I) | GTK RSS 0.0 MB at both scales (445.26 → 445.26 and 505.08 → 505.08; sampling in departure 29); core −3.32 MB | 0 renders, 0 ticks, 0 window paints, with 68 access nodes attached | pass |
-| macOS | app: FFI engines, workers, surfaces, areas and cache, plus views, controllers and windows, 0 → 0, 0 count misses over 55 cycles; three windows have three independent engines and all are released on close; core 0 → 0 (I) | physical footprint −41.3 MB (87.2 → 45.9; the process's total memory rose 24.0 MB, not the judged metric); Core Animation +0 MB (guard ≤ 0.25); core −1.6 MB | 0 frames, 0 ticks | pass |
+| Windows | back to baseline after every dispose, 0 leaks (WS); core areas, surfaces, offscreens, cache entries and bytes 0 → 0 (I) | shell RSS +0.46 MB (63.18 → 63.63, one cycle per event-loop turn); core **+7.47 MB** (27.59 → 35.07; within 8, with 0.53 MB to spare) | 0 frames, 0 OS repaints | pass |
+| Linux | GTK: 55 cycles, 0 mismatches at both scales (G); core 0 → 0 (I) | GTK RSS 0.0 MB at both scales (463.07 → 463.07 and 492.81 → 492.81; sampling in departure 29); core −3.32 MB | 0 renders, 0 ticks, 0 window paints, with 68 access nodes attached | pass |
+| macOS | app: FFI engines, workers, surfaces, areas and cache, plus views, controllers and windows, 0 → 0, 0 count misses over 55 cycles; three windows have three independent engines and all are released on close; core 0 → 0 (I) | judged growth **2.49 MB** under M10 departure 15 (`phys_footprint − MALLOC_MEDIUM dirty`, plus any rise in allocated malloc bytes; computed by `perf_check::memory_growth`, which the app's check calls, so the main merge applies it here too). Raw physical footprint −30.9 MB and the process's total memory +8.92 MB are reported, not judged. Core Animation +0 MB (flat at 1.2; guard ≤ 0.25). Core +0.90 MB | 0 frames, 0 ticks | pass |
 | Web GL | live areas and canvases back to 1 and 1; WebGL contexts 1 → 1, 55 lost on dispose; 0 "too many contexts" warnings | wasm heap +0 MB (88 MB flat; after cycle 10, −0.44 MB, diagnostic) | 0 `requestAnimationFrame` requests, 0 frames | pass |
 | Web CPU | live areas and canvases back to 1 and 1 | wasm heap +0 MB (88 MB flat) | 0 requests, 0 frames | pass |
+
+The Windows core growth was +0.66 MB on `6fb69d6` and is +7.47 MB here. It passes, but close to the budget. One run does not show whether this is a trend.
 
 ### Frame time and input latency of an embedded area (M10 budgets unchanged)
 
 | Target | Frame median / p95 / p99 (max) | Input latency first / steady median | Result |
 | --- | --- | --- | --- |
-| Windows shell (WS) | 3.36 / 7.57 / 8.27 (≤ 25 / 50 / 100; max 10.05, 300 frames) | 4.09 / 3.12 (≤ 100 / 33; 47 samples) | pass |
-| Linux GTK, scale 1 (G) | 9.44 / 15.49 / 54.99 (≤ 25 / 50 / 100; max 164.2, 534 frames at 990 × 620 px) | first max 24.98 / steady 15.93 (≤ 100 / 33; p95 27.68) | pass |
-| Linux GTK, scale 2 (G) | **32.04** / 49.51 / 79.57 (≤ 25 / 50 / 100; max 129.9, 356 frames at 1980 × 1240 px) | first max 88.08 / steady 18.15 (≤ 100 / 33; p95 61.93) | **FAIL** (frame median); p95, p99 and latency pass |
-| macOS app (M) | 8.26 / 16.81 / 30.12 (≤ 33 / 66 / 120; 66 frames at backing scale 1) | 16.73 / 9.14 (≤ 120 / 50; 40 samples) | pass |
-| Web GL (W) | 3.7 / not measured / not measured (≤ 16 / 50 / 100; max 143.7, 116 frames) | 17.3 / 2.8 (≤ 150 / 33; 35 samples, max 23.6) | median and latency pass; p95 and p99 **not measured** |
-| Web CPU (W) | 21.1 / not measured / not measured (≤ 120 / 200 / 300; max 116.3, 89 frames) | 34.7 / 28.9 (≤ 300 / 150; 34 samples, max 62.6) | pass (the max is within the p95 budget) |
+| Windows shell (WS) | 2.05 / 5.03 / 5.77 (≤ 25 / 50 / 100; max 7.25, 302 frames) | 2.17 / 1.90 (≤ 100 / 33; 47 samples) | pass |
+| Linux GTK, scale 1 (G) | 11.86 / 19.48 / 93.55 (≤ 25 / 50 / 100; max 260.55, 529 frames at 990 × 620 px) | first max 34.59 / steady 17.14 (≤ 100 / 33; p95 31.20) | pass |
+| Linux GTK, scale 2 (G) | **25.41** / **58.63** / 91.97 (≤ 25 / 50 / 100; max 169.02, 323 frames at 1980 × 1240 px) | first max **107.98** / steady 28.66 (≤ 100 / 33; p95 85.07, 114 samples) | **FAIL** (frame median, frame p95, first-input latency); p99 and steady latency pass |
+| macOS app (M) | 13.97 / 23.1 / 24.63 (≤ 33 / 66 / 120; 66 frames at backing scale 1) | 14.41 / 16.18 (≤ 120 / 50; 40 samples) | pass |
+| Web GL (W) | 3.5 / 8.4 / 87.7 (≤ 16 / 50 / 100; max 163.9, 118 frames) | 17.8 / 2.2 (≤ 150 / 33; 35 samples, max 17.5) | pass |
+| Web CPU (W) | 20.7 / 45.1 / 100.7 (≤ 120 / 200 / 300; max 100.7, 87 frames) | 34.8 / 24.7 (≤ 300 / 150; 34 samples, max 44.6) | pass |
 
-Section 14 reports frame times as min, median and max only. On web CPU the max is within the p95 budget, so every percentile passes. On web GL the max (143.7 ms, one slow frame among 116) is over the p99 budget of 100, so the area's p95 and p99 cannot be bounded from the report. They are **not measured**, not passed. The M10 suite on the same page and build measured 13.1 / 20.3 / 24.5 ms on WebGL 2 and 71.6 / 101.9 / 136.5 ms on the CPU, all within budget, but that is the 100-page document, not the embedded area.
+Section 14 reports the web area's frame median, p95 and p99 by nearest rank (a17b278), judged against the M10 web budgets. A missing reading fails.
 
-The M10 suite on this revision, for reference (frame median / p95 / p99; first-input p95 and steady median), all passing:
-- Windows 13.51 / 18.85 / 21.86; 22.27 and 10.15.
-- Linux 7.04 / 9.60 / 11.62; 11.74 and 5.61.
-- Web GL 13.1 / 20.3 / 24.5; 30.6 and 8.8.
-- Web CPU 71.6 / 101.9 / 136.5; 122 and 65.8.
-- macOS demo 10.79 / 15.94 / 21.57; 26.16 and 9.23. macOS app 12.39 / 18.97 / 25.19; 22.54 and 11.81.
+The M10 suite on this revision, for reference, all passing. Figures are frame median / p95 / p99, then first-input p95 and steady median. The CPU of each runner is the summary's **Runner CPU** line (M10-ACCEPTANCE, "Two flaky misses on 56b5e46"):
+- Windows (AMD EPYC 9V45): 8.48 / 12.81 / 15.4; 15.23 and 6.46.
+- Linux (AMD EPYC 7763): 10.76 / 15.17 / 17.54; 17.16 and 8.42.
+- Web GL (AMD EPYC 9V74): 11.6 / 19.9 / 26.2; 29.6 and 7.4.
+- Web CPU (AMD EPYC 9V74): 64.9 / 98.7 / 135.4; 108.2 and 58.5.
+- macOS (Apple M1, virtual): demo 10.49 / 16.44 / 20.94, 18.3 and 8.49; app 12.67 / 19.37 / 25.34, 23.28 and 10.93.
 
 ### The GTK rows: where the time goes
 
-On the CI runner GTK renders with GSK's GL renderer on Mesa llvmpipe, which is the CPU. At `GDK_SCALE=2` the area is 1980 × 1240 device pixels. The smoke splits each frame at the median (run 49964550573):
+On the CI runner GTK renders with GSK's GL renderer on Mesa llvmpipe, which is the CPU. At `GDK_SCALE=2` the area is 1980 × 1240 device pixels. The smoke splits each frame into Stavro's own work (render, tile diff and texture upload) and the rest (GTK and GSK). The two tables below compare the measured run with the last run before the main merge, row by row. Values are from each run's `m11-gtk-linux.json`.
 
-| Scale | Frame median | Stavro's own work | GTK and GSK | Textures per render (median) |
+Frame time at scale 2 (median / p95 / p99):
+
+| Run (revision, runner CPU) | Frame | Stavro's own work | GTK and GSK | Engine render median | Textures per render (median) |
+| --- | --- | --- | --- | --- | --- |
+| 49964550573 (`7d441f8`, Intel Xeon 6975P-C, 4 cores) | **32.04** / 49.51 / 79.57 (max 129.87, 356 frames) | 8.05 / 15.87 / 35.39 | 19.75 / 33.54 / 49.2 | 6.84 | 2 of 40 tiles |
+| 49971219716 (`b0c925c`, AMD EPYC 7763, 4 cores) | **25.41** / **58.63** / 91.97 (max 169.02, 323 frames) | 8.69 / 17.99 / 37.04 | 15.16 / 41.69 / 60.37 | 7.60 (tile diff and textures 0.94) | 2 (3 of 40 tiles changed) |
+
+Input latency at scale 2:
+
+| Run | First max (≤ 100) | First: own median, rest p95 | Steady median (≤ 33) | Steady: own, rest |
 | --- | --- | --- | --- | --- |
-| 1 | 9.44 | 2.39 (render 2.07, tile diff and textures 0.21) | 6.88 | 1 |
-| 2 | 32.04 | 8.05 (render 6.84, tile diff and textures 1.16) | 19.75 | 2 of 40 tiles |
+| 49964550573 (`7d441f8`) | 88.08 | 12.08, 77.83 | 18.15 | 6.83, 11.37 |
+| 49971219716 (`b0c925c`) | **107.98** | 13.40, 97.44 | 28.66 (p95 85.07) | 8.47, 19.74 |
 
-GSK redraws for about 20 ms per frame at scale 2 even when no texture is uploaded, so cutting uploads cannot bring the median under 25 ms on this runner. Earlier figures for the scale-2 median:
-- run 49961775940: 26.3 ms (Stavro 5.0, GSK 21.1);
-- run 49952273666, before tiling: 37.1 / 50.4 / 127.8 ms.
+Scale 1, both runs passing: the frame was 9.44 / 15.49 / 54.99 (own 2.39, GSK 6.88) on `7d441f8` and 11.86 / 19.48 / 93.55 (own 3.08, GSK 8.68) on `b0c925c`.
 
-**This is an honest FAIL.** The budget and its definition are unchanged. A real GPU is a pending hands-on row.
+**What the merge changed on the GTK path: nothing in the timed code.** `git diff 7d441f8 b0c925c` outside docs and scripts touches three files:
+- `demo/src/doc.rs`: the M10 overdraw cut in the 100-page document. The GTK smoke times the Chart card (pen strokes, wheel and Ctrl+wheel zoom, word clicks) and never opens the Document card.
+- `demo/src/perf_check.rs`: M10 departure 15 and the CPU line, in the M10 suite.
+- `skia/src/gl.rs`: the Ganesh path. The GTK host draws with the CPU raster.
 
-**The Cairo renderer is not a reliable fix.** The unjudged Cairo-renderer smoke (departure 23) measured a scale-2 frame median of 17.9, 25.0 and 27.6 ms in runs 49961775940, 49964135659 and 49964550573. Its steady latency was 32.9 and 35.2 ms in the last two, against a budget of 33.
+The GTK parity rows give the same 40 ops on both revisions.
+
+**What rose, as far as the data shows:**
+- **Own time.** Stavro's own work rose slightly, by 8% at the median (8.05 → 8.69) and 13% at p95 (15.87 → 17.99).
+- **GTK and GSK time.** GTK/GSK fell at the median (19.75 → 15.16) but rose in the tail: p95 33.54 → 41.69, p99 49.2 → 60.37. The frame p95 miss and the first-input miss are mostly in the GTK/GSK share: on first input, own time went 12.08 → 13.40 at the median and the rest went 77.83 → 97.44 at p95.
+- **Warm create.** It rose mostly in GTK present, layout and GSK (95.3 → 117.91) and in the GTK window and widgets (10.51 → 24.59). Area construction rose 14.84 → 18.28.
+
+**Runner evidence.** The two runs drew different CPUs: an Intel Xeon 6975P-C before, an AMD EPYC 7763 now, both with 4 logical cores. On the 7763, code paths the merge did not change were also slower:
+- the Linux core's warm create median: 20.65 ms, against 14.53 on `7d441f8` and 12.2 on `6fb69d6`;
+- its cold create: 33.66 ms, against 25.16 on `7d441f8`;
+- the GTK frame at scale 1: median 11.86 against 9.44, with own work 3.08 against 2.39;
+- the unjudged empty-cache GTK create: 2022.1 ms against 1518.
+
+The EPYC 7763 is the SKU behind both web GL misses in the table above. The data are consistent with a slower runner. They do not prove it: the two runs differ in both the CPU and the merged code, and no run of `b0c925c` on a Xeon 6975P-C exists. No job was rerun to get one, because a measured number is never rerun for a pass.
+
+**This is an honest FAIL, and the cause does not change it.** The budgets and their definitions are unchanged. A real GPU is a pending hands-on row.
+
+**The Cairo renderer is not a reliable fix.** The unjudged Cairo-renderer smoke (departure 23) measured these scale-2 frame medians: 17.9, 25.0 and 27.6 ms in runs 49961775940, 49964135659 and 49964550573, and 31.79 ms on `b0c925c` (p95 49.36, p99 86.95). Its steady latency was 32.9 and 35.2 ms in the two runs before, and **40.77 ms** on `b0c925c`, against a budget of 33. At scale 1 it measured 8.88 / 14.74 / 21.00 ms.
 
 **`tile_seams`** compares a tiled presentation with a single texture. It finds 0 differing pixels at scales 1, 1.25, 1.5 and 2. Live resources, M0 parity, the 68-node accessibility tree and idle pass at both scales.
 
@@ -153,11 +223,11 @@ GSK redraws for about 20 ms per frame at scale 2 even when no texture is uploade
 | Toolbars | **n/a**: with native menus on (the default) the Windows window has a menu bar and no toolbar (see Gaps) | pass: `NSToolbar` with at least 9 controls, none taking first responder; tool segment, colour and width popups, zoom readout follow the engine; a popup and zoom button mid-stroke keep the stroke; undo and redo buttons | pass: header bar and pen toolbar controls present and named; undo and redo buttons follow the engine; pen strokes while switching tool from the toolbar | pass: role `toolbar`, radio groups, checkboxes, selects, a zoom `output`, 0 unnamed; zoom output, colour and undo state follow the engine | pass (same) | built in CI (Previous, card menu, Next, zoom %), not run: **pending** | WS, G, A, M, W |
 | Focus and shortcuts reach the focused component | pass: keys only while the area has focus; a real key sent to a decoy window in another process does not reach the area; real `=` and `p` do; blur cancels the open stroke; Ctrl+N and Ctrl+W | pass: a plain shortcut runs with the chart first responder and not without it; ⌘] moves Chart → Gallery; the open print preview keeps its plain keys; typing and ⌘Z in the text card; the chart keeps first responder through toolbar use; ⌘N/⌘W open and close windows | pass: focus routing keys, text focus withdraws the accelerators the area takes, focus-out cancels a drag | pass: Tab walks 16 stops to the area; `+` on the focused area zooms, on a toolbar button it does not; arrows move in the tool group; Enter presses; keys go to the area in input order (the M8 one-tick lag is closed) | pass (same) | pending (hands-on) | I `focus_routing` (17 rows on every target), WS, G, M, W |
 | Accessibility | pass: AccessKit tree of 70 nodes, 1 document, 3 headings, 45 word buttons; a word's UIA Toggle selects it; bounds follow zoom (64.5 → 71.0 px); MSAA exposes the menu bar and the F10 drop-down by name. **Gap:** no UIA `MenuBar`, and the drop-down is an unnamed UIA `Pane` | pass: 68 NSAccessibility nodes (roles Document, Group, Heading, StaticText, Button, Figure, TextInput); pressing "Morning" selects it; the staff image has its description; the text area gives its value (100 characters) and selected range; rewrap from 6 to 7 lines leaves no word outside its line; zoom increment and decrement; focus and layout notifications, none while animating | pass: AT-SPI walk of 132 nodes (68 in the area): window, header bar and pen toolbar controls, dropdowns and every button named, headings, 6 lyric lines, 45 clickable words with bounds, 2 text inputs, clicking a word changes its state | pass: ARIA snapshot with headings, paragraphs, 45 word buttons and the text card's two textboxes with values; a click in the mirror reaches the engine; axe-core finds 0 serious or critical violations (2 moderate: `landmark-one-main`, `region`; 37 passes) | pass (same) | built, not run: **pending** (VoiceOver) | I `access` (45 words, headings 1 and 2, 6 lyric lines), WS, A, M, W |
-| Display scale change and resize | pass: scale 1.25 and 2 and back, and resize and back, equal a fresh area; the area gets the client size | pass: backing scale 1, 1.25, 2 and back give identical pixels to a fresh area (900, 1125, 1800 px wide); 4 resizes (8.9–33.4 ms) match the view's real size (departure 27) | pass: resize and back, and a scale change and back, give ops identical to a fresh area, at both scales | pass: DPR 2, 1.25 and 1 mid-session keep the logical layout (1100 × 703) with the backing store at 2200 × 1407, 1375 × 879 and 1100 × 704 | pass (same) | pending | I `display_change` (3 rows, ops and pixels identical), WS, G, M, W |
-| Create and dispose, live counts back to baseline | pass | pass | pass (first create judged on a filled Mesa cache, departure 22) | pass | pass | n/a (one area per window, not cycled) | tables above |
-| Frame time | pass | pass | **FAIL** at scale 2: median 32.04 > 25 (p95 and p99 pass); scale 1 passes | median pass; p95 and p99 **not measured** | pass | pending | tables above |
-| Input latency (first and steady) | pass | pass | pass (scale 2: 88.08 / 18.15) | pass | pass | pending | tables above |
-| Memory growth | pass | pass | pass | pass | pass | n/a | tables above |
+| Display scale change and resize | pass: scale 1.25 and 2 and back, and resize and back, equal a fresh area; the area gets the client size | pass: backing scale 1, 1.25, 2 and back give identical pixels to a fresh area (900, 1125, 1800 px wide); 4 resizes (9.69–28.81 ms) match the view's real size (departure 27) | pass: resize and back, and a scale change and back, give ops identical to a fresh area, at both scales | pass: DPR 2, 1.25 and 1 mid-session keep the logical layout (1100 × 703) with the backing store at 2200 × 1407, 1375 × 879 and 1100 × 704 | pass (same) | pending | I `display_change` (3 rows, ops and pixels identical), WS, G, M, W |
+| Create and dispose, live counts back to baseline | pass | pass | **FAIL** at scale 2: warm create median 184.21 > 150 (p95 193.29, first create 358.5, dispose and live counts pass); scale 1 passes (first create judged on a filled Mesa cache, departure 22) | pass | pass | n/a (one area per window, not cycled) | tables above |
+| Frame time | pass | pass | **FAIL** at scale 2: median 25.41 > 25 and p95 58.63 > 50 (p99 91.97 passes); scale 1 passes | pass (3.5 / 8.4 / 87.7) | pass (20.7 / 45.1 / 100.7) | pending | tables above |
+| Input latency (first and steady) | pass | pass | **FAIL** at scale 2: first-input max 107.98 > 100 (steady 28.66 passes); scale 1 passes | pass | pass | pending | tables above |
+| Memory growth | pass (core +7.47 MB, close to 8) | pass (2.49 MB, M10 departure 15) | pass | pass | pass | n/a | tables above |
 | 0 idle frames in 2 s | pass | pass | pass | pass | pass | n/a | tables above |
 | M0 visual and draw-op parity through the area | pass: area ops identical to the M0 chart path at zoom 100 % (250 ops) and 125 % (39 ops) × scale 1, 1.25 and 2 | pass: core parity (18 rows) and 13 FFI ops-parity cases, each over the 20-op floor | pass: identical at every zoom and scale (40 ops at print width) | pass: section 14 suite parity (18 rows); M0 web parity unchanged at max difference 0 | pass (same) | n/a | I `parity` (18 rows on every target), WS, G, M |
 | Commands: every command runs; command and shortcut give identical state and ops | pass: 33 catalog commands, 39 rows (alternates included), every shortcut equal to its menu command | pass: 33 commands (30 handled, undo, redo and clear correctly disabled with nothing to undo); 28 shortcut pairs equal | pass | pass | pass | n/a | I `commands`, WS `commands`, G `commands_equal_shortcuts` |
@@ -198,8 +268,8 @@ Numbering continues from [M10-ACCEPTANCE.md](M10-ACCEPTANCE.md).
 20. **The web's judged heap-growth row is the budget as written.** It is the end of the loop minus the end of the 5-cycle warm-up. The growth after cycle 10 is printed beside it as a diagnostic, never as a replacement (2281a8e).
 21. **The bundled fonts are loaded once per thread.** `bundled::book()` (`skia/src/fonts.rs`) keeps one book per thread and returns clones that share the typefaces. `bundled::load()` still gives an unshared copy. This is the fix for the web growth above; the cause is Skia's HarfBuzz face cache. The Apple FFI runs one engine thread per window, so it loads one book per window. Its growth row is judged and passes.
 22. **The Linux GTK first create is judged on a Mesa shader cache filled by a prior launch** (`first_create_mesa_cache_populated_by_prior_launch`, approved by Devon). It is not called "cold".
-    - **Measured.** 221.7 ms at scale 1 and 265.0 ms at scale 2, against 500: pass.
-    - **Empty cache.** Reported beside it as "FAIL on fresh llvmpipe cache": 1518 ms. Its timeline: window realized at 753 ms, first clock frame at 836, render at 854–859, after-paint at 1518. Constructing the area takes about 28 ms of that; the rest is GSK compiling shaders on llvmpipe.
+    - **Measured.** 312.9 ms at scale 1 and 358.5 ms at scale 2 on `b0c925c`, against 500: pass. They were 221.7 and 265.0 ms on `7d441f8`, on a different runner CPU.
+    - **Empty cache.** Reported beside it as "FAIL on fresh llvmpipe cache". It measured 2022.1 ms on `b0c925c`: area realized at 768 ms, first render at 797–803, after-paint at 2022. On `7d441f8` it was 1518 ms: area realized at 830, render at 854–859, after-paint at 1518. Constructing the area and its first render take under 70 ms; the rest is mostly GSK compiling shaders on llvmpipe.
     - **Cache rules.** Each run gets a fresh `MESA_SHADER_CACHE_DIR`, wiped first. A separate earlier `--first-create-only` process fills it, and the judged smokes then run in new processes.
     - **Hands-on.** A true first launch on a real GPU is a pending row.
 23. **An unjudged Cairo-renderer GTK smoke runs beside the judged default** (988eea8). GTK's default GL renderer is the judged path. The Cairo run (`--unjudged`, `pass_if_judged` and no `pass`) is there to separate GSK's GL cost on llvmpipe from Stavro's own work.
@@ -237,6 +307,6 @@ These are recorded in [KNOWN-GAPS.md](KNOWN-GAPS.md):
   - **Fix.** There is no cheap safe one. The judged UIA-menu check failed (run 49957331633) and was replaced by the MSAA checks; the gap stays open.
 - **Windows has no toolbar with native menus on.** The drawn strip appears only in a build without them. Every toolbar command is in the menus.
 - **Fonts and the HarfBuzz face cache.** Skia keeps up to 100 HarfBuzz faces alive past `purge_all_caches`, so hosts must share the `FontBook` (now one per thread). The Apple FFI loads one book per window, which passes its growth row.
-- **GTK under llvmpipe.** At `GDK_SCALE=2` GSK takes about 20 ms of a 32 ms median frame even with no texture uploaded, so the scale-2 frame median fails (32.0 against 25). A real GPU is pending.
-- **Section 14 frame percentiles.** Section 14 reports the area's frame time as median and max only. The web GL area's p95 and p99 are not measured.
+- **GTK under llvmpipe.** On `b0c925c`, on an AMD EPYC 7763, the GTK host at `GDK_SCALE=2` misses four figures. Frame median 25.41 (≤ 25) and p95 58.63 (≤ 50), first-input max 107.98 (≤ 100), and warm create median 184.21 (≤ 150). GTK and GSK take 15.2 ms of the median frame and most of the tails. On `7d441f8` (Xeon 6975P-C) only the median failed, at 32.04. A real GPU is pending.
+- **Web GL on SwiftShader depends on the runner CPU.** The M10 GL median measured 11.6 to 16.7 ms across the combined-tree runs and failed twice on an AMD EPYC 7763.
 - **Web page landmarks.** axe-core reports two moderate findings on the page around the area: `landmark-one-main` and `region`.

@@ -208,20 +208,29 @@ Logged, not fixed in M0.
   one book per window. Its memory row passes, but a host that makes many
   threads, each loading its own fonts, would grow.
 - **GTK presentation dominates frame time under llvmpipe (M11).** On the CI
-  runner (no GPU, Mesa llvmpipe) the GTK host's frame median at
-  `GDK_SCALE=2` is 32.0 ms against a 25 ms budget (run 49964550573), an
-  honest FAIL; p95 and p99 pass. At the median, Stavro's own work is 8.0 ms
-  and GSK's GL renderer 19.7 ms. GSK redraws for about 20 ms per frame even
-  when no texture is uploaded, so the tiled, changed-tiles-only upload cannot
-  close the gap. GSK's Cairo renderer measured 17.9, 25.0 and 27.6 ms in
-  three runs, with steady latency up to 35.2 ms: not a reliable fix. A real
-  GPU is a pending hands-on row. Details in
+  runner (no GPU, Mesa llvmpipe) the GTK host at `GDK_SCALE=2` misses
+  three rows, as honest FAILs. On the measured commit `b0c925c` (run
+  49971219716, AMD EPYC 7763):
+  - frame median 25.41 ms (≤ 25) and p95 58.63 ms (≤ 50); p99 passes;
+  - first-input latency max 107.98 ms (≤ 100);
+  - warm create median 184.21 ms (≤ 150).
+
+  At the median frame, Stavro's own work is 8.69 ms and GTK/GSK 15.16 ms.
+  GTK/GSK holds most of the tail (p95 41.69 ms). On `7d441f8` (run
+  49964550573, Intel Xeon 6975P-C) only the median failed, at 32.0 ms. The
+  merge between them changed nothing on the GTK timed path, and code-identical
+  paths were also slower on the 7763. That is consistent with a slower runner
+  but does not prove it. GSK redraws for 15–20 ms per frame even when no
+  texture is uploaded, so the tiled, changed-tiles-only upload cannot close
+  the gap. GSK's Cairo renderer is not a reliable fix: its median ranged
+  17.9–31.8 ms over four runs, with steady latency up to 40.8 ms. A real GPU
+  is a pending hands-on row. Details in
   [M11-ACCEPTANCE.md](M11-ACCEPTANCE.md).
 - **The GTK first create on an empty Mesa shader cache is slow (M11).** On a
-  fresh llvmpipe cache the first area takes 1518 ms to its first painted
-  frame (budget 500), almost all of it GSK compiling shaders. The judged row
-  uses a cache filled by a prior launch (222 ms at scale 1, 265 ms at scale
-  2; departure 22). A true first launch on a real GPU is pending.
+  fresh llvmpipe cache the first area takes 1518–2022 ms to its first
+  painted frame (budget 500; 2022 ms on `b0c925c`), almost all of it GSK
+  compiling shaders. The judged row uses a cache filled by a prior launch
+  (313 ms at scale 1, 359 ms at scale 2 on `b0c925c`; departure 22). A true first launch on a real GPU is pending.
 - **The area renders on the CPU in every native host (M11).** GTK uploads
   each frame as a texture, Windows presents through softbuffer, and the
   Apple hosts set a CPU image on the layer. Only WebGL draws on the GPU.

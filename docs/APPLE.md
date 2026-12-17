@@ -180,8 +180,10 @@ macOS:
 - **`--integration-check [dir]`** (`apple/App/macOS/IntegrationCheck.swift`)
   drives the app in real `NSWindow`s and writes
   `m11-integration-macos-app.json`: the FFI's own integration check, 5 + 50
-  window create and close cycles with live counts and physical-footprint
-  growth, three windows at once, menus, toolbar, keys, accessibility, a
+  window create and close cycles with live counts and memory growth
+  (judged by M10 departure 15: physical footprint less the medium zone's
+  dirty pages, plus any rise in allocated malloc bytes, with the Core
+  Animation guard), three windows at once, menus, toolbar, keys, accessibility, a
   backing-scale change and live resizes, frame time, latency and idle. It
   is judged against [M11-BUDGETS.md](M11-BUDGETS.md); results are in
   [M11-ACCEPTANCE.md](M11-ACCEPTANCE.md).
