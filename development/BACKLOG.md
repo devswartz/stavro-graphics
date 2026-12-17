@@ -58,4 +58,13 @@
 - [x] M5.03 Four hosts, parity, regressions and evidence
 - [ ] M5.04 Physical verification
 
+Scott approved M0–M5 previews. Unreported hardware-specific checks above remain unverified.
+
+## M5.5 · Animation pacing
+
+- [ ] M5.5.01 Fractional sampling and SDK optimizations
+- [ ] M5.5.02 Display scheduling and optional live overlay
+- [ ] M5.5.03 Multi-rate tests and four-host comparison
+- [ ] M5.5.04 Physical smoothness and overlay review
+
 Keep M6 through M11 queued.

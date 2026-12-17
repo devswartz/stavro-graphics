@@ -1,3 +1,9 @@
+# M5.5 · Animation pacing
+
+Scott approved the M0–M5 previews and reported slight stutter across demos. No individual device measurements inferred. Verify fractional sampling, display scheduling and optional diagnostics on all four targets. M6 remains queued.
+
+## Historical checkpoints
+
 # M5.04 · Review layer compositing on devices
 
 [SDK run 49994682581](https://github.com/scott1717/stavro-graphics/actions/runs/49994682581) passed five jobs on `fcfeb07dd72f4c52e4912f3495cf8ff9858edd35` (0.1.0-dev.1.3, ABI 1). [Lab run 49995705886](https://github.com/scott1717/stavro-graphics-lab/actions/runs/49995705886) passed eleven jobs on `5ec7f3c378de0a977af481f1bc62b2f676aaf470`. Windows, macOS, Linux and WebAssembly passed with the same package pin.
