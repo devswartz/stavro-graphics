@@ -58,3 +58,23 @@ sg_view(id, op, ms, x, y, k, duration, curve) maintains a uniform document-to-vi
 | 10 | Read the composed destination scale |
 
 Mutations return sampled scale. Zoom factors multiply. Each relative operation acts on the result of its predecessors. Only completed prefixes settle. The portable Viewport also exposes pan_easy, scroll_easy and zoom_easy. Invalid inputs return NaN. Use finite coordinates up to ±10⁹, positive factors, destination scales 1/16 through 32 and at most 8192 retained operations.
+
+### Vector scopes · 0.1.0-dev.1.2
+
+Use sg_render with ABI 1. Each command has an opcode, six data words and a final zero. Unused data words must be zero. Coordinates and lengths are signed 64ths of a point. Colors are RGBA as before.
+
+| Op | Data in order |
+|---|---|
+|10|Save, translate by x,y and concatenate similarity matrix [a −b / b a]. Send x,y,a,b with signed 16.16 coefficients. Identity uses 65536,0.|
+|11|Restore clip and transform. Balance all scopes.|
+|12|Intersect with x,y,width,height under positive axis-aligned scale. Rotate inside that clip.|
+|13,14|Move or line to x,y|
+|15|Cubic to x3,y3 via x1,y1 and x2,y2. Send all six in that order starting with x1.|
+|16|Close contour|
+|17|Fill and consume. Rule in word 1 (0 winding, 1 even-odd), color in word 5.|
+|18|Stroke and consume. Width, cap (butt/round/square 0–2), join (miter/round/bevel 0–2), dash on, color, dash off. Zero pair is solid. Miter limit 4.|
+|19|New ellipse arc at cx,cy,rx,ry,start,sweep. Angles in 64ths of a degree clockwise, full turn closes.|
+|20|New closed rectangle x,y,width,height,radius|
+|21|Linear gradient x1,y1,x2,y2,end color. Next fill supplies start color with equal opacity.|
+
+Start each vector block with 10. Complete the paint before changing scope. Nest to 32 levels, combined scale 0.01–128. Use positive dimensions up to 8192 points, strokes up to 128 points and moderate dash counts. Complex geometry is bounded. Curves flatten in device space for both destinations. The contour stage precedes coverage and can accommodate later deformation. Mesh API deferred to M7.

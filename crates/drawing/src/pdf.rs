@@ -10,6 +10,14 @@ pub fn document(content: String) -> Vec<u8> {
             a as f64 / 255.
         );
     }
+    let shades = content
+        .lines()
+        .filter_map(|line| line.strip_prefix("%shade "))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if !shades.is_empty() {
+        write!(states, ">> /Shading << {shades}").unwrap();
+    }
     let objects=[
   "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
   "<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_owned(),

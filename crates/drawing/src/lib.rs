@@ -6,6 +6,7 @@ use ttf_parser::{Face, OutlineBuilder};
 
 pub mod animation;
 mod pdf;
+mod vector;
 pub mod viewport;
 #[derive(Debug, PartialEq)]
 pub enum Error {
@@ -90,6 +91,10 @@ impl View for [Command] {
     fn draw(&self, p: &mut Painter<'_>) -> Result<()> {
         let mut commands = self.iter().peekable();
         while let Some(&[op, x, y, w, h, color, extra, reserved]) = commands.next() {
+            if op == 10 {
+                vector::block([op, x, y, w, h, color, extra, reserved], &mut commands, p)?;
+                continue;
+            }
             if reserved != 0
                 || (x as i32).unsigned_abs() > 524288
                 || (y as i32).unsigned_abs() > 524288
