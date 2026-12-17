@@ -68,7 +68,8 @@ impl Host {
         check(width, height, dpr)?;
         let book = bundled::book().map_err(|e| format!("bundled fonts: {e}"))?;
         let dpr = dpr.min(MAX_DPR);
-        let area = DrawingArea::new((width, height), dpr, book.clone()).map_err(|e| e.to_string())?;
+        let area =
+            DrawingArea::new((width, height), dpr, book.clone()).map_err(|e| e.to_string())?;
         Ok(Self {
             book,
             area,
@@ -122,7 +123,8 @@ impl Host {
                     "scroll" => AccessAction::ScrollIntoView,
                     a => return Err(format!("{line:?}: unknown action {a:?}")),
                 };
-                self.area.access_action(AccessId(id), action, time(num(ms, line)?))
+                self.area
+                    .access_action(AccessId(id), action, time(num(ms, line)?))
             }
             _ => match Line::parse(line)? {
                 Line::Resize { width, height, dpr } => {
@@ -141,9 +143,7 @@ impl Host {
                 }
                 Line::Pan(delta, ms) => self.area.input(Event::Pan { delta }, time(ms)),
                 Line::Scroll(delta, ms) => self.area.input(Event::Scroll { delta }, time(ms)),
-                Line::PanEnd(velocity, ms) => {
-                    self.area.input(Event::PanEnd { velocity }, time(ms))
-                }
+                Line::PanEnd(velocity, ms) => self.area.input(Event::PanEnd { velocity }, time(ms)),
                 Line::Pointer(s, ms) => self.area.input(Event::Pointer(s), time(ms)),
                 Line::Predict(id, points, ms) => self.area.input(
                     Event::Predicted {
@@ -160,9 +160,15 @@ impl Host {
                     use stavro_graphics_demo::ink::{Control, PALETTE, WIDTHS};
                     let cmd = match c {
                         Control::Tool(t) => Some(Command::Tool(t)),
-                        Control::Color(rgba) => PALETTE.iter().position(|p| *p == rgba).map(Command::Color),
-                        Control::Width(w) => WIDTHS.iter().position(|x| *x == w).map(Command::Width),
-                        Control::Smoothing(on) => (on != self.chart().ink().smoothing).then_some(Command::Smoothing),
+                        Control::Color(rgba) => {
+                            PALETTE.iter().position(|p| *p == rgba).map(Command::Color)
+                        }
+                        Control::Width(w) => {
+                            WIDTHS.iter().position(|x| *x == w).map(Command::Width)
+                        }
+                        Control::Smoothing(on) => {
+                            (on != self.chart().ink().smoothing).then_some(Command::Smoothing)
+                        }
                         Control::Undo => Some(Command::Undo),
                         Control::Redo => Some(Command::Redo),
                         Control::Clear => Some(Command::Clear),
