@@ -66,14 +66,16 @@ def main(paths):
         m = r.get("machine") or {}
         print(f"### M10 perf-check · {r.get('target') or p} · {'pass' if passed else 'FAIL'}\n")
         print(f"{r.get('host')} · scale {r.get('device_scale')} · {short(m)}\n")
+        print(f"**Runner CPU**: {m.get('cpu') or 'unknown'} · {m.get('logical_cores')} logical cores\n")
         if r.get("error"):
             print(f"**Error**: {r['error']}\n")
         print("| Check | Measured | Budget | Result |\n| --- | --- | --- | --- |")
         for c in r.get("checks") or []:
             res = "pass" if c.get("pass") is True else "**FAIL**"
-            print(f"| {c.get('check')} | `{short(c.get('measured'))}` | `{short(c.get('budget'))}` | {res} |")
+            measured = json.dumps(c.get("measured"), separators=(", ", ": ")) if c.get("check") == "growth" else short(c.get("measured"))
+            print(f"| {c.get('check')} | `{measured}` | `{short(c.get('budget'))}` | {res} |")
         print()
-        for k in ("frame_ms", "latency_ms", "memory", "idle"):
+        for k in ("frame_ms", "before_present_ms", "latency_ms", "memory", "idle"):
             if k in r:
                 print(f"- **{k}**: `{short(r[k])}`")
         cache = r.get("cache") or {}
@@ -84,6 +86,8 @@ def main(paths):
             keep = {k: g.get(k) for k in ("run", "process_mb", "phys_footprint_mb", "gpu_bytes", "gpu_count", "cache_entries", "cache_bytes", "live_surfaces", "strokes", "annotations")}
             print(f"- growth: `{short(keep)}`")
         vm_table(r.get("growth") or [])
+        if r.get("host_phases"):
+            print(f"- **host phases (ms, unbudgeted)**: `{json.dumps(r['host_phases'], separators=(', ', ': '))}`")
         for f in r.get("failures") or []:
             print(f"- **failure**: {f}")
         print()

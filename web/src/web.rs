@@ -172,6 +172,9 @@ struct Instance {
 struct Perf {
     run: PerfRun,
     size: (f64, f64),
+    /// Per WebGL frame (ms): cache refresh, render, Skia's flush and sync,
+    /// the one-pixel wait. Diagnostic, reported as `host_phases`.
+    phases: Vec<[f64; 4]>,
 }
 
 /// The M10 suite's host on this page: the page's own renderer (WebGL 2 or
@@ -184,6 +187,27 @@ struct WebPerfHost<'a> {
     book: &'a FontBook,
     dpr: f64,
     size: &'a mut (f64, f64),
+    phases: &'a mut Vec<[f64; 4]>,
+}
+
+/// Median and p95 of each frame phase (ms), for the report.
+fn phase_summary(phases: &[[f64; 4]]) -> serde_json::Value {
+    let names = ["refresh", "render", "flush_sync", "pixel_wait"];
+    let mut out = serde_json::Map::new();
+    out.insert("frames".into(), phases.len().into());
+    for (k, name) in names.iter().enumerate() {
+        let mut v: Vec<f64> = phases.iter().map(|p| p[k]).collect();
+        v.sort_by(f64::total_cmp);
+        let at = |q: f64| {
+            v.get(((v.len() as f64 - 1.) * q).round() as usize)
+                .map_or(0., |x| (x * 100.).round() / 100.)
+        };
+        out.insert(
+            (*name).into(),
+            serde_json::json!({"median": at(0.5), "p95": at(0.95), "sum": (v.iter().sum::<f64>()).round()}),
+        );
+    }
+    out.into()
 }
 
 impl WebPerfHost<'_> {
@@ -203,6 +227,7 @@ impl WebPerfHost<'_> {
                     run_script(format!("stavro.sizeCanvas({w}, {h})"));
                 }
                 surface.resize(w, h, dpr).map_err(|e| e.to_string())?;
+                let t0 = std::time::Instant::now();
                 refresh_gl(
                     &mut Direct(chart, dpr),
                     surface,
@@ -210,13 +235,19 @@ impl WebPerfHost<'_> {
                     self.book,
                     self.warmed,
                 )?;
+                let t1 = std::time::Instant::now();
                 surface.clear(BACKGROUND);
                 chart.render(&mut surface.painter(self.book));
                 check(surface.take_errors())?;
+                let t2 = std::time::Instant::now();
                 // Flush and wait for the GPU, so its work is in the frame.
                 if !surface.finish() {
                     return Err("Skia could not finish the frame on WebGL".into());
                 }
+                let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
+                let [sync, wait] = surface.last_finish();
+                self.phases
+                    .push([ms(t1 - t0), ms(t2 - t1), ms(sync), ms(wait)]);
             }
             Renderer::Cpu(slot, pool) => {
                 chart
@@ -324,6 +355,13 @@ impl PerfHost for WebPerfHost<'_> {
     }
     fn offscreen_stats(&self) -> OffscreenStats {
         add_stats(self.renderer.offscreen_stats(), self.pages.stats())
+    }
+    fn phases(&self) -> serde_json::Value {
+        if self.phases.is_empty() {
+            serde_json::Value::Null
+        } else {
+            phase_summary(&self.phases[..])
+        }
     }
     fn machine(&self) -> serde_json::Value {
         run_script_string("stavro.machine()")
@@ -765,6 +803,7 @@ impl Instance {
                     self.perf = Some(Perf {
                         run,
                         size: perf_check::VIEW,
+                        phases: Vec::new(),
                     })
                 }
                 Err(e) => return reply(serde_json::json!({"pass": false, "error": e})),
@@ -780,6 +819,7 @@ impl Instance {
             book: &self.host.book,
             dpr: self.host.dpr,
             size: &mut perf.size,
+            phases: &mut perf.phases,
         };
         let done = match perf.run.advance(&mut host) {
             Ok(Progress::Pending) => {

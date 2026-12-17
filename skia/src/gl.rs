@@ -59,6 +59,9 @@ pub struct GlSurface {
     /// GPU-to-CPU copies made through this surface ([GlSurface::pixels],
     /// [GlSurface::image_pixels]). Must stay 0 on the interactive path.
     readbacks: u64,
+    /// Wall time of the last [GlSurface::finish]: Skia's flush, submit and
+    /// sync, then the one-pixel wait (diagnostic, M10 frame phases).
+    last_finish: [std::time::Duration; 2],
 }
 
 impl GlSurface {
@@ -83,6 +86,7 @@ impl GlSurface {
             errors: Vec::new(),
             pool: OffscreenPool::new(),
             readbacks: 0,
+            last_finish: Default::default(),
         })
     }
 
@@ -142,12 +146,22 @@ impl GlSurface {
     /// a GPU-to-CPU copy of 4 bytes, for measuring only, and is not
     /// counted in [GlSurface::readbacks] (which counts content reads).
     pub fn finish(&mut self) -> bool {
+        let t0 = std::time::Instant::now();
         if self.context.flush_submit_and_sync_cpu().is_err() {
             return false;
         }
+        let t1 = std::time::Instant::now();
         let info = ImageInfo::new((1, 1), ColorType::RGBA8888, AlphaType::Unpremul, None);
         let mut px = [0u8; 4];
-        self.surface.read_pixels(&info, &mut px, 4, (0, 0))
+        let ok = self.surface.read_pixels(&info, &mut px, 4, (0, 0));
+        self.last_finish = [t1 - t0, t1.elapsed()];
+        ok
+    }
+
+    /// How long the last [GlSurface::finish] spent in Skia's flush, submit
+    /// and sync, and in the one-pixel wait (diagnostic).
+    pub fn last_finish(&self) -> [std::time::Duration; 2] {
+        self.last_finish
     }
 
     /// The context was lost: drop GPU resources without touching GL.

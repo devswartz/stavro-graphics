@@ -118,7 +118,9 @@ impl Target {
     /// What the growth budget ([GROWTH_MB]) is judged on: the process's
     /// physical footprint on macOS (departure 13 in `docs/M10-BUDGETS.md`:
     /// RSS there also counts malloc pages freed and kept resident but
-    /// clean), process memory ([Self::memory_kind]) elsewhere.
+    /// clean), read without the medium zone's dirty pages plus the rise in
+    /// live malloc bytes (departure 15, [memory_growth]); process memory
+    /// ([Self::memory_kind]) elsewhere.
     pub fn growth_metric(self) -> &'static str {
         match self {
             Target::MacosDemo | Target::MacosApp => "phys_footprint",
@@ -199,6 +201,10 @@ pub trait PerfHost {
     /// CPU model, logical cores and RAM.
     fn machine(&self) -> Value {
         machine()
+    }
+    /// Where a host's frames spent their time (diagnostic, unbudgeted).
+    fn phases(&self) -> Value {
+        Value::Null
     }
 }
 
@@ -395,6 +401,11 @@ pub struct PerfRun {
     frames: Vec<Vec<f64>>,
     first: Vec<(usize, f64)>,
     steady: Vec<f64>,
+    /// Per drawn frame: ms from the frame's start to the host's present
+    /// (input dispatch and the view's update; diagnostic, unbudgeted).
+    before_present: Vec<f64>,
+    /// Frame times by the last gesture started (diagnostic, unbudgeted).
+    by_gesture: std::collections::BTreeMap<&'static str, Vec<f64>>,
     seen: HashSet<usize>,
     frame_count: u64,
     peak_process: f64,
@@ -525,6 +536,8 @@ impl PerfRun {
             frames: vec![Vec::new(); runs],
             first: Vec::new(),
             steady: Vec::new(),
+            before_present: Vec::new(),
+            by_gesture: Default::default(),
             seen: HashSet::new(),
             frame_count: 0,
             peak_process: 0.,
@@ -700,6 +713,7 @@ impl PerfRun {
             return Ok(false);
         }
         let work0 = self.work_counts();
+        self.before_present.push(ms(t0.elapsed()));
         host.present(&mut self.chart)?;
         let took = ms(t0.elapsed());
         let work1 = self.work_counts();
@@ -708,6 +722,11 @@ impl PerfRun {
         if gesture.is_some() {
             self.last_gesture = gesture;
         }
+        let name = self
+            .last_gesture
+            .and_then(|g| GESTURES.get(g % 100).copied())
+            .unwrap_or("none");
+        self.by_gesture.entry(name).or_default().push(took);
         self.note_slow(took, run);
         if let Some(g) = gesture {
             self.latency(g, took);
@@ -992,6 +1011,20 @@ impl PerfRun {
             );
             check("frame_p95", p95 <= b.p95, json!(round2(p95)), json!(b.p95));
             check("frame_p99", p99 <= b.p99, json!(round2(p99)), json!(b.p99));
+            // Frame time follows the runner's CPU model (SwiftShader runs the
+            // web's GL on it), so a miss names it.
+            if median > b.median || p95 > b.p95 || p99 > b.p99 {
+                self.failures.push(format!(
+                    "frame time over budget on {}: median {} ms (≤ {}), p95 {} ms (≤ {}), p99 {} ms (≤ {})",
+                    runner_cpu(&self.machine),
+                    round2(median),
+                    b.median,
+                    round2(p95),
+                    b.p95,
+                    round2(p99),
+                    b.p99
+                ));
+            }
             let f95 = percentile(&first, 95.);
             check(
                 "latency_first_p95",
@@ -1057,6 +1090,12 @@ impl PerfRun {
         let mut budget = json!({"runs": ">= 3", "runs 2..N": "identical cache entries, bytes, live surfaces; GPU count not rising",
                "metric": metric, "growth_mb_max": GROWTH_MB});
         if metric == "phys_footprint" {
+            measured["rule"] = json!(
+                "departure 15: footprint less MALLOC_MEDIUM dirty, plus max(0, live malloc bytes)"
+            );
+            measured["footprint_less_medium_growth_mb"] =
+                json!(mg.footprint_less_medium.map(round2));
+            measured["malloc_allocated_growth_mb"] = json!(mg.malloc_allocated.map(round2));
             measured["core_animation_mb"] = json!(mg.core_animation);
             measured["core_animation_rise_mb"] = json!(mg.core_animation_rise.map(round2));
             budget["core_animation_rise_mb_max"] = json!(CORE_ANIMATION_FLAT_MB);
@@ -1088,6 +1127,7 @@ impl PerfRun {
             "host": host.description(),
             "device_scale": host.device_scale(),
             "machine": self.machine,
+            "host_phases": host.phases(),
             "budget": target.map(|t| {
                 let b = t.budget();
                 json!({"frame_median": b.median, "frame_p95": b.p95, "frame_p99": b.p99,
@@ -1099,6 +1139,8 @@ impl PerfRun {
             "open_document_ms": round2(self.open_ms),
             "wall_seconds": round2(self.started.map_or(0., |s| s.elapsed().as_secs_f64())),
             "frame_ms": summary(&all),
+            "before_present_ms": summary(&self.before_present),
+            "frame_ms_by_gesture": self.by_gesture.iter().map(|(g, v)| (g.to_string(), summary(v))).collect::<serde_json::Map<_, _>>(),
             "slowest_frames": self.slow.iter().map(|s| json!({
                 "ms": round2(s.ms),
                 "run": s.run + 1,
@@ -1154,6 +1196,15 @@ pub fn run(host: &mut dyn PerfHost, fonts: &FontBook, runs: usize) -> Result<Val
             Progress::Done(v) => return Ok(v),
             Progress::Pending => host.recover()?,
         }
+    }
+}
+
+/// The runner's CPU model and core count, for failure messages.
+pub fn runner_cpu(machine: &Value) -> String {
+    let cpu = machine["cpu"].as_str().unwrap_or("an unknown CPU");
+    match machine["logical_cores"].as_u64() {
+        Some(n) if n > 0 => format!("{cpu} ({n} logical cores)"),
+        _ => cpu.to_owned(),
     }
 }
 
@@ -1228,7 +1279,14 @@ pub struct MemoryGrowth {
     /// Growth of the judged metric from the first to the last sample.
     pub judged: Option<f64>,
     pub process: Option<f64>,
+    /// Raw physical footprint growth (reported; macOS).
     pub footprint: Option<f64>,
+    /// Growth of the footprint less the `MALLOC_MEDIUM` region's dirty
+    /// pages (macOS, departure 15).
+    pub footprint_less_medium: Option<f64>,
+    /// Growth of the live malloc bytes, every zone (`vmmap` "BYTES
+    /// ALLOCATED", the zones' `TOTAL` row; macOS, departure 15).
+    pub malloc_allocated: Option<f64>,
     /// The Core Animation region's resident MB per sample (macOS).
     pub core_animation: Vec<Option<f64>>,
     /// Its largest rise over the first sample.
@@ -1247,6 +1305,32 @@ pub fn memory_growth(metric: &str, plateau: &[Value]) -> MemoryGrowth {
     };
     let process = grew("process_mb");
     let footprint = grew("phys_footprint_mb");
+    // Departure 15: freed medium-zone blocks stay dirty until libmalloc
+    // returns them, so the raw footprint at a run's end swings by tens of
+    // MB with identical live bytes. Judge the footprint without that
+    // region, plus any rise in live malloc bytes (so a leak of medium
+    // blocks still counts). No `MALLOC_MEDIUM` region means no such pages.
+    let less_medium = |v: &Value| {
+        let fp = v["phys_footprint_mb"].as_f64()?;
+        let regions = v["vm"]["regions"].as_object()?;
+        let medium = regions
+            .get("MALLOC_MEDIUM")
+            .map_or(Some(0.), |r| r["dirty_mb"].as_f64())?;
+        Some(fp - medium)
+    };
+    let allocated = |v: &Value| v["vm"]["malloc_zones"]["TOTAL"]["allocated_mb"].as_f64();
+    let delta = |f: &dyn Fn(&Value) -> Option<f64>| match (
+        plateau.first().and_then(f),
+        plateau.last().and_then(f),
+    ) {
+        (Some(a), Some(b)) => Some(b - a),
+        _ => None,
+    };
+    let footprint_less_medium = delta(&less_medium);
+    let malloc_allocated = delta(&allocated);
+    let live = footprint_less_medium
+        .zip(malloc_allocated)
+        .map(|(f, a)| f + a.max(0.));
     let core_animation: Vec<Option<f64>> = plateau
         .iter()
         .map(|v| v["vm"]["regions"]["CoreAnimation"]["resident_mb"].as_f64())
@@ -1257,14 +1341,15 @@ pub fn memory_growth(metric: &str, plateau: &[Value]) -> MemoryGrowth {
         }
         _ => None,
     };
-    // macOS (departure 13 in docs/M10-BUDGETS.md): growth is judged on the
-    // physical footprint, a missing reading fails rather than passing
-    // unjudged, and the Core Animation region must stay flat (a leaked
-    // layer is real memory the footprint might hide behind churn).
+    // macOS (departures 13 and 15 in docs/M10-BUDGETS.md): growth is judged
+    // on the physical footprint less the medium zone's dirty pages, plus
+    // the rise in live malloc bytes; a missing reading fails rather than
+    // passing unjudged, and the Core Animation region must stay flat (a
+    // leaked layer is real memory the footprint might hide behind churn).
     let (judged, ok) = if metric == "phys_footprint" {
         (
-            footprint,
-            footprint.is_some_and(|g| g <= GROWTH_MB)
+            live,
+            live.is_some_and(|g| g <= GROWTH_MB)
                 && core_animation_rise.is_some_and(|r| r <= CORE_ANIMATION_FLAT_MB),
         )
     } else {
@@ -1274,6 +1359,8 @@ pub fn memory_growth(metric: &str, plateau: &[Value]) -> MemoryGrowth {
         judged,
         process,
         footprint,
+        footprint_less_medium,
+        malloc_allocated,
         core_animation,
         core_animation_rise,
         ok,
@@ -1607,10 +1694,19 @@ mod tests {
 
     #[test]
     fn macos_growth_is_judged_on_the_footprint_with_a_layer_guard() {
-        let run = |rss: f64, fp: Option<f64>, ca: Option<f64>| {
-            let vm = ca.map(|c| json!({"regions": {"CoreAnimation": {"resident_mb": c}}}));
-            json!({"process_mb": rss, "phys_footprint_mb": fp, "vm": vm})
-        };
+        // One end-of-run sample: RSS, footprint, Core Animation resident,
+        // MALLOC_MEDIUM dirty and live malloc bytes (vmmap's zone TOTAL).
+        let sample =
+            |rss: f64, fp: Option<f64>, ca: Option<f64>, medium: f64, alloc: Option<f64>| {
+                let mut regions = json!({"MALLOC_MEDIUM": {"dirty_mb": medium}});
+                if let Some(c) = ca {
+                    regions["CoreAnimation"] = json!({"resident_mb": c});
+                }
+                let vm = json!({"regions": regions,
+                            "malloc_zones": {"TOTAL": {"allocated_mb": alloc}}});
+                json!({"process_mb": rss, "phys_footprint_mb": fp, "vm": vm})
+            };
+        let run = |rss: f64, fp: Option<f64>, ca: Option<f64>| sample(rss, fp, ca, 8.6, Some(93.3));
         // Medium-zone retention: RSS +13.9 MB, footprint +0.2 MB, layers flat.
         let churn = [
             run(244.08, Some(45.5), Some(3.08)),
@@ -1631,15 +1727,52 @@ mod tests {
         let m = memory_growth("phys_footprint", &leak);
         assert!(!m.ok);
         assert_eq!(m.core_animation_rise, Some(6.));
-        // Footprint growth past the budget fails.
+        // Footprint growth past the budget outside the medium zone fails.
         let grow = [
             run(200., Some(40.), Some(3.08)),
             run(201., Some(48.5), Some(3.08)),
         ];
         assert!(!memory_growth("phys_footprint", &grow).ok);
-        // No footprint or no layer reading on macOS fails visibly.
+        // Departure 15, Apple run 49939119016 attempt 1 (macOS demo): freed
+        // medium blocks not yet returned (MALLOC_MEDIUM dirty 8.56 -> 18.3)
+        // with live bytes flat. Raw footprint +9.9 MB; judged +0.30 MB.
+        let freed = [
+            sample(252.69, Some(45.9), Some(3.08), 8.56, Some(93.31)),
+            sample(280.02, Some(55.8), Some(3.08), 18.3, Some(93.45)),
+        ];
+        let m = memory_growth("phys_footprint", &freed);
+        assert!(m.ok, "{m:?}");
+        assert!((m.footprint.unwrap() - 9.9).abs() < 1e-9);
+        assert!((m.footprint_less_medium.unwrap() - 0.16).abs() < 1e-9);
+        assert!((m.judged.unwrap() - 0.30).abs() < 1e-9);
+        // A leak of medium blocks: live bytes rise with the medium zone's
+        // dirty pages, so the footprint less the zone stays flat. It still
+        // fails, through the live bytes.
+        let medium_leak = [
+            sample(250., Some(46.), Some(3.08), 8.6, Some(93.3)),
+            sample(254., Some(51.), Some(3.08), 13.6, Some(98.3)),
+            sample(258., Some(56.), Some(3.08), 18.6, Some(103.3)),
+        ];
+        let m = memory_growth("phys_footprint", &medium_leak);
+        assert_eq!(m.footprint_less_medium, Some(0.));
+        assert!((m.malloc_allocated.unwrap() - 10.).abs() < 1e-9);
+        assert!(!m.ok, "{m:?}");
+        // Live bytes falling never offset growth elsewhere.
+        let offset = [
+            sample(250., Some(46.), Some(3.08), 8.6, Some(103.3)),
+            sample(250., Some(55.), Some(3.08), 8.6, Some(93.3)),
+        ];
+        let m = memory_growth("phys_footprint", &offset);
+        assert!((m.judged.unwrap() - 9.).abs() < 1e-9);
+        assert!(!m.ok);
+        // No footprint, no live-bytes or no layer reading on macOS fails visibly.
         let blind = [run(200., None, Some(3.08)), run(201., None, Some(3.08))];
         assert!(!memory_growth("phys_footprint", &blind).ok);
+        let no_alloc = [
+            sample(200., Some(40.), Some(3.08), 8.6, None),
+            sample(201., Some(40.), Some(3.08), 8.6, None),
+        ];
+        assert!(!memory_growth("phys_footprint", &no_alloc).ok);
         let no_ca = [run(200., Some(40.), None), run(201., Some(40.), None)];
         assert!(!memory_growth("phys_footprint", &no_ca).ok);
         // Elsewhere an unread process figure stays unjudged, as before.
