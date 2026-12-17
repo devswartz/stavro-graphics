@@ -75,7 +75,7 @@ def main(paths):
             measured = json.dumps(c.get("measured"), separators=(", ", ": ")) if c.get("check") == "growth" else short(c.get("measured"))
             print(f"| {c.get('check')} | `{measured}` | `{short(c.get('budget'))}` | {res} |")
         print()
-        for k in ("frame_ms", "latency_ms", "memory", "idle"):
+        for k in ("frame_ms", "before_present_ms", "latency_ms", "memory", "idle"):
             if k in r:
                 print(f"- **{k}**: `{short(r[k])}`")
         cache = r.get("cache") or {}

@@ -401,6 +401,9 @@ pub struct PerfRun {
     frames: Vec<Vec<f64>>,
     first: Vec<(usize, f64)>,
     steady: Vec<f64>,
+    /// Per drawn frame: ms from the frame's start to the host's present
+    /// (input dispatch and the view's update; diagnostic, unbudgeted).
+    before_present: Vec<f64>,
     seen: HashSet<usize>,
     frame_count: u64,
     peak_process: f64,
@@ -531,6 +534,7 @@ impl PerfRun {
             frames: vec![Vec::new(); runs],
             first: Vec::new(),
             steady: Vec::new(),
+            before_present: Vec::new(),
             seen: HashSet::new(),
             frame_count: 0,
             peak_process: 0.,
@@ -706,6 +710,7 @@ impl PerfRun {
             return Ok(false);
         }
         let work0 = self.work_counts();
+        self.before_present.push(ms(t0.elapsed()));
         host.present(&mut self.chart)?;
         let took = ms(t0.elapsed());
         let work1 = self.work_counts();
@@ -1126,6 +1131,7 @@ impl PerfRun {
             "open_document_ms": round2(self.open_ms),
             "wall_seconds": round2(self.started.map_or(0., |s| s.elapsed().as_secs_f64())),
             "frame_ms": summary(&all),
+            "before_present_ms": summary(&self.before_present),
             "slowest_frames": self.slow.iter().map(|s| json!({
                 "ms": round2(s.ms),
                 "run": s.run + 1,
