@@ -32,7 +32,10 @@ public final class ChartController {
         engine = try ChartEngine(page: page, viewWidth: size.width, viewHeight: size.height, deviceScale: scale)
         viewSize = size
         deviceScale = scale
+        KitLive.controllers.add(1)
     }
+
+    deinit { KitLive.controllers.add(-1) }
 
     /// Monotonic seconds, the same clock as event and display-link timestamps.
     public nonisolated static func now() -> Double { CACurrentMediaTime() }

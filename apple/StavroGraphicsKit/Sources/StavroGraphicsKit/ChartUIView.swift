@@ -47,6 +47,8 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
     private var accessPending = false
     private var accessScheduled = false
 
+    deinit { KitLive.views.add(-1) }
+
     public init(controller: ChartController) {
         self.controller = controller
         super.init(frame: CGRect(origin: .zero, size: controller.viewSize))
@@ -71,6 +73,7 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
         panRecognizer = pan
         tapRecognizer = tap
         controller.setPointerFallback(false)
+        KitLive.views.add(1)
 
         errorLabel.textColor = .systemRed
         errorLabel.numberOfLines = 0
@@ -174,10 +177,6 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
         guard let input = sender.input else { return }
         let f = sender.modifierFlags
         let time = ChartController.now()
-        if controller.previewOpen {
-            controller.previewKey(input, command: f.contains(.command), shift: f.contains(.shift), time: time)
-            return
-        }
         controller.areaKey(
             input, shift: f.contains(.shift), alt: f.contains(.alternate), command: f.contains(.command), time: time
         )
@@ -385,11 +384,17 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
             let chars = key.charactersIgnoringModifiers.lowercased()
             let command = key.modifierFlags.contains(.command)
             let shift = key.modifierFlags.contains(.shift)
-            // M9: Cmd+P opens and closes the print preview, which then
-            // takes every key (+ - 0 zoom, A paper, Escape closes).
+            // M9: Cmd+P opens and closes the print preview, which then owns
+            // its plain keys (+ - 0 zoom, A paper, arrows, Escape closes), as
+            // the area routes them (takes_shortcut agrees).
             let name = key.keyCode == .keyboardEscape ? "Escape" : chars
             if controller.previewOpen || (command && chars == "p") {
-                controller.previewKey(name, command: command, shift: shift, time: press.timestamp)
+                let alt = key.modifierFlags.contains(.alternate)
+                if controller.previewOpen, !command,
+                   !controller.takesShortcut(name, shift: shift, alt: alt, command: command) {
+                    continue
+                }
+                controller.areaKey(name, shift: shift, alt: alt, command: command, time: press.timestamp)
                 handled = true
                 continue
             }

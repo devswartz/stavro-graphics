@@ -65,6 +65,9 @@ public final class ChartNSView: NSView, NSMenuItemValidation {
     /// Display-link callbacks and frames shown (for the idle and latency checks).
     public private(set) var ticks = 0
     public private(set) var framesShown = 0
+    /// When the last display-link callback began (CACurrentMediaTime), for
+    /// the frame-time measurement: tick start to the frame set on the layer.
+    public private(set) var lastTickStart: Double = 0
     /// Called after each frame is set on the layer.
     public var onFrameShown: () -> Void = {}
 
@@ -96,6 +99,24 @@ public final class ChartNSView: NSView, NSMenuItemValidation {
             self?.errorLabel.stringValue = message ?? ""
             self?.errorLabel.isHidden = message == nil
         }
+        KitLive.views.add(1)
+    }
+
+    deinit { KitLive.views.add(-1) }
+
+    /// The window is closing: stop the display link (which retains the
+    /// view), drop the observers and the controller's callbacks, so the
+    /// view, the controller and its engine are released with the window.
+    public func shutdown() {
+        link?.invalidate()
+        link = nil
+        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+        resignObserver = nil
+        controller.detach()
+        controller.onNeedsDisplay = {}
+        controller.onFramesNeeded = { _ in }
+        controller.onError = { _ in }
+        onFrameShown = {}
     }
 
     @available(*, unavailable)
@@ -262,8 +283,14 @@ public final class ChartNSView: NSView, NSMenuItemValidation {
             return super.performKeyEquivalent(with: event)
         }
         if controller.previewOpen {
-            let name = event.keyCode == 53 ? "Escape" : chars
-            controller.previewKey(name, command: flags.contains(.command), shift: flags.contains(.shift), time: event.timestamp)
+            // M9: the open preview is modal and owns its plain keys (the
+            // area's takes_shortcut says which); Cmd keys stay the menus'.
+            let name = Self.keyName(event) ?? chars
+            let shift = flags.contains(.shift), alt = flags.contains(.option), command = flags.contains(.command)
+            guard controller.takesShortcut(name, shift: shift, alt: alt, command: command) else {
+                return super.performKeyEquivalent(with: event)
+            }
+            controller.areaKey(name, shift: shift, alt: alt, command: command, time: event.timestamp)
             return true
         }
         if !flags.contains(.command), !flags.contains(.option),
@@ -319,13 +346,17 @@ public final class ChartNSView: NSView, NSMenuItemValidation {
         }
         let mods = event.modifierFlags.intersection([.command, .control, .option])
         let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
-        // M9: while the print preview is open it takes every key.
+        // M9: while the print preview is open its plain keys are its own.
         if controller.previewOpen {
-            let name = event.keyCode == 53 ? "Escape" : chars
-            controller.previewKey(
-                name, command: mods.contains(.command), shift: event.modifierFlags.contains(.shift),
-                time: event.timestamp
-            )
+            let name = Self.keyName(event) ?? chars
+            let shift = event.modifierFlags.contains(.shift)
+            if controller.takesShortcut(name, shift: shift, alt: mods.contains(.option), command: mods.contains(.command)) {
+                controller.areaKey(
+                    name, shift: shift, alt: mods.contains(.option), command: mods.contains(.command), time: event.timestamp
+                )
+                return
+            }
+            super.keyDown(with: event)
             return
         }
         let arrow: String? = switch event.specialKey {
@@ -389,6 +420,7 @@ public final class ChartNSView: NSView, NSMenuItemValidation {
 
     @objc private func step(_ link: CADisplayLink) {
         ticks += 1
+        lastTickStart = CACurrentMediaTime()
         controller.tick(time: link.timestamp)
     }
 
