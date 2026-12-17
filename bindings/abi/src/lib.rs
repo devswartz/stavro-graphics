@@ -295,3 +295,35 @@ fn text_is_local() {
     assert_eq!(sg_destroy(a), 0);
     assert_eq!(sg_text(a, 3, 0, 0, 0, 0), -1);
 }
+
+#[test]
+fn print_surfaces() {
+    let id = sg_create(1);
+    let upload = |cmds: &[Command]| {
+        with(id, (), |ctx| {
+            ctx.input = cmds
+                .iter()
+                .flatten()
+                .flat_map(|n| n.to_le_bytes())
+                .collect()
+        })
+    };
+    let header = [39, 0, 0, 2, 2, 2, 2, 0];
+    let data = [0xff0000ff, 0x00ff00ff, 0x0000ffff, 0xffffffff, 0, 0, 0, 0];
+    upload(&[header, data]);
+    assert_eq!(sg_render(id, 2, 2, 2), 0);
+    with(id, (), |ctx| {
+        assert!(ctx.output.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert!(ctx.output.windows(4).any(|b| b == b"pHYs"));
+    });
+    assert_eq!(sg_render(id, 612, 792, 1), 0);
+    with(id, (), |ctx| assert!(ctx.output.starts_with(b"%PDF-")));
+    assert_eq!(sg_render(id, 2, 2, 0), 0);
+    with(id, (), |ctx| {
+        assert_eq!(&ctx.output[..4], &[255, 0, 0, 255])
+    });
+    upload(&[header]);
+    assert_eq!(sg_render(id, 612, 792, 1), -2);
+    assert_eq!(sg_length(id), 0);
+    assert_eq!(sg_destroy(id), 0);
+}

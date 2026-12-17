@@ -2,7 +2,7 @@
 
 The SDK owns portable drawing, resource lifetimes and graphics adapters. Keep the portable crate safe. Keep all native interop in an audited boundary. The host supplies a destination. A View borrows a Painter for one pass and releases it before presentation.
 
-Private development for Scott Schampers. Scott approved M0 through M7. [M8 preview 74](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m8-preview-74) passed automated tests with SDK 0.1.0-dev.1.8. M8.04 awaits device review.
+Private development for Scott Schampers. Scott approved M0 through M7. [M8 preview 74](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m8-preview-74) passed automated tests with SDK 0.1.0-dev.1.8. Scott approved M8 on all four platforms.
 
 Read [status](STATUS.md), the [architecture decisions](docs/DECISIONS.md) and the [M0–M11 specification](docs/DIRECTIVE.md). This project builds on GitHub Actions. From the Actions tab select the four-target workflow and the candidate branch once the workflow is installed. Local compilation is outside the current plan.
 
