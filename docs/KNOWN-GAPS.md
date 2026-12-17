@@ -140,6 +140,17 @@ Logged, not fixed in M0.
   CPU and uploaded as textures under WebGL; on a real GPU, rendering them
   through Ganesh may be faster, which is unmeasured. Numbers on a real GPU and display are a
   pending hands-on row in [M10-ACCEPTANCE.md](M10-ACCEPTANCE.md).
+- **The web GL median depends on the runner's CPU (M10).** SwiftShader
+  runs the GPU work on whichever CPU the hosted runner draws. Before the
+  overdraw cuts, the median was 9.9 to 14.2 ms on most SKUs but missed the
+  16 ms budget on an AMD EPYC 7763 (16.6 ms) and an Intel Xeon Platinum
+  8573C (16.8 ms). Two overdraw cuts lowered it on each SKU measured again,
+  for example the 8573C from 16.8 to 14.5 ms, the 7763 from 16.6 to 15.1 ms
+  and the Xeon 6975P-C from 12.6–12.9 to 10.9 ms. A slower SKU can still
+  miss. Such a miss stays a FAIL: the message names the CPU and core
+  count, and the summary prints it. The budget and the judged metric are
+  unchanged. See "Two flaky misses on 56b5e46" in
+  [M10-ACCEPTANCE.md](M10-ACCEPTANCE.md).
 - **The M10 suite runs on a controlled clock (M10).** `--perf-check` feeds
   the view 60 Hz ticks and measures wall time around each frame and each
   input. It does not wait for vsync or the compositor, so presentation
@@ -156,7 +167,12 @@ Logged, not fixed in M0.
   the physical footprint stays within about 1 MB. The demo and the app are
   judged on `phys_footprint` (read with `vmmap`) with a judged Core
   Animation leak guard, against the unchanged 8 MB budget; RSS is still
-  reported. See departure 13 in [M10-ACCEPTANCE.md](M10-ACCEPTANCE.md).
+  reported. The footprint also counts the medium zone's dirty free pages,
+  which swung one run by +9.9 MB after the loss purge. So the judged
+  figure is the footprint less `MALLOC_MEDIUM` dirty, plus any rise in live
+  malloc bytes. A real leak still raises the allocated bytes, and the unit
+  tests check that it fails. See departures 13 and 15 in
+  [M10-ACCEPTANCE.md](M10-ACCEPTANCE.md).
 - **softbuffer leaks a layer per macOS surface.** softbuffer 0.4 adds a
   Core Animation sublayer for each surface it creates on macOS and never
   removes it, so the demo's simulated loss keeps the window surface there
