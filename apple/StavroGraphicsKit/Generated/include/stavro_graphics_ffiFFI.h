@@ -571,6 +571,17 @@ RustBuffer uniffi_stavro_graphics_ffi_fn_func_live_counts(RustCallStatus *_Nonnu
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_MEMORY_GROWTH_CHECK
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_MEMORY_GROWTH_CHECK
+RustBuffer uniffi_stavro_graphics_ffi_fn_func_memory_growth_check(RustBuffer samples, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_MEMORY_SAMPLE
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_FUNC_MEMORY_SAMPLE
+RustBuffer uniffi_stavro_graphics_ffi_fn_func_memory_sample(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_FFI_STAVRO_GRAPHICS_FFI_RUSTBUFFER_ALLOC
 #define UNIFFI_FFIDEF_FFI_STAVRO_GRAPHICS_FFI_RUSTBUFFER_ALLOC
 RustBuffer ffi_stavro_graphics_ffi_rustbuffer_alloc(uint64_t size, RustCallStatus *_Nonnull out_status
@@ -960,6 +971,18 @@ uint16_t uniffi_stavro_graphics_ffi_checksum_func_integration_check(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_LIVE_COUNTS
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_LIVE_COUNTS
 uint16_t uniffi_stavro_graphics_ffi_checksum_func_live_counts(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_MEMORY_GROWTH_CHECK
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_MEMORY_GROWTH_CHECK
+uint16_t uniffi_stavro_graphics_ffi_checksum_func_memory_growth_check(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_MEMORY_SAMPLE
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_FUNC_MEMORY_SAMPLE
+uint16_t uniffi_stavro_graphics_ffi_checksum_func_memory_sample(void
     
 );
 #endif

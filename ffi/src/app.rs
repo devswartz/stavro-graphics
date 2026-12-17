@@ -773,3 +773,53 @@ pub fn integration_check() -> Result<String, EngineError> {
     });
     Ok(serde_json::to_string_pretty(&report).unwrap_or_default())
 }
+
+// ------------------------------------------------------- host memory
+
+/// One memory sample of this process as JSON, the M10 method: `process_mb`
+/// (resident, `memory-stats`), and on macOS `phys_footprint_mb` and the
+/// `vm` regions from `vmmap -summary` (run on our own pid, outside any
+/// timed frame). Hosts take one after a loop's warm-up and one at its end
+/// and judge them with [memory_growth_check].
+#[uniffi::export]
+pub fn memory_sample() -> String {
+    use stavro_graphics_demo::perf_check;
+    let vm = perf_check::vm_summary();
+    let v = serde_json::json!({
+        "process_mb": memory_stats::memory_stats().map(|m| m.physical_mem as f64 / 1_048_576.),
+        "phys_footprint_mb": vm.as_ref().map(|v| v["phys_footprint_mb"].clone()),
+        "vm": vm,
+    });
+    v.to_string()
+}
+
+/// Growth between [memory_sample]s, judged as M10 and M11 judge it: on
+/// macOS the physical footprint within `GROWTH_MB` (8) with the Core
+/// Animation region flat within 0.25 MB, and a missing reading fails;
+/// elsewhere resident memory. JSON with `"pass"`.
+#[uniffi::export]
+pub fn memory_growth_check(samples: Vec<String>) -> String {
+    use stavro_graphics_demo::perf_check::{self, CORE_ANIMATION_FLAT_MB, GROWTH_MB};
+    let plateau: Vec<serde_json::Value> = samples
+        .iter()
+        .map(|s| serde_json::from_str(s).unwrap_or(serde_json::Value::Null))
+        .collect();
+    let metric = if cfg!(target_os = "macos") {
+        "phys_footprint"
+    } else {
+        "process"
+    };
+    let g = perf_check::memory_growth(metric, &plateau);
+    serde_json::json!({
+        "pass": g.ok && plateau.len() >= 2,
+        "metric": metric,
+        "samples": plateau.len(),
+        "growth_mb": g.judged,
+        "process_growth_mb": g.process,
+        "phys_footprint_growth_mb": g.footprint,
+        "core_animation_mb": g.core_animation,
+        "core_animation_rise_mb": g.core_animation_rise,
+        "budget": {"growth_mb_max": GROWTH_MB, "core_animation_rise_mb_max": CORE_ANIMATION_FLAT_MB},
+    })
+    .to_string()
+}

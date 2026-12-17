@@ -209,3 +209,19 @@ fn application_shell() {
     assert_eq!(v["ops_parity_cases"], 13, "{report}");
     assert_eq!(live_counts(), base);
 }
+
+#[test]
+fn memory_exports() {
+    let a = memory_sample();
+    let b = memory_sample();
+    let v: serde_json::Value = serde_json::from_str(&a).unwrap();
+    assert!(v["process_mb"].as_f64().is_some_and(|m| m > 0.), "{a}");
+    let g: serde_json::Value = serde_json::from_str(&memory_growth_check(vec![a, b])).unwrap();
+    // Linux: resident memory, judged; two back-to-back samples do not grow 8 MB.
+    if cfg!(not(target_os = "macos")) {
+        assert_eq!(g["pass"], true, "{g}");
+    }
+    let one: serde_json::Value =
+        serde_json::from_str(&memory_growth_check(vec![memory_sample()])).unwrap();
+    assert_eq!(one["pass"], false, "one sample is not a measurement");
+}

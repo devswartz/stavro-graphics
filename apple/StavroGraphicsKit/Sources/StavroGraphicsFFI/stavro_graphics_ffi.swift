@@ -4558,6 +4558,31 @@ fileprivate struct FfiConverterSequenceDouble: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
+    typealias SwiftType = [String]
+
+    public static func write(_ value: [String], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterString.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [String] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [String]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterString.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeAccessNode: FfiConverterRustBuffer {
     typealias SwiftType = [AccessNode]
 
@@ -5149,6 +5174,34 @@ public func liveCounts() -> LiveCounts  {
     )
 })
 }
+/**
+ * Growth between [memory_sample]s, judged as M10 and M11 judge it: on
+ * macOS the physical footprint within `GROWTH_MB` (8) with the Core
+ * Animation region flat within 0.25 MB, and a missing reading fails;
+ * elsewhere resident memory. JSON with `"pass"`.
+ */
+public func memoryGrowthCheck(samples: [String]) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_func_memory_growth_check(
+        FfiConverterSequenceString.lower(samples),uniffiCallStatus
+    )
+})
+}
+/**
+ * One memory sample of this process as JSON, the M10 method: `process_mb`
+ * (resident, `memory-stats`), and on macOS `phys_footprint_mb` and the
+ * `vm` regions from `vmmap -summary` (run on our own pid, outside any
+ * timed frame). Hosts take one after a loop's warm-up and one at its end
+ * and judge them with [memory_growth_check].
+ */
+public func memorySample() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_func_memory_sample(uniffiCallStatus
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -5229,6 +5282,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_func_live_counts() != 4797) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_func_memory_growth_check() != 6078) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_func_memory_sample() != 50624) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_cancel_pointers() != 17712) {
