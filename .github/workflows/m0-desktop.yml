@@ -22,6 +22,8 @@ jobs:
       STAVRO_ARCHIVE: dist/linux/stavro-graphics-demo-linux-x86_64-${{ github.sha }}-r${{ github.run_attempt }}.tar.gz
       STAVRO_PDF: dist/linux/Stavro-Graphics-M0-linux-x86_64-${{ github.sha }}-r${{ github.run_attempt }}.pdf
       STAVRO_SMOKE: dist/linux/smoke.json
+      # M11: the package must carry the GTK host (fail if GTK 4 is missing).
+      STAVRO_GTK: "1"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -35,7 +37,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential clang pkg-config libfontconfig1-dev libfreetype-dev \
-            python3 poppler-utils xvfb xauth libxkbcommon-x11-0 libx11-dev libxkbcommon-dev
+            python3 poppler-utils xvfb xauth libxkbcommon-x11-0 libx11-dev libxkbcommon-dev \
+            libgtk-4-dev xdotool dbus dbus-x11 at-spi2-core python3-gi gir1.2-atspi-2.0
 
       - name: Check the workspace
         run: ./scripts/linux.sh check
@@ -55,6 +58,7 @@ jobs:
           grep -q 'stavro-graphics-demo/stavro-graphics-demo$' <<<"$list"
           grep -q 'stavro-graphics-demo/README.txt$' <<<"$list"
           grep -q 'stavro-graphics-demo/fonts/' <<<"$list"
+          grep -q 'stavro-graphics-demo/stavro-graphics-gtk$' <<<"$list"
 
       - name: Ink fixture replay, frame time, memory and idle frames (window smoke run)
         shell: bash
@@ -155,6 +159,28 @@ jobs:
         with:
           name: m10-comparison-linux-x86_64-${{ github.sha }}-r${{ github.run_attempt }}
           path: dist/linux/m10/
+          if-no-files-found: error
+
+      # M11 (docs/M11-BUDGETS.md): the headless --integration-check and
+      # --regression-check, the GTK 4 host's smoke run in its real main loop
+      # under Xvfb at scale 1 and GDK_SCALE=2, and the AT-SPI walk from
+      # outside the process. All run and report even if one fails; the
+      # folder is uploaded whether or not they pass.
+      - name: M11 integration, regression, GTK host and AT-SPI checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          rc=0
+          ./scripts/linux.sh m11 || rc=$?
+          python3 -I scripts/regression-summary.py dist/linux/m11 || rc=1
+          exit $rc
+
+      - name: Upload the M11 comparison files (integration, regression, GTK smoke at scale 1 and 2, AT-SPI)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: m11-comparison-linux-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/linux/m11/
           if-no-files-found: error
 
   desktop:
