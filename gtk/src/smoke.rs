@@ -1267,6 +1267,8 @@ async fn lifecycle(
     let mut rss_trace = Vec::new();
     let mut released = true;
     let mut parts: Vec<[f64; 5]> = Vec::new();
+    // The GTK rest split at the cycle's first clock frame (information).
+    let mut rest_parts: Vec<[f64; 3]> = Vec::new();
     for i in 0..WARMUP + CYCLES {
         let (built, launch) = present_timed(app, None)?;
         let t = launch.asked;
@@ -1288,6 +1290,15 @@ async fn lifecycle(
                 .created
                 .map(|t| ms(t.saturating_duration_since(launch.asked)))
                 .unwrap_or(0.);
+            let after =
+                |a: Instant, b: Option<Instant>| b.map(|b| ms(b.saturating_duration_since(a)));
+            let realized = launch.window_realized.get().unwrap_or(launch.present_began);
+            let clock = after(launch.present_returned, c.first_clock_frame).unwrap_or(0.);
+            rest_parts.push([
+                ms(launch.present_returned.saturating_duration_since(realized)),
+                clock,
+                first - ms(launch.present_returned - t) - clock - render,
+            ]);
             parts.push([
                 construct,
                 build - construct,
@@ -1348,6 +1359,11 @@ async fn lifecycle(
                 "window_realize_incl_gsk_renderer": stats(parts.iter().map(|p| p[2])),
                 "stavro_first_render_rgba_and_texture": stats(parts.iter().map(|p| p[3])),
                 "rest_gtk_present_layout_gsk": stats(parts.iter().map(|p| p[4])),
+                "rest_detail": {
+                    "present_after_realize": stats(rest_parts.iter().map(|p| p[0])),
+                    "wait_for_first_clock_frame": stats(rest_parts.iter().map(|p| p[1])),
+                    "clock_frame_to_after_paint_minus_render": stats(rest_parts.iter().map(|p| p[2])),
+                },
             }}));
     r.check("dispose", pct(&dispose, 50.) <= DISPOSE_MEDIAN_MS && pct(&dispose, 95.) <= DISPOSE_P95_MS,
         json!({"median": pct(&dispose, 50.), "p95": pct(&dispose, 95.), "max": dispose.iter().copied().fold(0., f64::max),

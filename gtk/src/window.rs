@@ -81,13 +81,20 @@ pub fn windows() -> Vec<Built> {
 /// `inset 0 0 0 4px #cdc7c2, inset 0 0 0 3px white` (plus a 1 px highlight
 /// that is white on white). GSK draws an inset shadow as a quad over the whole
 /// window, so every frame that damages the drawing area shaded every damaged
-/// pixel twice more under the opaque area: about half of GSK's time on a
-/// software (llvmpipe) GL. Here the white ring is the window's outline
+/// pixel twice more under the opaque area (on a software GL such as
+/// llvmpipe, fragment shading is most of GSK's time). Here the white ring is the window's outline
 /// (offset into the padding) and the inner 1 px ring is the content box's
 /// border (with a -1 px margin, as the theme's header bar has), so the pixels
-/// and the layout are unchanged. Unfocused (`:backdrop`), maximized, tiled
-/// and fullscreen windows, other themes and the dark and high-contrast
-/// variants keep the theme's own rules.
+/// and the layout are unchanged.
+///
+/// The window's own background fill is dropped too: the header bar, the
+/// toolbar (`.toolbar` has the same `#f6f5f4` background) and the opaque
+/// drawing area cover every pixel inside the frame, so it was a third
+/// window-sized pass under the area that nothing showed.
+///
+/// Unfocused (`:backdrop`) windows keep the theme's box shadows; maximized,
+/// tiled and fullscreen windows, other themes and the dark and
+/// high-contrast variants keep all of the theme's own rules.
 const SOLID_CSD_CSS: &str = "
 window.solid-csd:not(:backdrop):not(.maximized):not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-left):not(.tiled-right):not(.tiled-bottom) {
   box-shadow: none;
@@ -99,6 +106,9 @@ window.solid-csd:not(.maximized):not(.fullscreen):not(.tiled):not(.tiled-top):no
   border-style: solid;
   border-color: #cdc7c2;
   border-width: 0 1px 1px 1px;
+}
+window.solid-csd:not(.maximized):not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-left):not(.tiled-right):not(.tiled-bottom) {
+  background: none;
 }
 ";
 
