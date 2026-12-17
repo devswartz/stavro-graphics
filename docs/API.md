@@ -78,3 +78,18 @@ Use sg_render with ABI 1. Each command has an opcode, six data words and a final
 |21|Linear gradient x1,y1,x2,y2,end color. Next fill supplies start color with equal opacity.|
 
 Start each vector block with 10. Complete the paint before changing scope. Nest to 32 levels, combined scale 0.01–128. Use positive dimensions up to 8192 points, strokes up to 128 points and moderate dash counts. Complex geometry is bounded. Curves flatten in device space for both destinations. The contour stage precedes coverage and can accommodate later deformation. Mesh API deferred to M7.
+
+### Images and offscreen surfaces · 0.1.0-dev.1.3
+
+ABI 1 extends sg_render format 0. The following commands use integer pixels in the destination or source Surface. Signed destination origins allow partial visibility. Use slot IDs 1–16 in the creating context. Slots persist across frames. A bad batch leaves all previous resources intact. Release with 34 or destroy the context.
+
+| Operation | Words |
+|---|---|
+| Upload | 30, slot, width, height, 0, 0, 0, 0 followed by row-major straight RGBA words, red high, zero pad to groups of eight |
+| Render a View | 31, slot, width, height, number of following commands, clear (0 white or 1 transparent), 0, 0 |
+| Crop next composite | 32, left, top, width, height, 0, 0, 0 |
+| Composite | 33, slot, x, y, width, height, opacity 0–255, rounded mask radius |
+| Release | 34, slot, 0, 0, 0, 0, 0, 0 |
+| Soft black shadow | 35, edge spread 0–128, x, y, width, height, opacity 0–255, corner radius |
+
+The offscreen pass has a fresh clip and can sample previous immutable slots. It cannot mutate slots. Its count includes all words grouped as eight-word commands. The normal 8192-command batch limit applies. Source extents are 1–4096 each, subject to a combined 64 MiB pixel limit. Destination dimensions are 1–8192. Radius cannot exceed half the smaller dimension. Crop must be inside the image. Sampling uses bilinear interpolation of premultiplied colors with edge clamping and source-over blending. No host readback is needed to move a cached Surface. PDF image commands are deferred to M9.

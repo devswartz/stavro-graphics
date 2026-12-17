@@ -5,6 +5,8 @@ use std::fmt::Write;
 use ttf_parser::{Face, OutlineBuilder};
 
 pub mod animation;
+mod layers;
+pub use layers::Layers;
 mod pdf;
 mod vector;
 pub mod viewport;
@@ -83,6 +85,8 @@ pub struct Painter<'a> {
     surface: &'a mut Surface,
     fonts: &'a Fonts,
     clip: Rect,
+    layers: &'a mut Layers,
+    child: bool,
 }
 pub trait View {
     fn draw(&self, p: &mut Painter<'_>) -> Result<()>;
@@ -91,6 +95,10 @@ impl View for [Command] {
     fn draw(&self, p: &mut Painter<'_>) -> Result<()> {
         let mut commands = self.iter().peekable();
         while let Some(&[op, x, y, w, h, color, extra, reserved]) = commands.next() {
+            if (30..=35).contains(&op) {
+                p.layer([op, x, y, w, h, color, extra, reserved], &mut commands)?;
+                continue;
+            }
             if op == 10 {
                 vector::block([op, x, y, w, h, color, extra, reserved], &mut commands, p)?;
                 continue;
@@ -152,16 +160,7 @@ pub fn render(
     height: usize,
     vector: bool,
 ) -> Result<Vec<u8>> {
-    if view.is_empty() || view.len() > 8192 {
-        return Err(Error::Invalid);
-    }
-    let mut surface = Surface::new(width, height, vector)?;
-    view.draw(&mut Painter {
-        surface: &mut surface,
-        fonts,
-        clip: [0., 0., width as f32, height as f32],
-    })?;
-    Ok(surface.finish())
+    Layers::default().render(view, fonts, width, height, vector)
 }
 #[derive(Default)]
 struct Path {
@@ -348,7 +347,7 @@ impl Painter<'_> {
                     }
                     let alpha = (a as f32 * coverage.clamp(0., 1.)).round() as u32;
                     let offset = 4 * (j * *width + i);
-                    for (ch, src) in [red, green, blue].into_iter().enumerate() {
+                    for (ch, src) in [red, green, blue, 255].into_iter().enumerate() {
                         let dst = &mut rgba[offset + ch];
                         *dst =
                             ((src as u32 * alpha + *dst as u32 * (255 - alpha) + 127) / 255) as u8;

@@ -279,7 +279,7 @@ fn paint(
                     *x += (z - *x) * f;
                 }
             }
-            for (n, value) in src.into_iter().enumerate() {
+            for (n, value) in src.into_iter().chain([255.]).enumerate() {
                 let dst = &mut rgba[4 * (j * *width + i) + n];
                 *dst = (*dst as f64 * (1. - alpha) + value * alpha).round() as u8;
             }

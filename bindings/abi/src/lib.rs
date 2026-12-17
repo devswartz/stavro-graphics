@@ -1,5 +1,5 @@
 //! The SDK owns every allocation. No caller pointer is dereferenced here.
-use stavro_drawing::{render, Command, Error, Fonts};
+use stavro_drawing::{Command, Error, Fonts, Layers};
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -13,6 +13,7 @@ struct Context {
     tracks: [stavro_drawing::animation::Track; 16],
     viewport: stavro_drawing::viewport::Viewport,
     fonts: Fonts,
+    layers: Layers,
     input: Vec<u8>,
     output: Vec<u8>,
 }
@@ -94,7 +95,7 @@ pub extern "C" fn sg_render(id: u32, width: u32, height: u32, format: u32) -> i3
                 })
             })
             .collect();
-        match render(
+        match ctx.layers.render(
             &ops,
             &ctx.fonts,
             width as usize,
