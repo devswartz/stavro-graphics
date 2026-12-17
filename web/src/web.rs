@@ -860,7 +860,7 @@ impl Instance {
         use stavro_graphics_demo::print_check;
         let paper = self
             .host
-            .chart
+            .chart()
             .page()
             .map_or(stavro_graphics_demo::page::Paper::Letter, |p| p.paper());
         let page = print_check::page(paper, &self.host.book)?;

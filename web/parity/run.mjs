@@ -444,7 +444,7 @@ try {
     const t100 = [ox, oy, scale];
     const touch = (type, pts) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
 
-    await page.click('[data-line="pen"]');
+    await page.click('[data-command="pen.pen"]');
     await page.waitForFunction(() => document.body.dataset.tool === "pen", null, { timeout: 5000 });
     // Mouse stroke that leaves the canvas through the toolbar and comes back.
     const path1 = [[100, 200], [140, 210], [180, 230], [220, 260]];
@@ -507,7 +507,7 @@ try {
     // A fresh page for touch ink: a second contact cancels the first.
     await page.reload();
     await page.waitForFunction(() => document.body.dataset.ready && document.body.dataset.idle, null, { timeout: 180000 });
-    await page.click('[data-line="pen"]');
+    await page.click('[data-command="pen.pen"]');
     await touch("touchStart", [toClient(t100, [100, 300])]);
     for (let i = 1; i <= 5; i++) await touch("touchMove", [toClient(t100, [100 + 20 * i, 300])]);
     await touch("touchEnd", []);
