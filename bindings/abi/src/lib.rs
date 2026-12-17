@@ -84,7 +84,7 @@ pub extern "C" fn sg_advance(id: u32, font: u32, ch: u32, size: u32) -> i32 {
 pub extern "C" fn sg_render(id: u32, width: u32, height: u32, format: u32) -> i32 {
     with(id, -1, |ctx| {
         ctx.output.clear();
-        if format > 1 || ctx.input.len() % 32 != 0 || ctx.input.len() > 8192 * 32 {
+        if format > 2 || ctx.input.len() % 32 != 0 || ctx.input.len() > 8192 * 32 {
             return -2;
         }
         let ops: Vec<Command> = ctx
@@ -97,7 +97,9 @@ pub extern "C" fn sg_render(id: u32, width: u32, height: u32, format: u32) -> i3
                 })
             })
             .collect();
-        match ctx.layers.render(
+        // Keep slot updates transactional if encoding fails.
+        let mut staged = ctx.layers.clone();
+        match staged.render(
             &ops,
             &ctx.fonts,
             width as usize,
@@ -105,7 +107,15 @@ pub extern "C" fn sg_render(id: u32, width: u32, height: u32, format: u32) -> i3
             format == 1,
         ) {
             Ok(data) => {
-                ctx.output = data;
+                ctx.output = if format == 2 {
+                    let Ok(bytes) = encode_png(width, height, &data) else {
+                        return -2;
+                    };
+                    bytes
+                } else {
+                    data
+                };
+                ctx.layers = staged;
                 0
             }
             Err(Error::Invalid) => -2,
@@ -326,4 +336,20 @@ fn print_surfaces() {
     assert_eq!(sg_render(id, 612, 792, 1), -2);
     assert_eq!(sg_length(id), 0);
     assert_eq!(sg_destroy(id), 0);
+}
+
+fn encode_png(w: u32, h: u32, data: &[u8]) -> Result<Vec<u8>, png::EncodingError> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, w, h);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_pixel_dims(Some(png::PixelDimensions {
+        xppu: 5669,
+        yppu: 5669,
+        unit: png::Unit::Meter,
+    }));
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(data)?;
+    writer.finish()?;
+    Ok(bytes)
 }

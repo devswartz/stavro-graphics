@@ -5,6 +5,7 @@ use std::fmt::Write;
 use ttf_parser::{Face, OutlineBuilder};
 
 pub mod animation;
+mod bitmap;
 mod layers;
 pub mod nodes;
 pub mod text;
@@ -100,6 +101,10 @@ impl View for [Command] {
         while let Some(&[op, x, y, w, h, color, extra, reserved]) = commands.next() {
             if (30..=38).contains(&op) {
                 p.layer([op, x, y, w, h, color, extra, reserved], &mut commands)?;
+                continue;
+            }
+            if op == 39 {
+                p.bitmap([op, x, y, w, h, color, extra, reserved], &mut commands)?;
                 continue;
             }
             if op == 10 {

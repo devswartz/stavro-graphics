@@ -9,3 +9,4 @@ crate-type = ["cdylib"]
 
 [dependencies]
 stavro-drawing = { path = "../../crates/drawing" }
+png = "=0.17.16"
