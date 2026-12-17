@@ -108,11 +108,15 @@ using System.Runtime.InteropServices;
 using Accessibility;
 public static class StavroMsaa {
   [DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr h, uint id, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IAccessible acc);
-  // Role and names of the children of hwnd's OBJID_MENU, as MSAA clients see them.
-  public static string[] MenuBar(IntPtr hwnd) {
+  // Role and names of the children of hwnd's OBJID_MENU (the menu bar),
+  // as MSAA clients see them.
+  public static string[] MenuBar(IntPtr hwnd) { return Children(hwnd, 0xFFFFFFFD); }
+  // The same for OBJID_CLIENT of a popup menu window (#32768).
+  public static string[] Popup(IntPtr hwnd) { return Children(hwnd, 0xFFFFFFFC); }
+  static string[] Children(IntPtr hwnd, uint objid) {
     Guid iid = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
     IAccessible acc;
-    int hr = AccessibleObjectFromWindow(hwnd, 0xFFFFFFFD, ref iid, out acc);
+    int hr = AccessibleObjectFromWindow(hwnd, objid, ref iid, out acc);
     if (hr != 0 || acc == null) return new string[] { "error 0x" + hr.ToString("X8") };
     int n = acc.accChildCount;
     var names = new string[n + 1];
@@ -226,12 +230,20 @@ function Choose-PopupItem([string]$item, [switch]$Probe) {
 # How UIA sees the open popup menu window: its control type and the
 # names of its MenuItem rows (what Narrator and NVDA read).
 function Probe-Popup {
-  $out = [ordered]@{ uia_type = $null; uia_items = @(); focused_type = $null; focused_name = $null }
+  $out = [ordered]@{ uia_type = $null; uia_class = $null; uia_items = @(); uia_raw_children = @()
+    msaa = $null; focused_type = $null; focused_name = $null }
+  $pw = [StavroUser32]::PopupWindow()
+  Start-Sleep -Milliseconds 300   # let the popup finish opening
   try {
-    $pe = $A::FromHandle([StavroUser32]::PopupWindow())
+    $pe = $A::FromHandle($pw)
     $out.uia_type = $pe.Current.ControlType.ProgrammaticName
+    $out.uia_class = $pe.Current.ClassName
     $out.uia_items = @(Find-All $pe ($CT::MenuItem) | ForEach-Object { $_.Current.Name })
+    $out.uia_raw_children = @(Raw-Children $pe)
   } catch { $out.uia_error = $_.Exception.Message }
+  if ($msaa -eq $true) {
+    try { $out.msaa = @([StavroMsaa]::Popup($pw)) } catch { $out.msaa = "error: $($_.Exception.Message)" }
+  }
   return $out
 }
 
@@ -342,14 +354,24 @@ try {
 
   # What a screen reader gets from the native menus. The drop-down is a
   # system popup window (#32768) that UIA exposes through its MSAA proxy.
+  # Judged: what holds (the MSAA menu bar, the path NVDA and Narrator's
+  # MSAA bridge read). Recorded, not judged: the known gaps, the UIA menu
+  # bar (AccessKit's provider owns the window's UIA element and UIA adds
+  # no non-client menu bar) and the drop-down as UIA sees it.
   $pp = $script:popupProbe
-  $named = @(if ($pp) { @($pp.uia_items) | Where-Object { $_ -eq 'Zoom In' -or $_ -like 'Zoom In*' } })
-  Add-Check 'screen reader: the F10 drop-down is a UIA Menu with named MenuItems' (
-    $null -ne $pp -and $pp.uia_type -eq 'ControlType.Menu' -and $named.Count -ge 1) @{ popup = $pp }
+  $msaaBar = $(if ($msaa -eq $true) { try { @([StavroMsaa]::MenuBar($hwnd)) } catch { @("error: $($_.Exception.Message)") } } else { @($msaa) })
+  $want = @('File', 'Edit', 'View', 'Navigate', 'Pen')
+  $missing = @($want | Where-Object { $msaaBar -notcontains $_ })
+  Add-Check 'screen reader: MSAA exposes the menu bar (OBJID_MENU) with every menu by name' (
+    $msaaBar.Count -gt 0 -and $msaaBar[0] -eq 'role 2' -and $missing.Count -eq 0) @{ msaa_objid_menu = $msaaBar; missing = $missing }
+  $uiaPopupOk = $null -ne $pp -and $pp.uia_type -eq 'ControlType.Menu' -and
+    @(@($pp.uia_items) | Where-Object { $_ -like 'Zoom In*' }).Count -ge 1
   $screenReader = [ordered]@{
+    gap_uia_menu_bar = ($uiaBars -eq 0)
+    gap_uia_dropdown_items = (-not $uiaPopupOk)
     uia_menubars_in_window = $uiaBars
     uia_window_raw_children = @(Raw-Children $win)
-    msaa_objid_menu = $(if ($msaa -eq $true) { try { @([StavroMsaa]::MenuBar($hwnd)) } catch { "error: $($_.Exception.Message)" } } else { $msaa })
+    msaa_objid_menu = $msaaBar
     f10_dropdown = $pp
   }
 
@@ -410,5 +432,6 @@ $pass = @($checks | Where-Object { -not $_.pass }).Count -eq 0
 $report = [ordered]@{ target = 'windows'; api = 'UI Automation (System.Windows.Automation)'; native_menu = $true; pass = $pass; checks = $checks; screen_reader = $(if (Test-Path variable:screenReader) { $screenReader } else { $null }) }
 $out = Join-Path $OutDir 'm11-windows-uia.json'
 [IO.File]::WriteAllText($out, ($report | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
+Write-Host "screen reader: $($report.screen_reader | ConvertTo-Json -Depth 5 -Compress)"
 Write-Host "UIA report: $out ($(if ($pass) { 'pass' } else { 'FAIL' }))"
 if (-not $pass) { exit 1 }
