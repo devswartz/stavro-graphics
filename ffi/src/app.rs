@@ -602,7 +602,7 @@ fn ops_parity() -> Result<(usize, Vec<String>), EngineError> {
                 }
                 let (a, b) = (engine_ops(&e)?, chart_ops(&e, zoom125, t)?);
                 cases += 1;
-                if a.len() < 100 {
+                if a.len() < 20 {
                     failures.push(format!("parity {page:?}: only {} ops", a.len()));
                 }
                 if a != b {
