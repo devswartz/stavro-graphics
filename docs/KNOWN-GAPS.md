@@ -192,11 +192,20 @@ Logged, not fixed in M0.
   one book per window. Its memory row passes, but a host that makes many
   threads, each loading its own fonts, would grow.
 - **GTK presentation dominates frame time under llvmpipe (M11).** On the CI
-  runner (no GPU, Mesa llvmpipe), GSK's upload and presentation of the
-  area's frame costs more than Stavro's own render, most of all at
-  `GDK_SCALE=2`. The judged GTK rows and their causes are in
-  [M11-ACCEPTANCE.md](M11-ACCEPTANCE.md). A real GPU is a pending hands-on
-  row.
+  runner (no GPU, Mesa llvmpipe) the GTK host's frame median at
+  `GDK_SCALE=2` is 32.0 ms against a 25 ms budget (run 49964550573), an
+  honest FAIL; p95 and p99 pass. At the median, Stavro's own work is 8.0 ms
+  and GSK's GL renderer 19.7 ms. GSK redraws for about 20 ms per frame even
+  when no texture is uploaded, so the tiled, changed-tiles-only upload cannot
+  close the gap. GSK's Cairo renderer measured 17.9, 25.0 and 27.6 ms in
+  three runs, with steady latency up to 35.2 ms: not a reliable fix. A real
+  GPU is a pending hands-on row. Details in
+  [M11-ACCEPTANCE.md](M11-ACCEPTANCE.md).
+- **The GTK first create on an empty Mesa shader cache is slow (M11).** On a
+  fresh llvmpipe cache the first area takes 1518 ms to its first painted
+  frame (budget 500), almost all of it GSK compiling shaders. The judged row
+  uses a cache filled by a prior launch (222 ms at scale 1, 265 ms at scale
+  2; departure 22). A true first launch on a real GPU is pending.
 - **The area renders on the CPU in every native host (M11).** GTK uploads
   each frame as a texture, Windows presents through softbuffer, and the
   Apple hosts set a CPU image on the layer. Only WebGL draws on the GPU.
