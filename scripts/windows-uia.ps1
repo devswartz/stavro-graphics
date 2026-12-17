@@ -69,15 +69,17 @@ public static class StavroUser32 {
       if ((GetMenuState(bar, (uint)i, MF_BYPOSITION) & MF_HILITE) != 0) return i;
     return -1;
   }
-  // The HMENU of the visible popup menu window (class #32768), or zero.
-  public static IntPtr OpenPopup() {
+  // The visible popup menu window (class #32768), or zero.
+  public static IntPtr PopupWindow() {
     IntPtr w = IntPtr.Zero;
     while ((w = FindWindowEx(IntPtr.Zero, w, "#32768", null)) != IntPtr.Zero)
-      if (IsWindowVisible(w)) {
-        IntPtr m = SendMessage(w, MN_GETHMENU, IntPtr.Zero, IntPtr.Zero);
-        if (m != IntPtr.Zero) return m;
-      }
+      if (IsWindowVisible(w) && SendMessage(w, MN_GETHMENU, IntPtr.Zero, IntPtr.Zero) != IntPtr.Zero) return w;
     return IntPtr.Zero;
+  }
+  // The HMENU of that popup, or zero.
+  public static IntPtr OpenPopup() {
+    IntPtr w = PopupWindow();
+    return w == IntPtr.Zero ? IntPtr.Zero : SendMessage(w, MN_GETHMENU, IntPtr.Zero, IntPtr.Zero);
   }
   // Text of the highlighted row of popup `m`, null if none.
   public static string PopupHilite(IntPtr m) {
@@ -95,6 +97,32 @@ public static class StavroUser32 {
   }
 }
 '@
+
+# MSAA view of the menu bar (OBJID_MENU), the path older screen readers
+# use. Diagnostic only; if this fails to compile the probe says so.
+$msaa = $true
+try {
+  Add-Type -ReferencedAssemblies Accessibility -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using Accessibility;
+public static class StavroMsaa {
+  [DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr h, uint id, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IAccessible acc);
+  // Role and names of the children of hwnd's OBJID_MENU, as MSAA clients see them.
+  public static string[] MenuBar(IntPtr hwnd) {
+    Guid iid = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
+    IAccessible acc;
+    int hr = AccessibleObjectFromWindow(hwnd, 0xFFFFFFFD, ref iid, out acc);
+    if (hr != 0 || acc == null) return new string[] { "error 0x" + hr.ToString("X8") };
+    int n = acc.accChildCount;
+    var names = new string[n + 1];
+    try { names[0] = "role " + acc.get_accRole(0); } catch (Exception e) { names[0] = "role ?" + e.Message; }
+    for (int i = 0; i < n; i++) { try { names[i + 1] = acc.get_accName(i + 1); } catch (Exception e) { names[i + 1] = "?" + e.Message; } }
+    return names;
+  }
+}
+'@
+} catch { $msaa = "probe did not compile: $($_.Exception.Message)" }
 
 $A = [System.Windows.Automation.AutomationElement]
 $CT = [System.Windows.Automation.ControlType]
@@ -173,24 +201,56 @@ function Key([string]$keys) {
 
 # Choose `item` in the open popup menu with real arrow keys, reading the
 # highlighted row from the popup's own HMENU, then Enter.
-function Choose-PopupItem([string]$item) {
+function Choose-PopupItem([string]$item, [switch]$Probe) {
   $m = Wait-For { $x = [StavroUser32]::OpenPopup(); if ($x -ne [IntPtr]::Zero) { $x } } 5000
   if (-not $m) { throw "no popup menu opened" }
+  if ($Probe) { $script:popupProbe = Probe-Popup }
   $rows = @([StavroUser32]::PopupRows($m))
   if ($rows -notcontains $item) { Key '{ESC}'; Key '{ESC}'; throw "no row '$item' in the open menu ($($rows -join ', '))" }
   for ($i = 0; $i -le $rows.Count; $i++) {
-    if ([StavroUser32]::PopupHilite($m) -eq $item) { Key '{ENTER}'; Start-Sleep -Milliseconds 350; return }
+    if ([StavroUser32]::PopupHilite($m) -eq $item) {
+      if ($Probe) {
+        # What a screen reader announces now: the UIA focused element.
+        $f = $null; try { $f = $A::FocusedElement } catch { }
+        $script:popupProbe.focused_type = $(if ($f) { $f.Current.ControlType.ProgrammaticName } else { $null })
+        $script:popupProbe.focused_name = $(if ($f) { $f.Current.Name } else { $null })
+      }
+      Key '{ENTER}'; Start-Sleep -Milliseconds 350; return
+    }
     Key '{DOWN}'
   }
   Key '{ESC}'; Key '{ESC}'
   throw "could not highlight '$item'"
 }
 
+# How UIA sees the open popup menu window: its control type and the
+# names of its MenuItem rows (what Narrator and NVDA read).
+function Probe-Popup {
+  $out = [ordered]@{ uia_type = $null; uia_items = @(); focused_type = $null; focused_name = $null }
+  try {
+    $pe = $A::FromHandle([StavroUser32]::PopupWindow())
+    $out.uia_type = $pe.Current.ControlType.ProgrammaticName
+    $out.uia_items = @(Find-All $pe ($CT::MenuItem) | ForEach-Object { $_.Current.Name })
+  } catch { $out.uia_error = $_.Exception.Message }
+  return $out
+}
+
+# Children of the window in the UIA raw view (where a menu bar would sit).
+function Raw-Children($el) {
+  $w = [System.Windows.Automation.TreeWalker]::RawViewWalker
+  $out = @(); $c = $w.GetFirstChild($el)
+  while ($c -and $out.Count -lt 20) {
+    $out += "$($c.Current.ControlType.ProgrammaticName) '$($c.Current.Name)'"
+    $c = $w.GetNextSibling($c)
+  }
+  return $out
+}
+
 # Open `menu` on the window's menu bar from the keyboard (F10, arrows,
 # Down) and choose `item`. The native menu bar was not found in the UIA tree
 # in CI (AccessKit provides the window's tree), so the HMENU tells which menu
 # and row are highlighted; the keys and the menu itself are real.
-function Invoke-MenuItem($hwnd, [string]$menu, [string]$item) {
+function Invoke-MenuItem($hwnd, [string]$menu, [string]$item, [switch]$Probe) {
   $target = [StavroUser32]::BarIndex($hwnd, $menu)
   if ($target -lt 0) { throw "no menu '$menu' in the HMENU" }
   Key '{F10}'
@@ -199,7 +259,7 @@ function Invoke-MenuItem($hwnd, [string]$menu, [string]$item) {
   for ($i = 0; $i -lt 16 -and [StavroUser32]::BarHilite($hwnd) -ne $target; $i++) { Key '{RIGHT}' }
   if ([StavroUser32]::BarHilite($hwnd) -ne $target) { Key '{ESC}'; throw "could not highlight menu '$menu'" }
   Key '{DOWN}'
-  Choose-PopupItem $item
+  Choose-PopupItem $item -Probe:$Probe
 }
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
@@ -273,11 +333,25 @@ try {
   $wa = Width (Get-Word $win $wordName)
   $err = $null
   $uiaBars = @(Find-All $win ($CT::MenuBar)).Count
-  try { Invoke-MenuItem $hwnd 'View' 'Zoom In' } catch { $err = $_.Exception.Message }
+  $script:popupProbe = $null
+  try { Invoke-MenuItem $hwnd 'View' 'Zoom In' -Probe } catch { $err = $_.Exception.Message }
   $wb = Wait-For { $x = Width (Get-Word $win $wordName); if ($x -gt $wa * 1.05) { $x } } 3000
   Add-Check 'menu View > Zoom In zooms the area' ($null -eq $err -and $null -ne $wb) @{
     error = $err; path = 'keyboard F10/arrows/Enter'; uia_menubars_in_window = $uiaBars
     width_before = $wa; width_after = $(Width (Get-Word $win $wordName)) }
+
+  # What a screen reader gets from the native menus. The drop-down is a
+  # system popup window (#32768) that UIA exposes through its MSAA proxy.
+  $pp = $script:popupProbe
+  $named = @(if ($pp) { @($pp.uia_items) | Where-Object { $_ -eq 'Zoom In' -or $_ -like 'Zoom In*' } })
+  Add-Check 'screen reader: the F10 drop-down is a UIA Menu with named MenuItems' (
+    $null -ne $pp -and $pp.uia_type -eq 'ControlType.Menu' -and $named.Count -ge 1) @{ popup = $pp }
+  $screenReader = [ordered]@{
+    uia_menubars_in_window = $uiaBars
+    uia_window_raw_children = @(Raw-Children $win)
+    msaa_objid_menu = $(if ($msaa -eq $true) { try { @([StavroMsaa]::MenuBar($hwnd)) } catch { "error: $($_.Exception.Message)" } } else { $msaa })
+    f10_dropdown = $pp
+  }
 
   $err = $null
   try { Invoke-MenuItem $hwnd 'Pen' 'Highlighter' } catch { $err = $_.Exception.Message }
@@ -333,7 +407,7 @@ try {
 }
 
 $pass = @($checks | Where-Object { -not $_.pass }).Count -eq 0
-$report = [ordered]@{ target = 'windows'; api = 'UI Automation (System.Windows.Automation)'; native_menu = $true; pass = $pass; checks = $checks }
+$report = [ordered]@{ target = 'windows'; api = 'UI Automation (System.Windows.Automation)'; native_menu = $true; pass = $pass; checks = $checks; screen_reader = $(if (Test-Path variable:screenReader) { $screenReader } else { $null }) }
 $out = Join-Path $OutDir 'm11-windows-uia.json'
 [IO.File]::WriteAllText($out, ($report | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
 Write-Host "UIA report: $out ($(if ($pass) { 'pass' } else { 'FAIL' }))"
