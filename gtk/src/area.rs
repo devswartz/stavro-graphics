@@ -83,6 +83,10 @@ pub struct AreaCounters {
     pub renders: u64,
     /// Wall time of each render (CPU raster plus texture), microseconds.
     pub render_micros: Vec<u64>,
+    /// The engine's share of each render (`render_rgba`: raster and read
+    /// back into its RGBA buffer), microseconds; the rest is the copy into
+    /// `glib::Bytes` and the `MemoryTexture`.
+    pub raster_micros: Vec<u64>,
     /// Pointer samples sent.
     pub pointer_samples: u64,
     /// Tick callbacks installed.
@@ -105,6 +109,19 @@ pub struct AreaCounters {
     /// From the first input (or tick) of a frame to its after-paint,
     /// including the wait for the frame clock (reported, not budgeted).
     pub input_to_present_micros: Vec<u64>,
+    /// Stavro's own share of each frame in `frame_micros` (input handlers,
+    /// `frame(t)` in the tick, render into the RGBA buffer and the texture),
+    /// microseconds; the rest of the frame is GTK/GSK (layout, snapshot,
+    /// the GSK renderer and the swap).
+    pub frame_own_micros: Vec<u64>,
+    /// Stavro's own share of the frame each latency sample closed on,
+    /// microseconds (parallel to `latencies`).
+    pub latency_own_micros: Vec<u64>,
+    /// First-frame timeline: area realized, first render began and ended,
+    /// the frame clock frame of the first present began.
+    pub realized: Option<Instant>,
+    pub first_render: Option<(Instant, Instant)>,
+    pub first_clock_frame: Option<Instant>,
 }
 
 /// Microseconds on the monotonic clock (the X server's time base on Linux).
@@ -142,6 +159,8 @@ mod imp {
         /// reply), and the handler time not yet counted in a frame.
         pub input_began: Cell<Option<Instant>>,
         pub input_work: Cell<Duration>,
+        /// Stavro's own work in the current clock frame (tick and render).
+        pub own_work: Cell<Duration>,
         /// The frame clock's current frame began (its update phase).
         pub clock_frame: Cell<Option<Instant>>,
         pub update_handler: RefCell<Option<(gdk::FrameClock, Vec<glib::SignalHandlerId>)>>,
@@ -255,6 +274,10 @@ mod imp {
         fn realize(&self) {
             self.parent_realize();
             let area = self.obj();
+            self.counters
+                .borrow_mut()
+                .realized
+                .get_or_insert_with(Instant::now);
             if let Some(surface) = area.native().and_then(|n| n.surface()) {
                 let weak = area.downgrade();
                 let id = surface.connect_scale_notify(move |_| {
@@ -411,33 +434,41 @@ impl StavroArea {
             if core.scale() != scale {
                 core.set_scale(scale);
             }
-            core.render_rgba().map(|f| {
-                let bytes = glib::Bytes::from(f.data);
-                gdk::MemoryTexture::new(
-                    f.width as i32,
-                    f.height as i32,
-                    // The frame is cleared to the opaque BACKDROP, so every
-                    // pixel has alpha 255 and the unpremultiplied bytes are
-                    // also the premultiplied ones: tagging them premultiplied
-                    // lets GTK upload them as they are instead of converting
-                    // every pixel of every frame.
-                    gdk::MemoryFormat::R8g8b8a8Premultiplied,
-                    &bytes,
-                    f.width as usize * 4,
-                )
-            })
+            let frame = core.render_rgba();
+            let rastered = began.elapsed();
+            frame
+                .map(|f| {
+                    let bytes = glib::Bytes::from(f.data);
+                    gdk::MemoryTexture::new(
+                        f.width as i32,
+                        f.height as i32,
+                        // The frame is cleared to the opaque BACKDROP, so every
+                        // pixel has alpha 255 and the unpremultiplied bytes are
+                        // also the premultiplied ones: tagging them premultiplied
+                        // lets GTK upload them as they are instead of converting
+                        // every pixel of every frame.
+                        gdk::MemoryFormat::R8g8b8a8Premultiplied,
+                        &bytes,
+                        f.width as usize * 4,
+                    )
+                })
+                .map(|t| (t, rastered))
         };
         match made {
-            Ok(t) => {
+            Ok((t, rastered)) => {
                 imp.texture.replace(Some(t));
                 imp.stale.set(false);
                 imp.rendered.set(true);
                 if let Some(t) = imp.pending_input.take() {
                     imp.rendered_input.set(Some((imp.gesture.get(), t)));
                 }
+                let took = began.elapsed();
+                imp.own_work.set(imp.own_work.get() + took);
                 let mut c = imp.counters.borrow_mut();
                 c.renders += 1;
-                c.render_micros.push(began.elapsed().as_micros() as u64);
+                c.render_micros.push(took.as_micros() as u64);
+                c.raster_micros.push(rastered.as_micros() as u64);
+                c.first_render.get_or_insert((began, began + took));
             }
             Err(e) => self.fail(e),
         }
@@ -447,6 +478,7 @@ impl StavroArea {
     fn presented(&self) {
         let imp = self.imp();
         let clock = imp.clock_frame.take();
+        let own_tick = imp.own_work.take();
         if !imp.rendered.replace(false) {
             return;
         }
@@ -460,14 +492,19 @@ impl StavroArea {
         // frame, so it is the handlers' time plus update → after-paint; the
         // wait between them is counted in input latency, not here.
         let clock = clock.unwrap_or(now);
-        let work = now.duration_since(clock) + imp.input_work.take();
+        c.first_clock_frame.get_or_insert(clock);
+        let input = imp.input_work.take();
+        let work = now.duration_since(clock) + input;
+        let own = input + own_tick;
         c.frame_micros.push(work.as_micros() as u64);
+        c.frame_own_micros.push(own.as_micros() as u64);
         if let Some(began) = imp.frame_began.take() {
             c.input_to_present_micros
                 .push(now.duration_since(began).as_micros() as u64);
         }
         if let Some((gesture, at)) = imp.rendered_input.take() {
             c.latencies.push((gesture, (mono_us() - at).max(0) as u64));
+            c.latency_own_micros.push(own.as_micros() as u64);
         }
     }
 
@@ -549,12 +586,14 @@ impl StavroArea {
             imp.counters.borrow_mut().ticks += 1;
             imp.frame_began
                 .set(Some(imp.frame_began.get().unwrap_or_else(Instant::now)));
+            let began = Instant::now();
             let more = area
                 .with_core(|c| {
                     c.frame(now());
                     c.wants_frame()
                 })
                 .unwrap_or(false);
+            imp.own_work.set(imp.own_work.get() + began.elapsed());
             imp.stale.set(true);
             area.queue_draw();
             if more {

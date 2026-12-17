@@ -5,6 +5,8 @@
 //! stavro-graphics-gtk            open the app
 //! stavro-graphics-gtk --smoke [dir]   drive it in the real main loop and
 //!                                     write dir/m11-gtk-linux.json
+//!   --unjudged                        report the checks without judging
+//!                                     them (pass_if_judged, no pass)
 //! ```
 #![forbid(unsafe_code)]
 
@@ -28,7 +30,7 @@ fn main() -> std::process::ExitCode {
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("usage: stavro-graphics-gtk [--smoke [dir]]");
+        println!("usage: stavro-graphics-gtk [--smoke [dir] [--unjudged]]");
         return std::process::ExitCode::SUCCESS;
     }
     let smoke_dir = args.iter().position(|a| a == "--smoke").map(|i| {
@@ -37,6 +39,8 @@ fn main() -> std::process::ExitCode {
             .cloned()
             .unwrap_or_else(|| ".".into())
     });
+
+    let judged = !args.iter().any(|a| a == "--unjudged");
 
     // A smoke or accessibility run must not hand off to another instance.
     let app = gtk::Application::builder()
@@ -68,17 +72,21 @@ fn main() -> std::process::ExitCode {
         let smoke_result = smoke_result.clone();
         app.connect_activate(move |app| {
             window::install_accels(app);
-            let started = std::time::Instant::now();
-            match window::build(app) {
-                Ok(b) => {
-                    b.window.present();
+            // The process loads the bundled fonts first; the create is then
+            // timed from the request for the window and its area.
+            let fonts = std::time::Instant::now();
+            let fonts_ms = area::book()
+                .ok()
+                .map(|_| fonts.elapsed().as_secs_f64() * 1000.);
+            match smoke::present_timed(app, fonts_ms) {
+                Ok((b, started)) => {
                     if let Some(dir) = smoke_dir.clone() {
                         let app = app.clone();
                         let smoke_result = smoke_result.clone();
                         // Keep the app alive while the script runs.
                         let hold = app.hold();
                         glib::MainContext::default().spawn_local(async move {
-                            let ok = smoke::run(&app, b, &dir, started).await;
+                            let ok = smoke::run(&app, b, &dir, started, judged).await;
                             smoke_result.replace(Some(ok));
                             drop(hold);
                             app.quit();

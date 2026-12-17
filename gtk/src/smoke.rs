@@ -29,7 +29,7 @@ use stavro_graphics::{Event, Modifiers, Point};
 use stavro_graphics_demo::area::{live, DrawingArea, LiveCounts};
 use stavro_graphics_demo::commands::{Card, Command, Kind, Shortcut, ALTERNATE_SHORTCUTS, CATALOG};
 use stavro_graphics_demo::ink::{Tool, PALETTE};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -102,6 +102,31 @@ fn ms(d: Duration) -> f64 {
 }
 
 /// Nearest-rank percentile of `v` (sorted copy).
+/// Latency split per first/steady: Stavro's own work in the frame that
+/// showed the input, and the rest (event delivery, clock wait, GTK/GSK).
+fn latency_split(c: &area::AreaCounters) -> Value {
+    let mut seen = std::collections::HashSet::new();
+    let (mut fo, mut fr, mut so, mut sr) = (vec![], vec![], vec![], vec![]);
+    for ((g, us), own) in c.latencies.iter().zip(&c.latency_own_micros) {
+        let (o, rest) = (*own as f64 / 1000., us.saturating_sub(*own) as f64 / 1000.);
+        if seen.insert(*g) {
+            fo.push(o);
+            fr.push(rest);
+        } else {
+            so.push(o);
+            sr.push(rest);
+        }
+    }
+    json!({"first": {"stavro_own": stats(fo.into_iter()), "rest": stats(fr.into_iter())},
+        "steady": {"stavro_own": stats(so.into_iter()), "rest": stats(sr.into_iter())}})
+}
+
+/// Median, p95 and p99 of a sample, ms.
+fn stats(v: impl Iterator<Item = f64>) -> Value {
+    let v: Vec<f64> = v.collect();
+    json!({"count": v.len(), "median": pct(&v, 50.), "p95": pct(&v, 95.), "p99": pct(&v, 99.)})
+}
+
 fn pct(v: &[f64], p: f64) -> f64 {
     if v.is_empty() {
         return f64::NAN;
@@ -370,12 +395,22 @@ async fn drag(
     Ok(())
 }
 
-pub async fn run(app: &gtk::Application, b: Built, dir: &str, started: Instant) -> bool {
+/// Run the smoke script and write `dir/m11-gtk-linux.json`. An unjudged
+/// run (`judged` false, e.g. the default renderer reported beside a judged
+/// one) records `pass_if_judged` instead of `pass` and fails only if the
+/// script could not complete or write its report.
+pub async fn run(
+    app: &gtk::Application,
+    b: Built,
+    dir: &str,
+    started: Launch,
+    judged: bool,
+) -> bool {
     let mut r = Report {
         checks: Vec::new(),
         data: Map::new(),
     };
-    let ok = match steps(app, &b, &mut r, started).await {
+    let ok = match steps(app, &b, &mut r, &started).await {
         Ok(()) => true,
         Err(e) => {
             r.check("smoke_completed", false, json!(e));
@@ -389,9 +424,17 @@ pub async fn run(app: &gtk::Application, b: Built, dir: &str, started: Instant) 
         .filter(|c| c["pass"] != true)
         .map(|c| &c["name"])
         .collect();
-    let doc = json!({
+    let renderer = b
+        .window
+        .renderer()
+        .map(|x| x.type_().name().to_string())
+        .unwrap_or_default();
+    let mut doc = json!({
         "check": "gtk-smoke",
-        "target": format!("linux-gtk4 device scale {}", b.area.scale_factor()),
+        "target": format!("linux-gtk4 {renderer} device scale {}", b.area.scale_factor()),
+        "gsk_renderer": renderer,
+        "gsk_renderer_env": std::env::var("GSK_RENDERER").ok(),
+        "judged": judged,
         "budgets": "docs/M11-BUDGETS.md",
         "gtk": format!("{}.{}.{}", gtk::major_version(), gtk::minor_version(), gtk::micro_version()),
         "gdk_scale": std::env::var("GDK_SCALE").ok(),
@@ -400,6 +443,13 @@ pub async fn run(app: &gtk::Application, b: Built, dir: &str, started: Instant) 
         "checks": r.checks,
         "data": Value::Object(r.data),
     });
+    if !judged {
+        // Reported next to the judged run, not judged itself (a summary
+        // lists only objects with a boolean "pass").
+        let o = doc.as_object_mut().expect("object");
+        let v = o.remove("pass").unwrap_or_default();
+        o.insert("pass_if_judged".into(), v);
+    }
     let path = std::path::Path::new(dir).join("m11-gtk-linux.json");
     let wrote = std::fs::create_dir_all(dir).and_then(|_| {
         std::fs::write(
@@ -411,35 +461,40 @@ pub async fn run(app: &gtk::Application, b: Built, dir: &str, started: Instant) 
         Ok(()) => println!(
             "smoke: wrote {} ({})",
             path.display(),
-            if all { "PASS" } else { "FAIL" }
+            match (judged, all) {
+                (_, true) => "PASS",
+                (true, false) => "FAIL",
+                (false, false) => "would FAIL; unjudged",
+            }
         ),
         Err(e) => {
             eprintln!("smoke: could not write {}: {e}", path.display());
             return false;
         }
     }
-    all
+    all || (!judged && ok)
 }
 
 async fn steps(
     app: &gtk::Application,
     b: &Built,
     r: &mut Report,
-    started: Instant,
+    launch: &Launch,
 ) -> Result<(), String> {
     let a = b.area.clone();
     let book = area::book()?;
 
     // First frame of the first window: the cold create.
     let presented = until(10_000, || a.counters().first_present.is_some()).await;
-    let cold = a
-        .counters()
-        .first_present
-        .map(|t| ms(t.duration_since(started)));
+    let c = a.counters();
+    let cold = c.first_present.map(|t| ms(t.duration_since(launch.asked)));
     r.check(
         "cold_create_to_first_frame",
         presented && cold.is_some_and(|c| c <= COLD_MS),
-        json!({"ms": cold, "budget": COLD_MS}),
+        json!({"ms": cold, "budget": COLD_MS,
+            "definition": "first window: window::build (area construction, fonts already loaded by the process) to the after-paint of the area's first frame",
+            "timeline_ms": launch.timeline(&c),
+            "split_ms": launch.split(&c)}),
     );
     let renderer = b
         .window
@@ -919,7 +974,14 @@ async fn steps(
         .collect();
     r.check("frame_time", !frames.is_empty() && fm.iter().zip(FRAME_MS).all(|(v, b)| *v <= b),
         json!({"frames": frames.len(), "median": fm[0], "p95": fm[1], "p99": fm[2], "max": fmax, "budget": FRAME_MS,
-            "render_ms": {"count": renders.len(), "median": pct(&renders, 50.), "p95": pct(&renders, 95.)},
+            "render_ms": {"count": renders.len(), "median": pct(&renders, 50.), "p95": pct(&renders, 95.),
+                "engine_render_rgba": stats(c.raster_micros.iter().map(|u| *u as f64 / 1000.)),
+                "host_bytes_and_texture": stats(c.render_micros.iter().zip(&c.raster_micros).map(|(r, x)| r.saturating_sub(*x) as f64 / 1000.))},
+            "split_ms": {
+                "stavro_own": stats(c.frame_own_micros.iter().map(|u| *u as f64 / 1000.)),
+                "gtk_gsk": stats(c.frame_micros.iter().zip(&c.frame_own_micros).map(|(f, o)| f.saturating_sub(*o) as f64 / 1000.)),
+                "note": "stavro_own: input handlers, frame(t), render into the RGBA buffer and the MemoryTexture; gtk_gsk: the rest of the clock frame (layout, snapshot, GSK renderer, swap)",
+            },
             "definition": "M10: input handling plus the frame clock's update through after-paint (frame(t), render, texture, GSK present); the wait for the clock frame is in input_latency",
             "input_to_present_ms_info": {"count": waits.len(), "median": pct(&waits, 50.), "p95": pct(&waits, 95.)},
             "gsk_renderer": a.native().and_then(|n| n.renderer()).map(|r| r.type_().name().to_string()),
@@ -940,6 +1002,7 @@ async fn steps(
     r.check("input_latency", !first.is_empty() && !steady.is_empty() && first_max <= LATENCY_FIRST_MS && steady_med <= LATENCY_STEADY_MS,
         json!({"gestures": first.len(), "first_max": first_max, "first_median": pct(&first, 50.),
             "steady_median": steady_med, "steady_p95": pct(&steady, 95.), "steady_samples": steady.len(),
+            "split_ms": latency_split(&c),
             "from_delivery_not_event_time": c.latency_from_delivery,
             "budget": {"first": LATENCY_FIRST_MS, "steady": LATENCY_STEADY_MS},
             "definition": "X server event time (CLOCK_MONOTONIC ms, XTEST injection) to the frame clock after-paint of the frame that shows it"}));
@@ -973,11 +1036,87 @@ async fn steps(
     Ok(())
 }
 
-async fn present_window(app: &gtk::Application) -> Result<(Built, Instant), String> {
-    let t = Instant::now();
+/// When a window and its area were asked for and how far they got.
+pub struct Launch {
+    /// Bundled fonts loaded by the process before the request (ms).
+    pub fonts_ms: Option<f64>,
+    pub asked: Instant,
+    pub built: Instant,
+    pub present_began: Instant,
+    /// End of the window's realize (its GSK renderer realized).
+    pub window_realized: Rc<Cell<Option<Instant>>>,
+    pub present_returned: Instant,
+}
+
+/// Build a window with its area and present it, timing each step.
+pub fn present_timed(
+    app: &gtk::Application,
+    fonts_ms: Option<f64>,
+) -> Result<(Built, Launch), String> {
+    let asked = Instant::now();
     let built = window::build(app)?;
+    let built_at = Instant::now();
+    let realized = Rc::new(Cell::new(None));
+    let rc = realized.clone();
+    built
+        .window
+        .connect_realize(move |_| rc.set(Some(Instant::now())));
+    let present_began = Instant::now();
     built.window.present();
-    Ok((built, t))
+    Ok((
+        built,
+        Launch {
+            fonts_ms,
+            asked,
+            built: built_at,
+            present_began,
+            window_realized: realized,
+            present_returned: Instant::now(),
+        },
+    ))
+}
+
+impl Launch {
+    fn at(&self, t: Option<Instant>) -> Option<f64> {
+        t.map(|t| ms(t.saturating_duration_since(self.asked)))
+    }
+
+    /// Milestones from the request, ms.
+    fn timeline(&self, c: &area::AreaCounters) -> Value {
+        json!({
+            "fonts_loaded_before_ms": self.fonts_ms,
+            "area_constructed": self.at(c.created),
+            "area_and_window_built": self.at(Some(self.built)),
+            "present_called": self.at(Some(self.present_began)),
+            "window_realized_gsk_renderer_ready": self.at(self.window_realized.get()),
+            "area_realized": self.at(c.realized),
+            "present_returned": self.at(Some(self.present_returned)),
+            "first_clock_frame_began": self.at(c.first_clock_frame),
+            "first_render_began": self.at(c.first_render.map(|r| r.0)),
+            "first_render_ended": self.at(c.first_render.map(|r| r.1)),
+            "first_after_paint": self.at(c.first_present),
+        })
+    }
+
+    /// The create split into Stavro's own work and GTK/GSK, ms.
+    fn split(&self, c: &area::AreaCounters) -> Value {
+        let d = |a: Option<Instant>, b: Option<Instant>| {
+            a.zip(b).map(|(a, b)| ms(b.saturating_duration_since(a)))
+        };
+        let realized = self.window_realized.get();
+        let render = c.first_render.map(|r| ms(r.1 - r.0));
+        let total = d(Some(self.asked), c.first_present);
+        json!({
+            "stavro_area_construct": d(Some(self.asked), c.created),
+            "gtk_window_widgets": d(c.created, Some(self.built)),
+            "window_realize_incl_gsk_renderer": d(Some(self.present_began), realized),
+            "present_rest": d(realized.or(Some(self.present_began)), Some(self.present_returned)),
+            "wait_for_first_clock_frame": d(Some(self.present_returned), c.first_clock_frame),
+            "stavro_first_render_rgba_and_texture": render,
+            "clock_frame_to_after_paint_minus_render": d(c.first_clock_frame, c.first_present).zip(render).map(|(f, r)| f - r),
+            "total": total,
+        })
+    }
 }
 
 /// Close a window and wait for its area to be disposed. Returns the
@@ -1012,13 +1151,36 @@ async fn lifecycle(app: &gtk::Application, r: &mut Report) -> Result<(), String>
     let mut core_dispose = Vec::new();
     let mut leaks = Vec::new();
     let mut rss_warm = None;
+    let mut parts: Vec<[f64; 5]> = Vec::new();
     for i in 0..WARMUP + CYCLES {
-        let (built, t) = present_window(app).await?;
+        let (built, launch) = present_timed(app, None)?;
+        let t = launch.asked;
         let a = built.area.clone();
         if !until(5000, || a.counters().first_present.is_some()).await {
             return Err(format!("cycle {i}: no first frame"));
         }
         let first = ms(a.counters().first_present.unwrap_or(t).duration_since(t));
+        if i >= WARMUP {
+            let c = a.counters();
+            let realize = launch
+                .window_realized
+                .get()
+                .map(|r| ms(r.saturating_duration_since(launch.present_began)))
+                .unwrap_or(0.);
+            let render = c.first_render.map(|r| ms(r.1 - r.0)).unwrap_or(0.);
+            let build = ms(launch.built - launch.asked);
+            let construct = c
+                .created
+                .map(|t| ms(t.saturating_duration_since(launch.asked)))
+                .unwrap_or(0.);
+            parts.push([
+                construct,
+                build - construct,
+                realize,
+                render,
+                first - build - realize - render,
+            ]);
+        }
         // One click and one key, rendered.
         let n = a.counters().presents;
         if let Some(p) = word_point(&a, "lamp") {
@@ -1059,7 +1221,15 @@ async fn lifecycle(app: &gtk::Application, r: &mut Report) -> Result<(), String>
     let growth = rss_end.zip(rss_warm).map(|(e, w)| e - w);
     r.check("warm_create_to_first_frame", pct(&create, 50.) <= WARM_MEDIAN_MS && pct(&create, 95.) <= WARM_P95_MS,
         json!({"cycles": create.len(), "median": pct(&create, 50.), "p95": pct(&create, 95.),
-            "max": create.iter().copied().fold(0., f64::max), "budget": [WARM_MEDIAN_MS, WARM_P95_MS]}));
+            "max": create.iter().copied().fold(0., f64::max), "budget": [WARM_MEDIAN_MS, WARM_P95_MS],
+            "definition": "a new window with its area: window::build to the after-paint of the area's first frame",
+            "split_ms": {
+                "stavro_area_construct": stats(parts.iter().map(|p| p[0])),
+                "gtk_window_widgets": stats(parts.iter().map(|p| p[1])),
+                "window_realize_incl_gsk_renderer": stats(parts.iter().map(|p| p[2])),
+                "stavro_first_render_rgba_and_texture": stats(parts.iter().map(|p| p[3])),
+                "rest_gtk_present_layout_gsk": stats(parts.iter().map(|p| p[4])),
+            }}));
     r.check("dispose", pct(&dispose, 50.) <= DISPOSE_MEDIAN_MS && pct(&dispose, 95.) <= DISPOSE_P95_MS,
         json!({"median": pct(&dispose, 50.), "p95": pct(&dispose, 95.), "max": dispose.iter().copied().fold(0., f64::max),
             "core_dispose_median": pct(&core_dispose, 50.), "budget": [DISPOSE_MEDIAN_MS, DISPOSE_P95_MS],

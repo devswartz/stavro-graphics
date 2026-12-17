@@ -227,6 +227,17 @@ m11() {
   if [ -f "$m11_dir/gtk-scale2/m11-gtk-linux.json" ]; then
     mv "$m11_dir/gtk-scale2/m11-gtk-linux.json" "$m11_dir/gtk-scale2/m11-gtk-linux-scale2.json"
   fi
+  # The same smoke on GSK's Cairo renderer, reported unjudged beside the
+  # judged default-renderer runs (the split of each number into Stavro's
+  # own work and GSK presentation is in both reports).
+  for s in 1 2; do
+    d="$m11_dir/gtk-cairo-scale$s"
+    mkdir -p "$d"
+    GSK_RENDERER=cairo GDK_SCALE=$s dbus-run-session -- "${xvfb[@]}" "$gtk" --smoke "$d" --unjudged >"$d/log.txt" 2>&1 || rc=1
+    if [ -f "$d/m11-gtk-linux.json" ]; then
+      mv "$d/m11-gtk-linux.json" "$d/m11-gtk-linux-cairo-scale$s.json"
+    fi
+  done
   dbus-run-session -- "${xvfb[@]}" python3 -I "$root/scripts/linux-a11y.py" "$gtk" "$m11_dir/a11y/m11-a11y-linux.json" \
     >"$m11_dir/a11y/log.txt" 2>&1 || rc=1
   for f in "$m11_dir"/gtk-scale1/log.txt "$m11_dir"/gtk-scale2/log.txt "$m11_dir"/a11y/log.txt; do
