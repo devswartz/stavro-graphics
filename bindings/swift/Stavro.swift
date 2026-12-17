@@ -15,5 +15,9 @@ public final class GraphicsContext {
                          duration: UInt32 = 0, curve: UInt32 = 0) -> Double {
         sg_view(handle,op,ms,x,y,scale,duration,curve)
     }
+    public func node(_ op: UInt32, id: UInt32, arg: UInt32 = 0, x: Double = 0, y: Double = 0,
+                     width: Double = 0, height: Double = 0, scale: Double = 1) -> Double {
+        sg_node(handle,op,id,arg,x,y,width,height,scale)
+    }
     deinit { _ = sg_destroy(handle) }
 }

@@ -10,6 +10,7 @@ const ABI: u32 = 1;
 static NEXT: AtomicU32 = AtomicU32::new(1);
 #[derive(Default)]
 struct Context {
+    nodes: stavro_drawing::nodes::Nodes,
     tracks: [stavro_drawing::animation::Track; 16],
     viewport: stavro_drawing::viewport::Viewport,
     fonts: Fonts,
@@ -225,4 +226,34 @@ mod viewport_contract {
         assert_eq!(sg_destroy(id), 0);
         assert!(read(2, 400).is_nan());
     }
+}
+
+#[no_mangle]
+pub extern "C" fn sg_node(
+    ctx: u32,
+    op: u32,
+    id: u32,
+    arg: u32,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    k: f64,
+) -> f64 {
+    with(ctx, f64::NAN, |c| c.nodes.apply(op, id, arg, x, y, w, h, k))
+}
+#[cfg(test)]
+#[test]
+fn independent_trees() {
+    let a = sg_create(1);
+    let b = sg_create(1);
+    let node = |ctx, op, id| sg_node(ctx, op, id, 0, 0., 0., 10., 10., 1.);
+    assert_eq!(node(a, 1, 1), 1.);
+    assert_eq!(node(a, 3, 0), 1.);
+    assert_eq!(node(b, 9, 0), 0.);
+    assert_eq!(node(a, 5, 0), 1.);
+    assert_eq!(node(a, 9, 0), 0.);
+    assert_eq!(sg_destroy(a), 0);
+    assert!(node(a, 2, 0).is_nan());
+    assert_eq!(sg_destroy(b), 0);
 }

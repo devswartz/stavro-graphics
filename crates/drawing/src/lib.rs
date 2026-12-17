@@ -6,6 +6,7 @@ use ttf_parser::{Face, OutlineBuilder};
 
 pub mod animation;
 mod layers;
+pub mod nodes;
 pub use layers::Layers;
 mod pdf;
 mod vector;

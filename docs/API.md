@@ -97,3 +97,23 @@ The offscreen pass has a fresh clip and can sample previous immutable slots. It 
 ### Fractional positioning · 0.1.0-dev.1.4
 
 ABI 1 adds command 36 for image composition and 37 for shadows. They match 33 and 35 respectively except that x and y are signed 64ths of a destination pixel. Width, height, corner radius and shadow spread remain in pixels. Command 32 may precede 36. Round only after converting to the destination density. Bilinear sampling and edge coverage preserve fractional movement. Use zero fractional bits to compare against legacy integer placements.
+
+### Nested views · 0.1.0-dev.1.5
+
+ABI 1 adds sg_node(ctx, op, id, arg, x, y, width, height, scale). Supply zeros for unused fields. IDs 1–16 belong to the context. Higher IDs are painted last by the consumer and hit first. ID 0 denotes the unbounded root or no target. Use finite inputs up to ±1 million. Invalid requests return NaN.
+
+| Op | Result |
+|---|---|
+| 0 | Reset tree and input state |
+| 1 | Define or update id. Parent arg must already exist and have a smaller ID, or be 0. Supply translation in parent coordinates, positive local dimensions and uniform scale 0.01–100. Combined scales must stay in 0.001–1024. Returns id. |
+| 2 | Topmost hit at world x,y inside all half-open ancestor clips |
+| 3 | Press at world x,y. Set focus and capture the hit for pointer arg. A second press during capture returns 0. |
+| 4 | Captured target for pointer arg, including outside all clips |
+| 5,6 | Release or cancel pointer arg and return former target. A different pointer returns 0 and leaves capture intact. |
+| 7,8,9 | Set focus to id when uncaptured, read focus, or read captured target |
+| 10,11 | Convert world x or y to id-local coordinates, including points outside the clip |
+| 12–14 | World origin x, y and effective scale |
+| 15–18 | Intersected world clip left, top, right, bottom. Empty if either maximum is at or below its minimum. |
+| 19–21 | Invalidate id, read dirty flag, acknowledge completed redraw. Return resulting flag. |
+
+New or resized nodes are dirty. Repositioning or scaling leaves cached content intact. The caller owns content resolution, draws in ID order, applies the returned clip and acknowledges only successful passes. One pointer is captured per tree. The host forwards cancellation or loss of capture and schedules redraws. No callbacks, threads or event loop are installed.
