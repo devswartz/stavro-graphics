@@ -79,6 +79,6 @@ Scott approved M0–M5 previews. Unreported hardware-specific checks above remai
 - [x] M7.01 Public textured surface deformation and safety tests
 - [x] M7.02 Three pages, persistent ink and interruptible curl
 - [x] M7.03 Four hosts, regression checks and private preview
-- [ ] M7.04 Manual verification
+- [x] M7.04 Manual verification
 
 Keep M8 through M11 queued.

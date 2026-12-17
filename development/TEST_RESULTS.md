@@ -99,3 +99,7 @@ On December 17, 2026, Scott approved M5.5 and M6 on Windows, macOS, Linux and We
 [Private preview 66](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m7-preview-66) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M7/REPORT.md) · [Manual checks](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M7/MANUAL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M7/USAGE.md)
 
 [Initial red test](https://github.com/scott1717/stavro-graphics/actions/runs/50072630602). [First Lab build](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50073850799) caught a duplicate export. Gesture cancellation now has its own name and preserves the animation contract. The successful run measures the projected material grip. All four application archives matched release digests. The four proof artifacts and comparison artifact matched their workflow digests. 44 replay frames per target, exact render and state parity at two densities and idle checks.
+
+## M7.04 · Manual acceptance
+
+Scott approved M7 preview 66 on Windows, macOS, Linux and WebAssembly. M7.04 is closed. Device-specific timing and separate iPad and Pencil results remain unreported.
