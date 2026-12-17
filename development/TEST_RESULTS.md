@@ -103,3 +103,11 @@ On December 17, 2026, Scott approved M5.5 and M6 on Windows, macOS, Linux and We
 ## M7.04 · Manual acceptance
 
 Scott approved M7 preview 66 on Windows, macOS, Linux and WebAssembly. M7.04 is closed. Device-specific timing and separate iPad and Pencil results remain unreported.
+
+## M8 · Typography
+
+[SDK run 50130292220](https://github.com/scott1717/stavro-graphics/actions/runs/50130292220) passed five jobs on `eebe88f7a692dad7f43455bf6fdcbf6872699a15` (0.1.0-dev.1.8, ABI 1). [Lab run 50130643906](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50130643906) passed eleven jobs on `b70b64abce7d98cbc77e2eeeeac49529a31db1ea`. Windows, macOS, Linux and WebAssembly used the same private SDK pin.
+
+[Private preview 74](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m8-preview-74) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M8/REPORT.md) · [Manual checks](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M8/MANUAL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M8/USAGE.md)
+
+[Initial red test](https://github.com/scott1717/stavro-graphics/actions/runs/50126288519). [SDK run 55](https://github.com/scott1717/stavro-graphics/actions/runs/50126685069) and [Lab preview 72](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50129340842) passed the initial tests. Capture review showed hairline gaps between adjacent selection cells and thin fallback text. The Lab now merges contiguous cells and preserves gaps across bidirectional runs. [SDK run 57](https://github.com/scott1717/stavro-graphics/actions/runs/50130169432) caught an incorrect font lookup while adjusting weight. The corrected version uses weight 400 for both shaping and glyph-ID outlines while preserving the baseline scalar path. All four application packages matched the private release SHA-256 digests. Both the original failed SDK contract test and the later compile failure are included in the usage ledger. 19 replay frames per target, exact render and state parity at two densities and idle checks.

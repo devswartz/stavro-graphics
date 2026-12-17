@@ -48,3 +48,7 @@ Scott authorized M7 via Actions. Expose textured triangles with per-vertex light
 ## M9.5 · Public API refinement before performance testing
 
 Scott requested a dedicated public API milestone. M8 and M9 establish the text and output requirements. M9.5 reviews the complete developer workflow while preserving the public-only boundary required at every earlier milestone. M10 measures the interface applications will call, and M11 uses it for integration. SDK packages own the bindings and rendering. Lab owns acceptance scenarios and document policy. Hosts own the loop, input and presentation. Existing milestone numbers and release gates stay in place.
+
+## M8 · Typography
+
+Scott authorized M8 via Actions. Keep glyph IDs, fallback, shaping and affinity in the SDK. Lab owns text, selection and chord annotations. Hosts own scheduling and input. Preserve ABI 1 and M9.5 refinement.

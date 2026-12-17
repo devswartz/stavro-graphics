@@ -38,3 +38,7 @@ Scott approved M6 on all four platforms. The CPU demo supports one active pointe
 Scott approved M7 preview 66 on Windows, macOS, Linux and WebAssembly. M7.04 is closed. The software demo accepts one active pointer and up to 1,800 annotation points per page in memory. Hosted paint samples cannot verify physical presentation. Review edge tracking, reversal and re-grab on hardware.
 
 At 2× the hosted median paint reached 47.82 ms on Windows and 44.70 ms in Chromium. Check frame pacing on physical devices. The mesh uses pixel-center coverage and the diagonal silhouette shows some stair-stepping at 1×.
+
+## M8 · Typography
+
+M8.04 awaits device review. Initial scope is one paragraph with positive advances, whitespace wrapping and equal divisions within ligatures. Review caret affinity and pen or touch input on hardware.
