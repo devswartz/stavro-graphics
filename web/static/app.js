@@ -30,6 +30,7 @@
   let failed = false;
   let tickAt = 0;
   let catalog = [];
+  let alternates = [];
   let ui = null; // the built toolbar: { refs by command id }
 
   // Count the browser's own "too many WebGL contexts" warning.
@@ -155,8 +156,10 @@
   }
 
   // ---- Controls -----------------------------------------------------------
-  // The toolbar is generated from the engine's command catalog (id, label,
-  // group, shortcut, kind). `send` is the input line the command stands for.
+  // The toolbar is generated from the engine's command catalog (the core's
+  // CATALOG: id, label, group, kind, shortcut). Every command is sent as
+  // `command <id> <ms>`; the engine answers with each command's enabled and
+  // checked state, which `reflect` copies into the controls.
   const el = (tag, attrs, ...kids) => {
     const e = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs || {})) {
@@ -166,108 +169,82 @@
     for (const k of kids) e.append(k);
     return e;
   };
-  const targetArea = () => active && areas.has(active.id) ? active : first();
-  function command(item, extra) {
+  const targetArea = () => (active && areas.has(active.id) ? active : first());
+  function command(id) {
     const a = targetArea();
-    if (!a) return;
-    const send = item.send || `command ${item.id}`;
-    a.push(`${send}${extra ? " " + extra : ""} ${performance.now()}`);
+    if (a) a.push(`command ${id} ${performance.now()}`);
   }
-  function group(name, label) {
-    const fs = el("fieldset", { "data-group": name }, el("legend", { text: label }));
-    toolbar.append(fs);
-    return fs;
-  }
-  function buildToolbar(items) {
-    catalog = items;
+  const shortcutText = (s) => {
+    if (!s) return "";
+    const k = s.key.length === 1 ? s.key.toUpperCase() : s.key;
+    return (s.command ? (APPLE ? "Cmd+" : "Ctrl+") : "") + (s.alt ? "Alt+" : "") + (s.shift ? "Shift+" : "") + k;
+  };
+  function buildToolbar(cat) {
+    catalog = cat.commands;
+    alternates = cat.alternates || [];
     toolbar.replaceChildren();
-    ui = { cmd: {} };
-    const groups = {};
-    const fieldset = (g) => groups[g] || (groups[g] = group(g, g));
-    let toolN = 0;
-    for (const item of items) {
-      const g = item.group || "Other";
-      const fs = fieldset(g);
-      const title = item.shortcut ? `${item.label} (${item.shortcut})` : item.label;
-      let ref;
-      switch (item.kind) {
-        case "card": {
-          let sel = fs.querySelector("select[data-card]");
-          if (!sel) {
-            sel = el("select", { "data-card": true, "aria-label": "Card" });
-            sel.addEventListener("change", () => {
-              const it = catalog.find((c) => c.id === sel.value);
-              if (it) command(it);
-            });
-            fs.append(sel);
-          }
-          sel.append(el("option", { value: item.id, text: item.label }));
-          ref = { select: sel };
-          break;
-        }
-        case "tool":
-        case "colour": {
-          const name = item.kind;
-          const input = el("input", { type: "radio", name: `${name}-group`, value: item.id, "data-line": (item.send || "").replace(/^control /, ""), "aria-label": item.kind === "colour" ? item.label : null, title });
-          const label = el("label", { class: item.kind === "colour" ? "choice swatch" : "choice", title }, input, el("span", item.kind === "colour" ? { style: `background:${item.css || "#888"}` } : { text: item.label }));
-          input.addEventListener("change", () => input.checked && command(item));
-          if (name === "tool") toolN += 1;
-          fs.dataset.kind = name;
-          fs.querySelector("legend").textContent = name === "tool" ? "Tool" : "Colour";
-          fs.setAttribute("role", "radiogroup");
-          fs.setAttribute("aria-label", name === "tool" ? "Tool" : "Colour");
-          fs.append(label);
-          ref = { input };
-          break;
-        }
-        case "width": {
-          let sel = fs.querySelector("select[data-width]");
-          if (!sel) {
-            const lab = el("label", { text: "Width " });
-            sel = el("select", { "data-width": true, "aria-label": "Pen width" });
-            sel.addEventListener("change", () => {
-              const it = catalog.find((c) => c.id === sel.value);
-              if (it) command(it);
-            });
-            lab.append(sel);
-            fs.append(lab);
-          }
-          sel.append(el("option", { value: item.id, text: item.label }));
-          ref = { select: sel };
-          break;
-        }
-        case "toggle": {
-          const input = el("input", { type: "checkbox", "data-line": (item.send || "").replace(/^control /, ""), title });
-          input.addEventListener("change", () => command(item, input.checked ? "on" : "off"));
-          fs.append(el("label", { class: "check", title }, input, item.label));
-          ref = { input };
-          break;
-        }
-        default: {
-          const b = el("button", { type: "button", "data-line": (item.send || "").replace(/^control /, ""), title, text: item.label });
-          if (item.kind === "action" || item.kind === "step") b.dataset.id = item.id;
-          b.addEventListener("click", () => command(item));
-          fs.append(b);
-          ref = { button: b };
-          if (item.id === "zoom-out") {
-            ui.zoom = el("output", { "aria-label": "Zoom", text: "100%" });
-            fs.append(ui.zoom);
-            ui.zoomAfter = true;
-          }
-        }
-      }
-      ui.cmd[item.id] = Object.assign(ref, { item });
-    }
+    ui = { cmd: {}, zoom: null, close: null };
+    const by = (id) => catalog.find((c) => c.id === id);
+    const title = (c) => (c.shortcut ? `${c.label} (${shortcutText(c.shortcut)})` : c.label);
+    const fieldset = (name, label, role) => {
+      const fs = el("fieldset", { "data-group": name, role: role || null, "aria-label": role ? label : null }, el("legend", { text: label }));
+      toolbar.append(fs);
+      return fs;
+    };
+    const button = (c, text) => {
+      const b = el("button", { type: "button", "data-command": c.id, title: title(c), text: text || c.label });
+      b.addEventListener("click", () => command(c.id));
+      ui.cmd[c.id] = { item: c, button: b };
+      return b;
+    };
+    const radio = (c, name, swatch) => {
+      const input = el("input", { type: "radio", name, value: c.id, "data-command": c.id, "aria-label": swatch ? c.label : null, title: title(c) });
+      input.addEventListener("change", () => input.checked && command(c.id));
+      ui.cmd[c.id] = { item: c, input };
+      return el("label", { class: swatch ? "choice swatch" : "choice", title: title(c) }, input, el("span", swatch ? { style: `background:${c.css}` } : { text: c.label }));
+    };
+    const check = (c) => {
+      const input = el("input", { type: "checkbox", "data-command": c.id, title: title(c) });
+      input.addEventListener("change", () => command(c.id));
+      ui.cmd[c.id] = { item: c, input };
+      return el("label", { class: "check", title: title(c) }, input, c.label);
+    };
+    const select = (label, ids) => {
+      const sel = el("select", { "aria-label": label, "data-select": label });
+      for (const id of ids) sel.append(el("option", { value: id, text: by(id).label }));
+      sel.addEventListener("change", () => command(sel.value));
+      for (const id of ids) ui.cmd[id] = { item: by(id), select: sel };
+      return sel;
+    };
+
+    // Navigation: Back / Forward, and the card list.
+    let fs = fieldset("navigate", "Navigation");
+    fs.append(button(by("navigate.previous"), "Back"), select("Card", catalog.filter((c) => c.id.startsWith("navigate.") && c.id !== "navigate.previous" && c.id !== "navigate.next").map((c) => c.id)), button(by("navigate.next"), "Forward"));
+    // Zoom.
+    fs = fieldset("zoom", "Zoom");
+    ui.zoom = el("output", { "aria-label": "Zoom level", text: "100%" });
+    fs.append(button(by("view.zoom-out"), "−"), ui.zoom, button(by("view.zoom-in"), "+"), button(by("view.zoom-actual"), "Actual size"), button(by("view.zoom-125"), "125%"), check(by("view.eased")), button(by("view.print-preview"), "Print preview"));
+    ui.cmd["view.zoom-out"].button.setAttribute("aria-label", "Zoom out");
+    ui.cmd["view.zoom-in"].button.setAttribute("aria-label", "Zoom in");
+    // Pen settings.
+    fs = fieldset("tool", "Tool", "radiogroup");
+    for (const id of ["pen.select", "pen.pen", "pen.highlighter", "pen.eraser"]) fs.append(radio(by(id), "tool", false));
+    fs = fieldset("colour", "Pen colour", "radiogroup");
+    for (const c of catalog.filter((c) => c.id.startsWith("pen.color-"))) fs.append(radio(c, "colour", true));
+    fs = fieldset("pen", "Pen width");
+    fs.append(el("label", { text: "Width " }, select("Pen width", catalog.filter((c) => c.id.startsWith("pen.width-")).map((c) => c.id))), check(by("pen.smoothing")));
+    // Edit.
+    fs = fieldset("edit", "Edit");
+    fs.append(button(by("edit.undo")), button(by("edit.redo")), button(by("edit.clear")));
     // Page exports are page controls, not engine commands (M9).
-    const ex = group("Export", "Export");
-    for (const [what, label, title] of [
+    fs = fieldset("export", "Export");
+    for (const [what, label, tip] of [
       ["pdf", "Page PDF", "The annotated page as PDF, in the paper the print preview shows (Ctrl/Cmd+P; A toggles Letter/A4). Print it at Actual size."],
       ["png", "Page PNG", "The annotated page as a 300 dpi PNG"],
     ]) {
-      const b = el("button", { type: "button", "data-export": what, title, text: label });
+      const b = el("button", { type: "button", "data-export": what, title: tip, text: label });
       b.addEventListener("click", () => {
-        const a = targetArea();
-        a.push(`print-export ${what}`);
+        targetArea().push(`print-export ${what}`);
         exportWaiters.push((name, bytes) => {
           const type = name.endsWith(".pdf") ? "application/pdf" : "image/png";
           const url = URL.createObjectURL(new Blob([bytes], { type }));
@@ -280,16 +257,17 @@
           setTimeout(() => URL.revokeObjectURL(url), 60000);
         });
       });
-      ex.append(b);
+      fs.append(b);
     }
     // Drawing areas: create and close (the lifecycle the milestone checks).
-    const ar = group("Areas", "Drawing areas");
+    fs = fieldset("areas", "Drawing areas");
     const bn = el("button", { type: "button", id: "new-area", text: "New drawing area" });
     const bc = el("button", { type: "button", id: "close-area", text: "Close drawing area", disabled: true });
     bn.addEventListener("click", () => createArea());
     bc.addEventListener("click", () => closeLast());
-    ar.append(bn, bc);
+    fs.append(bn, bc);
     ui.close = bc;
+    for (const c of catalog) if (!ui.cmd[c.id]) ui.cmd[c.id] = null;
     reflect();
   }
 
@@ -297,27 +275,30 @@
   function reflect() {
     if (!ui) return;
     const a = targetArea();
-    const s = (a && a.inkState) || {};
-    for (const ref of Object.values(ui.cmd)) {
-      const id = ref.item.id;
-      const kind = ref.item.kind;
-      if (kind === "tool") ref.input.checked = s.tool === ref.item.value;
-      else if (kind === "colour") ref.input.checked = s.color && ref.item.value === s.color.slice(0, 3).join(",");
-      else if (kind === "toggle") ref.input.checked = !!s.smoothing;
-      else if (kind === "action" && (id === "undo" || id === "redo")) ref.button.disabled = !s[`can_${id}`];
+    const s = (a && a.inkState) || null;
+    const cmds = (s && s.commands) || {};
+    for (const [id, ref] of Object.entries(ui.cmd)) {
+      if (!ref) continue;
+      const st = cmds[id];
+      if (!st) continue;
+      if (ref.button) {
+        ref.button.disabled = !st.enabled;
+        if (ref.item.id === "view.print-preview") ref.button.setAttribute("aria-pressed", String(st.checked));
+      } else if (ref.input) {
+        ref.input.checked = st.checked;
+        ref.input.disabled = !st.enabled;
+      } else if (ref.select && st.checked) {
+        ref.select.value = id;
+      }
     }
-    for (const sel of toolbar.querySelectorAll("select[data-width]")) {
-      const hit = Object.values(ui.cmd).find((r) => r.item.kind === "width" && Number(r.item.value) === s.width);
-      if (hit) sel.value = hit.item.id;
-    }
-    if (ui.zoom && typeof s.zoom === "number") ui.zoom.textContent = `${Math.round(s.zoom * 100)}%`;
+    if (s && ui.zoom) ui.zoom.textContent = `${Math.round(s.zoom_percent)}%`;
     if (ui.close) ui.close.disabled = areas.size < 2;
   }
 
   // ---- Accessibility mirror -----------------------------------------------
   // The engine's accessibility tree as DOM over the canvas. Updated only
   // when the tree changed (the page compares the JSON text), by node id.
-  const ROLE = { heading: "heading", paragraph: "paragraph", button: "button", textbox: "textbox", image: "img", img: "img", group: "group", list: "list", listitem: "listitem", link: "button", document: "group" };
+  const ROLE = { heading: "heading", text: "paragraph", figure: "img", paragraph: "paragraph", button: "button", textbox: "textbox", image: "img", img: "img", group: "group", list: "list", listitem: "listitem", link: "button", document: "group" };
   function boundsOf(n) {
     const b = n.bounds;
     if (Array.isArray(b)) return b;
@@ -355,7 +336,7 @@
       live.add(n.id);
       let entry = area.nodes.get(n.id);
       if (!entry) {
-        const e = document.createElement(n.role === "heading" ? "div" : "div");
+        const e = document.createElement("div");
         entry = { el: e, json: "" };
         area.nodes.set(n.id, entry);
         if (n.actions && n.actions.includes("click")) {
@@ -753,92 +734,32 @@
     return line;
   }
 
-  // Keys: one unmodified printable key press, no auto-repeat or composition.
-  // Ink shortcuts: V P H E tools, 1-4 colours, [ ] width, S smoothing,
-  // Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z or Ctrl+Y redo.
-  const TOOLS = { v: "select", p: "pen", h: "highlighter", e: "eraser" };
-  function shortcut(area, e) {
-    const k = e.key.toLowerCase();
-    const s = area.inkState;
-    if (e.ctrlKey || e.metaKey) {
-      if (k === "z") return e.shiftKey ? "redo" : "undo";
-      if (k === "y") return "redo";
-      return null;
-    }
-    if (e.altKey || e.shiftKey) return null;
-    if (TOOLS[k]) return TOOLS[k];
-    if (k === "s" && s) return `smooth ${s.smoothing ? "off" : "on"}`;
-    const it = catalog.find((c) => c.kind === "colour" && c.shortcut === k);
-    if (it) return it.send.replace(/^control /, "");
-    if ((k === "[" || k === "]") && s) {
-      const widths = catalog.filter((c) => c.kind === "width").map((c) => Number(c.value));
-      const i = Math.max(0, widths.indexOf(s.width));
-      return `width ${widths[Math.min(widths.length - 1, Math.max(0, i + (k === "]" ? 1 : -1)))]}`;
-    }
-    return null;
-  }
-  // Text keys (M8), while the text card has focus: named editing keys and
-  // the space go by name and repeat while held; a character goes as typed
-  // (Shift already chose it); a held Alt or command key, or any modifier on
-  // a named key, makes it an `mkey` line. Ink shortcuts stand aside. IME
-  // composition is not handled (a documented M8 gap).
-  const TEXT_NAMED = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "Backspace", "Delete", "Enter", "Escape"]);
-  function textKey(area, e) {
+  // Keys go to the engine as the browser names them; the area routes them
+  // (text card, catalog shortcut, chart key). Named keys and the space go
+  // by name and repeat while held; a character goes as typed (Shift already
+  // chose it) and does not repeat; Alt or the command key makes an `mkey`.
+  // Only keys the area can use are claimed (preventDefault); Tab and the
+  // browser's own shortcuts stay with the browser.
+  const NAMED = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "Backspace", "Delete", "Enter", "Escape"]);
+  const CMD_KEYS = new Set(["p", "z", "y", "a", "[", "]", "arrowleft", "arrowright", "arrowup", "arrowdown", "home", "end", "backspace", "delete"]);
+  function onKey(area, e) {
+    if (e.isComposing || e.key === "Tab") return;
     const t = e.timeStamp;
     const m = modsOf(e);
-    if (TEXT_NAMED.has(e.key) || e.key === " ") {
-      if (e.repeat && (e.key === "Enter" || e.key === "Escape")) return true;
-      const field = e.key === " " ? "Space" : e.key;
-      area.push(m && e.key !== " " ? `mkey ${field} ${m} ${t}` : `key ${field} ${t}`);
-      return true;
-    }
-    if ([...e.key].length !== 1) return false; // Shift, Tab, F1, ...
-    if (m.replace("s", "")) {
-      if (!e.repeat) area.push(`mkey ${e.key.toLowerCase()} ${m} ${t}`);
-      return true;
-    }
-    if (!e.repeat) area.push(`key ${e.key} ${t}`);
-    return true;
-  }
-  function onKey(area, e) {
-    if (e.isComposing) return;
-    // Tab and Shift+Tab leave the drawing area, as in any page.
-    if (e.key === "Tab") return;
-    // M9: Ctrl+P (Cmd+P on Apple) opens and closes the in-app print
-    // preview instead of the browser's print dialog; while the preview is
-    // open it takes every key (+ - 0 zoom, A paper, Escape closes).
-    if ((APPLE ? e.metaKey : e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "p") {
+    const named = NAMED.has(e.key) || e.key === " ";
+    const single = [...e.key].length === 1;
+    if (!named && !single) return; // Shift, F1, ...
+    const field = e.key === " " ? "Space" : e.key;
+    if (m.includes("c") || m.includes("a")) {
+      if (!(m.includes("c") && CMD_KEYS.has(e.key.toLowerCase())) || m.includes("a")) return; // browser/OS shortcut
       e.preventDefault();
-      if (!e.repeat) area.push(`mkey p c ${e.timeStamp}`);
+      if (!e.repeat || NAMED.has(e.key)) area.push(`mkey ${single ? e.key.toLowerCase() : field} ${m} ${t}`);
       return;
     }
-    const s = area.inkState;
-    if (s && s.preview_open) {
-      if (textKey(area, e)) e.preventDefault();
-      return;
-    }
-    if (s && s.text_focused) {
-      if (textKey(area, e)) e.preventDefault();
-      return;
-    }
-    // Held arrows repeat (each repeat is one more eased scroll step).
-    if (e.key.startsWith("Arrow") && !(e.ctrlKey || e.metaKey || e.altKey)) {
-      e.preventDefault();
-      area.push(`key ${e.key} ${e.timeStamp}`);
-      return;
-    }
-    if (e.repeat) return;
-    const c = shortcut(area, e);
-    if (c) {
-      e.preventDefault();
-      area.push(`control ${c} ${e.timeStamp}`);
-      return;
-    }
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
-    // Navigation (M3): + / - zoom about the centre, 0 goes home, I toggles
-    // eased / immediate; Z is the M0 shortcut.
-    if (e.key.length !== 1 || /\s/.test(e.key)) return;
-    area.push(`key ${e.key} ${e.timeStamp}`);
+    e.preventDefault();
+    if (e.repeat && !named) return;
+    if (e.repeat && (e.key === "Enter" || e.key === "Escape")) return;
+    area.push(m && named && e.key !== " " ? `mkey ${field} ${m} ${t}` : `key ${field} ${t}`);
   }
 
   function attachInput(area) {
@@ -851,6 +772,7 @@
       active = area;
       if (!wrap.dataset.focused) {
         wrap.dataset.focused = "1";
+        area.push(`focus 1 ${performance.now()}`);
       }
       if (was !== area) reflect();
     });
