@@ -12,3 +12,7 @@ M0.17 and M1.05 require device access. Ink is transient, limited to 3,800 sample
 ## M2 preview
 
 M2.05 awaits real displays and physical input. The motion demonstrator uses horizontal constrained dragging with an eased release. Timing probes exclude OS compositing and hardware latency. M0.17 and M1.05 are still open.
+
+## M3 · Viewport
+
+Physical M3 wheel, trackpad, pinch, inertia and visual quality remain unverified. Hosted results do not certify hardware. [Device checklist](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M3/MANUAL.md)

@@ -39,9 +39,9 @@
 
 ## M3 · Viewport
 
-- [ ] M3.01 Public ordered transforms and installed SDK
-- [ ] M3.02 Integrated navigation, selection and ink
-- [ ] M3.03 Four adapters, clock oracle, regressions and private preview
+- [x] M3.01 Public ordered transforms and installed SDK
+- [x] M3.02 Integrated navigation, selection and ink
+- [x] M3.03 Four adapters, clock oracle, regressions and private preview
 - [ ] M3.04 Device verification
 
 Keep M4 through M11 queued.

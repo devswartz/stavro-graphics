@@ -18,3 +18,7 @@ Scott authorized M2 engineering on top of the tested M1 preview 23. No milestone
 M2. Context-owned SDK tracks accept a caller clock and expose completion counts without callbacks. The Lab selects the four animated properties and maps pointer input. Hosts own repaint scheduling. Keep the chart and ink in memory while Motion is selected. PDF continues to use the sheet.
 
 Scott approved the preview 29 Windows, Linux and Wasm versions and reported a successful macOS visual review. Windows pixelation was previously observed. No claim of exhaustive physical testing. M3 authorized with all four targets and M0–M2 checks mandatory.
+
+## M3 · Viewport
+
+Keep ordered transforms in the SDK behind additive ABI 1 sg_view. Lab owns scale limits, gesture interpretation, inertia policy and the displayed sheet. Hosts translate events and schedule draws. Hit testing uses the visible transform. Export preserves page coordinates.

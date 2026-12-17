@@ -1,6 +1,12 @@
-# M3 · Viewport development authorized
+# M3.04 · Review viewport on devices
 
-Scott approved Windows, Linux and WebAssembly on preview 29 and reported a successful macOS visual review. No additional hardware results inferred. Preserve the earlier device checklists. Start with the public viewport test.
+[SDK run 49989506624](https://github.com/scott1717/stavro-graphics/actions/runs/49989506624) passed five jobs on `d590d39960de6e931454c54806fa3c906806ac45` (0.1.0-dev.1.1, ABI 1). [Lab run 49990737566](https://github.com/scott1717/stavro-graphics-lab/actions/runs/49990737566) passed eleven jobs on `a43a6103881a61f9b6e92af48a3668690e018666`. Windows, macOS, Linux and WebAssembly passed with the same package pin.
+
+[Private preview 35](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m3-preview-35) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M3/REPORT.md) · [Device checklist](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M3/MANUAL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M3/USAGE.md)
+
+Next run `git status -sb && git log -1 --oneline` in both repositories, verify origins, pin and Actions results, then record physical observations. M0.17, M1.05, M2.05 and M3.04 remain open. M4 is queued.
+
+Scott approved Windows, Linux and WebAssembly on preview 29 and reported a successful macOS visual review. No additional hardware results inferred. Preserve the earlier device checklists.
 
 # M2 · Automated checks passed, device review pending
 

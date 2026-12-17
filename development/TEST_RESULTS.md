@@ -47,3 +47,11 @@ Verified all four app archives, comparison PDFs, ink exports, reference images, 
 Scott approved the preview 29 Windows, Linux and Wasm versions and reported a successful macOS visual review. Windows pixelation was previously observed. No claim of exhaustive physical testing. M3 authorized with all four targets and M0–M2 checks mandatory.
 
 [Contract run](https://github.com/scott1717/stavro-graphics/actions/runs/49989305085) exposed the missing sg_view API. Added ordered transforms and tests for focal invariance, mixed durations and retargeting.
+
+## M3 · Viewport
+
+[SDK run 49989506624](https://github.com/scott1717/stavro-graphics/actions/runs/49989506624) passed five jobs on `d590d39960de6e931454c54806fa3c906806ac45` (0.1.0-dev.1.1, ABI 1). [Lab run 49990737566](https://github.com/scott1717/stavro-graphics-lab/actions/runs/49990737566) passed eleven jobs on `a43a6103881a61f9b6e92af48a3668690e018666`. Windows, macOS, Linux and WebAssembly passed with the same package pin.
+
+[Private preview 35](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m3-preview-35) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M3/REPORT.md) · [Device checklist](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M3/MANUAL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M3/USAGE.md)
+
+[Initial contract failure](https://github.com/scott1717/stavro-graphics/actions/runs/49989305085). [Lab run 33](https://github.com/scott1717/stavro-graphics-lab/actions/runs/49990268836) blocked packaging after a browser wheel timeout. Chromium delivered 20 CSS pixels at 1× and 10 at 2×. The corrected test checks the exact delivered delta at both densities. All 16 viewport frames agreed. Earlier regression checks passed.
