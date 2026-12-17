@@ -168,7 +168,9 @@ pub struct ControlState {
 pub struct Frame<'a> {
     pub width: u32,
     pub height: u32,
-    /// Unpremultiplied RGBA, rows top first, `width * height * 4` bytes.
+    /// RGBA, rows top first, `width * height * 4` bytes. Every pixel is
+    /// opaque (the frame is drawn over the opaque [BACKDROP]), so the bytes
+    /// are both premultiplied and unpremultiplied.
     pub data: &'a [u8],
 }
 
@@ -750,7 +752,9 @@ impl DrawingArea {
         if !errors.is_empty() {
             return Err(format!("paint errors: {errors:?}"));
         }
-        surface.read_rgba_into(&mut self.buffer);
+        // Read premultiplied: the frame is opaque, so the bytes are the
+        // unpremultiplied ones without dividing every pixel by its alpha.
+        surface.read_premul_rgba_into(&mut self.buffer);
         self.session_mut().drew(began.elapsed());
         self.sync_live();
         Ok(Frame {
@@ -1110,6 +1114,24 @@ mod tests {
             format!("{:?}", recording::flatten(&two.ops)).len()
         );
         assert_eq!(one.ops.len(), two.ops.len());
+    }
+
+    #[test]
+    fn frames_are_opaque_so_premultiplied_bytes_are_unpremultiplied() {
+        let _g = exclusive();
+        let mut a = area((1048., 700.), None);
+        let opaque = |f: Frame<'_>| f.data.iter().skip(3).step_by(4).all(|&a| a == 255);
+        assert!(opaque(a.render_rgba().unwrap()));
+        a.chart_mut().show_card(Card::Board, Duration::from_secs(1));
+        let mut now = Duration::from_secs(1);
+        for _ in 0..200 {
+            if !a.wants_frame() {
+                break;
+            }
+            now += Duration::from_millis(16);
+            a.frame(now);
+            assert!(opaque(a.render_rgba().unwrap()));
+        }
     }
 
     #[test]

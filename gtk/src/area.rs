@@ -166,7 +166,7 @@ mod imp {
         pub input_work: Cell<Duration>,
         /// Stavro's own work in the current clock frame (tick and render).
         pub own_work: Cell<Duration>,
-        /// The frame clock's current frame began (its update phase).
+        /// The frame clock's current frame began (its before-paint phase).
         pub clock_frame: Cell<Option<Instant>>,
         pub update_handler: RefCell<Option<(gdk::FrameClock, Vec<glib::SignalHandlerId>)>>,
     }
@@ -300,20 +300,19 @@ mod imp {
                     }
                 });
                 self.paint_handler.replace(Some((clock.clone(), id)));
-                // A frame begins at the first phase it runs: update when the
-                // area ticks, else layout, else paint (a plain redraw).
-                let mut ids = Vec::new();
-                for phase in ["update", "layout", "paint"] {
-                    let weak = area.downgrade();
-                    ids.push(clock.connect_local(phase, false, move |_| {
-                        if let Some(a) = weak.upgrade() {
-                            let f = &a.imp().clock_frame;
-                            f.set(Some(f.get().unwrap_or_else(Instant::now)));
-                        }
-                        None
-                    }));
-                }
-                self.update_handler.replace(Some((clock, ids)));
+                // A frame begins at before-paint, which the clock emits ahead
+                // of update, layout and paint in every frame. (A handler on
+                // layout or paint runs after GDK's own, connected when the
+                // surface was made, so a plain redraw's snapshot, GSK render
+                // and swap would already be over when it ran.)
+                let weak = area.downgrade();
+                let id = clock.connect_before_paint(move |_| {
+                    if let Some(a) = weak.upgrade() {
+                        let f = &a.imp().clock_frame;
+                        f.set(Some(f.get().unwrap_or_else(Instant::now)));
+                    }
+                });
+                self.update_handler.replace(Some((clock, vec![id])));
             }
         }
 
@@ -497,7 +496,7 @@ impl StavroArea {
         // Frame time as M10 defines it: the frame's own work, from input
         // delivery and frame(t) through render and presentation. In GTK the
         // input is handled on delivery and the frame runs at the next clock
-        // frame, so it is the handlers' time plus update → after-paint; the
+        // frame, so it is the handlers' time plus before-paint → after-paint; the
         // wait between them is counted in input latency, not here.
         let clock = clock.unwrap_or(now);
         c.first_clock_frame.get_or_insert(clock);

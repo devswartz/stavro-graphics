@@ -73,6 +73,91 @@ pub fn windows() -> Vec<Built> {
     WINDOWS.with(|w| w.borrow().clone())
 }
 
+/// The built-in light theme's frame for a header-bar window on an X server
+/// without a compositor (`window.solid-csd`), drawn with border and outline
+/// nodes instead of two window-sized inset box shadows.
+///
+/// The theme paints the frame's 4 px padding ring as
+/// `inset 0 0 0 4px #cdc7c2, inset 0 0 0 3px white` (plus a 1 px highlight
+/// that is white on white). GSK draws an inset shadow as a quad over the whole
+/// window, so every frame that damages the drawing area shaded every damaged
+/// pixel twice more under the opaque area (on a software GL such as
+/// llvmpipe, fragment shading is most of GSK's time). Here the white ring is the window's outline
+/// (offset into the padding) and the inner 1 px ring is the content box's
+/// border (with a -1 px margin, as the theme's header bar has), so the pixels
+/// and the layout are unchanged.
+///
+/// The window's own background fill is dropped too: the header bar, the
+/// toolbar (`.toolbar` has the same `#f6f5f4` background) and the opaque
+/// drawing area cover every pixel inside the frame, so it was a third
+/// window-sized pass under the area that nothing showed.
+///
+/// Unfocused (`:backdrop`) windows keep the theme's box shadows; maximized,
+/// tiled and fullscreen windows, other themes and the dark and
+/// high-contrast variants keep all of the theme's own rules.
+const SOLID_CSD_CSS: &str = "
+window.solid-csd:not(:backdrop):not(.maximized):not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-left):not(.tiled-right):not(.tiled-bottom) {
+  box-shadow: none;
+  outline: 3px solid white;
+  outline-offset: -4px;
+}
+window.solid-csd:not(.maximized):not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-left):not(.tiled-right):not(.tiled-bottom) > box.stavro-content {
+  margin: 0 -1px -1px -1px;
+  border-style: solid;
+  border-color: #cdc7c2;
+  border-width: 0 1px 1px 1px;
+}
+window.solid-csd:not(.maximized):not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-left):not(.tiled-right):not(.tiled-bottom) {
+  background: none;
+}
+";
+
+/// True if `display` uses GTK's built-in light theme (`SOLID_CSD_CSS`'s colours).
+fn builtin_light_theme(settings: &gtk::Settings) -> bool {
+    let builtin = |n: &str| matches!(n, "Default" | "Adwaita");
+    let env_ok = std::env::var("GTK_THEME").map_or(true, |t| builtin(&t));
+    let name = settings.gtk_theme_name().unwrap_or_default();
+    env_ok
+        && (name.is_empty() || builtin(&name))
+        && !settings.is_gtk_application_prefer_dark_theme()
+}
+
+/// Install `SOLID_CSD_CSS` on `display` once, while its theme is the
+/// built-in light one.
+fn solid_csd_frame(display: &gtk::gdk::Display) {
+    thread_local! {
+        static INSTALLED: Cell<bool> = const { Cell::new(false) };
+    }
+    if INSTALLED.replace(true) {
+        return;
+    }
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(SOLID_CSD_CSS);
+    let settings = gtk::Settings::for_display(display);
+    let display = display.clone();
+    let active = Cell::new(false);
+    let sync = move |s: &gtk::Settings| {
+        let want = builtin_light_theme(s);
+        if want != active.replace(want) {
+            if want {
+                gtk::style_context_add_provider_for_display(
+                    &display,
+                    &provider,
+                    gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+                );
+            } else {
+                gtk::style_context_remove_provider_for_display(&display, &provider);
+            }
+        }
+    };
+    sync(&settings);
+    let sync = Rc::new(sync);
+    for prop in ["gtk-theme-name", "gtk-application-prefer-dark-theme"] {
+        let sync = sync.clone();
+        settings.connect_notify_local(Some(prop), move |s, _| sync(s));
+    }
+}
+
 /// `navigate.gallery` → `navigate-gallery` (GAction names have no dots).
 pub fn action_name(id: &str) -> String {
     id.replace('.', "-")
@@ -258,6 +343,7 @@ pub fn build(app: &gtk::Application) -> Result<Built, String> {
         .default_width(1000)
         .default_height(720)
         .build();
+    solid_csd_frame(&WidgetExt::display(&window));
 
     // One action per catalog entry.
     let syncing = Rc::new(Cell::new(false));
@@ -325,7 +411,9 @@ pub fn build(app: &gtk::Application) -> Result<Built, String> {
 
     let menu = gtk::MenuButton::new();
     menu.set_icon_name("open-menu-symbolic");
-    menu.set_menu_model(Some(&primary_menu()));
+    // The menu model, and the popover GTK builds from it (most of the
+    // window's widget time), are made when the menu first opens.
+    menu.set_create_popup_func(|m| m.set_menu_model(Some(&primary_menu())));
     menu.set_primary(true);
     labelled(&menu, "Main menu", "Main menu (F10)");
     header.pack_end(&menu);
@@ -407,6 +495,7 @@ pub fn build(app: &gtk::Application) -> Result<Built, String> {
     bar.append(&clear);
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    content.add_css_class("stavro-content");
     content.append(&bar);
     content.append(&area);
     window.set_child(Some(&content));

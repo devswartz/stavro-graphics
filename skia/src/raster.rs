@@ -87,6 +87,23 @@ impl RasterSurface {
         assert!(ok, "reading back a CPU raster surface cannot fail");
     }
 
+    /// Copy the pixels as premultiplied RGBA into `data`, resized to fit
+    /// (`width * height * 4` bytes, rows top first). Skia keeps the surface
+    /// premultiplied, so this is a channel swizzle, about a third of the
+    /// cost of [RasterSurface::read_rgba_into], which also divides every
+    /// pixel by its alpha. For a surface cleared to an opaque colour every
+    /// alpha stays 255 and the bytes are the same as the unpremultiplied
+    /// ones.
+    pub fn read_premul_rgba_into(&mut self, data: &mut Vec<u8>) {
+        let (w, h) = (self.surface.width(), self.surface.height());
+        let info = ImageInfo::new((w, h), ColorType::RGBA8888, AlphaType::Premul, None);
+        data.resize((w * h * 4) as usize, 0);
+        let ok = self
+            .surface
+            .read_pixels(&info, data, (w * 4) as usize, (0, 0));
+        assert!(ok, "reading back a CPU raster surface cannot fail");
+    }
+
     /// Encode as PNG.
     pub fn encode_png(&mut self) -> Option<Vec<u8>> {
         let image = self.surface.image_snapshot();

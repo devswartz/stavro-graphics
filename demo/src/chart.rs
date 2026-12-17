@@ -324,6 +324,27 @@ fn line_bounds(origin: Point, line: &LaidOutLine) -> Rect {
     )
 }
 
+/// The bundled photo (decoded) and the spotlight mask (computed), made once
+/// per thread and shared by every chart on it. Images are immutable handles,
+/// and decoding and computing them again cost every new window's chart a
+/// few milliseconds.
+fn bundled_images() -> Result<(stavro_graphics::Image, stavro_graphics::Image), ChartError> {
+    use stavro_graphics_skia::{image_from_rgba, load_image};
+    thread_local! {
+        static IMAGES: std::cell::OnceCell<(stavro_graphics::Image, stavro_graphics::Image)> =
+            const { std::cell::OnceCell::new() };
+    }
+    if let Some(both) = IMAGES.with(|c| c.get().cloned()) {
+        return Ok(both);
+    }
+    let photo = load_image(crate::board::PHOTO_PNG, 1.).ok_or(ChartError::Image("lake.png"))?;
+    let (mw, mh) = crate::board::MASK_SIZE;
+    let mask = image_from_rgba(mw, mh, &crate::board::mask_pixels(), 1.)
+        .ok_or(ChartError::Image("spotlight mask"))?;
+    Ok(IMAGES.with(|c| c.get_or_init(|| (photo, mask)).clone()))
+}
+
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct Smufl {
     pub(crate) stem_thickness: f64,
     pub(crate) staff_line_thickness: f64,
@@ -331,7 +352,23 @@ pub(crate) struct Smufl {
     pub(crate) half_down_nw: (f64, f64),
 }
 
+/// The SMuFL metrics in `json`. The bundled Bravura metadata (most of a
+/// megabyte of JSON, several ms to parse) is parsed once per process, since
+/// every new window's chart asks for it.
 pub(crate) fn smufl(json: &str) -> Result<Smufl, ChartError> {
+    use stavro_graphics_skia::fonts::bundled::BRAVURA_METADATA;
+    static BRAVURA: std::sync::OnceLock<Option<Smufl>> = std::sync::OnceLock::new();
+    match std::ptr::eq(json, BRAVURA_METADATA) {
+        true => match BRAVURA.get_or_init(|| parse_smufl(json).ok()) {
+            Some(m) => Ok(*m),
+            // Not kept: parse again for the error.
+            None => parse_smufl(json),
+        },
+        false => parse_smufl(json),
+    }
+}
+
+fn parse_smufl(json: &str) -> Result<Smufl, ChartError> {
     let v: serde_json::Value =
         serde_json::from_str(json).map_err(|e| ChartError::Metadata(e.to_string()))?;
     let num = |p: &serde_json::Value, what: &str| {
@@ -531,11 +568,7 @@ impl FixtureChart {
             &chart.staff,
             &chart.music,
         )?);
-        use stavro_graphics_skia::{image_from_rgba, load_image};
-        let photo = load_image(crate::board::PHOTO_PNG, 1.).ok_or(ChartError::Image("lake.png"))?;
-        let (mw, mh) = crate::board::MASK_SIZE;
-        let mask = image_from_rgba(mw, mh, &crate::board::mask_pixels(), 1.)
-            .ok_or(ChartError::Image("spotlight mask"))?;
+        let (photo, mask) = bundled_images()?;
         chart.page = Some(
             AnnotatedPage::new(Paper::Letter, measure, photo.clone()).map_err(ChartError::Page)?,
         );
