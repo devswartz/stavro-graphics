@@ -267,7 +267,7 @@ GL median by runner CPU, before (main) and after (this branch), in ms with a bud
 | --- | --- | --- | --- |
 | Xeon Platinum 8573C | 16.8 **FAIL** | not drawn | 14.5 (49965561937) |
 | EPYC 7763 | 16.6 **FAIL** | 15.1 (49952869458) | not drawn |
-| EPYC 9V74 | 13.9–14.2 | 13.5 (49958571589); 15.6 diag-only (49948908093) | not drawn |
+| EPYC 9V74 | 13.9–14.2 | 13.5 (49958571589); 15.6 diag-only (49948908093) | 12.1 (49968143264) |
 | Xeon 6975P-C | 12.6–12.9 | 11.7 (49955334931) | 10.9 (49961759950) |
 | EPYC 9V45 | 9.9–10.8 | not drawn | 11.0 (49963686875) |
 
@@ -289,7 +289,7 @@ The overall median falls between the turn cluster and the scroll cluster, so it 
 The cuts give margin on every SKU seen so far, but they do not guarantee a pass on a slower one. If a slower SKU still misses, it stays a **FAIL**. The failure message now names the CPU and its core count, the summary prints a **Runner CPU** line, and the risk is listed in [KNOWN-GAPS.md](KNOWN-GAPS.md).
 
 Branch runs, all on hosted runners. TestFlight was not dispatched.
-- Web: 49948908093 (diagnosis), 49952869458, 49955334931, 49958571589, 49961759950, 49963686875, 49965561937. All passed.
+- Web: 49948908093 (diagnosis), 49952869458, 49955334931, 49958571589, 49961759950, 49963686875, 49965561937, 49968143264. All passed.
 - Apple, judged under departure 15, growth over runs 2 → 3 (demo / app). All passed, and Core Animation rose +0 in every run:
 
   | Run | Judged (demo / app) | Raw footprint (demo / app) | RSS (demo / app) |
@@ -300,3 +300,4 @@ Branch runs, all on hosted runners. TestFlight was not dispatched.
   | 49955334916 | +0.90 / +1.30 MB | +0.8 / +1.2 MB | +0.78 / +1.14 MB |
   | 49958571597 | +0.90 / +0.60 MB | +0.7 / +0.5 MB | +9.45 / +12.5 MB |
   | 49961760050 (final code) | +1.2 / +1.1 MB | +1.1 / +1.0 MB | +10.31 / +0.95 MB |
+  | 49968143263 (final code) | +1.97 / +0.2 MB | +0.5 / +0.1 MB | +1.79 / +0.08 MB |
