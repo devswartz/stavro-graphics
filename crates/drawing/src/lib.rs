@@ -154,7 +154,7 @@ impl View for [Command] {
                     y,
                     w as f32 / 64.,
                     {
-                        let mut f = self.fonts.face(h)?;
+                        let mut f = p.fonts.face(h)?;
                         text::regular(&mut f);
                         f
                     },
