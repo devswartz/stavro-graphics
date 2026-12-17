@@ -19,6 +19,8 @@ mod parity;
 #[cfg(target_os = "linux")]
 mod smoke;
 #[cfg(target_os = "linux")]
+mod tiles;
+#[cfg(target_os = "linux")]
 mod window;
 
 #[cfg(target_os = "linux")]

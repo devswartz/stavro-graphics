@@ -960,6 +960,13 @@ async fn steps(
     let parity_ok = !compared.is_empty() && compared.iter().all(|p| p["status"] == "identical");
     r.check("embedding_parity_m0", parity_ok, json!(parity_rows));
 
+    // Tiled presentation: the tiles give the same pixels as one texture,
+    // seams included, at integer and fractional scales (rendered by this
+    // window's own GSK renderer).
+    let seams = tile_seams(&b.window, &book)?;
+    let seams_ok = !seams.is_empty() && seams.iter().all(|v| v["identical"] == true);
+    r.check("tile_seams", seams_ok, json!(seams));
+
     // Frame time and latency over everything the main area drew.
     let c = a.counters();
     let frames: Vec<f64> = c.frame_micros.iter().map(|u| *u as f64 / 1000.).collect();
@@ -972,15 +979,24 @@ async fn steps(
         .iter()
         .map(|u| *u as f64 / 1000.)
         .collect();
+    let (n, d) = c.tiles.iter().fold((0u64, 0u64), |(n, d), t| {
+        (n + u64::from(t.0), d + u64::from(t.1))
+    });
+    let rebuilt_fraction = (d > 0).then(|| n as f64 / d as f64);
     r.check("frame_time", !frames.is_empty() && fm.iter().zip(FRAME_MS).all(|(v, b)| *v <= b),
         json!({"frames": frames.len(), "median": fm[0], "p95": fm[1], "p99": fm[2], "max": fmax, "budget": FRAME_MS,
             "render_ms": {"count": renders.len(), "median": pct(&renders, 50.), "p95": pct(&renders, 95.),
                 "engine_render_rgba": stats(c.raster_micros.iter().map(|u| *u as f64 / 1000.)),
-                "host_bytes_and_texture": stats(c.render_micros.iter().zip(&c.raster_micros).map(|(r, x)| r.saturating_sub(*x) as f64 / 1000.))},
+                "host_tile_diff_and_textures": stats(c.render_micros.iter().zip(&c.raster_micros).map(|(r, x)| r.saturating_sub(*x) as f64 / 1000.))},
+            "tiles": {"tile_px": crate::tiles::TILE,
+                "per_frame": c.tiles.last().map(|t| t.1),
+                "rebuilt_per_render": stats(c.tiles.iter().map(|t| f64::from(t.0))),
+                "rebuilt_fraction_of_all": rebuilt_fraction,
+                "note": "each render compares the frame with the tiles and gives only the changed tiles a new texture; unchanged tiles keep their GdkTexture, which GSK does not upload again"},
             "split_ms": {
                 "stavro_own": stats(c.frame_own_micros.iter().map(|u| *u as f64 / 1000.)),
                 "gtk_gsk": stats(c.frame_micros.iter().zip(&c.frame_own_micros).map(|(f, o)| f.saturating_sub(*o) as f64 / 1000.)),
-                "note": "stavro_own: input handlers, frame(t), render into the RGBA buffer and the MemoryTexture; gtk_gsk: the rest of the clock frame (layout, snapshot, GSK renderer, swap)",
+                "note": "stavro_own: input handlers, frame(t), render into the RGBA buffer, the tile diff and the changed tiles' MemoryTextures; gtk_gsk: the rest of the clock frame (layout, snapshot, GSK renderer, swap)",
             },
             "definition": "M10: input handling plus the frame clock's update through after-paint (frame(t), render, texture, GSK present); the wait for the clock frame is in input_latency",
             "input_to_present_ms_info": {"count": waits.len(), "median": pct(&waits, 50.), "p95": pct(&waits, 95.)},
@@ -1299,5 +1315,86 @@ async fn embedding_parity(
         }
     }
     let _ = device;
+    Ok(rows)
+}
+
+/// Render `tiles` with `renderer` as the area would be drawn at device
+/// `scale` with its origin `origin` logical units into the surface, and
+/// read back the device pixels of the area.
+fn render_tiles(
+    renderer: &gtk::gsk::Renderer,
+    tiles: &crate::tiles::Tiles,
+    size: (f64, f64),
+    scale: f64,
+    origin: (f64, f64),
+) -> Result<Vec<u8>, String> {
+    use gtk::graphene;
+    let snap = gtk::Snapshot::new();
+    snap.scale(scale as f32, scale as f32);
+    snap.translate(&graphene::Point::new(origin.0 as f32, origin.1 as f32));
+    tiles.append(&snap, size.0, size.1);
+    let node = snap.to_node().ok_or("no render node")?;
+    let (x, y) = (origin.0 * scale, origin.1 * scale);
+    let (w, h) = (size.0 * scale, size.1 * scale);
+    let t = renderer.render_texture(
+        node,
+        Some(&graphene::Rect::new(x as f32, y as f32, w as f32, h as f32)),
+    );
+    let (tw, th) = (t.width() as usize, t.height() as usize);
+    let mut px = vec![0u8; tw * th * 4];
+    t.download(&mut px, tw * 4);
+    Ok(px)
+}
+
+/// The tiled frame against the same frame as one texture, through the GSK
+/// renderer, at integer and fractional scales: a fresh area, a click on a
+/// word (a small change: only some tiles are rebuilt) and a zoom.
+fn tile_seams(
+    window: &gtk::ApplicationWindow,
+    book: &stavro_graphics_skia::FontBook,
+) -> Result<Vec<Value>, String> {
+    use crate::tiles::{self, Tiles};
+    let renderer = window.renderer().ok_or("window has no renderer")?;
+    let renderer_name = renderer.type_().name().to_string();
+    // Below a header bar: a whole device pixel at each of these scales.
+    let origin = (0., 48.);
+    let mut rows = Vec::new();
+    // 1001×601 at 1.25 is not 1:1 (its pixel size is rounded up), so it
+    // keeps one texture.
+    for (scale, size) in [
+        (1., (1000., 600.)),
+        (1.25, (1000., 600.)),
+        (1.25, (1001., 601.)),
+        (1.5, (1000., 600.)),
+        (2., (1000., 600.)),
+    ] {
+        let mut core = DrawingArea::new(size, scale, book.clone()).map_err(|e| e.to_string())?;
+        let mut tiled = Tiles::default();
+        for step in ["fresh", "click_word", "zoom_125"] {
+            let t0 = now() + Duration::from_millis(1);
+            match step {
+                "click_word" => {
+                    parity::drive(&mut core, false, t0)?;
+                }
+                "zoom_125" => {
+                    core.command(Command::Zoom125, t0);
+                    core.frame(t0 + Duration::from_millis(400));
+                }
+                _ => {}
+            }
+            let f = core.render_rgba()?;
+            let exact = tiles::one_to_one(f.width, f.height, size.0, size.1, scale, origin);
+            let update = tiled.update(f.data, f.width, f.height, !exact);
+            let mut whole = Tiles::default();
+            whole.update(f.data, f.width, f.height, true);
+            let a = render_tiles(&renderer, &tiled, size, scale, origin)?;
+            let b = render_tiles(&renderer, &whole, size, scale, origin)?;
+            let differing = a.chunks(4).zip(b.chunks(4)).filter(|(p, q)| p != q).count();
+            rows.push(json!({"scale": scale, "size": [size.0, size.1], "step": step, "frame_px": [f.width, f.height],
+                "one_to_one": exact, "tiles_rebuilt": update.rebuilt, "tiles": update.total,
+                "pixels": a.len() / 4, "differing_pixels": differing,
+                "identical": a.len() == b.len() && differing == 0, "renderer": renderer_name}));
+        }
+    }
     Ok(rows)
 }
