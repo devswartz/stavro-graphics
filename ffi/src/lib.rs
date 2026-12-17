@@ -49,6 +49,9 @@ use std::time::Duration;
 
 uniffi::setup_scaffolding!();
 
+mod app;
+pub use app::*;
+
 /// Lyric size in the interactive hosts (points per em).
 const LYRIC_SIZE: f64 = 16.;
 /// Space left of and right of the page when the page follows the view.
@@ -435,6 +438,22 @@ struct Inner {
     router: PointerRouter,
     layouts: u64,
     renders: u64,
+    /// M11: the hosting view has keyboard focus.
+    focused: bool,
+    /// M11: cards to go back and forward to (Navigate ▸ Back / Forward).
+    back: Vec<&'static str>,
+    forward: Vec<&'static str>,
+    /// M11 live counts: this worker, its window surface, its offscreens.
+    _worker: app::Live,
+    surface_live: Option<app::Live>,
+    offscreens_counted: i64,
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        app::LIVE_OFFSCREENS
+            .fetch_sub(self.offscreens_counted, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 fn check_view(width: f64, height: f64, scale: f64) -> Result<(u32, u32), EngineError> {
@@ -498,6 +517,12 @@ impl Inner {
             router: PointerRouter::new(graphics::Rect(0., 0., width, height)),
             layouts: 1,
             renders: 0,
+            focused: false,
+            back: vec![],
+            forward: vec![],
+            _worker: app::Live::new(&app::LIVE_WORKERS),
+            surface_live: None,
+            offscreens_counted: 0,
         })
     }
 
@@ -530,11 +555,13 @@ impl Inner {
         let reuse = matches!(&self.surface, Some(s) if s.width() == pw && s.height() == ph);
         if !reuse {
             self.surface = None;
+            self.surface_live = None;
             self.surface = Some(RasterSurface::new(pw, ph, self.scale).ok_or_else(|| {
                 EngineError::InvalidSize {
                     message: format!("could not allocate a {pw} x {ph} raster surface"),
                 }
             })?);
+            self.surface_live = Some(app::Live::new(&app::LIVE_SURFACES));
         }
         // M5: re-render stale offscreen caches first (usually nothing; only
         // while the image board is in view).
@@ -543,6 +570,12 @@ impl Inner {
             .map_err(|e| EngineError::Render {
                 message: format!("offscreen: {e}"),
             })?;
+        let live = self.offscreen.stats().live_surfaces as i64;
+        app::LIVE_OFFSCREENS.fetch_add(
+            live - self.offscreens_counted,
+            std::sync::atomic::Ordering::SeqCst,
+        );
+        self.offscreens_counted = live;
         let surface = self.surface.as_mut().expect("surface was just created");
         surface.clear(BACKGROUND);
         {
@@ -690,7 +723,22 @@ type Job = Box<dyn FnOnce(&mut Inner) + Send>;
 /// The demo chart view, hosted by a native view. Create one per native view.
 #[derive(uniffi::Object)]
 pub struct ChartEngine {
-    jobs: mpsc::Sender<Job>,
+    /// `None` only while dropping.
+    jobs: Option<mpsc::Sender<Job>>,
+    worker: Option<std::thread::JoinHandle<()>>,
+    _live: app::Live,
+}
+
+/// M11: releasing the engine closes the job channel and joins the worker,
+/// so its surfaces, offscreens, caches and fonts are freed before the
+/// release returns (a closed window's memory is back when it closes).
+impl Drop for ChartEngine {
+    fn drop(&mut self) {
+        self.jobs = None;
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
 }
 
 impl ChartEngine {
@@ -700,6 +748,8 @@ impl ChartEngine {
     ) -> Result<R, EngineError> {
         let (tx, rx) = mpsc::sync_channel(1);
         self.jobs
+            .as_ref()
+            .ok_or(EngineError::Stopped)?
             .send(Box::new(move |inner| {
                 let _ = tx.send(f(inner));
             }))
@@ -725,7 +775,7 @@ impl ChartEngine {
     ) -> Result<std::sync::Arc<Self>, EngineError> {
         let (jobs, rx) = mpsc::channel::<Job>();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
-        std::thread::Builder::new()
+        let worker = std::thread::Builder::new()
             .name("stavro-chart-engine".into())
             .spawn(move || {
                 let mut inner = match Inner::new(page, view_width, view_height, device_scale) {
@@ -747,7 +797,11 @@ impl ChartEngine {
                 message: format!("could not start the engine thread: {e}"),
             })?;
         ready_rx.recv().map_err(|_| EngineError::Stopped)??;
-        Ok(std::sync::Arc::new(Self { jobs }))
+        Ok(std::sync::Arc::new(Self {
+            jobs: Some(jobs),
+            worker: Some(worker),
+            _live: app::Live::new(&app::LIVE_ENGINES),
+        }))
     }
 
     /// The view's size or backing scale changed. Document zoom and pan are

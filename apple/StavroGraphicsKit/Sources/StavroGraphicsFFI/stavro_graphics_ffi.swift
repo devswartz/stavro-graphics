@@ -541,6 +541,22 @@ fileprivate struct FfiConverterUInt64: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterInt64: FfiConverterPrimitive {
+    typealias FfiType = Int64
+    typealias SwiftType = Int64
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Int64 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: Int64, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterDouble: FfiConverterPrimitive {
     typealias FfiType = Double
     typealias SwiftType = Double
@@ -812,6 +828,32 @@ public protocol ChartEngineProtocol: AnyObject, Sendable {
      * Pinch or magnify samples, dispatched in the given order.
      */
     func zoom(samples: [ZoomSample])  -> Reply
+    
+    /**
+     * Perform an accessibility action on node `id`.
+     */
+    func accessAction(id: UInt64, action: AccessAction, time: Double)  -> Reply
+    
+    /**
+     * The accessibility tree in view points (see [AccessNode]).
+     */
+    func accessTree()  -> [AccessNode]
+    
+    /**
+     * Run catalog command `id` ([command_catalog]); same effect as its
+     * shortcut. `handled` is false when unknown or disabled.
+     */
+    func command(id: String, time: Double)  -> Reply
+    
+    /**
+     * The state the host's menus and toolbar show.
+     */
+    func controls() throws  -> ControlState
+    
+    /**
+     * The hosting view became (or stopped being) the keyboard focus.
+     */
+    func focus(focused: Bool, time: Double)  -> Reply
     
 }
 /**
@@ -1270,6 +1312,74 @@ open func zoom(samples: [ZoomSample]) -> Reply  {
 })
 }
     
+    /**
+     * Perform an accessibility action on node `id`.
+     */
+open func accessAction(id: UInt64, action: AccessAction, time: Double) -> Reply  {
+    return try!  FfiConverterTypeReply_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_access_action(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(id),
+        FfiConverterTypeAccessAction_lower(action),
+        FfiConverterDouble.lower(time),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The accessibility tree in view points (see [AccessNode]).
+     */
+open func accessTree() -> [AccessNode]  {
+    return try!  FfiConverterSequenceTypeAccessNode.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_access_tree(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Run catalog command `id` ([command_catalog]); same effect as its
+     * shortcut. `handled` is false when unknown or disabled.
+     */
+open func command(id: String, time: Double) -> Reply  {
+    return try!  FfiConverterTypeReply_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_command(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(id),
+        FfiConverterDouble.lower(time),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The state the host's menus and toolbar show.
+     */
+open func controls()throws  -> ControlState  {
+    return try  FfiConverterTypeControlState_lift(try rustCallWithError(FfiConverterTypeEngineError_lift) {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_controls(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The hosting view became (or stopped being) the keyboard focus.
+     */
+open func focus(focused: Bool, time: Double) -> Reply  {
+    return try!  FfiConverterTypeReply_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_focus(
+            self.uniffiCloneHandle(),
+        FfiConverterBool.lower(focused),
+        FfiConverterDouble.lower(time),uniffiCallStatus
+    )
+})
+}
+    
 
     
 }
@@ -1316,6 +1426,128 @@ public func FfiConverterTypeChartEngine_lift(_ handle: UInt64) throws -> ChartEn
 }
 
 
+
+
+/**
+ * One accessibility node. Bounds are in view points (top-left origin, y
+ * down) at the current zoom and pan; only nodes meeting the view are
+ * listed, in reading order, parents before children. Ids are stable while
+ * the layout is (zoom and pan keep them; a re-wrap may renumber words).
+ */
+public struct AccessNode: Equatable, Hashable {
+    public var id: UInt64
+    public var parent: UInt64?
+    public var role: AccessRole
+    public var label: String
+    public var description: String
+    public var bounds: Bounds
+    /**
+     * Heading level (1 title, 2 section), 0 otherwise.
+     */
+    public var level: UInt32
+    public var actions: [AccessAction]
+    public var focused: Bool
+    public var selected: Bool
+    /**
+     * A text area's text (blocks joined by newlines).
+     */
+    public var value: String?
+    /**
+     * A text area's selection in UTF-16 units of `value` (NSRange).
+     */
+    public var selectionStart: UInt32
+    public var selectionLength: UInt32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: UInt64, parent: UInt64?, role: AccessRole, label: String, description: String, bounds: Bounds, 
+        /**
+         * Heading level (1 title, 2 section), 0 otherwise.
+         */level: UInt32, actions: [AccessAction], focused: Bool, selected: Bool, 
+        /**
+         * A text area's text (blocks joined by newlines).
+         */value: String?, 
+        /**
+         * A text area's selection in UTF-16 units of `value` (NSRange).
+         */selectionStart: UInt32, selectionLength: UInt32) {
+        self.id = id
+        self.parent = parent
+        self.role = role
+        self.label = label
+        self.description = description
+        self.bounds = bounds
+        self.level = level
+        self.actions = actions
+        self.focused = focused
+        self.selected = selected
+        self.value = value
+        self.selectionStart = selectionStart
+        self.selectionLength = selectionLength
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension AccessNode: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAccessNode: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AccessNode {
+        return
+            try AccessNode(
+                id: FfiConverterUInt64.read(from: &buf), 
+                parent: FfiConverterOptionUInt64.read(from: &buf), 
+                role: FfiConverterTypeAccessRole.read(from: &buf), 
+                label: FfiConverterString.read(from: &buf), 
+                description: FfiConverterString.read(from: &buf), 
+                bounds: FfiConverterTypeBounds.read(from: &buf), 
+                level: FfiConverterUInt32.read(from: &buf), 
+                actions: FfiConverterSequenceTypeAccessAction.read(from: &buf), 
+                focused: FfiConverterBool.read(from: &buf), 
+                selected: FfiConverterBool.read(from: &buf), 
+                value: FfiConverterOptionString.read(from: &buf), 
+                selectionStart: FfiConverterUInt32.read(from: &buf), 
+                selectionLength: FfiConverterUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: AccessNode, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.id, into: &buf)
+        FfiConverterOptionUInt64.write(value.parent, into: &buf)
+        FfiConverterTypeAccessRole.write(value.role, into: &buf)
+        FfiConverterString.write(value.label, into: &buf)
+        FfiConverterString.write(value.description, into: &buf)
+        FfiConverterTypeBounds.write(value.bounds, into: &buf)
+        FfiConverterUInt32.write(value.level, into: &buf)
+        FfiConverterSequenceTypeAccessAction.write(value.actions, into: &buf)
+        FfiConverterBool.write(value.focused, into: &buf)
+        FfiConverterBool.write(value.selected, into: &buf)
+        FfiConverterOptionString.write(value.value, into: &buf)
+        FfiConverterUInt32.write(value.selectionStart, into: &buf)
+        FfiConverterUInt32.write(value.selectionLength, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAccessNode_lift(_ buf: RustBuffer) throws -> AccessNode {
+    return try FfiConverterTypeAccessNode.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAccessNode_lower(_ value: AccessNode) -> RustBuffer {
+    return FfiConverterTypeAccessNode.lower(value)
+}
 
 
 /**
@@ -1380,6 +1612,280 @@ public func FfiConverterTypeBounds_lift(_ buf: RustBuffer) throws -> Bounds {
 #endif
 @Sendable public func FfiConverterTypeBounds_lower(_ value: Bounds) -> RustBuffer {
     return FfiConverterTypeBounds.lower(value)
+}
+
+
+public struct CommandInfo: Equatable, Hashable {
+    /**
+     * Stable id, e.g. `navigate.gallery`, `pen.tool.pen`.
+     */
+    public var id: String
+    public var label: String
+    public var group: CommandGroup
+    public var kind: CommandKind
+    /**
+     * The radio set (`card`, `tool`, `color`, `width`), empty otherwise.
+     */
+    public var radio: String
+    public var shortcut: Shortcut?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Stable id, e.g. `navigate.gallery`, `pen.tool.pen`.
+         */id: String, label: String, group: CommandGroup, kind: CommandKind, 
+        /**
+         * The radio set (`card`, `tool`, `color`, `width`), empty otherwise.
+         */radio: String, shortcut: Shortcut?) {
+        self.id = id
+        self.label = label
+        self.group = group
+        self.kind = kind
+        self.radio = radio
+        self.shortcut = shortcut
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CommandInfo: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCommandInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CommandInfo {
+        return
+            try CommandInfo(
+                id: FfiConverterString.read(from: &buf), 
+                label: FfiConverterString.read(from: &buf), 
+                group: FfiConverterTypeCommandGroup.read(from: &buf), 
+                kind: FfiConverterTypeCommandKind.read(from: &buf), 
+                radio: FfiConverterString.read(from: &buf), 
+                shortcut: FfiConverterOptionTypeShortcut.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CommandInfo, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.label, into: &buf)
+        FfiConverterTypeCommandGroup.write(value.group, into: &buf)
+        FfiConverterTypeCommandKind.write(value.kind, into: &buf)
+        FfiConverterString.write(value.radio, into: &buf)
+        FfiConverterOptionTypeShortcut.write(value.shortcut, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCommandInfo_lift(_ buf: RustBuffer) throws -> CommandInfo {
+    return try FfiConverterTypeCommandInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeCommandInfo_lower(_ value: CommandInfo) -> RustBuffer {
+    return FfiConverterTypeCommandInfo.lower(value)
+}
+
+
+/**
+ * One command's state for menu validation and toolbars.
+ */
+public struct CommandState: Equatable, Hashable {
+    public var id: String
+    public var enabled: Bool
+    public var checked: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, enabled: Bool, checked: Bool) {
+        self.id = id
+        self.enabled = enabled
+        self.checked = checked
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CommandState: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCommandState: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CommandState {
+        return
+            try CommandState(
+                id: FfiConverterString.read(from: &buf), 
+                enabled: FfiConverterBool.read(from: &buf), 
+                checked: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CommandState, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterBool.write(value.enabled, into: &buf)
+        FfiConverterBool.write(value.checked, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCommandState_lift(_ buf: RustBuffer) throws -> CommandState {
+    return try FfiConverterTypeCommandState.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeCommandState_lower(_ value: CommandState) -> RustBuffer {
+    return FfiConverterTypeCommandState.lower(value)
+}
+
+
+/**
+ * What a host's controls show.
+ */
+public struct ControlState: Equatable, Hashable {
+    /**
+     * The card in view (`chart`, `gallery`, `board`, `desk`, `book`,
+     * `text`, `page`).
+     */
+    public var card: String
+    public var canBack: Bool
+    public var canForward: Bool
+    public var zoom: Double
+    public var eased: Bool
+    public var tool: InkTool
+    public var penColor: InkColor
+    public var penWidth: Double
+    public var smoothing: Bool
+    /**
+     * Undo/redo of whatever Edit ▸ Undo acts on now (the focused text
+     * card's edits, otherwise the ink).
+     */
+    public var canUndo: Bool
+    public var canRedo: Bool
+    public var textFocused: Bool
+    public var previewOpen: Bool
+    public var focused: Bool
+    /**
+     * Every catalog command, in catalog order.
+     */
+    public var commands: [CommandState]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The card in view (`chart`, `gallery`, `board`, `desk`, `book`,
+         * `text`, `page`).
+         */card: String, canBack: Bool, canForward: Bool, zoom: Double, eased: Bool, tool: InkTool, penColor: InkColor, penWidth: Double, smoothing: Bool, 
+        /**
+         * Undo/redo of whatever Edit ▸ Undo acts on now (the focused text
+         * card's edits, otherwise the ink).
+         */canUndo: Bool, canRedo: Bool, textFocused: Bool, previewOpen: Bool, focused: Bool, 
+        /**
+         * Every catalog command, in catalog order.
+         */commands: [CommandState]) {
+        self.card = card
+        self.canBack = canBack
+        self.canForward = canForward
+        self.zoom = zoom
+        self.eased = eased
+        self.tool = tool
+        self.penColor = penColor
+        self.penWidth = penWidth
+        self.smoothing = smoothing
+        self.canUndo = canUndo
+        self.canRedo = canRedo
+        self.textFocused = textFocused
+        self.previewOpen = previewOpen
+        self.focused = focused
+        self.commands = commands
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ControlState: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeControlState: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ControlState {
+        return
+            try ControlState(
+                card: FfiConverterString.read(from: &buf), 
+                canBack: FfiConverterBool.read(from: &buf), 
+                canForward: FfiConverterBool.read(from: &buf), 
+                zoom: FfiConverterDouble.read(from: &buf), 
+                eased: FfiConverterBool.read(from: &buf), 
+                tool: FfiConverterTypeInkTool.read(from: &buf), 
+                penColor: FfiConverterTypeInkColor.read(from: &buf), 
+                penWidth: FfiConverterDouble.read(from: &buf), 
+                smoothing: FfiConverterBool.read(from: &buf), 
+                canUndo: FfiConverterBool.read(from: &buf), 
+                canRedo: FfiConverterBool.read(from: &buf), 
+                textFocused: FfiConverterBool.read(from: &buf), 
+                previewOpen: FfiConverterBool.read(from: &buf), 
+                focused: FfiConverterBool.read(from: &buf), 
+                commands: FfiConverterSequenceTypeCommandState.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ControlState, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.card, into: &buf)
+        FfiConverterBool.write(value.canBack, into: &buf)
+        FfiConverterBool.write(value.canForward, into: &buf)
+        FfiConverterDouble.write(value.zoom, into: &buf)
+        FfiConverterBool.write(value.eased, into: &buf)
+        FfiConverterTypeInkTool.write(value.tool, into: &buf)
+        FfiConverterTypeInkColor.write(value.penColor, into: &buf)
+        FfiConverterDouble.write(value.penWidth, into: &buf)
+        FfiConverterBool.write(value.smoothing, into: &buf)
+        FfiConverterBool.write(value.canUndo, into: &buf)
+        FfiConverterBool.write(value.canRedo, into: &buf)
+        FfiConverterBool.write(value.textFocused, into: &buf)
+        FfiConverterBool.write(value.previewOpen, into: &buf)
+        FfiConverterBool.write(value.focused, into: &buf)
+        FfiConverterSequenceTypeCommandState.write(value.commands, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeControlState_lift(_ buf: RustBuffer) throws -> ControlState {
+    return try FfiConverterTypeControlState.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeControlState_lower(_ value: ControlState) -> RustBuffer {
+    return FfiConverterTypeControlState.lower(value)
 }
 
 
@@ -1772,6 +2278,96 @@ public func FfiConverterTypeInkColor_lift(_ buf: RustBuffer) throws -> InkColor 
 
 
 /**
+ * Process-wide counts of what chart engines hold. After every engine is
+ * released all are back to their baseline (0 unless the host keeps one).
+ */
+public struct LiveCounts: Equatable, Hashable {
+    /**
+     * [ChartEngine] objects alive.
+     */
+    public var engines: Int64
+    /**
+     * Engine worker threads still running (an engine's drop joins its).
+     */
+    public var workers: Int64
+    /**
+     * Window raster surfaces held by engines.
+     */
+    public var surfaces: Int64
+    /**
+     * Offscreen cache surfaces held by engines (M5 board caches).
+     */
+    public var offscreens: Int64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * [ChartEngine] objects alive.
+         */engines: Int64, 
+        /**
+         * Engine worker threads still running (an engine's drop joins its).
+         */workers: Int64, 
+        /**
+         * Window raster surfaces held by engines.
+         */surfaces: Int64, 
+        /**
+         * Offscreen cache surfaces held by engines (M5 board caches).
+         */offscreens: Int64) {
+        self.engines = engines
+        self.workers = workers
+        self.surfaces = surfaces
+        self.offscreens = offscreens
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension LiveCounts: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLiveCounts: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LiveCounts {
+        return
+            try LiveCounts(
+                engines: FfiConverterInt64.read(from: &buf), 
+                workers: FfiConverterInt64.read(from: &buf), 
+                surfaces: FfiConverterInt64.read(from: &buf), 
+                offscreens: FfiConverterInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LiveCounts, into buf: inout [UInt8]) {
+        FfiConverterInt64.write(value.engines, into: &buf)
+        FfiConverterInt64.write(value.workers, into: &buf)
+        FfiConverterInt64.write(value.surfaces, into: &buf)
+        FfiConverterInt64.write(value.offscreens, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLiveCounts_lift(_ buf: RustBuffer) throws -> LiveCounts {
+    return try FfiConverterTypeLiveCounts.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeLiveCounts_lower(_ value: LiveCounts) -> RustBuffer {
+    return FfiConverterTypeLiveCounts.lower(value)
+}
+
+
+/**
  * A saved print sheet.
  */
 public struct PdfExport: Equatable, Hashable {
@@ -2127,6 +2723,72 @@ public func FfiConverterTypeReply_lift(_ buf: RustBuffer) throws -> Reply {
 
 
 /**
+ * A command's keyboard shortcut: a portable key name (`"g"`, `"+"`,
+ * `"ArrowLeft"`) and modifiers; `command` is Cmd on Apple, Ctrl elsewhere.
+ */
+public struct Shortcut: Equatable, Hashable {
+    public var key: String
+    public var command: Bool
+    public var shift: Bool
+    public var alt: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(key: String, command: Bool, shift: Bool, alt: Bool) {
+        self.key = key
+        self.command = command
+        self.shift = shift
+        self.alt = alt
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension Shortcut: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeShortcut: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Shortcut {
+        return
+            try Shortcut(
+                key: FfiConverterString.read(from: &buf), 
+                command: FfiConverterBool.read(from: &buf), 
+                shift: FfiConverterBool.read(from: &buf), 
+                alt: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: Shortcut, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.key, into: &buf)
+        FfiConverterBool.write(value.command, into: &buf)
+        FfiConverterBool.write(value.shift, into: &buf)
+        FfiConverterBool.write(value.alt, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeShortcut_lift(_ buf: RustBuffer) throws -> Shortcut {
+    return try FfiConverterTypeShortcut.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeShortcut_lower(_ value: Shortcut) -> RustBuffer {
+    return FfiConverterTypeShortcut.lower(value)
+}
+
+
+/**
  * One piece of chart text for VoiceOver, in reading order, with its bounds
  * in logical view points at the current zoom and pan. `visible` is false
  * when the element lies wholly outside the view.
@@ -2321,6 +2983,370 @@ public func FfiConverterTypeZoomSample_lift(_ buf: RustBuffer) throws -> ZoomSam
 @Sendable public func FfiConverterTypeZoomSample_lower(_ value: ZoomSample) -> RustBuffer {
     return FfiConverterTypeZoomSample.lower(value)
 }
+
+
+
+public enum AccessAction: Equatable, Hashable {
+    
+    /**
+     * Activate (a word: select it, as a click at its centre does).
+     */
+    case press
+    /**
+     * Give the node keyboard focus (the text card).
+     */
+    case focus
+    /**
+     * Zoom in (the root).
+     */
+    case increment
+    /**
+     * Zoom out (the root).
+     */
+    case decrement
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension AccessAction: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAccessAction: FfiConverterRustBuffer {
+    typealias SwiftType = AccessAction
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AccessAction {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .press
+        
+        case 2: return .focus
+        
+        case 3: return .increment
+        
+        case 4: return .decrement
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: AccessAction, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .press:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .focus:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .increment:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .decrement:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAccessAction_lift(_ buf: RustBuffer) throws -> AccessAction {
+    return try FfiConverterTypeAccessAction.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAccessAction_lower(_ value: AccessAction) -> RustBuffer {
+    return FfiConverterTypeAccessAction.lower(value)
+}
+
+
+
+
+public enum AccessRole: Equatable, Hashable {
+    
+    /**
+     * The chart area itself (the root).
+     */
+    case group
+    case heading
+    case staticText
+    /**
+     * A selectable lyric word.
+     */
+    case button
+    /**
+     * The M8 text card.
+     */
+    case textArea
+    /**
+     * The staff: notes described in words.
+     */
+    case image
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension AccessRole: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAccessRole: FfiConverterRustBuffer {
+    typealias SwiftType = AccessRole
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AccessRole {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .group
+        
+        case 2: return .heading
+        
+        case 3: return .staticText
+        
+        case 4: return .button
+        
+        case 5: return .textArea
+        
+        case 6: return .image
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: AccessRole, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .group:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .heading:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .staticText:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .button:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .textArea:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .image:
+            writeInt(&buf, Int32(6))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAccessRole_lift(_ buf: RustBuffer) throws -> AccessRole {
+    return try FfiConverterTypeAccessRole.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAccessRole_lower(_ value: AccessRole) -> RustBuffer {
+    return FfiConverterTypeAccessRole.lower(value)
+}
+
+
+
+/**
+ * Which menu a command belongs in. Host-only commands (new window, close,
+ * export, print) are the host's own and not in the catalog.
+ */
+
+public enum CommandGroup: Equatable, Hashable {
+    
+    case edit
+    case view
+    case navigate
+    case pen
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension CommandGroup: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCommandGroup: FfiConverterRustBuffer {
+    typealias SwiftType = CommandGroup
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CommandGroup {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .edit
+        
+        case 2: return .view
+        
+        case 3: return .navigate
+        
+        case 4: return .pen
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CommandGroup, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .edit:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .view:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .navigate:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .pen:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCommandGroup_lift(_ buf: RustBuffer) throws -> CommandGroup {
+    return try FfiConverterTypeCommandGroup.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeCommandGroup_lower(_ value: CommandGroup) -> RustBuffer {
+    return FfiConverterTypeCommandGroup.lower(value)
+}
+
+
+
+
+public enum CommandKind: Equatable, Hashable {
+    
+    /**
+     * Runs once.
+     */
+    case action
+    /**
+     * One of a set ([CommandInfo::radio]); the chosen one is checked.
+     */
+    case radio
+    /**
+     * On or off.
+     */
+    case check
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension CommandKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCommandKind: FfiConverterRustBuffer {
+    typealias SwiftType = CommandKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CommandKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .action
+        
+        case 2: return .radio
+        
+        case 3: return .check
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CommandKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .action:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .radio:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .check:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCommandKind_lift(_ buf: RustBuffer) throws -> CommandKind {
+    return try FfiConverterTypeCommandKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeCommandKind_lower(_ value: CommandKind) -> RustBuffer {
+    return FfiConverterTypeCommandKind.lower(value)
+}
+
 
 
 public 
@@ -3153,6 +4179,30 @@ public func FfiConverterCallbackInterfacePerfPresenter_lift(_ handle: UInt64) th
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionUInt64: FfiConverterRustBuffer {
+    typealias SwiftType = UInt64?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterUInt64.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterUInt64.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionDouble: FfiConverterRustBuffer {
     typealias SwiftType = Double?
 
@@ -3201,6 +4251,30 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeShortcut: FfiConverterRustBuffer {
+    typealias SwiftType = Shortcut?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeShortcut.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeShortcut.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceDouble: FfiConverterRustBuffer {
     typealias SwiftType = [Double]
 
@@ -3218,6 +4292,81 @@ fileprivate struct FfiConverterSequenceDouble: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterDouble.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeAccessNode: FfiConverterRustBuffer {
+    typealias SwiftType = [AccessNode]
+
+    public static func write(_ value: [AccessNode], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeAccessNode.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [AccessNode] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [AccessNode]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeAccessNode.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeCommandInfo: FfiConverterRustBuffer {
+    typealias SwiftType = [CommandInfo]
+
+    public static func write(_ value: [CommandInfo], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeCommandInfo.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CommandInfo] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [CommandInfo]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeCommandInfo.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeCommandState: FfiConverterRustBuffer {
+    typealias SwiftType = [CommandState]
+
+    public static func write(_ value: [CommandState], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeCommandState.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CommandState] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [CommandState]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeCommandState.read(from: &buf))
         }
         return seq
     }
@@ -3393,6 +4542,31 @@ fileprivate struct FfiConverterSequenceTypeZoomSample: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeZoomSample.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeAccessAction: FfiConverterRustBuffer {
+    typealias SwiftType = [AccessAction]
+
+    public static func write(_ value: [AccessAction], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeAccessAction.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [AccessAction] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [AccessAction]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeAccessAction.read(from: &buf))
         }
         return seq
     }
@@ -3646,6 +4820,41 @@ public func viewportCheck()throws  -> String  {
     )
 })
 }
+/**
+ * Every command an embedded chart offers, in menu order.
+ */
+public func commandCatalog() -> [CommandInfo]  {
+    return try!  FfiConverterSequenceTypeCommandInfo.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_func_command_catalog(uniffiCallStatus
+    )
+})
+}
+/**
+ * The M11 engine check, headless (no window): the create → first frame →
+ * click → key → dispose loop of `docs/M11-BUDGETS.md` (5 warm-up, 50
+ * measured) with live counts after every dispose, every catalog command
+ * run, each shortcut against its command, and the accessibility tree.
+ * Lifecycle times are judged by the host check that presents frames;
+ * here they are reported. Returns JSON with `"pass"`.
+ */
+public func integrationCheck()throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeEngineError_lift) {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_func_integration_check(uniffiCallStatus
+    )
+})
+}
+/**
+ * The live counts now.
+ */
+public func liveCounts() -> LiveCounts  {
+    return try!  FfiConverterTypeLiveCounts_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_func_live_counts(uniffiCallStatus
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -3714,6 +4923,15 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_func_viewport_check() != 49287) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_func_command_catalog() != 40081) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_func_integration_check() != 45676) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_func_live_counts() != 4797) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_cancel_pointers() != 17712) {
@@ -3792,6 +5010,21 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_zoom() != 50121) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_access_action() != 53653) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_access_tree() != 5815) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_command() != 33986) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_controls() != 57257) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_focus() != 56080) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_constructor_chartengine_new() != 16305) {
