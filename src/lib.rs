@@ -19,6 +19,7 @@
 
 use std::time::Duration;
 
+pub mod access;
 pub mod anim;
 pub mod cache;
 pub mod image;
@@ -316,6 +317,20 @@ pub trait View {
         Reply::default()
     }
     fn on_frame(&mut self, _now: Duration) -> Reply {
+        Reply::default()
+    }
+    /// Describe the content for assistive technology (M11): append nodes
+    /// to `tree` in reading order, root first, bounds in view units. The
+    /// default describes nothing.
+    fn access(&self, _tree: &mut access::AccessTree) {}
+    /// An assistive technology's request on node `id` of the latest
+    /// [View::access] tree. The default handles nothing.
+    fn on_access_action(
+        &mut self,
+        _id: access::AccessId,
+        _action: access::AccessAction,
+        _now: Duration,
+    ) -> Reply {
         Reply::default()
     }
 }
