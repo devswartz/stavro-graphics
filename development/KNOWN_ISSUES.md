@@ -28,3 +28,7 @@ Physical M5 motion and input remain unverified. CPU rendering only. Image export
 ## M5.5 · Frame pacing
 
 Scott observed slight stutter in earlier builds. Physical smoothness on M5.5 remains unverified. The overlay estimates missed intervals from host paint starts. The software renderer can exceed the display budget. [Checklist](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M5.5/MANUAL.md)
+
+## M6 · Nested views
+
+M6.04 and M5.5.04 await physical review. The CPU demo supports one active pointer in Views and stores up to 2,400 sketch samples. Hosted results cannot establish device smoothness or pen behavior.

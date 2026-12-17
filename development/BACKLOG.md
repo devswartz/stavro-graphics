@@ -69,9 +69,9 @@ Scott approved M0–M5 previews. Unreported hardware-specific checks above remai
 
 ## M6 · Nested views
 
-- [ ] M6.01 Public scene geometry and input contract
-- [ ] M6.02 Composed page, clipping, focus and cache policy
-- [ ] M6.03 All hosts, regressions and private preview
+- [x] M6.01 Public scene geometry and input contract
+- [x] M6.02 Composed page, clipping, focus and cache policy
+- [x] M6.03 All hosts, regressions and private preview
 - [ ] M6.04 Device verification
 
 Keep M7 through M11 queued.

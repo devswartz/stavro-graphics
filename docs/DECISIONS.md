@@ -36,3 +36,7 @@ Scott authorized M5 while leaving M4.04 open. Extend the ABI 1 display list with
 Scott approved M0–M5 previews and authorized a separate pacing checkpoint. Keep timing and display callbacks in hosts, the optional meter and animation policy in Lab, and fractional pixel sampling in the SDK. No new ABI imports. Keep M6 queued.
 
 Scott requires host-owned scheduling. The SDK must never start an application loop, wait for input, install a frame timer or own presentation. Support both a continuous game loop and a host that sleeps until input or a scheduled update. Keep SDK context operations on their owner thread.
+
+## M6 · Nested views
+
+Keep the public SDK tree independent of application content. The host supplies events and owns scheduling. Lab defines the page hierarchy, focus order, cancellation rollback, drawing resolution and cache slots. Translation reuses surfaces. Zoom rebuilds the chart for sharper text. Density changes rebuild all five surfaces.
