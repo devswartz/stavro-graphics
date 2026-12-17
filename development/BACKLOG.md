@@ -81,9 +81,16 @@ Scott approved M0–M5 previews. Unreported hardware-specific checks above remai
 - [x] M7.03 Four hosts, regression checks and private preview
 - [x] M7.04 Manual verification
 
+## M8 · Advanced typography and text interaction
+
+- [ ] M8.01 Public text layout, shaping, fallback and affinity contract
+- [ ] M8.02 Selectable paragraph, visual navigation, zoom and chord anchors
+- [ ] M8.03 Four-host replay, boundary checks, regression suite and preview
+- [ ] M8.04 Manual review
+
 ## Remaining milestones
 
-M8 typography → M9 printing → [M9.5 public API refinement](../docs/DIRECTIVE.md#m95--public-api-refinement-and-compatibility) → M10 performance → M11 native integration. All remain queued.
+M8 typography → M9 printing → [M9.5 public API refinement](../docs/DIRECTIVE.md#m95--public-api-refinement-and-compatibility) → M10 performance → M11 native integration. M8 authorized. M9 onward queued.
 
 ### M9.5 · Public API refinement and compatibility
 

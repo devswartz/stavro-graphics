@@ -16,6 +16,17 @@ def build(name,version,rev):
     if name!='web' and ('host: '+target) not in subprocess.check_output(['rustc','-vV'],text=True):
         raise ValueError('Wrong native architecture')
     run('cargo','fmt','--all','--','--check')
+    import urllib.request
+    fixtures=Path('build/text-fixtures').resolve()
+    fixtures.mkdir(parents=True,exist_ok=True)
+    for key,family,digest in [
+        ('latin','NotoSans','bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe86b3d'),
+        ('hebrew','NotoSansHebrew','7ef36a2c3593758cdb622e1bdef4f84523e92fbc3ccc667438dd80ff54c2de88')]:
+        url=f'https://raw.githubusercontent.com/google/fonts/214da10a99e5a6d390cb7465c4bd217f4d3f41ce/ofl/{family.lower()}/{family}%5Bwdth,wght%5D.ttf'
+        with urllib.request.urlopen(url,timeout=45) as response:data=response.read()
+        if hashlib.sha256(data).hexdigest()!=digest:raise ValueError('text fixture identity')
+        (fixtures/(key+'.ttf')).write_bytes(data)
+    os.environ['SG_TEXT_FIXTURES']=str(fixtures)
     run('cargo','test','--workspace','--locked')
     if name=='web':
         run('rustup','target','add',target)
