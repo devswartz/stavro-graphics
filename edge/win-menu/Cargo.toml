@@ -1,0 +1,14 @@
+[package]
+name = "stavro-win-menu"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "The one place the Windows demo host attaches a native (muda) menu bar and context menu to its winit window. Windows only; empty elsewhere."
+
+# muda's Win32 attachment calls are `unsafe fn` (the HWND must be valid).
+# This crate wraps exactly those calls behind a safe type that owns the
+# window, so the HWND is valid for every call. It is opt-in: the demo pulls
+# it in only with its `native-menu` feature.
+[target.'cfg(windows)'.dependencies]
+muda = { version = "0.22", default-features = false }
+winit = "0.30"

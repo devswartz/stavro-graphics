@@ -325,3 +325,35 @@ jobs:
           name: m10-comparison-${{ matrix.platform }}-${{ github.sha }}-r${{ github.run_attempt }}
           path: dist/${{ matrix.folder }}/m10/
           if-no-files-found: error
+
+      # M11 (docs/M11-BUDGETS.md): the native shell. The shell smoke, the UI
+      # Automation check (real keys, mouse, native menu bar and context menu),
+      # --integration-check and --regression-check. They run after M10 whatever
+      # its result, and the reports upload either way.
+      - name: M11 native shell (shell smoke, UI Automation, integration and regression checks)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25
+        env:
+          STAVRO_M11: dist/${{ matrix.folder }}/m11
+        run: ./scripts/${{ matrix.script }} m11
+
+      - name: M11 summary
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          d=dist/${{ matrix.folder }}/m11
+          for f in "$d"/m11-windows.json "$d"/m11-windows-uia.json; do
+            [ -s "$f" ] || { printf '### M11 · %s\n\n**FAIL**: no report\n\n' "$(basename "$f")" >> "$GITHUB_STEP_SUMMARY"; continue; }
+            python -I -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); print("### M11 · %s · %s\n" % (sys.argv[1].rsplit("/",1)[-1], "pass" if d["pass"] else "FAIL")); [print("- %s %s" % ("pass" if c["pass"] else "**FAIL**", c["name"])) for c in d["checks"]]; print()' "$f" >> "$GITHUB_STEP_SUMMARY"
+          done
+          # Appends its own table to $GITHUB_STEP_SUMMARY; exits 1 on any failed suite or host result.
+          python -I scripts/regression-summary.py "$d"
+
+      - name: Upload the M11 comparison files (shell smoke, UI Automation, integration and regression reports)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: m11-comparison-${{ matrix.folder }}-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/${{ matrix.folder }}/m11/
+          if-no-files-found: error
