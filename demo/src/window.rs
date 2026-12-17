@@ -562,7 +562,13 @@ impl Host {
     fn script(&mut self) -> Result<(), String> {
         self.paint();
         self.click_word(PRINT_WORD)?;
-        let fade = self.run_frames()?;
+        // The fade's own clock starts at the click's timestamp (`inject`
+        // stamps `now` before the click's paint, which can be slow on a
+        // cold renderer). Measure from that same instant, not from when
+        // `run_frames` begins, or the cold first paint is left out.
+        let clicked_at = self.injected_at;
+        self.run_frames()?;
+        let fade = self.now() - clicked_at;
         if fade < Duration::from_millis(190) {
             return Err(format!("selection fade ended after {fade:?}"));
         }
