@@ -76,14 +76,15 @@ function Wait-For([scriptblock]$probe, [int]$ms = 10000) {
 }
 
 function Get-Windows($proc) {
-  $c = New-Object System.Windows.Automation.AndCondition(
-    (New-Object $PC($A::ProcessIdProperty, $proc.Id)),
-    (New-Object $PC($A::NameProperty, $Title)))
+  $c = [System.Windows.Automation.AndCondition]::new(
+    ($PC::new($A::ProcessIdProperty, $proc.Id)),
+    ($PC::new($A::NameProperty, $Title)))
   return @($A::RootElement.FindAll($TS::Children, $c))
 }
 
-function Focus-Window($el) {
-  $h = [IntPtr]$el.Current.NativeWindowHandle
+function Focus-Window($el) { return Focus-Handle ([IntPtr]$el.Current.NativeWindowHandle) }
+
+function Focus-Handle([IntPtr]$h) {
   for ($i = 0; $i -lt 20; $i++) {
     # A tapped Alt lets a background process take the foreground.
     [StavroUser32]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
@@ -102,13 +103,13 @@ function Send([string]$keys) {
 }
 
 function Find-All($root, $type) {
-  return @($root.FindAll($TS::Descendants, (New-Object $PC($A::ControlTypeProperty, $type))))
+  return @($root.FindAll($TS::Descendants, ($PC::new($A::ControlTypeProperty, $type))))
 }
 
 function Get-Word($win, [string]$name) {
-  $c = New-Object System.Windows.Automation.AndCondition(
-    (New-Object $PC($A::ControlTypeProperty, $CT::Button)),
-    (New-Object $PC($A::NameProperty, $name)))
+  $c = [System.Windows.Automation.AndCondition]::new(
+    ($PC::new($A::ControlTypeProperty, $CT::Button)),
+    ($PC::new($A::NameProperty, $name)))
   return $win.FindFirst($TS::Descendants, $c)
 }
 
@@ -121,10 +122,12 @@ function Toggle-State($el) {
 
 # Open menu `menu` on the menu bar of `win` and invoke `item`.
 function Invoke-MenuItem($win, [string]$menu, [string]$item) {
-  $bar = $win.FindFirst($TS::Descendants, (New-Object $PC($A::ControlTypeProperty, $CT::MenuBar)))
-  if (-not $bar) { throw 'no menu bar in the UIA tree' }
-  $top = $bar.FindFirst($TS::Children, (New-Object $PC($A::NameProperty, $menu)))
-  if (-not $top) { throw "no menu '$menu'" }
+  $top = $null
+  foreach ($bar in @(Find-All $win ($CT::MenuBar))) {
+    $top = $bar.FindFirst($TS::Children, ($PC::new($A::NameProperty, $menu)))
+    if ($top) { break }
+  }
+  if (-not $top) { throw "no menu '$menu' on any menu bar in the UIA tree" }
   $top.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
   Invoke-PopupItem $item
 }
@@ -132,8 +135,8 @@ function Invoke-MenuItem($win, [string]$menu, [string]$item) {
 # Invoke `item` in the open popup menu (a menu bar drop-down or the context menu).
 function Invoke-PopupItem([string]$item) {
   $row = Wait-For {
-    foreach ($m in Find-All $A::RootElement $CT::Menu) {
-      foreach ($r in Find-All $m $CT::MenuItem) {
+    foreach ($m in @(Find-All ($A::RootElement) ($CT::Menu))) {
+      foreach ($r in @(Find-All $m ($CT::MenuItem))) {
         if ($r.Current.Name -eq $item -or $r.Current.Name -like "$item`t*") { return $r }
       }
     }
@@ -146,6 +149,7 @@ function Invoke-PopupItem([string]$item) {
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $exePath = (Resolve-Path $Exe).Path
 $proc = Start-Process -FilePath $exePath -PassThru
+$null = $proc.Handle   # keeps ExitCode readable after exit
 $decoy = $null
 try {
   # 1. The window and its native menu bar.
@@ -156,12 +160,12 @@ try {
   Add-Check 'native menu bar attached (HMENU)' ([StavroUser32]::HasMenu($hwnd)) @{ hwnd = [int64]$hwnd }
 
   # 2. The tree: document, headings, lyric lines, word buttons.
-  $doc = Wait-For { $win.FindFirst($TS::Descendants, (New-Object $PC($A::ControlTypeProperty, $CT::Document))) } 10000
-  $texts = if ($doc) { Find-All $doc $CT::Text } else { @() }
+  $doc = Wait-For { $win.FindFirst($TS::Descendants, ($PC::new($A::ControlTypeProperty, $CT::Document))) } 10000
+  $texts = @(if ($doc) { Find-All $doc ($CT::Text) })
   $headings = @($texts | Where-Object { $_.Current.LocalizedControlType -eq 'heading' })
-  $groups = if ($doc) { @(Find-All $doc $CT::Group | Where-Object { $_.Current.Name.Trim().Length -gt 0 }) } else { @() }
+  $groups = @(if ($doc) { Find-All $doc ($CT::Group) | Where-Object { $_.Current.Name.Trim().Length -gt 0 } })
   $words = @()
-  foreach ($g in $groups) { $words += @(Find-All $g $CT::Button) }
+  foreach ($g in $groups) { $words += @(Find-All $g ($CT::Button)) }
   Add-Check 'tree: document, headings, lyric lines, word buttons' (
     $null -ne $doc -and $headings.Count -ge 1 -and $groups.Count -ge 1 -and $words.Count -ge 2) @{
     document = $(if ($doc) { $doc.Current.Name } else { $null })
@@ -184,10 +188,9 @@ try {
   $decoy = New-Object System.Windows.Forms.Form
   $decoy.Text = 'stavro-uia-decoy'
   $decoy.Show(); [System.Windows.Forms.Application]::DoEvents()
-  $decoy.Activate(); [System.Windows.Forms.Application]::DoEvents()
-  Start-Sleep -Milliseconds 300
+  $decoyFront = Focus-Handle $decoy.Handle
+  [System.Windows.Forms.Application]::DoEvents()
   $w0 = Width (Get-Word $win $wordName)
-  $decoyFront = [StavroUser32]::GetForegroundWindow() -eq $decoy.Handle
   Send '='
   [System.Windows.Forms.Application]::DoEvents()
   $w1 = Width (Get-Word $win $wordName)
@@ -237,21 +240,21 @@ try {
   # 7. Ctrl+N opens a second window with its own tree; Ctrl+W closes it.
   Focus-Window $win | Out-Null
   Send '^n'
-  $two = Wait-For { $w = Get-Windows $proc; if ($w.Count -eq 2) { $w } } 10000
+  $two = Wait-For { $w = @(Get-Windows $proc); if ($w.Count -eq 2) { ,$w } } 10000
   $secondDoc = $null
   if ($two) {
-    $second = @($two | Where-Object { $_.Current.NativeWindowHandle -ne [int]$hwnd })[0]
-    $secondDoc = Wait-For { $second.FindFirst($TS::Descendants, (New-Object $PC($A::ControlTypeProperty, $CT::Document))) } 10000
+    $second = @(@($two) | Where-Object { $_.Current.NativeWindowHandle -ne [int]$hwnd })[0]
+    $secondDoc = Wait-For { $second.FindFirst($TS::Descendants, ($PC::new($A::ControlTypeProperty, $CT::Document))) } 10000
   }
   Add-Check 'Ctrl+N opens a second window with its own tree' ($null -ne $two -and $null -ne $secondDoc) @{
-    windows = $(if ($two) { $two.Count } else { (Get-Windows $proc).Count }) }
+    windows = $(if ($two) { @($two).Count } else { @(Get-Windows $proc).Count }) }
   if ($two) {
     Focus-Window $second | Out-Null
     Send '^w'
   }
-  $one = Wait-For { if ((Get-Windows $proc).Count -eq 1) { 1 } } 10000
+  $one = Wait-For { if (@(Get-Windows $proc).Count -eq 1) { 1 } } 10000
   Add-Check 'Ctrl+W closes the focused window only' ($one -eq 1 -and -not $proc.HasExited) @{
-    windows = (Get-Windows $proc).Count; running = -not $proc.HasExited }
+    windows = @(Get-Windows $proc).Count; running = -not $proc.HasExited }
 
   # 8. Closing the last window ends the process cleanly.
   $win = (Get-Windows $proc)[0]

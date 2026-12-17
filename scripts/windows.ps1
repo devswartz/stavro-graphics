@@ -3,12 +3,16 @@
 #   ./scripts/windows.ps1 export   write dist/windows/Stavro-Graphics-M0-windows.pdf and validate it
 #   ./scripts/windows.ps1 package  release build, .zip ($env:STAVRO_ARCHIVE), run the extracted
 #                                  exe from an unrelated cwd, export + validate the PDF ($env:STAVRO_PDF)
+#   ./scripts/windows.ps1 m11      M11 native shell: --shell-smoke, the UI Automation check
+#                                  (scripts/windows-uia.ps1), --integration-check and
+#                                  --regression-check, all into $env:STAVRO_M11 (dist/windows/m11)
 # Prerequisites: Rust (rustup, MSVC toolchain), Visual Studio Build Tools (C++), python,
 # and poppler (pdfinfo, pdffonts, pdftotext, pdftoppm) on PATH for validation:
 #   choco install poppler -y        (on CI this script does it when $env:CI is "true")
 # Skia is downloaded as a prebuilt binary by skia-bindings on first build
 # (key jpegd-jpege-pdf-textlayout exists for x86_64-pc-windows-msvc).
-# Windows in M0 is CI plus PDF only: there is no WinUI host yet (docs/REVISIONS.md).
+# Since M11 the default Windows app is the native shell (winit + softbuffer, muda menus,
+# AccessKit for UI Automation); see demo/src/shell.rs.
 param([Parameter(Position = 0)][string]$Command = '')
 
 $ErrorActionPreference = 'Stop'
@@ -32,6 +36,7 @@ $m6Dir = Resolve-Anchored $(if ($env:STAVRO_M6) { $env:STAVRO_M6 } else { 'dist/
 $m7Dir = Resolve-Anchored $(if ($env:STAVRO_M7) { $env:STAVRO_M7 } else { 'dist/windows/m7' })
 $m8Dir = Resolve-Anchored $(if ($env:STAVRO_M8) { $env:STAVRO_M8 } else { 'dist/windows/m8' })
 $m9Dir = Resolve-Anchored $(if ($env:STAVRO_M9) { $env:STAVRO_M9 } else { 'dist/windows/m9' })
+$m11Dir = Resolve-Anchored $(if ($env:STAVRO_M11) { $env:STAVRO_M11 } else { 'dist/windows/m11' })
 $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
 
 # Run a native command and fail visibly on a non-zero exit status.
@@ -90,6 +95,32 @@ function Invoke-Check {
   Invoke-Native 'cargo' @('clippy', '--workspace', '--all-targets', '--locked', '--', '-D', 'warnings')
   Invoke-Native 'cargo' @('build', '--workspace', '--locked')
   Invoke-Native 'cargo' @('test', '--workspace', '--locked')
+  # The Windows app without the native menu (drawn toolbar strip) still builds cleanly.
+  Invoke-Native 'cargo' @('clippy', '--locked', '-p', 'stavro-graphics-demo', '--no-default-features', '--features', 'window', '--all-targets', '--', '-D', 'warnings')
+}
+
+# M11: every step runs even when an earlier one fails, so the report folder
+# holds all the evidence; the command fails if any step did.
+function Invoke-M11 {
+  Invoke-Native 'cargo' @('build', '--release', '--locked', '-p', 'stavro-graphics-demo')
+  $exe = Join-Path $targetDir 'release/stavro-graphics-demo.exe'
+  New-Item -ItemType Directory -Force -Path $m11Dir | Out-Null
+  $failed = @()
+  $steps = [ordered]@{
+    'shell smoke' = { Invoke-Native $exe @('--shell-smoke', $m11Dir) | Out-Null }
+    'UI Automation' = {
+      & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'windows-uia.ps1') -Exe $exe -OutDir $m11Dir
+      if ($LASTEXITCODE -ne 0) { throw "windows-uia.ps1 failed with exit code $LASTEXITCODE" }
+    }
+    'integration check' = { Invoke-Native $exe @('--integration-check', $m11Dir) }
+    'regression check' = { Invoke-Native $exe @('--regression-check', $m11Dir) }
+  }
+  foreach ($name in $steps.Keys) {
+    Write-Host "== M11 $name"
+    try { & $steps[$name] } catch { [Console]::Error.WriteLine("M11 $name FAILED: $($_.Exception.Message)"); $failed += $name }
+  }
+  if ($failed.Count) { throw "M11 failed: $($failed -join ', ')" }
+  Write-Host "M11 reports: $m11Dir"
 }
 
 function Invoke-Export {
@@ -159,7 +190,8 @@ try {
     'check' { Invoke-Check }
     'export' { Invoke-Export }
     'package' { Invoke-Package }
-    default { [Console]::Error.WriteLine("usage: windows.ps1 {check|export|package}"); exit 2 }
+    'm11' { Invoke-M11 }
+    default { [Console]::Error.WriteLine("usage: windows.ps1 {check|export|package|m11}"); exit 2 }
   }
 } catch {
   [Console]::Error.WriteLine("error: $($_.Exception.Message)")
