@@ -46,3 +46,7 @@ Scott approved M8 preview 74 on Windows, macOS, Linux and WebAssembly. M8.04 is 
 ## M9 · Printing
 
 M9.04 requires same-printer actual-size measurements and manual save checks. PDF glyphs use outlines. Inline images are opaque RGB. The preview is a scaled page, not an OS printer dialog.
+
+## M9.5 · Public API
+
+M9.04 print overlay and M9.5.04 API review are pending. Painter supports solid brushes, single stroked paths and individually shaped text runs. For complex paragraphs or advanced effects use the existing ABI.

@@ -97,11 +97,11 @@ Scott approved M0–M5 previews. Unreported hardware-specific checks above remai
 
 ## Remaining milestones
 
-M8 typography → M9 printing → [M9.5 public API refinement](../docs/DIRECTIVE.md#m95--public-api-refinement-and-compatibility) → M10 performance → M11 native integration. M9.04 awaits review. M9.5 authorized. M10 onward queued.
+M8 typography → M9 printing → [M9.5 public API refinement](../docs/DIRECTIVE.md#m95--public-api-refinement-and-compatibility) → M10 performance → M11 native integration. M9.04 awaits review. M9.5.04 awaits review. M10 onward queued.
 
 ### M9.5 · Public API refinement and compatibility
 
-- [ ] M9.5.01 Review M0–M9 usage and inventory public signatures, command formats and compatibility obligations.
-- [ ] M9.5.02 Provide typed drawing and text operations in the SDK bindings. Document lifetimes, errors, threading, host scheduling and migration policy.
-- [ ] M9.5.03 Verify clean Lab examples, prior consumers, teardown and M0–M9 regressions via GitHub Actions on Windows, macOS, Linux and WebAssembly using one SDK pin.
+- [x] M9.5.01 Review M0–M9 usage and inventory public signatures, command formats and compatibility obligations.
+- [x] M9.5.02 Provide typed drawing and text operations in the SDK bindings. Document lifetimes, errors, threading, host scheduling and migration policy.
+- [x] M9.5.03 Verify clean Lab examples, prior consumers, teardown and M0–M9 regressions via GitHub Actions on Windows, macOS, Linux and WebAssembly using one SDK pin.
 - [ ] M9.5.04 Review the examples and API reference, record four-platform acceptance and carry the reviewed interface into M10 and M11.

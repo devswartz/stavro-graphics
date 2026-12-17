@@ -56,3 +56,7 @@ Scott authorized M8 via Actions. Keep glyph IDs, fallback, shaping and affinity 
 ## M9 · Printing
 
 Scott approved M8 on all targets and authorized M9 via Actions. Keep rendering, image and encoding operations in the SDK, page composition and annotations in the Lab, and scheduling and saving in hosts. ABI 1 remains compatible. M9.5 follows acceptance.
+
+## M9.5 · Public API
+
+Scott explicitly authorized M9.5 while M9.04 stays open. Preserve ABI 1 and add typed passes alongside existing commands. SDK owns encoding and shaping. Hosts own input, scheduling, presentation and output files. M10 waits for review.
