@@ -1737,7 +1737,10 @@ impl ApplicationHandler for Host {
                             key: "p",
                             modifiers: m,
                         });
-                    } else if (plain || ctrl) && self.ink_key(c.as_str(), ctrl, shift) {
+                    } else if (plain || ctrl)
+                        && !self.session.chart().preview_open()
+                        && self.ink_key(c.as_str(), ctrl, shift)
+                    {
                     } else if !(ctrl || alt) {
                         // Shift is allowed so `+` (Shift+=) reaches the view.
                         self.send(Event::Key(c.as_str()));
