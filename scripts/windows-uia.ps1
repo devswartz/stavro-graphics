@@ -51,6 +51,48 @@ public static class StavroUser32 {
     return -1;
   }
   public static bool HasMenu(IntPtr hwnd) { return GetMenu(hwnd) != IntPtr.Zero; }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  const uint MF_SEPARATOR = 0x800, MF_HILITE = 0x80, MN_GETHMENU = 0x1E1;
+  // Index of the top-level menu `menu` on hwnd's bar, -1 if none.
+  public static int BarIndex(IntPtr hwnd, string menu) {
+    IntPtr bar = GetMenu(hwnd);
+    for (int i = 0; bar != IntPtr.Zero && i < GetMenuItemCount(bar); i++)
+      if (Text(bar, i) == menu) return i;
+    return -1;
+  }
+  // The highlighted top-level menu on hwnd's bar (keyboard menu mode), -1 if none.
+  public static int BarHilite(IntPtr hwnd) {
+    IntPtr bar = GetMenu(hwnd);
+    for (int i = 0; bar != IntPtr.Zero && i < GetMenuItemCount(bar); i++)
+      if ((GetMenuState(bar, (uint)i, MF_BYPOSITION) & MF_HILITE) != 0) return i;
+    return -1;
+  }
+  // The HMENU of the visible popup menu window (class #32768), or zero.
+  public static IntPtr OpenPopup() {
+    IntPtr w = IntPtr.Zero;
+    while ((w = FindWindowEx(IntPtr.Zero, w, "#32768", null)) != IntPtr.Zero)
+      if (IsWindowVisible(w)) {
+        IntPtr m = SendMessage(w, MN_GETHMENU, IntPtr.Zero, IntPtr.Zero);
+        if (m != IntPtr.Zero) return m;
+      }
+    return IntPtr.Zero;
+  }
+  // Text of the highlighted row of popup `m`, null if none.
+  public static string PopupHilite(IntPtr m) {
+    for (int i = 0; i < GetMenuItemCount(m); i++) {
+      uint st = GetMenuState(m, (uint)i, MF_BYPOSITION);
+      if ((st & MF_SEPARATOR) == 0 && (st & MF_HILITE) != 0) return Text(m, i);
+    }
+    return null;
+  }
+  public static string[] PopupRows(IntPtr m) {
+    var rows = new System.Collections.Generic.List<string>();
+    for (int i = 0; i < GetMenuItemCount(m); i++)
+      if ((GetMenuState(m, (uint)i, MF_BYPOSITION) & MF_SEPARATOR) == 0) rows.Add(Text(m, i));
+    return rows.ToArray();
+  }
 }
 '@
 
@@ -85,6 +127,10 @@ function Get-Windows($proc) {
 function Focus-Window($el) { return Focus-Handle ([IntPtr]$el.Current.NativeWindowHandle) }
 
 function Focus-Handle([IntPtr]$h) {
+  # Already in front: no Alt tap. With a native menu bar, winit gives
+  # Alt-up to Windows, which would put the window into menu mode and
+  # swallow the next keys.
+  if ([StavroUser32]::GetForegroundWindow() -eq $h) { return $true }
   for ($i = 0; $i -lt 20; $i++) {
     # A tapped Alt lets a background process take the foreground.
     [StavroUser32]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
@@ -120,30 +166,40 @@ function Toggle-State($el) {
   return [string]$p.Current.ToggleState
 }
 
-# Open menu `menu` on the menu bar of `win` and invoke `item`.
-function Invoke-MenuItem($win, [string]$menu, [string]$item) {
-  $top = $null
-  foreach ($bar in @(Find-All $win ($CT::MenuBar))) {
-    $top = $bar.FindFirst($TS::Children, ($PC::new($A::NameProperty, $menu)))
-    if ($top) { break }
-  }
-  if (-not $top) { throw "no menu '$menu' on any menu bar in the UIA tree" }
-  $top.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-  Invoke-PopupItem $item
+function Key([string]$keys) {
+  [System.Windows.Forms.SendKeys]::SendWait($keys)
+  Start-Sleep -Milliseconds 150
 }
 
-# Invoke `item` in the open popup menu (a menu bar drop-down or the context menu).
-function Invoke-PopupItem([string]$item) {
-  $row = Wait-For {
-    foreach ($m in @(Find-All ($A::RootElement) ($CT::Menu))) {
-      foreach ($r in @(Find-All $m ($CT::MenuItem))) {
-        if ($r.Current.Name -eq $item -or $r.Current.Name -like "$item`t*") { return $r }
-      }
-    }
-  } 5000
-  if (-not $row) { Send '{ESC}{ESC}'; throw "no open menu row '$item'" }
-  $row.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-  Start-Sleep -Milliseconds 500
+# Choose `item` in the open popup menu with real arrow keys, reading the
+# highlighted row from the popup's own HMENU, then Enter.
+function Choose-PopupItem([string]$item) {
+  $m = Wait-For { $x = [StavroUser32]::OpenPopup(); if ($x -ne [IntPtr]::Zero) { $x } } 5000
+  if (-not $m) { throw "no popup menu opened" }
+  $rows = @([StavroUser32]::PopupRows($m))
+  if ($rows -notcontains $item) { Key '{ESC}'; Key '{ESC}'; throw "no row '$item' in the open menu ($($rows -join ', '))" }
+  for ($i = 0; $i -le $rows.Count; $i++) {
+    if ([StavroUser32]::PopupHilite($m) -eq $item) { Key '{ENTER}'; Start-Sleep -Milliseconds 350; return }
+    Key '{DOWN}'
+  }
+  Key '{ESC}'; Key '{ESC}'
+  throw "could not highlight '$item'"
+}
+
+# Open `menu` on the window's menu bar from the keyboard (F10, arrows,
+# Down) and choose `item`. The native menu bar was not found in the UIA tree
+# in CI (AccessKit provides the window's tree), so the HMENU tells which menu
+# and row are highlighted; the keys and the menu itself are real.
+function Invoke-MenuItem($hwnd, [string]$menu, [string]$item) {
+  $target = [StavroUser32]::BarIndex($hwnd, $menu)
+  if ($target -lt 0) { throw "no menu '$menu' in the HMENU" }
+  Key '{F10}'
+  $on = Wait-For { $x = [StavroUser32]::BarHilite($hwnd); if ($x -ge 0) { "$x" } } 3000  # a string: index 0 is falsy
+  if ($null -eq $on) { throw 'F10 did not enter menu mode' }
+  for ($i = 0; $i -lt 16 -and [StavroUser32]::BarHilite($hwnd) -ne $target; $i++) { Key '{RIGHT}' }
+  if ([StavroUser32]::BarHilite($hwnd) -ne $target) { Key '{ESC}'; throw "could not highlight menu '$menu'" }
+  Key '{DOWN}'
+  Choose-PopupItem $item
 }
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
@@ -216,13 +272,15 @@ try {
   Focus-Window $win | Out-Null
   $wa = Width (Get-Word $win $wordName)
   $err = $null
-  try { Invoke-MenuItem $win 'View' 'Zoom In' } catch { $err = $_.Exception.Message }
+  $uiaBars = @(Find-All $win ($CT::MenuBar)).Count
+  try { Invoke-MenuItem $hwnd 'View' 'Zoom In' } catch { $err = $_.Exception.Message }
   $wb = Wait-For { $x = Width (Get-Word $win $wordName); if ($x -gt $wa * 1.05) { $x } } 3000
   Add-Check 'menu View > Zoom In zooms the area' ($null -eq $err -and $null -ne $wb) @{
-    error = $err; width_before = $wa; width_after = $(Width (Get-Word $win $wordName)) }
+    error = $err; path = 'keyboard F10/arrows/Enter'; uia_menubars_in_window = $uiaBars
+    width_before = $wa; width_after = $(Width (Get-Word $win $wordName)) }
 
   $err = $null
-  try { Invoke-MenuItem $win 'Pen' 'Highlighter' } catch { $err = $_.Exception.Message }
+  try { Invoke-MenuItem $hwnd 'Pen' 'Highlighter' } catch { $err = $_.Exception.Message }
   $hi = Wait-For { if ([StavroUser32]::Checked($hwnd, 'Pen', 'Highlighter') -eq 1) { 1 } } 3000
   $penAfter = [StavroUser32]::Checked($hwnd, 'Pen', 'Pen')
   Add-Check 'menu Pen > Highlighter picks the highlighter (radio)' ($null -eq $err -and $hi -eq 1 -and $penAfter -eq 0) @{
@@ -237,7 +295,7 @@ try {
   [StavroUser32]::mouse_event(0x8, 0, 0, 0, [UIntPtr]::Zero)
   [StavroUser32]::mouse_event(0x10, 0, 0, 0, [UIntPtr]::Zero)
   $err = $null
-  try { Invoke-PopupItem 'Zoom Out' } catch { $err = $_.Exception.Message }
+  try { Choose-PopupItem 'Zoom Out' } catch { $err = $_.Exception.Message }
   $wd = Wait-For { $x = Width (Get-Word $win $wordName); if ($x -lt $wc * 0.95) { $x } } 3000
   Add-Check 'right-click context menu > Zoom Out zooms the area out' ($null -eq $err -and $null -ne $wd) @{
     error = $err; width_before = $wc; width_after = $(Width (Get-Word $win $wordName)) }
@@ -258,7 +316,7 @@ try {
     Send '^w'
   }
   $one = Wait-For { if (@(Get-Windows $proc).Count -eq 1) { 1 } } 10000
-  Add-Check 'Ctrl+W closes the focused window only' ($one -eq 1 -and -not $proc.HasExited) @{
+  Add-Check 'Ctrl+W closes the focused window only' ($null -ne $two -and $one -eq 1 -and -not $proc.HasExited) @{
     windows = @(Get-Windows $proc).Count; running = -not $proc.HasExited }
 
   # 8. Closing the last window ends the process cleanly.
