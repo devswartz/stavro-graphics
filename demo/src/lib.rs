@@ -9,9 +9,12 @@ use graphics::{
 };
 use std::time::Duration;
 
+pub mod area;
 pub mod board;
 pub mod book;
 pub mod chart;
+pub mod chart_access;
+pub mod commands;
 pub mod curl;
 pub mod curl_check;
 pub mod desk;
@@ -21,6 +24,7 @@ pub mod gallery;
 pub mod host;
 pub mod images_check;
 pub mod ink;
+pub mod integration_check;
 pub mod interact;
 pub mod motion;
 pub mod motion_check;
@@ -32,6 +36,7 @@ pub mod perf_check;
 pub mod perf_window;
 pub mod pointers;
 pub mod print_check;
+pub mod regression_check;
 pub mod replay;
 pub mod text;
 pub mod text_check;
