@@ -26,7 +26,10 @@
 //! offers the key to [DrawingArea::key] first and runs its accelerator only
 //! when the reply is not handled. While the text card has focus every key
 //! is a text key (typing, arrows, Backspace, Ctrl/Cmd+Z/Y/A); otherwise
-//! plain keys are the catalog's shortcuts and the chart's own keys.
+//! plain keys are the catalog's shortcuts and the chart's own keys. While
+//! the print preview is open (M9) it is modal: plain keys are the preview's
+//! (`+`, `-`, `0`, `A`, arrows, Escape), the ink shortcuts stand aside and
+//! `takes_shortcut` is true for them; Ctrl/Cmd keys and Tab stay the host's.
 //! Characters arrive as typed (`"+"`, `"S"`), named keys by their DOM names
 //! (`"ArrowUp"`, `"Escape"`, `"Backspace"`, `"Delete"`, `"Enter"`, `"Home"`,
 //! `"End"`, `" "`). Hosts forward OS key repeat only for named keys; a held
@@ -355,6 +358,11 @@ impl DrawingArea {
     /// host must not run a menu accelerator for it (see the module docs).
     pub fn takes_shortcut(&self, key: &str, modifiers: Modifiers) -> bool {
         let chart = self.chart();
+        if chart.preview_open() {
+            // M9: the open print preview is modal and owns its plain keys
+            // (zoom, paper, Escape); Tab and Ctrl/Cmd/Alt keys stay the host's.
+            return key != "Tab" && !(modifiers.command || modifiers.alt);
+        }
         if !chart.text_focused() {
             return false;
         }
@@ -395,6 +403,22 @@ impl DrawingArea {
 
     fn route_key(&mut self, key: &str, m: Modifiers, now: Duration) -> Reply {
         let named = is_named(key);
+        if self.chart().preview_open() {
+            // M9: keys in the open preview belong to the preview; the ink
+            // shortcuts stand aside. Cmd+P closes it, Cmd+[ and Cmd+] leave it.
+            if m.command && !m.alt {
+                return match key.to_ascii_lowercase().as_str() {
+                    "p" => self.command(Command::PrintPreview, now),
+                    "[" => self.command(Command::Previous, now),
+                    "]" => self.command(Command::Next, now),
+                    _ => Reply::default(),
+                };
+            }
+            if m.alt || key == "Tab" {
+                return Reply::default();
+            }
+            return self.session_mut().input(Event::Key(key), now);
+        }
         if self.chart().text_focused() {
             if m.command && !m.alt && key.eq_ignore_ascii_case("p") {
                 return self.command(Command::PrintPreview, now);
@@ -1017,6 +1041,57 @@ mod tests {
         a.command(Command::PrintPreview, now);
         a.resize(700., 700.).unwrap();
         assert!(a.chart().preview_open(), "rewrap closed the preview");
+    }
+
+    #[test]
+    fn keys_in_the_open_preview_belong_to_the_preview() {
+        let _g = exclusive();
+        let now = Duration::from_secs(1);
+        let none = Modifiers::default();
+        let cmd = Modifiers {
+            command: true,
+            ..Modifiers::default()
+        };
+        let mut a = area((1048., 700.), None);
+        let tool = a.controls().tool;
+        assert!(!a.takes_shortcut("e", none), "closed: e is the host's");
+        a.key("p", cmd, now);
+        assert!(a.chart().preview_open());
+        // Plain keys are the preview's; the host must withdraw accelerators.
+        for k in ["p", "e", "h", "+", "a"] {
+            assert!(a.takes_shortcut(k, none), "{k} not taken in the preview");
+        }
+        assert!(!a.takes_shortcut("p", cmd), "Cmd+P stays the host's");
+        assert!(!a.takes_shortcut("Tab", none), "Tab stays the host's");
+        for k in ["p", "e", "h"] {
+            assert!(a.key(k, none, now).handled, "{k} not handled");
+            assert_eq!(
+                a.controls().tool,
+                tool,
+                "{k} changed the pen in the preview"
+            );
+        }
+        let zoom = |a: &DrawingArea| a.chart().preview().map(|p| p.zoom);
+        let before = zoom(&a);
+        a.key(
+            "+",
+            Modifiers {
+                shift: true,
+                ..none
+            },
+            now,
+        );
+        assert!(zoom(&a) > before, "+ did not zoom the preview");
+        a.key("0", none, now);
+        assert_eq!(zoom(&a), before, "0 did not reset the preview");
+        a.key("Escape", none, now);
+        assert!(!a.chart().preview_open(), "Escape did not close it");
+        a.key("e", none, now);
+        assert_eq!(
+            a.controls().tool,
+            Tool::Eraser,
+            "closed: e picks the eraser"
+        );
     }
 
     #[test]

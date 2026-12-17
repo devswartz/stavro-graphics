@@ -656,6 +656,52 @@ fn focus_routing(book: &FontBook) -> Result<Value, String> {
             "pass": ok,
         }));
     }
+    // M9: the open print preview owns its plain keys (the ink shortcuts
+    // stand aside); Cmd keys stay the host's.
+    let preview_rows: [(&str, Modifiers, bool, &str); 4] = [
+        (
+            "p",
+            Modifiers::NONE,
+            true,
+            "preview takes p (pen unchanged)",
+        ),
+        (
+            "e",
+            Modifiers::NONE,
+            true,
+            "preview takes e (pen unchanged)",
+        ),
+        ("a", Modifiers::NONE, true, "preview takes a (paper)"),
+        ("p", CMD, false, "Cmd+P stays the host's (closes it)"),
+    ];
+    for (key, m, takes, what) in preview_rows {
+        let mut a = new_area(book, WINDOW, 1.)?;
+        a.focus(true, T0);
+        a.command(Command::PrintPreview, T0);
+        let now = settle(&mut a, T0);
+        let tool = a.controls().tool;
+        let got_takes = a.takes_shortcut(key, m);
+        let r = a.key(key, m, now + TICK);
+        settle(&mut a, now + TICK);
+        let ok = got_takes == takes && r.handled && a.controls().tool == tool;
+        if !ok {
+            failures.push(format!(
+                "{what}: takes {got_takes} (want {takes}), handled {}, tool {:?} (was {tool:?})",
+                r.handled,
+                a.controls().tool
+            ));
+        }
+        rows.push(json!({
+            "text_focused": false,
+            "preview_open": true,
+            "key": key,
+            "modifiers": crate::replay::mods_name(m),
+            "takes_shortcut": got_takes,
+            "handled": r.handled,
+            "rule": what,
+            "pass": ok,
+        }));
+    }
     // A focused desk child takes keys; Escape gives focus back.
     let mut a = new_area(book, WINDOW, 1.)?;
     a.command(Command::Show(Card::Desk), T0);
