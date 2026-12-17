@@ -1093,7 +1093,7 @@ async fn steps(
             "definition": "X server event time (CLOCK_MONOTONIC ms, XTEST injection) to the frame clock after-paint of the frame that shows it"}));
 
     // Lifecycle: 5 warm-up and 50 measured windows.
-    lifecycle(app, r).await?;
+    lifecycle(app, b.window.upcast_ref(), r).await?;
 
     // Idle: 2 s with the window, menus, toolbar and access nodes attached.
     a.grab_focus();
@@ -1224,7 +1224,35 @@ async fn close(built: Built) -> Result<f64, String> {
     Ok(took)
 }
 
-async fn lifecycle(app: &gtk::Application, r: &mut Report) -> Result<(), String> {
+/// Memory sampling rule for `memory_growth`: both samples are taken in the
+/// same state. GSK's GL driver (GTK 4.14) is shared by every window on the
+/// display; a closed window's textures stay in it until a renderer on the
+/// display has run two more frames (collected in begin_frame once unused for
+/// two driver frames, deleted in after_frame). How much is still held right
+/// after a close depends on how many frames the closed window ran after its
+/// last texture change, about one frame's worth (2000x1200x4 at scale 2) one
+/// way or the other. So before each sample the host's own window, which
+/// stays open through the loop, presents three frames (no new window, no
+/// texture upload, nothing timed), releasing what every closed window left.
+async fn release_closed_windows_gsk_textures(host: &gtk::Window) -> bool {
+    let Some(clock) = host.frame_clock() else {
+        return false;
+    };
+    for _ in 0..3 {
+        let n = clock.frame_counter();
+        host.queue_draw();
+        if !until(1000, || clock.frame_counter() > n).await {
+            return false;
+        }
+    }
+    true
+}
+
+async fn lifecycle(
+    app: &gtk::Application,
+    host: &gtk::Window,
+    r: &mut Report,
+) -> Result<(), String> {
     let base = (
         live(),
         area::widgets_alive(),
@@ -1237,6 +1265,7 @@ async fn lifecycle(app: &gtk::Application, r: &mut Report) -> Result<(), String>
     let mut leaks = Vec::new();
     let mut rss_warm = None;
     let mut rss_trace = Vec::new();
+    let mut released = true;
     let mut parts: Vec<[f64; 5]> = Vec::new();
     for i in 0..WARMUP + CYCLES {
         let (built, launch) = present_timed(app, None)?;
@@ -1300,10 +1329,12 @@ async fn lifecycle(app: &gtk::Application, r: &mut Report) -> Result<(), String>
         // Information only: the judged growth is still end minus warm-up.
         rss_trace.push(rss_mb().map(|m| (m * 100.).round() / 100.));
         if i + 1 == WARMUP {
+            released &= release_closed_windows_gsk_textures(host).await;
             sleep(100).await;
             rss_warm = rss_mb();
         }
     }
+    released &= release_closed_windows_gsk_textures(host).await;
     sleep(100).await;
     let rss_end = rss_mb();
     let growth = rss_end.zip(rss_warm).map(|(e, w)| e - w);
@@ -1325,9 +1356,11 @@ async fn lifecycle(app: &gtk::Application, r: &mut Report) -> Result<(), String>
     r.check("live_back_to_baseline_after_every_dispose", leaks.is_empty(), json!({
         "baseline": {"live": counts(base.0), "widgets": base.1, "access_nodes": base.2, "windows": base.3},
         "cycles": WARMUP + CYCLES, "mismatches": leaks}));
-    r.check("memory_growth", growth.is_some_and(|g| g <= GROWTH_MB),
+    r.check("memory_growth", released && growth.is_some_and(|g| g <= GROWTH_MB),
         json!({"rss_after_warmup_mb": rss_warm, "rss_end_mb": rss_end, "growth_mb": growth, "budget_mb": GROWTH_MB,
             "rss_after_each_dispose_mb": rss_trace,
+            "sampling": "both samples after the same step: the cycle's dispose, then three frames of the host's own open window so GSK's shared GL driver frees every closed window's textures, then 100 ms",
+            "host_frames_before_each_sample": released,
             "note": "rss_after_each_dispose_mb is information only (sampled right after each close, without the 100 ms settle); it shows whether a growth is a steady climb or one buffer live at one sample and not the other"}));
     Ok(())
 }
