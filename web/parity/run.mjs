@@ -122,6 +122,17 @@ const latency = (v, kinds) => ({
   steady_ms: stats(v.slice(1)),
   samples_ms: v.map((x, i) => `${kinds[i]} ${Math.round(x * 10) / 10}`),
 });
+// Nearest-rank percentile, the rule demo/src/perf_check.rs `percentile` uses
+// for the M10 frame budgets (null when there is no sample).
+const percentile = (v, p) => {
+  const a = [...v].filter(Number.isFinite).sort((x, y) => x - y);
+  if (!a.length) return null;
+  const k = Math.min(a.length, Math.max(1, Math.ceil((p / 100) * a.length)));
+  return Math.round(a[k - 1] * 100) / 100;
+};
+// docs/M10-BUDGETS.md frame median / p95 / p99 (ms) per web renderer. An
+// embedded area (docs/M11-BUDGETS.md) is judged against these unchanged.
+const WEB_FRAME_BUDGET = { gl: { median: 16, p95: 50, p99: 100 }, cpu: { median: 120, p95: 200, p99: 300 } };
 const metrics = {};
 // Pixel tolerances for WebGL 2 against the CPU raster (docs/WEB.md). Both
 // renderers draw the same painter calls with Skia; Ganesh and the CPU
@@ -1773,6 +1784,10 @@ try {
     // Frame times and input latency so far.
     const met = await page.evaluate(() => window.stavro.metrics());
     m11.frame_ms = stats(met.frameMs);
+    // Every frame of the embedded area so far, the same frame definition and
+    // sample list as the M10 web measurement (window.stavro.metrics().frameMs).
+    m11.frame_budget_ms = WEB_FRAME_BUDGET[renderer];
+    m11.frame_ms_nearest_rank = { n: met.frameMs.length, median: percentile(met.frameMs, 50), p95: percentile(met.frameMs, 95), p99: percentile(met.frameMs, 99) };
     m11.input_latency = latency(met.latencyMs, met.latencyKinds);
 
     // Create and dispose, 5 warm-up and 50 measured cycles; the first area keeps working.
@@ -1854,6 +1869,14 @@ try {
     if (shots) await page.screenshot({ path: path.join(shots, `m11-web-${renderer}.png`) });
     metrics[`integration-${renderer}`] = m11;
     if (shots) fs.writeFileSync(path.join(shots, `m11-web-${renderer}.json`), JSON.stringify(m11, null, 2) + "\n");
+    // Judge the embedded area's frame times; a missing reading fails.
+    for (const k of ["median", "p95", "p99"]) {
+      const v = m11.frame_ms_nearest_rank[k];
+      const budget = m11.frame_budget_ms[k];
+      const ok = v !== null && v !== undefined && Number.isFinite(v) && v <= budget;
+      console.log(`  ${ok ? "PASS" : "FAIL"}  embedded area frame ${k} ${v === null ? "not measured" : v + " ms"} (budget <= ${budget} ms, ${m11.frame_ms_nearest_rank.n} frames, ${renderer})`);
+      if (!ok) failed = true;
+    }
     check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
     await context.close();
   }
