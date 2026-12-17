@@ -9,6 +9,11 @@ publish = false
 # crate and the headless tests do not need it.
 default = ["window"]
 window = ["dep:winit", "dep:softbuffer", "dep:memory-stats", "dep:objc2", "dep:objc2-quartz-core", "dep:accesskit", "dep:accesskit_winit", "dep:rfd"]
+# M11, Windows: a native Win32 menu bar and context menu through muda. Off by
+# default: muda's HWND attachment is `unsafe fn`, wrapped in the one edge
+# crate `edge/win-menu`, pending approval. Without it the window shows the
+# drawn toolbar strip and every command keeps its keyboard shortcut.
+native-menu = ["window", "dep:muda", "dep:stavro-win-menu"]
 
 [dependencies]
 winit = { version = "0.30", optional = true }
@@ -29,11 +34,13 @@ objc2 = { version = "0.6", optional = true }
 objc2-quartz-core = { version = "0.3", optional = true, default-features = false, features = ["std", "CATransaction"] }
 
 # M11 Windows shell: UI Automation through AccessKit, the native save dialog
-# (rfd). accesskit itself is plain
+# (rfd), and (opt-in, `native-menu`) the muda menus. accesskit itself is plain
 # data and builds everywhere so the tree mapping is tested on every host.
 [target.'cfg(windows)'.dependencies]
 accesskit_winit = { version = "0.34", optional = true, default-features = false, features = ["rwh_06"] }
 rfd = { version = "0.18", optional = true, default-features = false }
+muda = { version = "0.22", optional = true, default-features = false }
+stavro-win-menu = { path = "../edge/win-menu", optional = true }
 
 [dependencies.accesskit]
 version = "0.25"
