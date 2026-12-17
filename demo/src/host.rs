@@ -54,6 +54,12 @@ impl Session {
         &self.chart
     }
 
+    /// The chart itself, for hosts' legacy paths; the caller schedules what
+    /// its change needs with [Session::absorb].
+    pub fn chart_mut(&mut self) -> &mut FixtureChart {
+        &mut self.chart
+    }
+
     /// The part of the view the host shows (view units): text outside it is
     /// culled and keyboard zooms anchor at its centre.
     pub fn set_view(&mut self, view: stavro_graphics::Rect) {
@@ -132,7 +138,8 @@ impl Session {
         self.stats.draw_micros.push(took.as_micros() as u64);
     }
 
-    fn absorb(&mut self, reply: Reply) {
+    /// Schedule what `reply` asks for (a repaint, another frame).
+    pub fn absorb(&mut self, reply: Reply) {
         self.redraw |= reply.redraw;
         self.wants_frame |= reply.next_frame;
     }
