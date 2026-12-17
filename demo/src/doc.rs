@@ -1716,16 +1716,26 @@ impl DocView {
         let st = self.spread_transform();
         p.save();
         p.transform(st);
-        p.fill(
-            Rect(-PAGE.0 - 8., -8., 2. * PAGE.0 + 16., PAGE.1 + 16.),
-            SPREAD_BG,
-        );
         let c = self.current;
         let (left, right) = match &self.turn {
             Some(t) if t.page == c => (c.checked_sub(1), (c + 1 < PAGES).then_some(c + 1)),
             Some(t) => (t.page.checked_sub(1), Some(c)),
             None => (c.checked_sub(1), Some(c)),
         };
+        // The spread's backing shows only around opaque pages: fill its
+        // 8-unit margin and any half with no page, not a spread-sized rect
+        // under both pages (a layer of GPU fill per turn frame, M10).
+        let (x0, w) = (-PAGE.0 - 8., 2. * PAGE.0 + 16.);
+        p.fill(Rect(x0, -8., w, 8.), SPREAD_BG);
+        p.fill(Rect(x0, PAGE.1, w, 8.), SPREAD_BG);
+        p.fill(Rect(x0, 0., 8., PAGE.1), SPREAD_BG);
+        p.fill(Rect(PAGE.0, 0., 8., PAGE.1), SPREAD_BG);
+        if left.is_none() {
+            p.fill(Rect(-PAGE.0, 0., PAGE.0, PAGE.1), SPREAD_BG);
+        }
+        if right.is_none() {
+            p.fill(Rect(0., 0., PAGE.0, PAGE.1), SPREAD_BG);
+        }
         let mut painted = 0;
         let mut list = self.painted.borrow_mut();
         list.clear();
