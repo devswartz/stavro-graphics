@@ -339,6 +339,9 @@ final class AppIntegrationCheck {
 
     private func multiWindow() -> [String: Any] {
         let base = live()
+        // Opening and using the windows autoreleases references to them;
+        // drain those before checking that closing released everything.
+        let (during, independent) = autoreleasepool { () -> (Live, Bool) in
         var opened: [ChartWindowController] = []
         for _ in 0..<3 {
             if let wc = open(.macWindow, size: CGSize(width: 700, height: 560)) { opened.append(wc) }
@@ -363,6 +366,8 @@ final class AppIntegrationCheck {
         }
         for wc in opened { close(wc) }
         opened.removeAll()
+        return (during, independent)
+        }
         let back = until(2) { live() == base }
         check(back, "after closing 3 windows: \(live()), baseline \(base)")
         return ["engines_with_3_open": during.ffi.engines - base.ffi.engines, "independent": independent, "released": back]
@@ -687,11 +692,13 @@ final class AppIntegrationCheck {
         var deltas = Set<String>()
         for (id, a) in p0 {
             guard let b = p1[id] else { continue }
-            deltas.insert(String(format: "%.1f,%.1f,%.1f,%.1f", b.minX - a.minX, b.minY - a.minY, b.width - a.width, b.height - a.height))
+            // + 0 turns -0.0 into 0.0 so equal deltas print the same.
+            let d = [b.minX - a.minX, b.minY - a.minY, b.width - a.width, b.height - a.height].map { ($0 * 10).rounded() / 10 + 0 }
+            deltas.insert(d.map { String(format: "%.1f", $0) }.joined(separator: ","))
         }
         let moved = deltas.count == 1 && deltas.first != "0.0,0.0,0.0,0.0"
-        check(moved, "pan: frame deltas \(deltas.prefix(5))")
-        out["pan_deltas"] = Array(deltas.prefix(3))
+        check(moved, "pan: frame deltas \(Array(deltas).prefix(5))")
+        out["pan_deltas"] = Array(Array(deltas).prefix(3))
 
         // A narrow window re-wraps: more lines, words inside the view.
         let layouts0 = wc.controller.state()?.layouts ?? 0
@@ -777,10 +784,15 @@ final class AppIntegrationCheck {
             let drew = until(2) { chart.framesShown > shown }
             let ms = (Self.now() - t) * 1000
             let st = wc.controller.state()
-            let ok = drew && st?.viewWidth == Double(size.width) && st?.viewHeight == Double(size.height)
-                && st?.pixelWidth == UInt32((Double(size.width) * backing).rounded())
-            check(ok, "resize to \(size): frame \(drew), engine \(st?.viewWidth ?? 0)x\(st?.viewHeight ?? 0) px \(st?.pixelWidth ?? 0)")
-            steps.append(["size": [size.width, size.height], "ok": ok, "ms": Self.round(ms)])
+            // AppKit keeps the window on screen, so a small display can
+            // cap the requested height: the engine must match the view.
+            let view = chart.bounds.size
+            let ok = drew && view.width == size.width && st?.viewWidth == Double(view.width)
+                && st?.viewHeight == Double(view.height)
+                && st?.pixelWidth == UInt32((Double(view.width) * backing).rounded())
+                && st?.pixelHeight == UInt32((Double(view.height) * backing).rounded())
+            check(ok, "resize to \(size): frame \(drew), view \(view.width)x\(view.height), engine \(st?.viewWidth ?? 0)x\(st?.viewHeight ?? 0) px \(st?.pixelWidth ?? 0)x\(st?.pixelHeight ?? 0)")
+            steps.append(["size": [size.width, size.height], "view": [view.width, view.height], "ok": ok, "ms": Self.round(ms)])
         }
         out["resize"] = steps
         return out
