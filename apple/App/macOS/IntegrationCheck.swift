@@ -723,7 +723,7 @@ final class AppIntegrationCheck {
             chart.flushAccessibility()
             let focused = chart.accessibilityNotifications[NSAccessibility.Notification.focusedUIElementChanged.rawValue] ?? 0
             check(focused > 0, "no focusedUIElementChanged after focusing a text block")
-            check((chart.accessibilityFocusedUIElement() as? NSAccessibilityElement) === e, "the focused element is not the text block")
+            check((chart.accessibilityFocusedUIElement as? NSAccessibilityElement) === e, "the focused element is not the text block")
         }
         check(chart.accessibilityNotificationsWhileAnimating == 0, "notifications during an animation")
         out["notifications"] = chart.accessibilityNotifications

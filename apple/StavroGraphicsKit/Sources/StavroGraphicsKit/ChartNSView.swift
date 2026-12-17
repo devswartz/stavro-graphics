@@ -445,7 +445,7 @@ public final class ChartNSView: NSView, NSMenuItemValidation {
         return accessChildren
     }
 
-    public override func accessibilityFocusedUIElement() -> Any? {
+    public override var accessibilityFocusedUIElement: Any? {
         _ = accessibilityChildren()
         guard let id = accessibility.tree.focus, let e = accessElements.byId[id] else { return self }
         return e
