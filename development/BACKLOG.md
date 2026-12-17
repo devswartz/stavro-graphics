@@ -51,4 +51,11 @@
 - [x] M4.03 Four hosts, regression checks and evidence
 - [ ] M4.04 Physical verification
 
-Keep M5 through M11 queued.
+## M5 · Compositing
+
+- [ ] M5.01 Image and offscreen contracts, installed SDK
+- [ ] M5.02 Moving page, thumbnail, edits and counters
+- [ ] M5.03 Four hosts, parity, regressions and evidence
+- [ ] M5.04 Physical verification
+
+Keep M6 through M11 queued.

@@ -1,10 +1,14 @@
+# M5 · Images, offscreen surfaces and compositing
+
+Scott authorized M5 through Actions. Keep M4.04 and earlier reviews open. Start with the public cache contract.
+
 # M4.04 · Review vector studies on devices
 
 [SDK run 49992389930](https://github.com/scott1717/stavro-graphics/actions/runs/49992389930) passed five jobs on `29ee6dc93b85e18cba4d3a9518279b4d4c352e95` (0.1.0-dev.1.2, ABI 1). [Lab run 49993495152](https://github.com/scott1717/stavro-graphics-lab/actions/runs/49993495152) passed eleven jobs on `8dad1944c466eefe33382c37b43f6dcd1ddebe92`. Windows, macOS, Linux and WebAssembly used the same package pin.
 
 [Private preview 43](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m4-preview-43) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M4/REPORT.md) · [Device checklist](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M4/MANUAL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M4/USAGE.md)
 
-Next run `git status -sb && git log -1 --oneline` in both repositories, verify private origins, pin and runs, then collect physical results. M0.17, M1.05, M2.05, M3.04 and M4.04 remain open. M5 is queued.
+Next run `git status -sb && git log -1 --oneline` in both repositories, verify private origins, pin and runs, then collect physical results. M0.17, M1.05, M2.05, M3.04 and M4.04 remain open. M5 authorized.
 
 # M3.04 · Review viewport on devices
 
