@@ -36,9 +36,8 @@
 #![deny(unsafe_code)]
 
 use stavro_graphics::{self as graphics, dispatch, Event, Point, PointerId};
-use stavro_graphics_demo::chart::{
-    self as chart, ChartConfig, FixtureChart, IPAD_PORTRAIT, MAC_WINDOW,
-};
+use stavro_graphics_demo::area::{AreaLayout, DrawingArea};
+use stavro_graphics_demo::chart::{self as chart, IPAD_PORTRAIT, MAC_WINDOW};
 use stavro_graphics_demo::export;
 use stavro_graphics_demo::ink::{self, Control};
 use stavro_graphics_demo::pointers::PointerRouter;
@@ -49,10 +48,11 @@ use std::time::Duration;
 
 uniffi::setup_scaffolding!();
 
+mod app;
+pub use app::*;
+
 /// Lyric size in the interactive hosts (points per em).
 const LYRIC_SIZE: f64 = 16.;
-/// Space left of and right of the page when the page follows the view.
-const FOLLOW_MARGIN: f64 = 48.;
 /// The narrowest page the chart will wrap to.
 const MIN_PAGE_WIDTH: f64 = 240.;
 /// Largest frame edge in pixels.
@@ -423,18 +423,34 @@ fn region((x, y, width, height): (f64, f64, f64, f64)) -> Bounds {
 }
 
 /// The state the worker thread owns. Everything Skia lives here.
+///
+/// M11: the chart is the core's [DrawingArea] (the same control the GTK,
+/// Win32 and web hosts embed): input, keys, commands, focus, control state
+/// and the accessibility tree all go through it. The engine keeps its own
+/// window raster surface and offscreen pool (its frames are the M0 pixels on
+/// [BACKGROUND], and `offscreen_summary` reports that pool), and paints
+/// with the area's two-step [DrawingArea::refresh_caches] / [DrawingArea::render].
 struct Inner {
     book: FontBook,
-    chart: FixtureChart,
-    page: PageWidth,
+    area: DrawingArea,
     view: (f64, f64),
     scale: f64,
     surface: Option<RasterSurface>,
     /// M5: the board's page caches render into surfaces from this pool.
     offscreen: OffscreenPool,
-    router: PointerRouter,
     layouts: u64,
     renders: u64,
+    /// M11 live counts: this worker, its window surface, its offscreens.
+    _worker: app::Live,
+    surface_live: Option<app::Live>,
+    offscreens_counted: i64,
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        app::LIVE_OFFSCREENS
+            .fetch_sub(self.offscreens_counted, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 fn check_view(width: f64, height: f64, scale: f64) -> Result<(u32, u32), EngineError> {
@@ -453,23 +469,22 @@ fn check_view(width: f64, height: f64, scale: f64) -> Result<(u32, u32), EngineE
     Ok((pw as u32, ph as u32))
 }
 
-fn page_width(page: PageWidth, view_width: f64) -> Result<f64, EngineError> {
+/// The area layout for a page width: the fixed fixture widths, or the
+/// area's own follow-the-view rule (the view minus [FOLLOW_MARGIN], never
+/// narrower than the core's `area::MIN_PAGE_WIDTH`).
+fn layout(page: PageWidth) -> Result<AreaLayout, EngineError> {
     let w = match page {
         PageWidth::IpadPortrait => IPAD_PORTRAIT.1,
         PageWidth::MacWindow => MAC_WINDOW.1,
         PageWidth::Fixed { width } => width,
-        PageWidth::FollowView => (view_width - FOLLOW_MARGIN).max(MIN_PAGE_WIDTH),
+        PageWidth::FollowView => return Ok(AreaLayout::default()),
     };
     if !(w.is_finite() && w >= MIN_PAGE_WIDTH) {
         return Err(EngineError::InvalidSize {
             message: format!("page width {w} pt (minimum {MIN_PAGE_WIDTH})"),
         });
     }
-    Ok(w)
-}
-
-fn config(width: f64) -> ChartConfig<'static> {
-    ChartConfig::bundled(width, LYRIC_SIZE)
+    Ok(AreaLayout::fixed(w, LYRIC_SIZE))
 }
 
 impl Inner {
@@ -478,46 +493,44 @@ impl Inner {
         let book = bundled::book().map_err(|e| EngineError::Fonts {
             message: e.to_string(),
         })?;
-        let mut chart =
-            FixtureChart::new(&config(page_width(page, width)?), &book).map_err(|e| {
-                EngineError::Layout {
-                    message: e.to_string(),
-                }
+        // M8: the area's text card measures with the same shaping it
+        // renders with (the area sets that up from the book).
+        let area = DrawingArea::with_layout((width, height), scale, book.clone(), layout(page)?)
+            .map_err(|e| EngineError::Layout {
+                message: e.to_string(),
             })?;
-        chart.set_view(graphics::Rect(0., 0., width, height));
-        // M8: the text card measures with the same shaping it renders with.
-        chart.set_text_measure(std::rc::Rc::new(book.clone()));
         Ok(Self {
             book,
-            chart,
-            page,
+            area,
             view: (width, height),
             scale,
             surface: None,
             offscreen: OffscreenPool::new(),
-            router: PointerRouter::new(graphics::Rect(0., 0., width, height)),
             layouts: 1,
             renders: 0,
+            _worker: app::Live::new(&app::LIVE_WORKERS),
+            surface_live: None,
+            offscreens_counted: 0,
         })
     }
 
     fn resize(&mut self, width: f64, height: f64, scale: f64) -> Result<Reply, EngineError> {
         check_view(width, height, scale)?;
         let changed = (width, height, scale) != (self.view.0, self.view.1, self.scale);
-        let target = page_width(self.page, width)?;
-        if (target - self.chart.page_size().0).abs() >= 0.5 {
-            self.chart
-                .rewrap(&config(target), &self.book)
-                .map_err(|e| EngineError::Layout {
-                    message: e.to_string(),
-                })?;
+        let before = self.area.page_width();
+        self.area
+            .resize(width, height)
+            .map_err(|e| EngineError::Layout {
+                message: e.to_string(),
+            })?;
+        if self.area.page_width() != before {
             self.layouts += 1;
+        }
+        if scale != self.scale {
+            self.area.set_scale(scale);
         }
         self.view = (width, height);
         self.scale = scale;
-        self.router
-            .set_bounds(graphics::Rect(0., 0., width, height));
-        self.chart.set_view(graphics::Rect(0., 0., width, height));
         Ok(Reply {
             handled: true,
             repaint: changed,
@@ -530,24 +543,30 @@ impl Inner {
         let reuse = matches!(&self.surface, Some(s) if s.width() == pw && s.height() == ph);
         if !reuse {
             self.surface = None;
+            self.surface_live = None;
             self.surface = Some(RasterSurface::new(pw, ph, self.scale).ok_or_else(|| {
                 EngineError::InvalidSize {
                     message: format!("could not allocate a {pw} x {ph} raster surface"),
                 }
             })?);
+            self.surface_live = Some(app::Live::new(&app::LIVE_SURFACES));
         }
         // M5: re-render stale offscreen caches first (usually nothing; only
         // while the image board is in view).
-        self.chart
-            .refresh_caches(&mut self.offscreen.raster(&self.book), self.scale)
-            .map_err(|e| EngineError::Render {
-                message: format!("offscreen: {e}"),
-            })?;
+        self.area
+            .refresh_caches(&mut self.offscreen.raster(&self.book))
+            .map_err(|message| EngineError::Render { message })?;
+        let live = self.offscreen.stats().live_surfaces as i64;
+        app::LIVE_OFFSCREENS.fetch_add(
+            live - self.offscreens_counted,
+            std::sync::atomic::Ordering::SeqCst,
+        );
+        self.offscreens_counted = live;
         let surface = self.surface.as_mut().expect("surface was just created");
         surface.clear(BACKGROUND);
         {
             let mut painter = surface.painter(&self.book);
-            graphics::View::render(&self.chart, &mut painter);
+            self.area.render(&mut painter);
         }
         let errors = surface.take_errors();
         if !errors.is_empty() {
@@ -570,18 +589,33 @@ impl Inner {
         })
     }
 
+    fn chart(&self) -> &chart::FixtureChart {
+        self.area.chart()
+    }
+
     fn dispatch(&mut self, event: Event<'_>, at: f64) -> Reply {
         match time(at) {
-            Some(now) => dispatch(&mut self.chart, event, now).into(),
+            Some(now) => self.area.input(event, now).into(),
             None => Reply::default(),
         }
     }
 
     fn pointer(&mut self, s: &PointerSample) -> Reply {
         match time(s.time) {
-            Some(now) => self.router.route(&mut self.chart, s.portable(), now).into(),
+            Some(now) => self.area.input(Event::Pointer(s.portable()), now).into(),
             None => Reply::default(),
         }
+    }
+
+    /// The area's pointer router, read (a closure with no effect on the
+    /// chart, so nothing is scheduled).
+    fn with_router<R>(&mut self, f: impl FnOnce(&mut PointerRouter) -> R) -> R {
+        let mut out = None;
+        self.area.apply(|_, r| {
+            out = Some(f(r));
+            graphics::Reply::default()
+        });
+        out.expect("apply runs its closure")
     }
 
     fn replay(&mut self, script: &str) -> Result<Reply, EngineError> {
@@ -592,7 +626,7 @@ impl Inner {
                 replay::Line::Resize { width, height, .. } => {
                     self.resize(width, height, self.scale)?
                 }
-                line => replay::apply(&mut self.chart, &mut self.router, &line).into(),
+                line => self.area.apply(|c, r| replay::apply(c, r, &line)).into(),
             };
             merged = merged.merge(r);
         }
@@ -600,9 +634,9 @@ impl Inner {
     }
 
     fn text_elements(&self) -> Vec<TextElement> {
-        let t = self.chart.transform();
+        let t = self.chart().transform();
         let view = graphics::Rect(0., 0., self.view.0, self.view.1);
-        self.chart
+        self.chart()
             .text_elements()
             .iter()
             .map(|e| {
@@ -627,9 +661,11 @@ impl Inner {
             .collect()
     }
 
-    fn state(&self) -> EngineState {
-        let t = self.chart.transform();
-        let (page_width, page_height) = self.chart.page_size();
+    fn state(&mut self) -> EngineState {
+        let active = self.with_router(|r| r.active() as u32);
+        let chart = self.area.chart();
+        let t = chart.transform();
+        let (page_width, page_height) = chart.page_size();
         let (pixel_width, pixel_height) =
             check_view(self.view.0, self.view.1, self.scale).unwrap_or((0, 0));
         EngineState {
@@ -643,25 +679,24 @@ impl Inner {
             device_scale: self.scale,
             pixel_width,
             pixel_height,
-            animating: self.chart.animating(),
-            selected_word: self.chart.selected_word().map(|w| w.text.clone()),
-            ink_strokes: self.chart.ink().strokes().len() as u32,
-            tool: InkTool::from_demo(self.chart.ink().tool),
+            animating: chart.animating(),
+            selected_word: chart.selected_word().map(|w| w.text.clone()),
+            ink_strokes: chart.ink().strokes().len() as u32,
+            tool: InkTool::from_demo(chart.ink().tool),
             pen_color: {
-                let [r, g, b, _] = self.chart.ink().color;
+                let [r, g, b, _] = chart.ink().color;
                 InkColor { r, g, b }
             },
-            pen_width: self.chart.ink().width,
-            smoothing: self.chart.ink().smoothing,
-            can_undo: self.chart.ink().can_undo(),
-            can_redo: self.chart.ink().can_redo(),
-            active_pointers: self.router.active() as u32,
+            pen_width: chart.ink().width,
+            smoothing: chart.ink().smoothing,
+            can_undo: chart.ink().can_undo(),
+            can_redo: chart.ink().can_redo(),
+            active_pointers: active,
             layouts: self.layouts,
             renders: self.renders,
-            text_focused: self.chart.text_focused(),
-            preview_open: self.chart.preview().is_some(),
-            paper: self
-                .chart
+            text_focused: chart.text_focused(),
+            preview_open: chart.preview().is_some(),
+            paper: chart
                 .page()
                 .map_or("letter", |p| p.paper().name())
                 .to_owned(),
@@ -690,7 +725,22 @@ type Job = Box<dyn FnOnce(&mut Inner) + Send>;
 /// The demo chart view, hosted by a native view. Create one per native view.
 #[derive(uniffi::Object)]
 pub struct ChartEngine {
-    jobs: mpsc::Sender<Job>,
+    /// `None` only while dropping.
+    jobs: Option<mpsc::Sender<Job>>,
+    worker: Option<std::thread::JoinHandle<()>>,
+    _live: app::Live,
+}
+
+/// M11: releasing the engine closes the job channel and joins the worker,
+/// so its surfaces, offscreens, caches and fonts are freed before the
+/// release returns (a closed window's memory is back when it closes).
+impl Drop for ChartEngine {
+    fn drop(&mut self) {
+        self.jobs = None;
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
 }
 
 impl ChartEngine {
@@ -700,6 +750,8 @@ impl ChartEngine {
     ) -> Result<R, EngineError> {
         let (tx, rx) = mpsc::sync_channel(1);
         self.jobs
+            .as_ref()
+            .ok_or(EngineError::Stopped)?
             .send(Box::new(move |inner| {
                 let _ = tx.send(f(inner));
             }))
@@ -725,7 +777,7 @@ impl ChartEngine {
     ) -> Result<std::sync::Arc<Self>, EngineError> {
         let (jobs, rx) = mpsc::channel::<Job>();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
-        std::thread::Builder::new()
+        let worker = std::thread::Builder::new()
             .name("stavro-chart-engine".into())
             .spawn(move || {
                 let mut inner = match Inner::new(page, view_width, view_height, device_scale) {
@@ -747,7 +799,11 @@ impl ChartEngine {
                 message: format!("could not start the engine thread: {e}"),
             })?;
         ready_rx.recv().map_err(|_| EngineError::Stopped)??;
-        Ok(std::sync::Arc::new(Self { jobs }))
+        Ok(std::sync::Arc::new(Self {
+            jobs: Some(jobs),
+            worker: Some(worker),
+            _live: app::Live::new(&app::LIVE_ENGINES),
+        }))
     }
 
     /// The view's size or backing scale changed. Document zoom and pan are
@@ -875,17 +931,22 @@ impl ChartEngine {
     /// Drawn until the next sample, never committed to a stroke.
     pub fn predicted(&self, id: u64, points: Vec<ViewPoint>, time: f64) -> Reply {
         self.input(move |i| {
-            if !i.router.is_claimed(PointerId(id)) {
+            let Some(now) = self::time(time) else {
                 return Reply::default();
-            }
+            };
             let pts: Vec<Point> = points.iter().map(|p| Point(p.x, p.y)).collect();
-            i.dispatch(
-                Event::Predicted {
-                    id: PointerId(id),
-                    points: &pts,
-                },
-                time,
-            )
+            i.area
+                .apply(|c, r| {
+                    if !r.is_claimed(PointerId(id)) {
+                        return graphics::Reply::default();
+                    }
+                    let event = Event::Predicted {
+                        id: PointerId(id),
+                        points: &pts,
+                    };
+                    dispatch(c, event, now)
+                })
+                .into()
         })
     }
 
@@ -893,7 +954,7 @@ impl ChartEngine {
     /// the background, `touchesCancelled`). Open strokes are dropped.
     pub fn cancel_pointers(&self, time: f64) -> Reply {
         self.input(move |i| match self::time(time) {
-            Some(now) => i.router.cancel_all(&mut i.chart, now).into(),
+            Some(now) => i.area.apply(|c, r| r.cancel_all(c, now)).into(),
             None => Reply::default(),
         })
     }
@@ -903,8 +964,7 @@ impl ChartEngine {
     /// gesture recognizers.
     pub fn set_pointer_fallback(&self, on: bool) {
         let _ = self.call(move |i| {
-            let bounds = i.router.bounds();
-            i.router = PointerRouter::new(bounds).with_fallback(on);
+            i.with_router(|r| *r = PointerRouter::new(r.bounds()).with_fallback(on));
         });
     }
 
@@ -919,7 +979,7 @@ impl ChartEngine {
             InkControl::Redo => Control::Redo,
             InkControl::Clear => Control::Clear,
         };
-        self.input(move |i| i.chart.control(c).into())
+        self.input(move |i| i.area.apply(|chart, _| chart.control(c)).into())
     }
 
     /// The shared ink keyboard shortcuts (V P H E, 1-4, `[` `]`, S, and
@@ -930,8 +990,8 @@ impl ChartEngine {
     /// one, so the host can pass the event on.
     pub fn shortcut(&self, key: String, command: bool, shift: bool) -> Reply {
         self.input(
-            move |i| match ink::shortcut(i.chart.ink(), &key, command, shift) {
-                Some(c) => i.chart.control(c).into(),
+            move |i| match ink::shortcut(i.chart().ink(), &key, command, shift) {
+                Some(c) => i.area.apply(|chart, _| chart.control(c)).into(),
                 None => Reply::default(),
             },
         )
@@ -944,7 +1004,7 @@ impl ChartEngine {
     /// `handled` is false when the key is not the preview's.
     pub fn preview_key(&self, key: String, command: bool, shift: bool, time: f64) -> Reply {
         self.input(move |i| {
-            let open = i.chart.preview().is_some();
+            let open = i.chart().preview().is_some();
             if !(open || (command && !shift && key.eq_ignore_ascii_case("p"))) {
                 return Reply::default();
             }
@@ -972,21 +1032,21 @@ impl ChartEngine {
 
     /// The ink as the JSON every target compares after a replay.
     pub fn ink_summary(&self) -> String {
-        self.call(|i| replay::ink_summary(&i.chart).to_string())
+        self.call(|i| replay::ink_summary(i.chart()).to_string())
             .unwrap_or_default()
     }
 
     /// The M2 motion tile's state as JSON (position relative to home,
     /// scale, opacity, colour, live contributions, completions).
     pub fn motion_summary(&self) -> String {
-        self.call(|i| replay::motion_summary(i.chart.motion()).to_string())
+        self.call(|i| replay::motion_summary(i.chart().motion()).to_string())
             .unwrap_or_default()
     }
 
     /// The M3 viewport as JSON (displayed and target transform, settled,
     /// selected word, navigation counts).
     pub fn viewport_summary(&self) -> String {
-        self.call(|i| replay::viewport_summary(&i.chart).to_string())
+        self.call(|i| replay::viewport_summary(i.chart()).to_string())
             .unwrap_or_default()
     }
 
@@ -1012,7 +1072,7 @@ impl ChartEngine {
     /// depth, caret and selection boxes in view points, and probe points
     /// (a click target and a drag across the right-to-left block).
     pub fn text_summary(&self) -> String {
-        self.call(|i| stavro_graphics_demo::text_check::summary(&i.chart).to_string())
+        self.call(|i| stavro_graphics_demo::text_check::summary(i.chart()).to_string())
             .unwrap_or_default()
     }
 

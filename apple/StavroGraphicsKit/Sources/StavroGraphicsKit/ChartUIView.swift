@@ -29,6 +29,11 @@ import UIKit
 ///   is off because the recognizers above already do that.
 /// - Resigning active (app switch, Control Center) cancels open strokes.
 /// - A CADisplayLink exists only while the engine wants frames.
+/// - M11: a hardware keyboard gets UIKeyCommands built from the command
+///   catalog (shown in the Cmd-hold overlay, grouped by menu); each runs
+///   through the area's key routing, so the text card keeps Cmd+Z and its
+///   typing. Becoming and resigning first responder is the area's focus.
+///   Accessibility comes from the engine's tree (see `ChartAccessibility`).
 @MainActor
 public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
     public let controller: ChartController
@@ -37,7 +42,12 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
     private var panRecognizer: UIPanGestureRecognizer?
     private var tapRecognizer: UITapGestureRecognizer?
     private let errorLabel = UILabel()
-    private lazy var accessibility = ChartAccessibility(view: self)
+    private lazy var accessibility = ChartAccessibility(controller: controller)
+    private let accessElements = ChartAccessibility.IOSElements()
+    private var accessPending = false
+    private var accessScheduled = false
+
+    deinit { KitLive.views.add(-1) }
 
     public init(controller: ChartController) {
         self.controller = controller
@@ -63,6 +73,7 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
         panRecognizer = pan
         tapRecognizer = tap
         controller.setPointerFallback(false)
+        KitLive.views.add(1)
 
         errorLabel.textColor = .systemRed
         errorLabel.numberOfLines = 0
@@ -80,7 +91,23 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
             view.displayScaleChanged()
         }
 
-        controller.onNeedsDisplay = { [weak self] in self?.layer.setNeedsDisplay() }
+        let previousDisplay = controller.onNeedsDisplay
+        controller.onNeedsDisplay = { [weak self] in
+            previousDisplay()
+            guard let self else { return }
+            layer.setNeedsDisplay()
+            accessibility.invalidate()
+            accessPending = true
+            if !isAnimating, !accessScheduled {
+                // Coalesced to one post per run-loop turn.
+                accessScheduled = true
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    accessScheduled = false
+                    if accessPending, !isAnimating { postLayoutChanged() }
+                }
+            }
+        }
         controller.onFramesNeeded = { [weak self] on in self?.setFramesRunning(on) }
         controller.onError = { [weak self] message in
             self?.errorLabel.text = message
@@ -113,6 +140,59 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     public override var canBecomeFirstResponder: Bool { true }
+
+    public override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok { controller.focus(true) }
+        return ok
+    }
+
+    public override func resignFirstResponder() -> Bool {
+        let ok = super.resignFirstResponder()
+        if ok { controller.focus(false) }
+        return ok
+    }
+
+    // MARK: Key commands (M11)
+
+    /// The catalog's shortcuts as key commands. Plain-key ones are left out
+    /// while the text card has focus, so typing reaches it.
+    public override var keyCommands: [UIKeyCommand]? {
+        let typing = controller.textFocused || controller.previewOpen
+        return Catalog.commands.compactMap { c in
+            guard let s = c.shortcut, s.command || !typing else { return nil }
+            var flags: UIKeyModifierFlags = []
+            if s.command { flags.insert(.command) }
+            if s.shift { flags.insert(.shift) }
+            if s.alt { flags.insert(.alternate) }
+            let k = UIKeyCommand(
+                title: c.label, action: #selector(runKeyCommand(_:)), input: s.key, modifierFlags: flags,
+                propertyList: c.id
+            )
+            k.discoverabilityTitle = "\(Catalog.title(c.group)): \(c.label)"
+            k.wantsPriorityOverSystemBehavior = true
+            return k
+        }
+    }
+
+    @objc private func runKeyCommand(_ sender: UIKeyCommand) {
+        guard let input = sender.input else { return }
+        let f = sender.modifierFlags
+        let time = ChartController.now()
+        controller.areaKey(
+            input, shift: f.contains(.shift), alt: f.contains(.alternate), command: f.contains(.command), time: time
+        )
+    }
+
+    public override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(runKeyCommand(_:)) {
+            guard let id = (sender as? UIKeyCommand)?.propertyList as? String else { return false }
+            // The text card's own Cmd+Z / Cmd+Shift+Z are always taken.
+            if controller.textFocused || controller.previewOpen { return true }
+            return controller.controls()?.command(id)?.enabled ?? false
+        }
+        return super.canPerformAction(action, withSender: sender)
+    }
 
     // UIView is its layer's delegate; supplying contents here replaces draw(_:).
     public override func display(_ layer: CALayer) {
@@ -306,11 +386,17 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
             let chars = key.charactersIgnoringModifiers.lowercased()
             let command = key.modifierFlags.contains(.command)
             let shift = key.modifierFlags.contains(.shift)
-            // M9: Cmd+P opens and closes the print preview, which then
-            // takes every key (+ - 0 zoom, A paper, Escape closes).
+            // M9: Cmd+P opens and closes the print preview, which then owns
+            // its plain keys (+ - 0 zoom, A paper, arrows, Escape closes), as
+            // the area routes them (takes_shortcut agrees).
             let name = key.keyCode == .keyboardEscape ? "Escape" : chars
             if controller.previewOpen || (command && chars == "p") {
-                controller.previewKey(name, command: command, shift: shift, time: press.timestamp)
+                let alt = key.modifierFlags.contains(.alternate)
+                if controller.previewOpen, !command,
+                   !controller.takesShortcut(name, shift: shift, alt: alt, command: command) {
+                    continue
+                }
+                controller.areaKey(name, shift: shift, alt: alt, command: command, time: press.timestamp)
                 handled = true
                 continue
             }
@@ -323,20 +409,13 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
             default: nil
             }
             if let arrow, plain {
-                controller.key(arrow, time: press.timestamp)
+                controller.areaKey(arrow, shift: shift, alt: false, command: false, time: press.timestamp)
                 handled = true
-            } else if plain, ["=", "+", "-", "_"].contains(chars) {
-                controller.key(chars, time: press.timestamp)
-                handled = true
-            } else if key.modifierFlags.intersection([.command, .control, .alternate]).isEmpty, chars == "z" {
-                controller.key("z", time: press.timestamp)
-                handled = true
-            } else if key.modifierFlags.intersection([.control, .alternate]).isEmpty,
-                      controller.shortcut(chars, command: command, shift: shift).handled {
-                handled = true
-            } else if key.modifierFlags.intersection([.command, .control, .alternate, .shift]).isEmpty,
-                      chars.count == 1, controller.key(chars, time: press.timestamp).handled {
-                // The demo's own keys (the M2 motion tile: M N R X T B O C L).
+            } else if key.modifierFlags.intersection([.control, .alternate]).isEmpty, chars.count == 1,
+                      controller.areaKey(chars, shift: shift, alt: false, command: command, time: press.timestamp)
+                          .handled {
+                // The catalog's shortcuts and the cards' own keys (the M2
+                // motion tile: M N R X T B O C L), routed by the area.
                 handled = true
             }
         }
@@ -354,6 +433,7 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
         } else {
             link?.invalidate()
             link = nil
+            if accessPending { postLayoutChanged() }
         }
     }
 
@@ -363,7 +443,7 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
         controller.tick(time: link.timestamp)
     }
 
-    // MARK: Accessibility (stub, see apple/ACCESSIBILITY.md)
+    // MARK: Accessibility (M11, see apple/ACCESSIBILITY.md)
 
     public override var isAccessibilityElement: Bool {
         get { false }
@@ -371,8 +451,22 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
     }
 
     public override var accessibilityElements: [Any]? {
-        get { accessibility.iosElements() }
+        get { accessibility.syncIOS(self, into: accessElements) }
         set {}
+    }
+
+    /// Run an accessibility action from an element.
+    @discardableResult
+    public func performAccess(id: UInt64, action: AccessAction) -> Bool {
+        if action == .focus, !isFirstResponder { becomeFirstResponder() }
+        return controller.accessAction(id: id, action: action).handled
+    }
+
+    /// Layout changed (zoom, pan, rewrap, card): posted once at rest,
+    /// never during an animation.
+    private func postLayoutChanged() {
+        accessPending = false
+        UIAccessibility.post(notification: .layoutChanged, argument: nil)
     }
 }
 #endif

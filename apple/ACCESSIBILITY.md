@@ -1,64 +1,55 @@
-# Accessibility plan (M0 hosting: stub plus plan)
+# Accessibility on Apple (M11)
 
-Per `docs/REVISIONS.md`, M0 needs only the hooks and a plan. The chart is one
-drawn image, so without help VoiceOver sees an empty view.
+The chart is one drawn image. Since M11 the host exposes the area's
+accessibility **tree** (`ChartController.accessTree()`, from the demo's
+`chart_access`) as native elements; the library supplies roles, text,
+geometry and actions, and the host owns the platform objects.
 
-## What exists
+## The tree and its mapping
 
-- **Engine hook (real, tested).** `ChartEngine.textElements()` returns the
-  chart's text in reading order. The elements are:
-  - title, sections, chord rows, lyric lines and the staff;
-  - each with a `TextRole`, its plain text, its bounds in **view points**
-    after zoom and pan, and a `visible` flag.
-  - They come from the demo view (`FixtureChart::text_elements`), so they
-    follow re-wrap, zoom and pan. Covered by `demo/tests/native_input.rs` and
-    `ffi/tests/engine.rs`.
-- **Host stub** (`StavroGraphicsKit/ChartAccessibility.swift`):
-  - macOS: `ChartNSView` is an `AXGroup` labelled "Chart". Its children are
-    static-text `NSAccessibilityElement`s built from the visible elements,
-    with frames converted to screen space.
-  - iPad: `ChartUIView` is an accessibility container whose
-    `accessibilityElements` are `UIAccessibilityElement`s with frames in
-    container space. Title and sections carry the `.header` trait.
-  - Elements are kept (AppKit does not retain returned children) and
-    rebuilt only when the visible engine elements change. The macOS frames
-    are given in parent space, flipped by hand, because parent space is
-    bottom-up even for a flipped view.
-  - On macOS, the accessibility API (System Events) lists the "Chart" group
-    with 29 static texts in reading order, top-down on screen, and they
-    move when the toolbar zooms. Not yet tried with VoiceOver.
+| Engine node | macOS (`NSAccessibilityElement`) | iPad (`UIAccessibilityElement`) |
+|---|---|---|
+| Document (root) | the `ChartNSView` itself: `AXGroup`, role description "document", label "Chord chart, zoom N%" | last element of the flat list, `.adjustable` (swipe up/down zooms) |
+| Group (cards, lines) | `AXGroup` | labelled groups only (plain lines are skipped) |
+| Heading | `AXHeading`, "heading level N" | `.header` |
+| Static text | `AXStaticText` | `.staticText` |
+| Button (lyric words) | `AXButton`, `AXPress` | `.button`, activate |
+| Figure / image (staff, swatches) | `AXImage`, label = name + description | `.image`, label = name + description |
+| Text input (rich-text blocks) | `AXTextArea`: value, selected range, number of characters, focusable | element with the value; activate focuses it |
 
-## Plan
+Actions go back through `ChartController.accessAction(id:action:)`:
 
-1. **Notify.** After layout, zoom, pan or re-wrap changes the elements, post
-   `NSAccessibility.post(element:notification: .layoutChanged)` on macOS and
-   `UIAccessibility.post(notification: .layoutChanged, argument:)` on iPad.
-   The selection fade must not trigger these posts.
-2. **Read chords with their words.** VoiceOver should read "Chord G, on
-   *lamp*". The demo already knows each chord's anchor syllable. Add the
-   anchor's text range to `TextElement` so a lyric line can be read with its
-   chords inline, or the chord row on its own as a choice in the rotor.
-3. **Headings rotor.** Use title and sections as headings: `.header` on iPad;
-   on macOS, `AXHeading` role elements or a custom rotor.
-4. **Word selection as an action.** Each lyric word becomes an element with an
-   activate action that sends the same `click` the pointer would, at the
-   word's centre. Selection then works without a pointer. Announce the
-   selected word.
-5. **Zoom.** Map the accessibility zoom actions to the toolbar steps
-   (`ZoomButton`): `accessibilityPerformZoom` and `accessibilityIncrement` and
-   `accessibilityDecrement` on the group. Keep the focused element on screen
-   by panning after a zoom.
-6. **Staff.** Give the staff a description from the demo, such as
-   "Staff: two quarter notes, G4 and B4". The music decisions stay in the
-   demo, per CLAUDE.md.
-7. **Exported PDF.** The PDF has no structure tags and loses the text of
-   ligatures (see `docs/KNOWN-GAPS.md`). Tagged PDF from SkPDF
-   (`SkPDF::Metadata` structure tree) is a separate item.
-8. **Tests.**
-   - Unit-test the element mapping in `StavroGraphicsKitTests`: counts, roles
-     and frames after zoom.
-   - XCUITest on macOS: query `app.groups["Chart"].staticTexts`.
-   - Manual VoiceOver passes on Mac and iPad, recorded in the milestone report.
+- Press/activate on a word sends `Click`; the engine selects the word.
+- `AXIncrement` and `AXDecrement` on the document zoom in and out (iPad:
+  `accessibilityIncrement` / `accessibilityDecrement` on the adjustable
+  root element).
+- Setting focus on a text block sends `Focus`.
+- Cards offer a "Scroll Into View" custom action.
 
-The boundary stays the same: the library supplies text and geometry, and the
-native host owns the platform accessibility objects.
+Frames are read from the tree when asked, so they are right after zoom, pan,
+rewrap and window moves (screen coordinates on macOS, container coordinates
+on iPad).
+
+## Notifications
+
+After a change the view posts `layoutChanged` (and `focusedUIElementChanged`
+when the engine's focus moved), coalesced to one post per run-loop turn. Posts
+wait while an animation runs (the selection fade, eased zoom) or a pointer is
+down, and go out when the chart is at rest. `ChartNSView` counts posts per
+name and any made while animating; the app's `--integration-check` asserts
+posts happened and none during an animation.
+
+## Verified in CI (macOS, `--integration-check`)
+
+Children exist; each element's role matches the node's; frames are nonzero,
+equal the node's bounds in screen space, and words lie in their lines;
+`AXPress` selects a word; the text area's value and selected range match the
+node; the staff's label carries its description; `AXIncrement` zooms and word
+frames scale with the zoom; a pan shifts every frame by the same delta; a
+narrow window rewraps with words inside the view.
+
+## Still manual
+
+- VoiceOver passes on Mac and iPad (reading order, rotor headings, word
+  activation, text editing).
+- The exported PDF has no structure tags (see `docs/KNOWN-GAPS.md`).
