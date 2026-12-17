@@ -1678,7 +1678,11 @@ impl DocView {
         for i in self.visible_pages() {
             self.painted.borrow_mut().push(i);
             let y = page_top(i);
-            p.fill(Rect(3., y + 4., PAGE.0, PAGE.1), SHADOW);
+            // The page is opaque, so only the shadow's right and bottom
+            // edges show: fill those, not a translucent page-sized rect
+            // under it (a whole blended page of fill on a GPU, M10).
+            p.fill(Rect(PAGE.0, y + 4., 3., PAGE.1), SHADOW);
+            p.fill(Rect(3., y + PAGE.1, PAGE.0 - 3., 4.), SHADOW);
             p.save();
             p.transform(Transform {
                 offset: Point(0., y),
