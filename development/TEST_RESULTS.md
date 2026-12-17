@@ -115,3 +115,11 @@ Scott approved M7 preview 66 on Windows, macOS, Linux and WebAssembly. M7.04 is 
 ## M8.04 · Manual acceptance
 
 Scott approved M8 preview 74 on Windows, macOS, Linux and WebAssembly. M8.04 is closed. Separate hardware measurements remain unreported.
+
+## M9 · Printing
+
+[SDK run 50134228616](https://github.com/scott1717/stavro-graphics/actions/runs/50134228616) passed five jobs on `68e6fd968e68bc61593fc822453e6a1c28a84257` (0.1.0-dev.1.9, ABI 1). [Lab run 50136208611](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50136208611) passed eleven jobs on `699d7eae3a16db7fe67aba599e3dec5b3abd8f3f`. Windows, macOS, Linux and WebAssembly used the same private SDK pin.
+
+[Private preview 80](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m9-preview-80) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M9/REPORT.md) · [Manual checks](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M9/MANUAL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M9/USAGE.md)
+
+[Initial red test](https://github.com/scott1717/stavro-graphics/actions/runs/50133990135). [Lab run 78](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50135408112) passed all three desktop hosts. The browser harness redeclared a variable and could not start, blocking comparison and packaging. The next revision corrected the scope, added notehead, stem, chord and baseline checks and moved the crescendo clear of the lyric. All four application packages matched the private release SHA-256 digests. Each published print proof also matched its release digest. Original and annotated exports reopened and matched across all targets.

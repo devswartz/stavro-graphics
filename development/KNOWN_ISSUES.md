@@ -42,3 +42,7 @@ At 2× the hosted median paint reached 47.82 ms on Windows and 44.70 ms in Chrom
 ## M8 · Typography
 
 Scott approved M8 preview 74 on Windows, macOS, Linux and WebAssembly. M8.04 is closed. Initial scope is one paragraph with positive advances, whitespace wrapping and equal divisions within ligatures. Review caret affinity and pen or touch input on hardware.
+
+## M9 · Printing
+
+M9.04 requires same-printer actual-size measurements and manual save checks. PDF glyphs use outlines. Inline images are opaque RGB. The preview is a scaled page, not an OS printer dialog.

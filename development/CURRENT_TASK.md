@@ -1,12 +1,20 @@
-# M9.01 · Printing and surface independence
+# M9.04 · Review printed overlays
 
-Verify image and PNG output through the public contract. Last accepted pair follows.
+[SDK run 50134228616](https://github.com/scott1717/stavro-graphics/actions/runs/50134228616) passed five jobs on `68e6fd968e68bc61593fc822453e6a1c28a84257` (0.1.0-dev.1.9, ABI 1). [Lab run 50136208611](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50136208611) passed eleven jobs on `699d7eae3a16db7fe67aba599e3dec5b3abd8f3f`. Windows, macOS, Linux and WebAssembly used the same private SDK pin.
+
+[Private preview 80](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m9-preview-80) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M9/REPORT.md) · [Manual checks](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M9/MANUAL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M9/USAGE.md)
+
+M9.01–03 passed automation. M9.04 awaits Scott’s review. Scott approved M0 through M8 on all four platforms. Individual iPad, Pencil and device measurements remain unreported. Keep M9.5 and M10 queued.
+
+Next run `git status -sb && git log -1 --oneline` in both repositories. Check private origins, the package pin and run results. Record actual-size print results using the manual checklist.
+
+## M8 · Previous checkpoint
 
 [SDK run 50130292220](https://github.com/scott1717/stavro-graphics/actions/runs/50130292220) passed five jobs on `eebe88f7a692dad7f43455bf6fdcbf6872699a15` (0.1.0-dev.1.8, ABI 1). [Lab run 50130643906](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50130643906) passed eleven jobs on `b70b64abce7d98cbc77e2eeeeac49529a31db1ea`. Windows, macOS, Linux and WebAssembly used the same private SDK pin.
 
 [Private preview 74](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m8-preview-74) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M8/REPORT.md) · [Manual checks](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M8/MANUAL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M8/USAGE.md)
 
-M8.01–03 passed automation. Scott approved M8 preview 74 on Windows, macOS, Linux and WebAssembly. M8.04 is closed. Scott approved M0 through M7 on all four platforms. Individual iPad, Pencil and device measurements remain unreported. M9 authorized via Actions. M9.5 stays queued.
+M8.01–03 passed automation. Scott approved M8 preview 74 on Windows, macOS, Linux and WebAssembly. M8.04 is closed. Scott approved M0 through M7 on all four platforms. Individual iPad, Pencil and device measurements remain unreported. M9 authorized via Actions at this checkpoint. M9.5 stays queued.
 
 Next run `git status -sb && git log -1 --oneline` in both repositories. Check private origins, the package pin and run results. Verify four-target page exports before requesting a physical overlay.
 

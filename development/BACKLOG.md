@@ -90,14 +90,14 @@ Scott approved M0–M5 previews. Unreported hardware-specific checks above remai
 
 ## M9 · Printing and surface independence
 
-- [ ] M9.01 Public raster image and PNG output contract
-- [ ] M9.02 One annotated page for display, print preview, PNG and PDF
-- [ ] M9.03 Four-host export, reopen, compare and package
+- [x] M9.01 Public raster image and PNG output contract
+- [x] M9.02 One annotated page for display, print preview, PNG and PDF
+- [x] M9.03 Four-host export, reopen, compare and package
 - [ ] M9.04 Same-printer actual-size overlay and manual review
 
 ## Remaining milestones
 
-M8 typography → M9 printing → [M9.5 public API refinement](../docs/DIRECTIVE.md#m95--public-api-refinement-and-compatibility) → M10 performance → M11 native integration. M9 authorized. M9.5 onward queued.
+M8 typography → M9 printing → [M9.5 public API refinement](../docs/DIRECTIVE.md#m95--public-api-refinement-and-compatibility) → M10 performance → M11 native integration. M9.04 awaits review. M9.5 onward queued.
 
 ### M9.5 · Public API refinement and compatibility
 
