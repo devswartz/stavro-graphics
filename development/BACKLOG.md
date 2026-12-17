@@ -97,7 +97,7 @@ Scott approved M0–M5 previews. Unreported hardware-specific checks above remai
 
 ## Remaining milestones
 
-M8 typography → M9 printing → [M9.5 public API refinement](../docs/DIRECTIVE.md#m95--public-api-refinement-and-compatibility) → M10 performance → M11 native integration. M9.04 awaits review. M9.5 onward queued.
+M8 typography → M9 printing → [M9.5 public API refinement](../docs/DIRECTIVE.md#m95--public-api-refinement-and-compatibility) → M10 performance → M11 native integration. M9.04 awaits review. M9.5 authorized. M10 onward queued.
 
 ### M9.5 · Public API refinement and compatibility
 

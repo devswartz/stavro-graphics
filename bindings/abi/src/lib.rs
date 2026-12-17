@@ -353,3 +353,30 @@ fn encode_png(w: u32, h: u32, data: &[u8]) -> Result<Vec<u8>, png::EncodingError
     writer.finish()?;
     Ok(bytes)
 }
+
+#[test]
+fn typed_pass_lifetime() {
+    let id = sg_create(1);
+    assert_eq!(sg_finish(id, 0), -2);
+    assert_eq!(sg_begin(id, 16, 16), 0);
+    assert_eq!(sg_begin(id, 16, 16), -2);
+    assert_eq!(sg_rect(id, f64::NAN, 0., 1., 1., 255), -2);
+    assert_eq!(sg_line_to(id, 1., 1.), -2);
+    assert_eq!(sg_rect(id, 0., 0., 16., 16., 255), 0);
+    assert_eq!(sg_finish(id, 0), 0);
+    assert_eq!(sg_length(id), 1024);
+    assert_eq!(sg_finish(id, 0), -2);
+    assert_eq!(sg_begin(id, 16, 16), 0);
+    assert_eq!(sg_move_to(id, 4., 4.), 0);
+    assert_eq!(sg_finish(id, 0), -2);
+    assert_eq!(sg_length(id), 0);
+    assert_eq!(sg_begin(id, 0, 16), -2);
+    assert_eq!(
+        std::thread::spawn(move || sg_begin(id, 16, 16))
+            .join()
+            .unwrap(),
+        -1
+    );
+    assert_eq!(sg_destroy(id), 0);
+    assert_eq!(sg_begin(id, 16, 16), -1);
+}
