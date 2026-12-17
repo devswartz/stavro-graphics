@@ -76,4 +76,23 @@ docs/APPLE.md).
 | Zoom | trackpad pinch, toolbar ± | pinch, toolbar ± |
 | Pan | scroll, two-finger swipe | two-finger or trackpad pan |
 | Ink | — | Apple Pencil (pressure sets width) |
-| Export PDF | toolbar (save panel) | toolbar (file exporter) |
+| Export PDF | File > Export PDF… (⇧⌘E) | toolbar (file exporter) |
+| Print | File > Print… (⌥⌘P) | toolbar |
+| Cards | Navigate menu, toolbar ‹ card › , `⌘[` `⌘]` | toolbar ‹ card menu › , hardware keys |
+| Pen, colour, width, undo | Pen and Edit menus, toolbar | toolbar, hardware keys |
+
+## M11 application integration (macOS)
+
+The menus (File, Edit, View, Navigate, Pen, Window) and the toolbar are built
+from the engine's command catalog (`commandCatalog()`): ids, labels, radio
+sets and shortcuts. Menu items validate and check from `controls()`. Toolbar
+controls never take keyboard focus, so keys reach the chart only while it is
+first responder (`takesShortcut` decides which keys the area keeps, e.g. ⌘Z
+in a focused text block and plain keys in the print preview). File > New
+Window (⌘N) opens another window with its own engine; closing one releases
+it.
+
+`--integration-check [dir]` drives the real app in CI: menus and toolbar
+during a stroke, key routing, accessibility, display scale and live resize,
+55 window open/close cycles against live counts and memory growth, frame time,
+latency and idle frames. It writes `m11-integration-macos-app.json` to `dir`.
