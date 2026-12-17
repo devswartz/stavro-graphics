@@ -30,3 +30,9 @@ Scott authorized M4 while leaving M3.04 open. Extend the public display list und
 ## M5 · Compositing
 
 Scott authorized M5 while leaving M4.04 open. Extend the ABI 1 display list with context-owned, transactional image slots. The SDK owns sampling, masks, shadow falloff and pixel memory. Lab owns content, cache invalidation and counters. Hosts translate input and present the result.
+
+## M5.5 · Frame pacing
+
+Scott approved M0–M5 previews and authorized a separate pacing checkpoint. Keep timing and display callbacks in hosts, the optional meter and animation policy in Lab, and fractional pixel sampling in the SDK. No new ABI imports. Keep M6 queued.
+
+Scott requires host-owned scheduling. The SDK must never start an application loop, wait for input, install a frame timer or own presentation. Support both a continuous game loop and a host that sleeps until input or a scheduled update. Keep SDK context operations on their owner thread.

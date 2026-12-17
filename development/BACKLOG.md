@@ -62,9 +62,9 @@ Scott approved M0–M5 previews. Unreported hardware-specific checks above remai
 
 ## M5.5 · Animation pacing
 
-- [ ] M5.5.01 Fractional sampling and SDK optimizations
-- [ ] M5.5.02 Display scheduling and optional live overlay
-- [ ] M5.5.03 Multi-rate tests and four-host comparison
+- [x] M5.5.01 Fractional sampling and SDK optimizations
+- [x] M5.5.02 Display scheduling and optional live overlay
+- [x] M5.5.03 Multi-rate tests and four-host comparison
 - [ ] M5.5.04 Physical smoothness and overlay review
 
 Keep M6 through M11 queued.

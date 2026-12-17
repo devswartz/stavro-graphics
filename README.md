@@ -2,9 +2,11 @@
 
 The SDK owns portable drawing, resource lifetimes and graphics adapters. Keep the portable crate safe. Keep all native interop in an audited boundary. The host supplies a destination. A View borrows a Painter for one pass and releases it before presentation.
 
-Private development for Scott Schampers. M0.17 and M1.05 remain open. M5 automated verification passed on SDK 0.1.0-dev.1.3. See [image slots](docs/API.md). M2.05, M3.04, M4.04 and M5.04 remain open. No release is accepted.
+Private development for Scott Schampers. Scott approved M0–M5 previews. [M5.5 preview 55](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m5-5-preview-55) passed automated tests with SDK 0.1.0-dev.1.4. Physical smoothness review is pending.
 
 Read [status](STATUS.md), the [architecture decisions](docs/DECISIONS.md) and the [M0–M11 specification](docs/DIRECTIVE.md). This project builds on GitHub Actions. From the Actions tab select the four-target workflow and the candidate branch once the workflow is installed. Local compilation is outside the current plan.
+
+[Integrating with an existing game or event loop](docs/HOST_LOOP.md)
 
 ## Build and inspect a candidate
 

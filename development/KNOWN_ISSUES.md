@@ -24,3 +24,7 @@ Physical M4 displays and print remain unverified. The vector scopes support rota
 ## M5 · Compositing
 
 Physical M5 motion and input remain unverified. CPU rendering only. Image export is deferred to M9. The sample uses gold ink with a 1,200 point limit. [Checklist](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M5/MANUAL.md)
+
+## M5.5 · Frame pacing
+
+Scott observed slight stutter in earlier builds. Physical smoothness on M5.5 remains unverified. The overlay estimates missed intervals from host paint starts. The software renderer can exceed the display budget. [Checklist](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M5.5/MANUAL.md)

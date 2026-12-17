@@ -1,6 +1,10 @@
-# M5.5 · Animation pacing
+# M5.5.04 · Review frame pacing on devices
 
-Scott approved the M0–M5 previews and reported slight stutter across demos. No individual device measurements inferred. Verify fractional sampling, display scheduling and optional diagnostics on all four targets. M6 remains queued.
+[SDK run 50063727665](https://github.com/scott1717/stavro-graphics/actions/runs/50063727665) passed five jobs on `639dee5b5710e6f273fa8ddc62c32a2a80ddd424` (0.1.0-dev.1.4, ABI 1). [Lab run 50065489895](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50065489895) passed eleven jobs on `c9941593e864d50938a53966c95d9a5e770b0ec7`. Windows, macOS, Linux and WebAssembly used the same private SDK pin.
+
+[Private preview 55](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m5-5-preview-55) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M5.5/REPORT.md) · [Manual checks](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M5.5/MANUAL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M5.5/USAGE.md)
+
+Scott approved the M0–M5 previews and reported slight stutter. Individual device measurements remain unverified. Next run `git status -sb && git log -1 --oneline` in both repositories, verify private origins, pin and runs, then collect results with F off and on. M6 remains queued.
 
 ## Historical checkpoints
 
