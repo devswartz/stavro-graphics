@@ -102,6 +102,9 @@ pub struct AreaCounters {
     /// Inputs whose event time was not on the monotonic clock (measured
     /// from delivery instead).
     pub latency_from_delivery: u64,
+    /// From the first input (or tick) of a frame to its after-paint,
+    /// including the wait for the frame clock (reported, not budgeted).
+    pub input_to_present_micros: Vec<u64>,
 }
 
 /// Microseconds on the monotonic clock (the X server's time base on Linux).
@@ -135,6 +138,13 @@ mod imp {
         pub rendered_input: Cell<Option<(u64, i64)>>,
         pub frame_began: Cell<Option<Instant>>,
         pub rendered: Cell<bool>,
+        /// The input handler now running (from delivery to the end of its
+        /// reply), and the handler time not yet counted in a frame.
+        pub input_began: Cell<Option<Instant>>,
+        pub input_work: Cell<Duration>,
+        /// The frame clock's current frame began (its update phase).
+        pub clock_frame: Cell<Option<Instant>>,
+        pub update_handler: RefCell<Option<(gdk::FrameClock, Vec<glib::SignalHandlerId>)>>,
     }
 
     #[glib::object_subclass]
@@ -184,6 +194,11 @@ mod imp {
             }
             if let Some((clock, id)) = self.paint_handler.take() {
                 clock.disconnect(id);
+            }
+            if let Some((clock, ids)) = self.update_handler.take() {
+                for id in ids {
+                    clock.disconnect(id);
+                }
             }
             self.access.borrow_mut().clear();
             while let Some(child) = self.obj().first_child() {
@@ -256,7 +271,21 @@ mod imp {
                         a.presented();
                     }
                 });
-                self.paint_handler.replace(Some((clock, id)));
+                self.paint_handler.replace(Some((clock.clone(), id)));
+                // A frame begins at the first phase it runs: update when the
+                // area ticks, else layout, else paint (a plain redraw).
+                let mut ids = Vec::new();
+                for phase in ["update", "layout", "paint"] {
+                    let weak = area.downgrade();
+                    ids.push(clock.connect_local(phase, false, move |_| {
+                        if let Some(a) = weak.upgrade() {
+                            let f = &a.imp().clock_frame;
+                            f.set(Some(f.get().unwrap_or_else(Instant::now)));
+                        }
+                        None
+                    }));
+                }
+                self.update_handler.replace(Some((clock, ids)));
             }
         }
 
@@ -266,6 +295,11 @@ mod imp {
             }
             if let Some((clock, id)) = self.paint_handler.take() {
                 clock.disconnect(id);
+            }
+            if let Some((clock, ids)) = self.update_handler.take() {
+                for id in ids {
+                    clock.disconnect(id);
+                }
             }
             self.parent_unrealize();
         }
@@ -412,6 +446,7 @@ impl StavroArea {
     /// The frame clock painted: close the frame and the input it showed.
     fn presented(&self) {
         let imp = self.imp();
+        let clock = imp.clock_frame.take();
         if !imp.rendered.replace(false) {
             return;
         }
@@ -419,8 +454,16 @@ impl StavroArea {
         let mut c = imp.counters.borrow_mut();
         c.presents += 1;
         c.first_present.get_or_insert(now);
+        // Frame time as M10 defines it: the frame's own work, from input
+        // delivery and frame(t) through render and presentation. In GTK the
+        // input is handled on delivery and the frame runs at the next clock
+        // frame, so it is the handlers' time plus update → after-paint; the
+        // wait between them is counted in input latency, not here.
+        let clock = clock.unwrap_or(now);
+        let work = now.duration_since(clock) + imp.input_work.take();
+        c.frame_micros.push(work.as_micros() as u64);
         if let Some(began) = imp.frame_began.take() {
-            c.frame_micros
+            c.input_to_present_micros
                 .push(now.duration_since(began).as_micros() as u64);
         }
         if let Some((gesture, at)) = imp.rendered_input.take() {
@@ -438,6 +481,7 @@ impl StavroArea {
     fn stamp(&self, event_ms: u32) {
         let imp = self.imp();
         let now = mono_us();
+        imp.input_began.set(Some(Instant::now()));
         imp.frame_began
             .set(Some(imp.frame_began.get().unwrap_or_else(Instant::now)));
         if imp.pending_input.get().is_some() || imp.rendered_input.get().is_some() {
@@ -458,6 +502,7 @@ impl StavroArea {
     /// Forget an input that the area did not take.
     fn unstamp(&self) {
         let imp = self.imp();
+        imp.input_began.take();
         if !imp.stale.get() && imp.tick.borrow().is_none() {
             imp.pending_input.take();
             imp.frame_began.take();
@@ -484,6 +529,11 @@ impl StavroArea {
         }
         self.sync_access();
         self.emit_by_name::<()>("changed", &[]);
+        if let Some(began) = imp.input_began.take() {
+            if redraw || frames || imp.stale.get() {
+                imp.input_work.set(imp.input_work.get() + began.elapsed());
+            }
+        }
     }
 
     /// Install a tick callback if none is running. It delivers frames while

@@ -912,9 +912,17 @@ async fn steps(
     let fmax = frames.iter().copied().fold(0., f64::max);
     // Where the time goes: the CPU render (Skia raster + texture) of each frame.
     let renders: Vec<f64> = c.render_micros.iter().map(|u| *u as f64 / 1000.).collect();
+    let waits: Vec<f64> = c
+        .input_to_present_micros
+        .iter()
+        .map(|u| *u as f64 / 1000.)
+        .collect();
     r.check("frame_time", !frames.is_empty() && fm.iter().zip(FRAME_MS).all(|(v, b)| *v <= b),
         json!({"frames": frames.len(), "median": fm[0], "p95": fm[1], "p99": fm[2], "max": fmax, "budget": FRAME_MS,
             "render_ms": {"count": renders.len(), "median": pct(&renders, 50.), "p95": pct(&renders, 95.)},
+            "definition": "M10: input handling plus the frame clock's update through after-paint (frame(t), render, texture, GSK present); the wait for the clock frame is in input_latency",
+            "input_to_present_ms_info": {"count": waits.len(), "median": pct(&waits, 50.), "p95": pct(&waits, 95.)},
+            "gsk_renderer": a.native().and_then(|n| n.renderer()).map(|r| r.type_().name().to_string()),
             "device_scale": a.device_scale(), "area_px": [a.width() * a.scale_factor(), a.height() * a.scale_factor()]}));
     let mut first = Vec::new();
     let mut steady = Vec::new();
