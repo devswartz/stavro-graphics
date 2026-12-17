@@ -1,0 +1,684 @@
+//! The drawing area: a custom `gtk::Widget` that owns one engine area,
+//! draws its CPU frame as a `gdk::MemoryTexture` in `snapshot`, translates
+//! GTK input into portable events, and asks the frame clock for ticks only
+//! while the view wants frames (an idle area has no tick callback).
+//!
+//! Input:
+//! - `GestureDrag` (primary button) for the mouse and touch; a stylus is
+//!   left to `GestureStylus`, which reports pressure, tilt and the
+//!   coalesced backlog of each motion.
+//! - `GestureZoom` (two-finger pinch) with its focal point.
+//! - `EventControllerScroll`: a wheel notch (`ScrollUnit::Wheel`) scrolls by
+//!   the view's step, or zooms about the pointer with Ctrl; a touchpad
+//!   (`ScrollUnit::Surface`) pans by its exact delta and flings on
+//!   `decelerate`.
+//! - `EventControllerKey` on the area itself, so keys arrive only while the
+//!   area has keyboard focus; a key the view does not use propagates, so the
+//!   window's accelerators and focus navigation still get it.
+//! - `EventControllerFocus`: losing focus cancels every captured contact.
+
+use crate::access;
+use crate::core::{ControlState, Core};
+use crate::catalog::Command;
+use gtk::glib::subclass::Signal;
+use gtk::prelude::*;
+use gtk::subclass::prelude::*;
+use gtk::{gdk, glib, graphene};
+use stavro_graphics::{
+    Event, Modifiers, Point, PointerId, PointerKind, PointerPhase, PointerSample, Reply, Tilt,
+};
+use std::cell::{Cell, RefCell};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+/// One process-wide monotonic origin for every area's `now`.
+pub fn now() -> Duration {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed()
+}
+
+const WHEEL_ZOOM_STEP: f64 = 1.1;
+const WHEEL_PAN_LINE: f64 = 24.;
+
+/// Counters the smoke run reads.
+#[derive(Debug, Default, Clone)]
+pub struct AreaCounters {
+    /// Key presses delivered to the area's key controller.
+    pub keys: u64,
+    /// Tick callbacks delivered (frames the view asked for).
+    pub ticks: u64,
+    /// Frames rendered into a texture.
+    pub renders: u64,
+    /// Wall time of each render (CPU raster plus texture), microseconds.
+    pub render_micros: Vec<u64>,
+    /// Pointer samples sent.
+    pub pointer_samples: u64,
+    /// Tick callbacks installed.
+    pub tick_installs: u64,
+}
+
+mod imp {
+    use super::*;
+
+    #[derive(Default)]
+    pub struct StavroArea {
+        pub core: RefCell<Option<Core>>,
+        pub texture: RefCell<Option<gdk::MemoryTexture>>,
+        pub stale: Cell<bool>,
+        pub tick: RefCell<Option<gtk::TickCallbackId>>,
+        pub cursor: Cell<(f64, f64)>,
+        pub drag_start: Cell<(f64, f64)>,
+        pub drag_kind: Cell<Option<PointerKind>>,
+        pub zoom_last: Cell<f64>,
+        pub counters: RefCell<AreaCounters>,
+        pub error: RefCell<Option<String>>,
+        pub access: RefCell<access::Nodes>,
+        pub scale_handler: RefCell<Option<(gdk::Surface, glib::SignalHandlerId)>>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for StavroArea {
+        const NAME: &'static str = "StavroArea";
+        type Type = super::StavroArea;
+        type ParentType = gtk::Widget;
+
+        fn class_init(klass: &mut Self::Class) {
+            klass.set_css_name("stavro-area");
+            klass.set_accessible_role(gtk::AccessibleRole::Group);
+        }
+    }
+
+    impl ObjectImpl for StavroArea {
+        fn signals() -> &'static [Signal] {
+            static SIGNALS: OnceLock<Vec<Signal>> = OnceLock::new();
+            // "changed": the controls' state may have changed.
+            SIGNALS.get_or_init(|| vec![Signal::builder("changed").build()])
+        }
+
+        fn constructed(&self) {
+            self.parent_constructed();
+            let area = self.obj();
+            area.set_focusable(true);
+            area.set_can_focus(true);
+            area.set_focus_on_click(true);
+            area.set_hexpand(true);
+            area.set_vexpand(true);
+            area.set_overflow(gtk::Overflow::Hidden);
+            area.update_property(&[
+                gtk::accessible::Property::Label("Drawing area"),
+                gtk::accessible::Property::Description(
+                    "Stavro Graphics page: chart, cards and ink",
+                ),
+            ]);
+            area.install_controllers();
+        }
+
+        fn dispose(&self) {
+            if let Some(id) = self.tick.take() {
+                id.remove();
+            }
+            if let Some((surface, id)) = self.scale_handler.take() {
+                surface.disconnect(id);
+            }
+            self.access.borrow_mut().clear();
+            while let Some(child) = self.obj().first_child() {
+                child.unparent();
+            }
+            self.texture.take();
+            if let Some(core) = self.core.take() {
+                core.dispose();
+            }
+        }
+    }
+
+    impl WidgetImpl for StavroArea {
+        fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
+            match orientation {
+                gtk::Orientation::Horizontal => (320, 1000, -1, -1),
+                _ => (200, 600, -1, -1),
+            }
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+            self.parent_size_allocate(width, height, baseline);
+            let area = self.obj();
+            let scale = area.device_scale();
+            let resized = {
+                let mut core = self.core.borrow_mut();
+                match core.as_mut() {
+                    Some(c) => {
+                        c.set_scale(scale);
+                        c.resize((f64::from(width), f64::from(height)))
+                    }
+                    None => Ok(()),
+                }
+            };
+            if let Err(e) = resized {
+                area.fail(e);
+            }
+            self.stale.set(true);
+            access::sync(&area);
+            access::allocate(&area);
+            area.emit_by_name::<()>("changed", &[]);
+        }
+
+        fn realize(&self) {
+            self.parent_realize();
+            let area = self.obj();
+            if let Some(surface) = area.native().and_then(|n| n.surface()) {
+                let weak = area.downgrade();
+                let id = surface.connect_scale_notify(move |_| {
+                    if let Some(a) = weak.upgrade() {
+                        a.scale_changed();
+                    }
+                });
+                self.scale_handler.replace(Some((surface, id)));
+            }
+        }
+
+        fn unrealize(&self) {
+            if let Some((surface, id)) = self.scale_handler.take() {
+                surface.disconnect(id);
+            }
+            self.parent_unrealize();
+        }
+
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            let area = self.obj();
+            let (w, h) = (f64::from(area.width()), f64::from(area.height()));
+            if w <= 0. || h <= 0. {
+                return;
+            }
+            let redraw = self
+                .core
+                .borrow_mut()
+                .as_mut()
+                .is_some_and(|c| c.take_redraw());
+            if redraw || self.stale.get() || self.texture.borrow().is_none() {
+                area.render();
+            }
+            if let Some(t) = self.texture.borrow().as_ref() {
+                snapshot.append_texture(t, &graphene::Rect::new(0., 0., w as f32, h as f32));
+            }
+            let mut child = area.first_child();
+            while let Some(c) = child {
+                area.snapshot_child(&c, snapshot);
+                child = c.next_sibling();
+            }
+        }
+    }
+}
+
+glib::wrapper! {
+    pub struct StavroArea(ObjectSubclass<imp::StavroArea>)
+        @extends gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl StavroArea {
+    pub fn new() -> Result<Self, String> {
+        let area: Self = glib::Object::new();
+        let core = Core::new((1000., 600.), 1.)?;
+        area.imp().core.replace(Some(core));
+        area.sync_access();
+        Ok(area)
+    }
+
+    /// Run `f` on the engine area (None after disposal).
+    pub fn with_core<R>(&self, f: impl FnOnce(&mut Core) -> R) -> Option<R> {
+        self.imp().core.borrow_mut().as_mut().map(f)
+    }
+
+    pub fn counters(&self) -> AreaCounters {
+        self.imp().counters.borrow().clone()
+    }
+
+    pub fn take_error(&self) -> Option<String> {
+        self.imp().error.take()
+    }
+
+    pub fn controls(&self) -> Option<ControlState> {
+        self.with_core(|c| c.controls())
+    }
+
+    fn fail(&self, e: String) {
+        eprintln!("stavro-graphics-gtk: {e}");
+        self.imp().error.borrow_mut().get_or_insert(e);
+    }
+
+    /// Pixels per logical unit: the surface's fractional scale where GDK
+    /// reports one (GTK 4.12+), else the integer scale factor.
+    pub fn device_scale(&self) -> f64 {
+        self.native()
+            .and_then(|n| n.surface())
+            .map(|s| s.scale())
+            .filter(|s| *s > 0.)
+            .unwrap_or_else(|| f64::from(self.scale_factor()))
+    }
+
+    fn scale_changed(&self) {
+        let scale = self.device_scale();
+        self.with_core(|c| c.set_scale(scale));
+        self.imp().stale.set(true);
+        self.queue_draw();
+    }
+
+    fn render(&self) {
+        let imp = self.imp();
+        let began = Instant::now();
+        let scale = self.device_scale();
+        let made = {
+            let mut core = imp.core.borrow_mut();
+            let Some(core) = core.as_mut() else { return };
+            core.set_scale(scale);
+            core.render_rgba().map(|(px, w, h)| {
+                let bytes = glib::Bytes::from(px);
+                gdk::MemoryTexture::new(
+                    w as i32,
+                    h as i32,
+                    gdk::MemoryFormat::R8g8b8a8,
+                    &bytes,
+                    w as usize * 4,
+                )
+            })
+        };
+        match made {
+            Ok(t) => {
+                imp.texture.replace(Some(t));
+                imp.stale.set(false);
+                let mut c = imp.counters.borrow_mut();
+                c.renders += 1;
+                c.render_micros.push(began.elapsed().as_micros() as u64);
+            }
+            Err(e) => self.fail(e),
+        }
+    }
+
+    /// Act on a reply: repaint, schedule frames, update the controls.
+    pub fn after(&self, reply: Reply) {
+        let _ = reply;
+        let imp = self.imp();
+        let (redraw, frames) = match imp.core.borrow().as_ref() {
+            Some(c) => (true, c.wants_frame()),
+            None => return,
+        };
+        if redraw {
+            imp.stale.set(true);
+            self.queue_draw();
+        }
+        if frames {
+            self.ensure_ticking();
+        }
+        self.sync_access();
+        self.emit_by_name::<()>("changed", &[]);
+    }
+
+    /// Install a tick callback if none is running. It delivers frames while
+    /// the view wants them and removes itself when it stops asking.
+    fn ensure_ticking(&self) {
+        let imp = self.imp();
+        if imp.tick.borrow().is_some() {
+            return;
+        }
+        imp.counters.borrow_mut().tick_installs += 1;
+        let id = self.add_tick_callback(|area, _clock| {
+            let imp = area.imp();
+            imp.counters.borrow_mut().ticks += 1;
+            let more = area
+                .with_core(|c| {
+                    c.frame(now());
+                    c.wants_frame()
+                })
+                .unwrap_or(false);
+            imp.stale.set(true);
+            area.queue_draw();
+            if more {
+                glib::ControlFlow::Continue
+            } else {
+                imp.tick.take();
+                area.sync_access();
+                area.emit_by_name::<()>("changed", &[]);
+                glib::ControlFlow::Break
+            }
+        });
+        imp.tick.replace(Some(id));
+    }
+
+    /// True while a tick callback is installed.
+    pub fn ticking(&self) -> bool {
+        self.imp().tick.borrow().is_some()
+    }
+
+    pub fn command(&self, command: Command) {
+        if let Some(r) = self.with_core(|c| c.command(command, now())) {
+            self.after(r);
+        }
+    }
+
+    pub fn send(&self, event: Event<'_>) -> Reply {
+        let r = self.with_core(|c| c.input(event, now())).unwrap_or_default();
+        self.after(r);
+        r
+    }
+
+    pub fn pointer(&self, sample: PointerSample) -> Reply {
+        self.imp().counters.borrow_mut().pointer_samples += 1;
+        let r = self.with_core(|c| c.pointer(sample, now())).unwrap_or_default();
+        self.after(r);
+        r
+    }
+
+    /// A key the area received while focused. Returns whether it was used.
+    pub fn key(&self, key: &str, m: Modifiers) -> bool {
+        self.imp().counters.borrow_mut().keys += 1;
+        let r = self.with_core(|c| c.key(key, m, now())).unwrap_or_default();
+        self.after(r);
+        r.handled
+    }
+
+    /// Run an accessible node's action (from AT-SPI).
+    pub fn access_action(&self, id: &str) {
+        if let Some(r) = self.with_core(|c| c.access_action(id, now())) {
+            self.after(r);
+        }
+    }
+
+    fn sync_access(&self) {
+        access::sync(self);
+        self.queue_allocate();
+    }
+
+    fn modifiers(state: gdk::ModifierType) -> Modifiers {
+        Modifiers {
+            shift: state.contains(gdk::ModifierType::SHIFT_MASK),
+            alt: state.contains(gdk::ModifierType::ALT_MASK),
+            command: state.contains(gdk::ModifierType::CONTROL_MASK),
+        }
+    }
+
+    fn install_controllers(&self) {
+        // Mouse and touch: the primary button or one finger.
+        let drag = gtk::GestureDrag::new();
+        drag.set_button(gdk::BUTTON_PRIMARY);
+        drag.connect_drag_begin(glib::clone!(
+            #[weak(rename_to = area)]
+            self,
+            move |g, x, y| {
+                let kind = match g.current_event_device().map(|d| d.source()) {
+                    Some(gdk::InputSource::Pen) => {
+                        // The stylus gesture reports pens with their axes.
+                        g.set_state(gtk::EventSequenceState::Denied);
+                        return;
+                    }
+                    Some(gdk::InputSource::Touchscreen) => PointerKind::Touch,
+                    _ => PointerKind::Mouse,
+                };
+                if !area.has_focus() {
+                    area.grab_focus();
+                }
+                let imp = area.imp();
+                imp.drag_start.set((x, y));
+                imp.drag_kind.set(Some(kind));
+                let m = Self::modifiers(g.current_event_state());
+                area.pointer(contact(kind, PointerPhase::Down, Point(x, y)).with_modifiers(m));
+            }
+        ));
+        drag.connect_drag_update(glib::clone!(
+            #[weak(rename_to = area)]
+            self,
+            move |g, dx, dy| {
+                let imp = area.imp();
+                let Some(kind) = imp.drag_kind.get() else { return };
+                let (x, y) = imp.drag_start.get();
+                let m = Self::modifiers(g.current_event_state());
+                area.pointer(
+                    contact(kind, PointerPhase::Move, Point(x + dx, y + dy)).with_modifiers(m),
+                );
+            }
+        ));
+        drag.connect_drag_end(glib::clone!(
+            #[weak(rename_to = area)]
+            self,
+            move |g, dx, dy| {
+                let imp = area.imp();
+                let Some(kind) = imp.drag_kind.take() else { return };
+                let (x, y) = imp.drag_start.get();
+                let m = Self::modifiers(g.current_event_state());
+                area.pointer(
+                    contact(kind, PointerPhase::Up, Point(x + dx, y + dy)).with_modifiers(m),
+                );
+            }
+        ));
+        drag.connect_cancel(glib::clone!(
+            #[weak(rename_to = area)]
+            self,
+            move |_, _| {
+                let imp = area.imp();
+                if let Some(kind) = imp.drag_kind.take() {
+                    let (x, y) = imp.drag_start.get();
+                    area.pointer(contact(kind, PointerPhase::Cancel, Point(x, y)));
+                }
+            }
+        ));
+        self.add_controller(drag.clone());
+
+        // Pen: pressure, tilt, eraser end and the coalesced backlog.
+        let stylus = gtk::GestureStylus::new();
+        let pen = move |g: &gtk::GestureStylus, phase: PointerPhase, x: f64, y: f64| {
+            let mut s =
+                PointerSample::new(PointerId(PEN_ID), PointerKind::Pen, phase, Point(x, y));
+            s.pressure = g.axis(gdk::AxisUse::Pressure);
+            s.tilt = tilt(g.axis(gdk::AxisUse::Xtilt), g.axis(gdk::AxisUse::Ytilt));
+            s.eraser = g
+                .device_tool()
+                .is_some_and(|t| t.tool_type() == gdk::DeviceToolType::Eraser);
+            s
+        };
+        stylus.connect_down(glib::clone!(
+            #[weak(rename_to = area)]
+            self,
+            move |g, x, y| {
+                if !area.has_focus() {
+                    area.grab_focus();
+                }
+                area.pointer(pen(g, PointerPhase::Down, x, y));
+            }
+        ));
+        stylus.connect_motion(glib::clone!(
+            #[weak(rename_to = area)]
+            self,
+            move |g, x, y| {
+                // Older samples first, in order (coalesced by the OS).
+                if let Some(log) = g.backlog() {
+                    let n = log.len();
+                    for tc in log.iter().take(n.saturating_sub(1)) {
+                        let a = tc.axes();
+                        let flags = tc.flags();
+                        let mut s = pen(g, PointerPhase::Move, a[1], a[2]);
+                        if flags.contains(gdk::AxisFlags::PRESSURE) {
+                            s.pressure = Some(a[3]);
+                        }
+                        if flags.contains(gdk::AxisFlags::X) && flags.contains(gdk::AxisFlags::Y) {
+                            area.pointer(s);
+                        }
+                    }
+                }
+                area.pointer(pen(g, PointerPhase::Move, x, y));
+            }
+        ));
+        stylus.connect_up(glib::clone!(
+            #[weak(rename_to = area)]
+            self,
+            move |g, x, y| {
+                area.pointer(pen(g, PointerPhase::Up, x, y));
+            }
+        ));
+        self.add_controller(stylus);
+
+        // Two-finger pinch: the gesture's own fractional factor about its
+        // focal point.
+        let zoom = gtk::GestureZoom::new();
+        zoom.connect_begin(glib::clone!(
+            #[weak(rename_to = area)]
+            self,
+            move |_, _| area.imp().zoom_last.set(1.)
+        ));
+        zoom.connect_scale_changed(glib::clone!(
+            #[weak(rename_to = area)]
+            self,
+            move |g, scale| {
+                let last = area.imp().zoom_last.replace(scale);
+                if last > 0. && scale > 0. && scale != last {
+                    let (x, y) = g.bounding_box_center().unwrap_or(area.imp().cursor.get());
+                    area.send(Event::Zoom {
+                        anchor: Point(x, y),
+                        factor: scale / last,
+                    });
+                }
+            }
+        ));
+        drag.group_with(&zoom);
+        self.add_controller(zoom);
+
+        let motion = gtk::EventControllerMotion::new();
+        motion.connect_motion(glib::clone!(
+            #[weak(rename_to = area)]
+            self,
+            move |_, x, y| area.imp().cursor.set((x, y))
+        ));
+        self.add_controller(motion);
+
+        let scroll = gtk::EventControllerScroll::new(
+            gtk::EventControllerScrollFlags::BOTH_AXES | gtk::EventControllerScrollFlags::KINETIC,
+        );
+        scroll.connect_scroll(glib::clone!(
+            #[weak(rename_to = area)]
+            self,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |c, dx, dy| {
+                let ctrl = c
+                    .current_event_state()
+                    .contains(gdk::ModifierType::CONTROL_MASK);
+                let (x, y) = area.imp().cursor.get();
+                let anchor = Point(x, y);
+                let step = stavro_graphics_demo::interact::SCROLL_STEP;
+                let event = match (c.unit(), ctrl) {
+                    (gdk::ScrollUnit::Wheel, false) => Event::Scroll {
+                        delta: Point(dx * step, dy * step),
+                    },
+                    (gdk::ScrollUnit::Wheel, true) => Event::Zoom {
+                        anchor,
+                        factor: WHEEL_ZOOM_STEP.powf(-dy),
+                    },
+                    (_, false) => Event::Pan {
+                        delta: Point(-dx, -dy),
+                    },
+                    (_, true) => Event::Zoom {
+                        anchor,
+                        factor: WHEEL_ZOOM_STEP.powf(-dy / WHEEL_PAN_LINE),
+                    },
+                };
+                area.send(event);
+                glib::Propagation::Stop
+            }
+        ));
+        scroll.connect_decelerate(glib::clone!(
+            #[weak(rename_to = area)]
+            self,
+            move |_, vx, vy| {
+                area.send(Event::PanEnd {
+                    velocity: Point(-vx, -vy),
+                });
+            }
+        ));
+        self.add_controller(scroll);
+
+        let keys = gtk::EventControllerKey::new();
+        keys.connect_key_pressed(glib::clone!(
+            #[weak(rename_to = area)]
+            self,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |_, keyval, _code, state| {
+                let Some(name) = key_name(keyval) else {
+                    return glib::Propagation::Proceed;
+                };
+                if area.key(&name, Self::modifiers(state)) {
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            }
+        ));
+        self.add_controller(keys);
+
+        let focus = gtk::EventControllerFocus::new();
+        focus.connect_enter(glib::clone!(
+            #[weak(rename_to = area)]
+            self,
+            move |_| {
+                area.with_core(|c| c.focus(true, now()));
+                area.queue_draw();
+            }
+        ));
+        focus.connect_leave(glib::clone!(
+            #[weak(rename_to = area)]
+            self,
+            move |_| {
+                area.imp().drag_kind.take();
+                area.with_core(|c| c.focus(false, now()));
+                area.after(Reply::default());
+            }
+        ));
+        self.add_controller(focus);
+    }
+}
+
+/// The pen's pointer id (the mouse is 0, touches 1 and up).
+const PEN_ID: u64 = 1000;
+
+fn contact(kind: PointerKind, phase: PointerPhase, at: Point) -> PointerSample {
+    let id = if kind == PointerKind::Touch { 1 } else { 0 };
+    PointerSample::new(PointerId(id), kind, phase, at)
+}
+
+/// GDK's X and Y tilt as altitude and azimuth. Wayland reports degrees;
+/// X11 drivers report the axis normalised to -1..1, read as ±90°.
+fn tilt(x: Option<f64>, y: Option<f64>) -> Option<Tilt> {
+    let (x, y) = (x?, y?);
+    let deg = |v: f64| if v.abs() <= 1. { v * 90. } else { v };
+    let (tx, ty) = (deg(x).to_radians().tan(), deg(y).to_radians().tan());
+    let r = tx.hypot(ty);
+    Some(Tilt {
+        altitude: if r == 0. {
+            std::f64::consts::FRAC_PI_2
+        } else {
+            (1. / r).atan()
+        },
+        azimuth: ty.atan2(tx).rem_euclid(std::f64::consts::TAU),
+    })
+}
+
+/// The portable name of a GDK key, as the other hosts send it.
+pub fn key_name(keyval: gdk::Key) -> Option<String> {
+    use gdk::Key as K;
+    let named = match keyval {
+        K::Up | K::KP_Up => "ArrowUp",
+        K::Down | K::KP_Down => "ArrowDown",
+        K::Left | K::KP_Left => "ArrowLeft",
+        K::Right | K::KP_Right => "ArrowRight",
+        K::Home | K::KP_Home => "Home",
+        K::End | K::KP_End => "End",
+        K::BackSpace => "Backspace",
+        K::Delete | K::KP_Delete => "Delete",
+        K::Return | K::KP_Enter | K::ISO_Enter => "Enter",
+        K::Escape => "Escape",
+        K::space => " ",
+        _ => {
+            let c = keyval.to_unicode().filter(|c| !c.is_control())?;
+            return Some(c.to_string());
+        }
+    };
+    Some(named.to_owned())
+}

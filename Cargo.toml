@@ -6,7 +6,7 @@ publish = false
 
 [workspace]
 resolver = "2"
-members = ["demo", "skia", "ffi", "ffi/uniffi-bindgen", "web"]
+members = ["demo", "skia", "ffi", "ffi/uniffi-bindgen", "web", "gtk"]
 default-members = [".", "demo", "skia", "ffi"]
 
 [dependencies]
