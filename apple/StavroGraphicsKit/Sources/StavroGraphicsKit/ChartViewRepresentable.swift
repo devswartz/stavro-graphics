@@ -14,6 +14,11 @@ public final class ChartModel: ObservableObject {
     @Published public private(set) var smoothing = false
     @Published public private(set) var canUndo = false
     @Published public private(set) var canRedo = false
+    /// M11: the shown card (`ControlState.card`) and whether Previous and
+    /// Next are enabled, for the toolbar's navigation.
+    @Published public private(set) var card = ""
+    @Published public private(set) var canPrevious = false
+    @Published public private(set) var canNext = false
     public let palette = penPalette()
     public let widths = penWidths()
 
@@ -26,7 +31,11 @@ public final class ChartModel: ObservableObject {
         }
         // Set before the view exists; ChartUIView chains its own handler.
         controller?.onInkChanged = { [weak self] in self?.refreshInk() }
+        // Keys, gestures and animations change the zoom and the card too:
+        // re-read once per run-loop turn after the view is asked to draw.
+        controller?.onNeedsDisplay = { [weak self] in self?.scheduleRefresh() }
         refreshInk()
+        refresh()
     }
 
     public func setTool(_ t: InkTool) { controller?.control(.tool(tool: t)) }
@@ -81,8 +90,35 @@ public final class ChartModel: ObservableObject {
         }
     }
 
+    /// Run a catalog command (as a menu item or key would).
+    public func run(_ id: String) {
+        controller?.command(id)
+        refresh()
+    }
+
+    private var refreshScheduled = false
+
+    private func scheduleRefresh() {
+        guard !refreshScheduled else { return }
+        refreshScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            refreshScheduled = false
+            refresh()
+        }
+    }
+
+    /// Publish only what changed (a set publishes even when equal).
     public func refresh() {
-        if let z = controller?.state()?.zoom { zoomPercent = Int((z * 100).rounded()) }
+        guard let controller else { return }
+        let z = controller.zoomPercent
+        if z != zoomPercent { zoomPercent = z }
+        guard let s = controller.controls() else { return }
+        if s.card != card { card = s.card }
+        let previous = s.command("navigate.previous")?.enabled ?? false
+        let next = s.command("navigate.next")?.enabled ?? false
+        if previous != canPrevious { canPrevious = previous }
+        if next != canNext { canNext = next }
     }
 }
 

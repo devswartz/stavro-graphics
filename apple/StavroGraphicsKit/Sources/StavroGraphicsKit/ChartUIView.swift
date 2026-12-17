@@ -91,7 +91,9 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
             view.displayScaleChanged()
         }
 
+        let previousDisplay = controller.onNeedsDisplay
         controller.onNeedsDisplay = { [weak self] in
+            previousDisplay()
             guard let self else { return }
             layer.setNeedsDisplay()
             accessibility.invalidate()

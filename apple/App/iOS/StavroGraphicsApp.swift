@@ -5,6 +5,10 @@
 // + - 0, A toggles Letter/A4, Escape closes). The toolbar's Print button
 // hands the page PDF to UIPrintInteractionController (printed at actual
 // size: the PDF's MediaBox is the paper) and Export Page saves that PDF.
+//
+// M11: the toolbar adds Previous / card menu / Next and a zoom readout
+// (tap for actual size), all from the command catalog; a hardware keyboard
+// gets the catalog's UIKeyCommands from ChartUIView.
 
 import StavroGraphicsKit
 import SwiftUI
@@ -36,10 +40,15 @@ struct ContentView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarLeading) {
+                        NavigationControls(model: model)
                         InkControls(model: model)
                     }
                     ToolbarItemGroup(placement: .primaryAction) {
                         Button { model.zoomOut() } label: { Label("Zoom Out", systemImage: "minus.magnifyingglass") }
+                        Button { model.run("view.zoom-actual") } label: {
+                            Text("\(model.zoomPercent)%").monospacedDigit()
+                        }
+                        .accessibilityLabel("Zoom \(model.zoomPercent)%, Actual Size")
                         Button { model.toggleZoom() } label: { Label("Zoom (Z)", systemImage: "1.magnifyingglass") }
                         Button { model.zoomIn() } label: { Label("Zoom In", systemImage: "plus.magnifyingglass") }
                         Button {
@@ -86,6 +95,31 @@ func printPage(_ data: Data, paper: String) {
     controller.printInfo = info
     controller.printingItem = data
     controller.present(animated: true)
+}
+
+/// M11: Previous, a menu of the cards (from the command catalog) and Next.
+struct NavigationControls: View {
+    @ObservedObject var model: ChartModel
+
+    var body: some View {
+        Button { model.run("navigate.previous") } label: { Label("Previous Card", systemImage: "chevron.left") }
+            .disabled(!model.canPrevious)
+        Menu {
+            ForEach(Catalog.cards, id: \.id) { c in
+                Button { model.run(c.id) } label: {
+                    if Catalog.cardCommand(model.card) == c.id {
+                        Label(c.label, systemImage: "checkmark")
+                    } else {
+                        Text(c.label)
+                    }
+                }
+            }
+        } label: {
+            Label(Catalog.info(Catalog.cardCommand(model.card))?.label ?? "Cards", systemImage: "rectangle.stack")
+        }
+        Button { model.run("navigate.next") } label: { Label("Next Card", systemImage: "chevron.right") }
+            .disabled(!model.canNext)
+    }
 }
 
 /// Native ink controls: tool, colour, width, smoothing, undo, redo, clear.
