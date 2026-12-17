@@ -17,3 +17,19 @@ export interface Graphics {
   sg_length(id: number): number;
 }
 export function loadGraphics(url?: URL): Promise<Graphics>;
+
+export type SurfaceFormat = "rgba" | "pdf" | "png";
+export interface Brush { readonly rgba: number }
+export interface TextStyle { readonly font:number; readonly size:number; readonly brush:Brush }
+export class Painter {
+  constructor(sdk:Graphics, context:number, width:number, height:number);
+  rect(x:number,y:number,w:number,h:number,brush:Brush):void;
+  moveTo(x:number,y:number):void;
+  lineTo(x:number,y:number):void;
+  cubicTo(ax:number,ay:number,bx:number,by:number,x:number,y:number):void;
+  stroke(width:number,brush:Brush):void;
+  text(x:number,baseline:number,style:TextStyle,value:string):void;
+  finish(format:SurfaceFormat):Uint8Array;
+  cancel():void;
+}
+export function registerFont(sdk:Graphics,id:number,bytes:Uint8Array):number;

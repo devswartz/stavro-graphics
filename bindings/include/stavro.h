@@ -26,3 +26,42 @@ uint32_t sg_length(SGContext id);
 }
 #endif
 #endif
+
+#ifndef STAVRO_PAINTER_H
+#define STAVRO_PAINTER_H
+#include <string.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+typedef enum SGFormat { SG_RGBA=0, SG_PDF=1, SG_PNG=2 } SGFormat;
+typedef struct SGBrush { uint32_t rgba; } SGBrush;
+typedef struct SGStyle { uint32_t font; double size; SGBrush brush; } SGStyle;
+int32_t sg_begin(SGContext,uint32_t width,uint32_t height);
+int32_t sg_cancel(SGContext);
+int32_t sg_rect(SGContext,double x,double y,double w,double h,uint32_t rgba);
+int32_t sg_move_to(SGContext,double x,double y);
+int32_t sg_line_to(SGContext,double x,double y);
+int32_t sg_cubic_to(SGContext,double ax,double ay,double bx,double by,double x,double y);
+int32_t sg_stroke(SGContext,double width,uint32_t rgba);
+int32_t sg_label(SGContext,double x,double baseline,uint32_t font,double size,uint32_t rgba);
+int32_t sg_finish(SGContext,uint32_t format);
+
+static inline int32_t sg_upload(SGContext id,const void *data,size_t count){
+    if(!data || !count || count>33554432u)return -2;
+    uint8_t *dest=sg_input(id,(uint32_t)count);
+    if(!dest)return -1;
+    memcpy(dest,data,count);
+    return 0;
+}
+static inline uint32_t sg_register_font(SGContext id,const void *data,size_t count){
+    return sg_upload(id,data,count)==0?sg_font(id):0;
+}
+static inline int32_t sg_draw_text(SGContext id,double x,double baseline,SGStyle style,const char *utf8){
+    if(!utf8)return -2;
+    int32_t rc=sg_upload(id,utf8,strlen(utf8));
+    return rc?rc:sg_label(id,x,baseline,style.font,style.size,style.brush.rgba);
+}
+#ifdef __cplusplus
+}
+#endif
+#endif

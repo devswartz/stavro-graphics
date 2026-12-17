@@ -22,3 +22,53 @@ public final class GraphicsContext {
     }
     deinit { _ = sg_destroy(handle) }
 }
+
+public enum SurfaceFormat: UInt32 { case rgba, pdf, png }
+public struct Brush {
+    public let rgba: UInt32
+    public init(_ rgba: UInt32) { self.rgba = rgba }
+}
+public struct TextStyle {
+    public let font: UInt32
+    public let size: Double
+    public let brush: Brush
+    public init(font: UInt32, size: Double, brush: Brush) {
+        self.font = font
+        self.size = size
+        self.brush = brush
+    }
+}
+public struct DrawingError: Error { public let code: Int32 }
+private func checked(_ code: Int32) throws {
+    if code != 0 { throw DrawingError(code: code) }
+}
+public final class Painter {
+    private let context: GraphicsContext
+    private var id: SGContext = 0
+    public init(_ context: GraphicsContext, width: UInt32, height: UInt32) throws {
+        self.context = context
+        try checked(sg_begin(context.handle,width,height))
+        id = context.handle
+    }
+    deinit { if id != 0 { _ = sg_cancel(id) } }
+    public func rect(_ x: Double,_ y: Double,_ w: Double,_ h: Double,_ brush: Brush) throws {
+        try checked(sg_rect(id,x,y,w,h,brush.rgba))
+    }
+    public func moveTo(_ x: Double,_ y: Double) throws { try checked(sg_move_to(id,x,y)) }
+    public func lineTo(_ x: Double,_ y: Double) throws { try checked(sg_line_to(id,x,y)) }
+    public func cubicTo(_ a: Double,_ b: Double,_ c: Double,_ d: Double,_ x: Double,_ y: Double) throws {
+        try checked(sg_cubic_to(id,a,b,c,d,x,y))
+    }
+    public func stroke(_ width: Double,_ brush: Brush) throws { try checked(sg_stroke(id,width,brush.rgba)) }
+    public func text(_ x: Double,_ y: Double,_ style: TextStyle,_ value: String) throws {
+        let data = Array(value.utf8)
+        try data.withUnsafeBytes { try checked(sg_upload(id,$0.baseAddress,$0.count)) }
+        try checked(sg_label(id,x,y,style.font,style.size,style.brush.rgba))
+    }
+    public func finish(_ format: SurfaceFormat) throws -> [UInt8] {
+        let handle = id
+        id = 0
+        try checked(sg_finish(handle,format.rawValue))
+        return Array(UnsafeBufferPointer(start:sg_output(handle),count:Int(sg_length(handle))))
+    }
+}

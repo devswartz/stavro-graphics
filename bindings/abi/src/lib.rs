@@ -6,10 +6,13 @@ use std::{
     ptr,
     sync::atomic::{AtomicU32, Ordering},
 };
+mod painter;
+pub use painter::*;
 const ABI: u32 = 1;
 static NEXT: AtomicU32 = AtomicU32::new(1);
 #[derive(Default)]
 struct Context {
+    pass: Option<painter::Pass>,
     text: stavro_drawing::text::Layout,
     nodes: stavro_drawing::nodes::Nodes,
     tracks: [stavro_drawing::animation::Track; 16],
@@ -97,32 +100,35 @@ pub extern "C" fn sg_render(id: u32, width: u32, height: u32, format: u32) -> i3
                 })
             })
             .collect();
-        // Keep slot updates transactional if encoding fails.
-        let mut staged = ctx.layers.clone();
-        match staged.render(
-            &ops,
-            &ctx.fonts,
-            width as usize,
-            height as usize,
-            format == 1,
-        ) {
-            Ok(data) => {
-                ctx.output = if format == 2 {
-                    let Ok(bytes) = encode_png(width, height, &data) else {
-                        return -2;
-                    };
-                    bytes
-                } else {
-                    data
-                };
-                ctx.layers = staged;
-                0
-            }
-            Err(Error::Invalid) => -2,
-            Err(Error::Font) => -3,
-            Err(Error::MissingGlyph) => -4,
-        }
+        render_ops(ctx, &ops, width, height, format)
     })
+}
+fn render_ops(ctx: &mut Context, ops: &[Command], width: u32, height: u32, format: u32) -> i32 {
+    // Keep slot updates transactional if encoding fails.
+    let mut staged = ctx.layers.clone();
+    match staged.render(
+        ops,
+        &ctx.fonts,
+        width as usize,
+        height as usize,
+        format == 1,
+    ) {
+        Ok(data) => {
+            ctx.output = if format == 2 {
+                let Ok(bytes) = encode_png(width, height, &data) else {
+                    return -2;
+                };
+                bytes
+            } else {
+                data
+            };
+            ctx.layers = staged;
+            0
+        }
+        Err(Error::Invalid) => -2,
+        Err(Error::Font) => -3,
+        Err(Error::MissingGlyph) => -4,
+    }
 }
 #[no_mangle]
 pub extern "C" fn sg_output(id: u32) -> *const u8 {

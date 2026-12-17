@@ -1,8 +1,36 @@
+# Painter quick start · 0.1.0-dev.1.95
+
+ABI 1 remains additive. M0–M9 callers can continue using their existing entry points and command batches. For new views, use a single Painter per pass. Require this package or a compatible successor before importing its new symbols. The C header, C++ header, Swift binding and JS module with TypeScript declarations ship beside the binary. The package checks the M9 declaration prefixes against commit 68e6fd96. Breaking signature, layout, ownership or semantic changes require a new ABI, side-by-side migration instructions and old-consumer tests before release.
+
+## Drawing a view
+
+| Purpose | C | C++ | Swift | TypeScript |
+|---|---|---|---|---|
+| Own a context | sg_create(1) | stavro::Context | GraphicsContext() | loadGraphics then sg_create(1) |
+| Start a surface | sg_begin | stavro::Painter | Painter | new Painter |
+| Solid color | SGBrush | Brush | Brush | Brush |
+| Fill rectangle | sg_rect | rect | rect | rect |
+| Path | sg_move_to, sg_line_to, sg_cubic_to | moveTo, lineTo, cubicTo | moveTo, lineTo, cubicTo | moveTo, lineTo, cubicTo |
+| Paint path | sg_stroke | stroke | stroke | stroke |
+| Shaped text | sg_draw_text + SGStyle | text + TextStyle | text + TextStyle | text + TextStyle |
+| Render | sg_finish | finish | finish | finish |
+| Abandon | sg_cancel | destructor | deinit | cancel in finally |
+
+Create and use each context on one thread. Register a trusted font once with sg_register_font (C, C++, Swift) or registerFont (JS), passing caller-owned bytes. Check for zero in native code. Keep the context alive through the pass. Avoid mixing raw input/render calls or overlapping painters on a context. C++ borrows the context. Swift retains it. C and JS owners cancel pending work and destroy the context exactly once using sg_destroy. Stop timers and detach callbacks first. A host may draw on every tick or wake only on input, invalidation or animation deadlines. It owns hit testing, the clock, presentation and file writes. The SDK neither waits for input nor schedules a frame.
+
+Use integer surface dimensions 1–4096. Coordinates start at the upper left with y down. Supply finite drawing units within ±8192, rounded to 1/64. One unit is one pixel in RGBA and PNG, one point on the required 612 × 792 Letter PDF. Double the coordinates, sizes and surface dimensions for a 144 dpi Letter PNG. Brush colors are 0xRRGGBBAA. Start a path with moveTo, add lines or cubic curves (two controls then endpoint), then stroke with positive width and solid brush, round caps and joins. End the path before rectangles, text or finish. Each text call shapes one UTF-8 run at a left origin and baseline, 1–256 unit em size. Supply separate styles per run. Use the paragraph interface below for cross-run shaping, wrapping and caret placement.
+
+C takes a context first. sg_rect and sg_stroke take the brush rgba field last. sg_draw_text accepts x, baseline, style and a NUL-terminated UTF-8 string. It uploads the bytes and calls sg_label with x, baseline, font, em size and color. sg_upload copies external data to sg_input. No retained caller pointers. Use SG_RGBA, SG_PDF or SG_PNG at finish. Copy sg_output and sg_length before another render or destruction. Other bindings return owned bytes. C returns zero on success, −1 for invalid context or thread, −2 for invalid state, size, input or capacity, −3 for font errors and −4 for missing glyphs. Other painters throw. A rejected edit leaves the pass intact. Finish consumes it even on validation failure. Reuse the context for a new pass. The existing 8192-command limit applies after expansion. Detailed renderer limits follow.
+
+## ABI 1 inventory
+
+M0 uses sg_abi, sg_version, sg_commit, sg_create, sg_destroy, sg_input, sg_font, sg_advance, sg_render, sg_output and sg_length. M1 adds ink commands. M2 adds sg_animate and M3 sg_view. M4 and M5 add vector, layer and image commands. M5.5 keeps scheduling in hosts. M6 adds sg_node, M7 textured triangles, M8 sg_text and shaped glyphs, M9 RGB images and PNG. M9.5 adds the nine exported drawing functions described above. C helpers sg_register_font, sg_upload and sg_draw_text are inline. All earlier opcodes retain their original units and semantics.
+
 # Candidate interface 1
 
 Use one context per host and share the opaque integer ID with the Lab core on the creating thread. Match sg_abi, sg_version and sg_commit before drawing. The identity strings are immutable, NUL terminated and valid while loaded. sg_create(1) returns a nonzero ID. Destroy exactly once. No callbacks or retained user pointers. Stop scheduling on teardown. Drop a pending batch to cancel before rendering.
 
-sg_input(id,n) reserves n writable bytes, maximum 32 MiB. Check for null, fill exactly those bytes and relinquish the pointer before any further SDK call. Call sg_font to copy the supplied TTF or OTF and get its context-local nonzero ID. Zero means invalid font, invalid context or exhausted capacity. sg_advance takes a Unicode scalar and em size and returns horizontal advance in 64ths of a point. Negative means invalid handle or font input. Simple scalar placement only. Complex shaping remains future work.
+sg_input(id,n) reserves n writable bytes, maximum 32 MiB. Check for null, fill exactly those bytes and relinquish the pointer before any further SDK call. Call sg_font to copy the supplied TTF or OTF and get its context-local nonzero ID. Zero means invalid font, invalid context or exhausted capacity. sg_advance takes a Unicode scalar and em size and returns horizontal advance in 64ths of a point. Negative means invalid handle or font input. Simple scalar placement only. Use the paragraph interface for complex shaping.
 
 Upload up to 8192 commands as little-endian groups of eight 32-bit words. Coordinates are signed. Sizes are unsigned. All dimensions except destination dimensions are expressed in 64ths of a point, with positive y down. RGBA uses red in the high byte. Each batch starts on opaque white.
 
