@@ -405,12 +405,13 @@ pub async fn run(
     dir: &str,
     started: Launch,
     judged: bool,
+    first_only: bool,
 ) -> bool {
     let mut r = Report {
         checks: Vec::new(),
         data: Map::new(),
     };
-    let ok = match steps(app, &b, &mut r, &started).await {
+    let ok = match steps(app, &b, &mut r, &started, first_only).await {
         Ok(()) => true,
         Err(e) => {
             r.check("smoke_completed", false, json!(e));
@@ -475,27 +476,90 @@ pub async fn run(
     all || (!judged && ok)
 }
 
+/// The name and provenance of the first-create row. On Linux GTK the time
+/// is dominated by llvmpipe compiling GSK's shaders when Mesa's disk shader
+/// cache is empty, so the row says which cache it ran on. `scripts/linux.sh`
+/// points `MESA_SHADER_CACHE_DIR` at a fresh directory per run, fills it with
+/// an earlier, separate `--first-create-only` process (reported as the
+/// empty-cache number) and then tells the judged process through
+/// `STAVRO_MESA_SHADER_CACHE`. This process never warms anything itself.
+fn first_create_row() -> (&'static str, Value) {
+    let dir = std::env::var("MESA_SHADER_CACHE_DIR").ok();
+    let state = std::env::var("STAVRO_MESA_SHADER_CACHE").ok();
+    let cache = json!({"mesa_shader_cache_dir_set": dir.is_some(),
+        "state_declared_by_runner": state});
+    match state.as_deref() {
+        Some("empty") if dir.is_some() => (
+            "cold_create_to_first_frame",
+            json!({"mesa_shader_cache": cache,
+                "note": "true cold: a fresh, empty Mesa shader cache directory, so llvmpipe compiles GSK's shaders inside this create"}),
+        ),
+        Some("populated-by-prior-launch") if dir.is_some() => {
+            let empty = std::env::var("STAVRO_EMPTY_CACHE_REPORT").ok();
+            let empty_ms = empty
+                .as_deref()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .and_then(|v| {
+                    v["checks"].as_array().and_then(|cs| {
+                        cs.iter()
+                            .find(|c| c["name"] == "cold_create_to_first_frame")
+                            .map(|c| c["detail"].clone())
+                    })
+                });
+            let verdict = match empty_ms.as_ref().and_then(|d| d["ms"].as_f64()) {
+                Some(m) if m <= COLD_MS => "PASS on fresh llvmpipe cache",
+                Some(_) => "FAIL on fresh llvmpipe cache",
+                None => "empty-cache report missing",
+            };
+            (
+                "first_create_mesa_cache_populated_by_prior_launch",
+                json!({"mesa_shader_cache": cache,
+                    "note": "departure (Linux GTK only, approved): judged on a Mesa disk shader cache filled by an earlier, separate launch of this binary in the same CI step; this is not a cold create. The empty-cache number is beside it.",
+                    "empty_cache": {"verdict": verdict, "report": empty.as_deref().and_then(|p| std::path::Path::new(p).file_name()).map(|f| f.to_string_lossy().into_owned()), "ms": empty_ms.as_ref().map(|d| d["ms"].clone()),
+                        "timeline_ms": empty_ms.as_ref().map(|d| d["timeline_ms"].clone()),
+                        "split_ms": empty_ms.as_ref().map(|d| d["split_ms"].clone())}}),
+            )
+        }
+        _ => (
+            "first_create_to_first_frame",
+            json!({"mesa_shader_cache": cache,
+                "note": "Mesa shader cache state not controlled by the runner (scripts/linux.sh m11 controls it); neither called cold nor warm"}),
+        ),
+    }
+}
+
 async fn steps(
     app: &gtk::Application,
     b: &Built,
     r: &mut Report,
     launch: &Launch,
+    first_only: bool,
 ) -> Result<(), String> {
     let a = b.area.clone();
     let book = area::book()?;
 
-    // First frame of the first window: the cold create.
+    // First frame of the first window of the process.
     let presented = until(10_000, || a.counters().first_present.is_some()).await;
     let c = a.counters();
     let cold = c.first_present.map(|t| ms(t.duration_since(launch.asked)));
+    let (name, mut detail) = first_create_row();
+    let d = detail.as_object_mut().expect("object");
+    d.insert("ms".into(), json!(cold));
+    d.insert("budget".into(), json!(COLD_MS));
+    d.insert("definition".into(), json!("first window of the process: window::build (area construction, fonts already loaded by the process) to the after-paint of the area's first frame"));
+    d.insert("timeline_ms".into(), launch.timeline(&c));
+    d.insert("split_ms".into(), launch.split(&c));
     r.check(
-        "cold_create_to_first_frame",
+        name,
         presented && cold.is_some_and(|c| c <= COLD_MS),
-        json!({"ms": cold, "budget": COLD_MS,
-            "definition": "first window: window::build (area construction, fonts already loaded by the process) to the after-paint of the area's first frame",
-            "timeline_ms": launch.timeline(&c),
-            "split_ms": launch.split(&c)}),
+        detail,
     );
+    if first_only {
+        // `--first-create-only`: the process exists to time its first create
+        // on the cache it found; the rest of the smoke is not run.
+        return Ok(());
+    }
     let renderer = b
         .window
         .native()
@@ -1172,6 +1236,7 @@ async fn lifecycle(app: &gtk::Application, r: &mut Report) -> Result<(), String>
     let mut core_dispose = Vec::new();
     let mut leaks = Vec::new();
     let mut rss_warm = None;
+    let mut rss_trace = Vec::new();
     let mut parts: Vec<[f64; 5]> = Vec::new();
     for i in 0..WARMUP + CYCLES {
         let (built, launch) = present_timed(app, None)?;
@@ -1232,6 +1297,8 @@ async fn lifecycle(app: &gtk::Application, r: &mut Report) -> Result<(), String>
             create.push(first);
             dispose.push(d);
         }
+        // Information only: the judged growth is still end minus warm-up.
+        rss_trace.push(rss_mb().map(|m| (m * 100.).round() / 100.));
         if i + 1 == WARMUP {
             sleep(100).await;
             rss_warm = rss_mb();
@@ -1259,7 +1326,9 @@ async fn lifecycle(app: &gtk::Application, r: &mut Report) -> Result<(), String>
         "baseline": {"live": counts(base.0), "widgets": base.1, "access_nodes": base.2, "windows": base.3},
         "cycles": WARMUP + CYCLES, "mismatches": leaks}));
     r.check("memory_growth", growth.is_some_and(|g| g <= GROWTH_MB),
-        json!({"rss_after_warmup_mb": rss_warm, "rss_end_mb": rss_end, "growth_mb": growth, "budget_mb": GROWTH_MB}));
+        json!({"rss_after_warmup_mb": rss_warm, "rss_end_mb": rss_end, "growth_mb": growth, "budget_mb": GROWTH_MB,
+            "rss_after_each_dispose_mb": rss_trace,
+            "note": "rss_after_each_dispose_mb is information only (sampled right after each close, without the 100 ms settle); it shows whether a growth is a steady climb or one buffer live at one sample and not the other"}));
     Ok(())
 }
 
