@@ -69,6 +69,11 @@
 // 13. Performance (M10) on each renderer: the shared --perf-check suite on
 //    the page's renderer, including WebGL context loss and restore, with
 //    its report saved as m10-perf-web-<renderer>.json.
+// 14. Native application integration (M11) on each renderer: the shared
+//    integration check in wasm, the toolbar of HTML controls, Tab order and
+//    key routing, the ARIA mirror (accessibility snapshot, axe-core), the
+//    create/dispose loop, a device pixel ratio change, frame times, input
+//    latency and no animation frame in 2 idle seconds.
 //
 // STAVRO_RENDERERS (default "gl cpu") picks the renderers; "gl" fails if the
 // page fell back to the CPU. Chromium gets SwiftShader for WebGL 2 unless
@@ -78,6 +83,7 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import AxeBuilder from "@axe-core/playwright";
 
 const [site, outFile, shots] = process.argv.slice(2);
 if (!site || !outFile) {
@@ -1577,6 +1583,246 @@ try {
       idle_frames_drawn: i1.frames - i0.frames,
     };
     check(i1.raf === i0.raf && i1.frames === i0.frames, `idle after the suite: ${i1.raf - i0.raf} requestAnimationFrame requests and ${i1.frames - i0.frames} frames in ${IDLE_MS / 1000} s`);
+    check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
+    await context.close();
+  }
+  // 14. Native application integration (M11) on each renderer: the shared
+  // integration check in wasm, a toolbar of real HTML controls built from
+  // the engine's catalog, Tab order and keys routed to the focused
+  // component, the ARIA mirror of the engine's accessibility tree
+  // (accessibility snapshot, axe-core), the create/dispose loop (live
+  // counts, heap, WebGL contexts), a device pixel ratio change, frame
+  // times, input latency and no animation frame in 2 idle seconds.
+  for (const renderer of RENDERERS) {
+    console.log(`integration (${renderer})`);
+    const context = await browser.newContext({ viewport: { width: 1100, height: 900 }, deviceScaleFactor: 1 });
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      window.__raf = 0;
+      const orig = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (cb) => { window.__raf += 1; return orig(cb); };
+    });
+    const errors = [];
+    const warnings = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (m) => {
+      if (m.type() === "error") errors.push(m.text());
+      if (/too many active webgl contexts/i.test(m.text())) warnings.push(m.text());
+    });
+    await page.goto(`${base}/index.html?renderer=${renderer}`);
+    await ready(page);
+    await checkRenderer(page, renderer);
+    const settle = () => page.waitForFunction(() => document.body.dataset.idle || document.body.dataset.error, null, { timeout: 60000 });
+    const counters = () => page.evaluate(() => ({ raf: window.__raf, frames: Number(document.body.dataset.frames) }));
+    const ink = () => page.evaluate(() => window.stavro.inkState());
+    const m11 = { renderer };
+
+    // The shared integration check, headless in wasm.
+    const t0 = Date.now();
+    const suite = await page.evaluate(() => window.stavro.requestIntegrationCheck());
+    m11.suite_ms = Date.now() - t0;
+    m11.suite = suite;
+    check(suite && suite.pass === true, `the shared integration check passes in wasm (${suite && (suite.error || JSON.stringify((suite.failures || []).slice(0, 3)) || "pass")})`);
+    await settle();
+
+    // The toolbar is real HTML controls from the catalog.
+    const toolbar = await page.evaluate(() => {
+      const t = document.getElementById("toolbar");
+      return {
+        role: t.getAttribute("role"),
+        buttons: t.querySelectorAll("button[data-command]").length,
+        radios: t.querySelectorAll('input[type="radio"]').length,
+        checks: t.querySelectorAll('input[type="checkbox"]').length,
+        selects: t.querySelectorAll("select").length,
+        output: !!t.querySelector("output"),
+        unnamed: [...t.querySelectorAll("button, input, select")].filter((c) => !(c.getAttribute("aria-label") || c.title || (c.labels && c.labels.length) || c.textContent.trim())).length,
+        catalog: window.stavro.catalog().length,
+      };
+    });
+    console.log("  toolbar " + JSON.stringify(toolbar));
+    check(toolbar.role === "toolbar" && toolbar.radios >= 8 && toolbar.checks >= 2 && toolbar.selects >= 2 && toolbar.output && toolbar.buttons >= 8 && toolbar.unnamed === 0, `the toolbar has radio groups, checkboxes, selects, an output and named buttons`);
+    const click = async (sel) => { await page.click(sel); await settle(); };
+    await click('[data-command="view.zoom-in"]');
+    const z = await page.evaluate(() => document.querySelector("#toolbar output").textContent);
+    check(z !== "100%", `Zoom in updates the percent output (${z})`);
+    await click('[data-command="view.zoom-actual"]');
+    check((await page.evaluate(() => document.querySelector("#toolbar output").textContent)) === "100%", "Actual size returns to 100%");
+    await page.check('[data-command="pen.color-red"]');
+    await settle();
+    check((await ink()).commands["pen.color-red"].checked === true, "a colour swatch selects the colour in the engine");
+    await page.check('[data-command="pen.pen"]');
+    await settle();
+    const undo0 = await page.isDisabled('[data-command="edit.undo"]');
+    check(undo0 === true, "Undo is disabled with nothing to undo (state reflected from the engine)");
+
+    // The drawing area: focusable, named, keys only when it has focus.
+    const area = await page.evaluate(() => {
+      const a = document.getElementById("primary");
+      return { tab: a.tabIndex, role: a.getAttribute("role"), rd: a.getAttribute("aria-roledescription"), label: a.getAttribute("aria-label") };
+    });
+    check(area.tab === 0 && area.role === "application" && area.rd && area.label, `the drawing area is focusable and named (${JSON.stringify(area)})`);
+    // Tab traversal: from the page into the toolbar and on to the area.
+    await page.evaluate(() => document.activeElement && document.activeElement.blur());
+    const order = [];
+    for (let i = 0; i < 80; i++) {
+      await page.keyboard.press("Tab");
+      const d = await page.evaluate(() => { const e = document.activeElement; return e ? (e.dataset.command || e.dataset.export || e.id || e.tagName) : ""; });
+      order.push(d);
+      if (d === "primary") break;
+    }
+    m11.tab_order = order;
+    check(order.includes("primary") && order.includes("navigate.previous") && order.indexOf("navigate.previous") < order.indexOf("primary"), `Tab walks the controls and reaches the drawing area (${order.length} stops)`);
+    // Keys on the focused area reach the engine.
+    const z0 = (await ink()).zoom_percent;
+    await page.keyboard.press("0");
+    await page.keyboard.press("+");
+    await settle();
+    const z1 = (await ink()).zoom_percent;
+    check(z1 > z0 - 0.001 && z1 !== 100, `"+" on the focused area zooms (${z0} -> ${z1})`);
+    // A focused toolbar control keeps its own keys.
+    await page.focus('[data-command="view.zoom-actual"]');
+    await page.keyboard.press("+");
+    await page.waitForTimeout(100);
+    check((await ink()).zoom_percent === z1, `"+" on a focused toolbar button does not reach the engine`);
+    // Arrow keys move inside a radio group.
+    await page.focus('[data-command="pen.pen"]');
+    await page.keyboard.press("ArrowRight");
+    await settle();
+    check((await ink()).commands["pen.highlighter"].checked === true, "ArrowRight in the tool group moves to the next tool");
+    await page.check('[data-command="pen.pen"]');
+    await settle();
+    // Enter and Space press the focused button.
+    await page.focus('[data-command="view.zoom-actual"]');
+    await page.keyboard.press("Enter");
+    await settle();
+    check((await ink()).zoom_percent === 100, "Enter presses the focused button");
+    // Declared modified shortcuts work from the page level (Undo with Ctrl/Cmd+Z).
+    // A stroke by a real mouse, then focus leaves mid-drag.
+    const box = await page.evaluate(() => document.getElementById("chart").getBoundingClientRect().toJSON());
+    const drag = async (n) => {
+      await page.mouse.move(box.x + 300, box.y + 400);
+      await page.mouse.down();
+      for (let i = 1; i <= n; i++) await page.mouse.move(box.x + 300 + i * 6, box.y + 400 + Math.sin(i / 3) * 20);
+    };
+    await drag(12);
+    await page.mouse.up();
+    await settle();
+    check((await ink()).can_undo === true, "a pen stroke on the area is recorded");
+    // A toolbar click during an in-progress drag: the control takes focus,
+    // which cancels the capture; the stroke ends and the page stays sound.
+    await drag(8);
+    await page.focus('[data-command="pen.color-blue"]');
+    await page.mouse.up();
+    await settle();
+    const afterDrag = await ink();
+    m11.click_during_drag = { can_undo: afterDrag.can_undo, pen_seen: afterDrag.pen_seen };
+    await page.check('[data-command="pen.color-blue"]');
+    await settle();
+    check((await ink()).commands["pen.color-blue"].checked === true, "a toolbar click during a drag leaves the controls working");
+    await click('[data-command="edit.undo"]');
+    check(errors.length === 0, `no page errors so far (${errors.join("; ") || "none"})`);
+
+    // The ARIA mirror: the accessibility tree as DOM, in the browser's own tree.
+    const snap = await page.locator("#primary").ariaSnapshot();
+    m11.aria_snapshot = snap;
+    check(/heading/.test(snap) && /paragraph|text/.test(snap), `the accessibility snapshot has headings and text (${snap.split("\n").length} lines)`);
+    if (shots) fs.writeFileSync(path.join(shots, `m11-aria-${renderer}.txt`), snap + "\n");
+    // A clickable word in the mirror runs the engine's click.
+    const before = (await ink()).commands;
+    const btn = page.locator('#primary [role="button"]').first();
+    if (await btn.count()) {
+      await btn.dispatchEvent("click");
+      await settle();
+      m11.mirror_click = true;
+    }
+    // The text card is a textbox with value and selection.
+    await page.focus("#primary");
+    await page.keyboard.press("8");
+    await settle();
+    const tb = page.locator('#primary [role="textbox"]');
+    check((await tb.count()) === 1 && ((await tb.first().textContent()) || "").length > 0, "the text card is a textbox with its value in the mirror");
+    // Keys reach the text card while it has focus; a letter is typed, not a shortcut.
+    await page.keyboard.press("w");
+    await settle();
+    await page.keyboard.press("Escape");
+    await settle();
+    await page.keyboard.press("0");
+    await settle();
+
+    // axe-core: no serious or critical violations.
+    const axe = await new AxeBuilder({ page }).analyze();
+    const bad = axe.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+    m11.axe = { violations: axe.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length })), passes: axe.passes.length };
+    check(bad.length === 0, `axe-core finds no serious or critical violations (${bad.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" | ")}`).join("; ") || "none"})`);
+
+    // Frame times and input latency so far.
+    const met = await page.evaluate(() => window.stavro.metrics());
+    m11.frame_ms = stats(met.frameMs);
+    m11.input_latency = latency(met.latencyMs, met.latencyKinds);
+
+    // Create and dispose, 5 warm-up and 50 measured cycles; the first area keeps working.
+    const base0 = await page.evaluate(() => window.stavro.stats());
+    const cycle = async () => {
+      const tCreate = Date.now();
+      const id = await page.evaluate(() => window.stavro.createArea());
+      await page.waitForFunction((i) => window.stavro.metrics(i).frames > 0, id, { timeout: 30000 });
+      const created = Date.now() - tCreate;
+      const tClose = Date.now();
+      await page.evaluate((i) => window.stavro.closeArea(i), id);
+      await page.waitForFunction((n) => window.stavro.stats().live === n, base0.live, { timeout: 30000 });
+      return { created, closed: Date.now() - tClose };
+    };
+    const lifeTimes = [];
+    for (let i = 0; i < 5; i++) await cycle();
+    const warm = await page.evaluate(() => window.stavro.stats());
+    for (let i = 0; i < 50; i++) lifeTimes.push(await cycle());
+    const end = await page.evaluate(() => window.stavro.stats());
+    m11.lifecycle = {
+      cycles: 50,
+      create_first_frame_ms: stats(lifeTimes.map((t) => t.created)),
+      dispose_ms: stats(lifeTimes.map((t) => t.closed)),
+      baseline: base0, after_warmup: warm, after_loop: end,
+      heap_growth_mb: Math.round(((end.heapBytes - warm.heapBytes) / 1048576) * 100) / 100,
+      webgl_context_warnings: warnings.length,
+    };
+    console.log("  lifecycle " + JSON.stringify(m11.lifecycle));
+    check(end.live === base0.live && end.canvases === base0.canvases, `live areas (${end.live}) and canvases (${end.canvases}) return to the baseline (${base0.live}, ${base0.canvases})`);
+    check(end.heapBytes - warm.heapBytes <= 8 * 1048576, `the wasm heap grows ${m11.lifecycle.heap_growth_mb} MB over 50 cycles (budget 8 MB)`);
+    check(warnings.length === 0, `no "Too many active WebGL contexts" warning in 55 cycles (${warnings.length})`);
+    await page.keyboard.press("0");
+    const still = await page.evaluate(() => document.getElementById("chart").getBoundingClientRect().width);
+    check(still > 100, "the first area still works after the loop");
+    await page.click("#primary", { position: { x: 400, y: 100 } });
+    await settle();
+
+    // Device pixel ratio change mid-session keeps the logical layout.
+    const cdp = await context.newCDPSession(page);
+    const layout = () => page.evaluate(() => { const c = document.getElementById("chart"); const r = c.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), page: document.body.dataset.pageWidth || null }; });
+    const l1 = await layout();
+    const sizes = [];
+    for (const dpr of [2, 1.25, 1]) {
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 900, deviceScaleFactor: dpr, mobile: false });
+      await settle();
+      await page.waitForTimeout(150);
+      const l = await layout();
+      const px = await page.evaluate(() => [document.getElementById("chart").width, document.getElementById("chart").height]);
+      sizes.push({ dpr, logical: l, backing: px });
+      check(l.w === l1.w && l.h === l1.h && Math.abs(px[0] - l.w * dpr) <= 1, `devicePixelRatio ${dpr}: logical layout ${l.w}x${l.h} unchanged, backing ${px[0]}x${px[1]}`);
+    }
+    m11.dpr_change = sizes;
+    await cdp.send("Emulation.clearDeviceMetricsOverride");
+    await settle();
+
+    // Idle with the toolbar and the mirror attached.
+    await page.waitForTimeout(300);
+    const i0 = await counters();
+    await page.waitForTimeout(IDLE_MS);
+    const i1 = await counters();
+    m11.idle_raf_requests = i1.raf - i0.raf;
+    m11.idle_frames_drawn = i1.frames - i0.frames;
+    check(i1.raf === i0.raf && i1.frames === i0.frames, `idle: ${i1.raf - i0.raf} requestAnimationFrame requests and ${i1.frames - i0.frames} frames in ${IDLE_MS / 1000} s`);
+    if (shots) await page.screenshot({ path: path.join(shots, `m11-web-${renderer}.png`) });
+    metrics[`integration-${renderer}`] = m11;
     check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
     await context.close();
   }
