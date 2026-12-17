@@ -404,6 +404,8 @@ pub struct PerfRun {
     /// Per drawn frame: ms from the frame's start to the host's present
     /// (input dispatch and the view's update; diagnostic, unbudgeted).
     before_present: Vec<f64>,
+    /// Frame times by the last gesture started (diagnostic, unbudgeted).
+    by_gesture: std::collections::BTreeMap<&'static str, Vec<f64>>,
     seen: HashSet<usize>,
     frame_count: u64,
     peak_process: f64,
@@ -535,6 +537,7 @@ impl PerfRun {
             first: Vec::new(),
             steady: Vec::new(),
             before_present: Vec::new(),
+            by_gesture: Default::default(),
             seen: HashSet::new(),
             frame_count: 0,
             peak_process: 0.,
@@ -719,6 +722,11 @@ impl PerfRun {
         if gesture.is_some() {
             self.last_gesture = gesture;
         }
+        let name = self
+            .last_gesture
+            .and_then(|g| GESTURES.get(g % 100).copied())
+            .unwrap_or("none");
+        self.by_gesture.entry(name).or_default().push(took);
         self.note_slow(took, run);
         if let Some(g) = gesture {
             self.latency(g, took);
@@ -1132,6 +1140,7 @@ impl PerfRun {
             "wall_seconds": round2(self.started.map_or(0., |s| s.elapsed().as_secs_f64())),
             "frame_ms": summary(&all),
             "before_present_ms": summary(&self.before_present),
+            "frame_ms_by_gesture": self.by_gesture.iter().map(|(g, v)| (g.to_string(), summary(v))).collect::<serde_json::Map<_, _>>(),
             "slowest_frames": self.slow.iter().map(|s| json!({
                 "ms": round2(s.ms),
                 "run": s.run + 1,
