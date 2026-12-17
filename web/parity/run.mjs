@@ -1809,16 +1809,12 @@ try {
     };
     console.log("  lifecycle " + JSON.stringify(m11.lifecycle));
     check(end.live === base0.live && end.canvases === base0.canvases, `live areas (${end.live}) and canvases (${end.canvases}) return to the baseline (${base0.live}, ${base0.canvases})`);
-    // docs/M11-BUDGETS.md: <= 8 MB between the end of the warm-up and the end
-    // of the loop. Judged as written and recorded; the hard check below is the
-    // plateau (no growth once the heap has taken its one-off step), so a
-    // genuine leak fails the run while the strict row stays visible.
-    const strictOk = end.heapBytes - warm.heapBytes <= 8 * 1048576;
-    const plateauMb = (end.heapBytes - heapCurve[1] * 1048576) / 1048576;
-    m11.lifecycle.budget_8mb_after_5_warmup = { growth_mb: m11.lifecycle.heap_growth_mb, pass: strictOk };
-    m11.lifecycle.growth_mb_after_cycle_10 = Math.round(plateauMb * 100) / 100;
-    console.log(`  ${strictOk ? "ok " : "FAIL"}  budget row: the wasm heap grows ${m11.lifecycle.heap_growth_mb} MB over 50 cycles after 5 warm-up (budget 8 MB); curve ${JSON.stringify(heapCurve)}`);
-    check(plateauMb <= 8, `the wasm heap plateaus: ${m11.lifecycle.growth_mb_after_cycle_10} MB growth from cycle 10 to 55 (<= 8 MB)`);
+    // docs/M11-BUDGETS.md: <= 8 MB between the end of the warm-up (5 cycles)
+    // and the end of the loop (50). This is the judged row; the growth after
+    // cycle 10 is a diagnostic beside it, never a replacement.
+    const growthMb = (end.heapBytes - warm.heapBytes) / 1048576;
+    m11.lifecycle.growth_after_cycle_10_mb_diagnostic = Math.round(((end.heapBytes - heapCurve[1] * 1048576) / 1048576) * 100) / 100;
+    check(growthMb <= 8, `the wasm heap grows ${m11.lifecycle.heap_growth_mb} MB over 50 cycles after 5 warm-up (budget 8 MB; curve ${JSON.stringify(heapCurve)}; diagnostic growth after cycle 10: ${m11.lifecycle.growth_after_cycle_10_mb_diagnostic} MB)`);
     check(warnings.length === 0, `no "Too many active WebGL contexts" warning in 55 cycles (${warnings.length})`);
     await page.keyboard.press("0");
     const still = await page.evaluate(() => document.getElementById("chart").getBoundingClientRect().width);
