@@ -88,6 +88,7 @@ pub struct Painter<'a> {
     clip: Rect,
     layers: &'a mut Layers,
     child: bool,
+    mesh_budget: &'a mut usize,
 }
 pub trait View {
     fn draw(&self, p: &mut Painter<'_>) -> Result<()>;
@@ -96,7 +97,7 @@ impl View for [Command] {
     fn draw(&self, p: &mut Painter<'_>) -> Result<()> {
         let mut commands = self.iter().peekable();
         while let Some(&[op, x, y, w, h, color, extra, reserved]) = commands.next() {
-            if (30..=37).contains(&op) {
+            if (30..=38).contains(&op) {
                 p.layer([op, x, y, w, h, color, extra, reserved], &mut commands)?;
                 continue;
             }

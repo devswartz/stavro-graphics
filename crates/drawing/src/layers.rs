@@ -1,3 +1,4 @@
+mod mesh;
 use super::{Command, Error::Invalid, Fonts, Painter, Result, Surface, View};
 use std::rc::Rc;
 
@@ -32,6 +33,7 @@ impl Layers {
             clip: [0., 0., width as f32, height as f32],
             layers: &mut staged,
             child: false,
+            mesh_budget: &mut 32_000_000,
         })?;
         *self = staged;
         Ok(surface.finish())
@@ -113,6 +115,7 @@ impl Painter<'_> {
                         clip: [0., 0., w as f32, h as f32],
                         layers: self.layers,
                         child: true,
+                        mesh_budget: self.mesh_budget,
                     })?;
                     surface.finish()
                 };
@@ -130,6 +133,20 @@ impl Painter<'_> {
             }
             [32, x, y, w, h, 0, 0, 0] => {
                 self.composite(*commands.next().ok_or(Invalid)?, Some([x, y, w, h]))
+            }
+            [38, slot, count, 0, 0, 0, 0, 0] if (1..=2730).contains(&count) => {
+                let img = self.layers.slots[index(slot)?].as_ref().ok_or(Invalid)?;
+                let mut next = || mesh::vertex(img, *commands.next().ok_or(Invalid)?);
+                for _ in 0..count {
+                    mesh::triangle(
+                        self.surface,
+                        self.clip,
+                        img,
+                        [next()?, next()?, next()?],
+                        self.mesh_budget,
+                    )?;
+                }
+                Ok(())
             }
             [33, ..] | [35..=37, ..] => self.composite(cmd, None),
             _ => Err(Invalid),

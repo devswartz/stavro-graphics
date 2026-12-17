@@ -117,3 +117,9 @@ ABI 1 adds sg_node(ctx, op, id, arg, x, y, width, height, scale). Supply zeros f
 | 19–21 | Invalidate id, read dirty flag, acknowledge completed redraw. Return resulting flag. |
 
 New or resized nodes are dirty. Repositioning or scaling leaves cached content intact. The caller owns content resolution, draws in ID order, applies the returned clip and acknowledges only successful passes. One pointer is captured per tree. The host forwards cancellation or loss of capture and schedules redraws. No callbacks, threads or event loop are installed.
+
+### Textured triangles · 0.1.0-dev.1.6
+
+ABI 1 extends raster batches with `[38, slot, triangle_count, 0, 0, 0, 0, 0]`. Follow with three vertex records per triangle in paint order. Each record is `[x, y, u, v, light, opacity, 0, 0]`. Destination positions are signed 1/64 pixel values within ±8192 pixels. Source coordinates in 1/64 pixel range from zero to the full slot extents inclusive. Texture edges clamp. Light modulates RGB and opacity scales premultiplied RGBA, both from 0 to 255 with 255 neutral.
+
+Either winding works. Zero-area triangles do nothing. Shared edges use a half-open pixel-center rule. Attributes interpolate affinely, with bilinear texture filtering and source-over compositing inside the active clip. Up to 2730 triangles per command, subject to the existing batch size and 32 million covered mesh samples per render including child passes. Invalid batches roll back slot changes. The caller supplies geometry, shading, orientation and order.
