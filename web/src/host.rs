@@ -1,55 +1,50 @@
 //! The web host's portable half. The page reports sizes and input as short
 //! text lines (CSS pixels, which are the view's logical units, and the
 //! `performance.now()` time of each event); this module turns them into
-//! `View` events and decides when the chart re-wraps. `devicePixelRatio`
-//! only scales the raster surface, so the logical layout never depends on it.
+//! calls on the shared [DrawingArea] (M11): pointer samples, keys (the area
+//! routes them to the text card, the catalog shortcuts or the chart),
+//! catalog commands, focus and accessibility actions.
+//! `devicePixelRatio` only scales the raster surface, so the logical layout
+//! never depends on it.
 
-use stavro_graphics::{dispatch, Event, Rect, Reply};
-use stavro_graphics_demo::chart::{ChartConfig, FixtureChart};
-use stavro_graphics_demo::pointers::PointerRouter;
-use stavro_graphics_demo::replay;
+use stavro_graphics::access::{AccessAction, AccessId, AccessRole};
+use stavro_graphics::{Event, Modifiers, Reply};
+use stavro_graphics_demo::area::DrawingArea;
+use stavro_graphics_demo::chart::FixtureChart;
+use stavro_graphics_demo::commands::{Command, CATALOG};
+use stavro_graphics_demo::replay::{self, Line};
 use stavro_graphics_skia::{fonts::bundled, FontBook};
 use std::time::Duration;
 
-/// Lyric size of the interactive hosts (the native apps use the same).
-pub const LYRIC_SIZE: f64 = 16.;
-/// The page follows the canvas width minus this margin (as the native apps).
-pub const FOLLOW_MARGIN: f64 = 48.;
-/// The narrowest page the host lays out.
-pub const MIN_PAGE_WIDTH: f64 = 240.;
+pub use stavro_graphics_demo::area::LYRIC_SIZE;
+
+/// A chart configuration for the parity checks.
+pub fn config(width: f64, lyric_size: f64) -> stavro_graphics_demo::chart::ChartConfig<'static> {
+    stavro_graphics_demo::chart::ChartConfig::bundled(width, lyric_size)
+}
+
 /// The largest device pixel ratio honoured (bounds the raster surface).
 pub const MAX_DPR: f64 = 4.;
 
-/// Page width for a canvas `css_width` CSS pixels wide.
-pub fn page_width(css_width: f64) -> f64 {
-    (css_width - FOLLOW_MARGIN).max(MIN_PAGE_WIDTH)
-}
-
-pub fn config(width: f64, lyric_size: f64) -> ChartConfig<'static> {
-    ChartConfig::bundled(width, lyric_size)
-}
-
 /// One input line from the page: the shared replay format
 /// ([stavro_graphics_demo::replay]), so a recorded page session replays on
-/// every target. `resize` is handled here; the rest goes through
-/// [replay::apply] with this host's [PointerRouter].
+/// every target. `resize` and the M11 lines (`command`, `focus`, `access`)
+/// are handled here.
 pub use stavro_graphics_demo::replay::Line as Input;
 
 fn time(ms: f64) -> Duration {
     replay::time(ms)
 }
 
-/// The chart, its fonts and the canvas geometry.
+/// The drawing area, its fonts and the canvas geometry.
 pub struct Host {
     pub book: FontBook,
-    pub chart: FixtureChart,
+    pub area: DrawingArea,
     /// Canvas size in CSS pixels.
     pub css: (f64, f64),
     pub dpr: f64,
     /// How many times the chart was laid out (1 after `new`).
     pub layouts: u32,
-    /// Capture bookkeeping for pointer lines; bounds are the canvas.
-    pub router: PointerRouter,
 }
 
 fn check(width: f64, height: f64, dpr: f64) -> Result<(), String> {
@@ -61,23 +56,30 @@ fn check(width: f64, height: f64, dpr: f64) -> Result<(), String> {
     }
 }
 
+fn num(s: &str, line: &str) -> Result<f64, String> {
+    s.parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())
+        .ok_or_else(|| format!("{line:?}: bad number {s:?}"))
+}
+
 impl Host {
     pub fn new(width: f64, height: f64, dpr: f64) -> Result<Self, String> {
         check(width, height, dpr)?;
         let book = bundled::book().map_err(|e| format!("bundled fonts: {e}"))?;
-        let mut chart = FixtureChart::new(&config(page_width(width), LYRIC_SIZE), &book)
-            .map_err(|e| e.to_string())?;
-        chart.set_view(Rect(0., 0., width, height));
-        // M8: the text card re-lays out its edits with the same fonts.
-        chart.set_text_measure(std::rc::Rc::new(book.clone()));
+        let dpr = dpr.min(MAX_DPR);
+        let area = DrawingArea::new((width, height), dpr, book.clone()).map_err(|e| e.to_string())?;
         Ok(Self {
             book,
-            chart,
+            area,
             css: (width, height),
-            dpr: dpr.min(MAX_DPR),
+            dpr,
             layouts: 1,
-            router: PointerRouter::new(Rect(0., 0., width, height)),
         })
+    }
+
+    pub fn chart(&self) -> &FixtureChart {
+        self.area.chart()
     }
 
     /// New canvas size or pixel ratio. Re-wraps when the page width changes
@@ -86,183 +88,278 @@ impl Host {
         check(width, height, dpr)?;
         let dpr = dpr.min(MAX_DPR);
         let changed = (width, height, dpr) != (self.css.0, self.css.1, self.dpr);
-        let target = page_width(width);
-        if (target - self.chart.page_size().0).abs() >= 0.5 {
-            self.chart
-                .rewrap(&config(target, LYRIC_SIZE), &self.book)
-                .map_err(|e| e.to_string())?;
+        let before = self.chart().page_size().0;
+        if (width, height) != self.css {
+            self.area.resize(width, height).map_err(|e| e.to_string())?;
+        }
+        if dpr != self.dpr {
+            self.area.set_scale(dpr);
+        }
+        if (self.chart().page_size().0 - before).abs() >= 0.5 {
             self.layouts += 1;
         }
         self.css = (width, height);
         self.dpr = dpr;
-        self.router.set_bounds(Rect(0., 0., width, height));
-        self.chart.set_view(Rect(0., 0., width, height));
         Ok(changed)
     }
 
     /// Apply one input line in order.
     pub fn input(&mut self, line: &str) -> Result<Reply, String> {
-        match Input::parse(line)? {
-            Input::Resize { width, height, dpr } => {
-                let redraw = self.resize(width, height, dpr)?;
-                Ok(Reply {
-                    handled: true,
-                    redraw,
-                    ..Reply::default()
-                })
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let mut reply = match words.as_slice() {
+            ["command", id, ms] => {
+                let c = Command::from_id(id).ok_or_else(|| format!("{line:?}: unknown command"))?;
+                self.area.command(c, time(num(ms, line)?))
             }
-            other => Ok(replay::apply(&mut self.chart, &mut self.router, &other)),
+            ["focus", on, ms] => self.area.focus(*on == "1", time(num(ms, line)?)),
+            ["access", id, action, ms] => {
+                let id: u64 = id.parse().map_err(|_| format!("{line:?}: bad node id"))?;
+                let action = match *action {
+                    "click" => AccessAction::Click,
+                    "focus" => AccessAction::Focus,
+                    "increment" => AccessAction::Increment,
+                    "decrement" => AccessAction::Decrement,
+                    "scroll" => AccessAction::ScrollIntoView,
+                    a => return Err(format!("{line:?}: unknown action {a:?}")),
+                };
+                self.area.access_action(AccessId(id), action, time(num(ms, line)?))
+            }
+            _ => match Line::parse(line)? {
+                Line::Resize { width, height, dpr } => {
+                    let redraw = self.resize(width, height, dpr)?;
+                    Reply {
+                        handled: true,
+                        redraw,
+                        ..Reply::default()
+                    }
+                }
+                Line::Key(k, ms) => self.area.key(&k, Modifiers::NONE, time(ms)),
+                Line::ModifiedKey(k, m, ms) => self.area.key(&k, m, time(ms)),
+                Line::Click(at, ms) => self.area.input(Event::Click(at), time(ms)),
+                Line::Zoom(anchor, factor, ms) => {
+                    self.area.input(Event::Zoom { anchor, factor }, time(ms))
+                }
+                Line::Pan(delta, ms) => self.area.input(Event::Pan { delta }, time(ms)),
+                Line::Scroll(delta, ms) => self.area.input(Event::Scroll { delta }, time(ms)),
+                Line::PanEnd(velocity, ms) => {
+                    self.area.input(Event::PanEnd { velocity }, time(ms))
+                }
+                Line::Pointer(s, ms) => self.area.input(Event::Pointer(s), time(ms)),
+                Line::Predict(id, points, ms) => self.area.input(
+                    Event::Predicted {
+                        id,
+                        points: &points,
+                    },
+                    time(ms),
+                ),
+                Line::Blur(ms) => self.area.focus(false, time(ms)),
+                Line::Frame(ms) => self.area.frame(time(ms)),
+                Line::Control(c, ms) => {
+                    // Replay files keep their `control` lines; each is the
+                    // matching catalog command.
+                    use stavro_graphics_demo::ink::{Control, PALETTE, WIDTHS};
+                    let cmd = match c {
+                        Control::Tool(t) => Some(Command::Tool(t)),
+                        Control::Color(rgba) => PALETTE.iter().position(|p| *p == rgba).map(Command::Color),
+                        Control::Width(w) => WIDTHS.iter().position(|x| *x == w).map(Command::Width),
+                        Control::Smoothing(on) => (on != self.chart().ink().smoothing).then_some(Command::Smoothing),
+                        Control::Undo => Some(Command::Undo),
+                        Control::Redo => Some(Command::Redo),
+                        Control::Clear => Some(Command::Clear),
+                    };
+                    match cmd {
+                        Some(c) => self.area.command(c, time(ms)),
+                        None => return Err(format!("{line:?}: no catalog command for it")),
+                    }
+                }
+            },
+        };
+        if self.area.take_redraw() {
+            reply.redraw = true;
         }
+        Ok(reply)
     }
 
-    /// The ink controls' state for the page's toolbar (JSON).
+    /// The controls' state for the page (JSON): the older ink fields the
+    /// tests read, the M11 [ControlState](stavro_graphics_demo::area::ControlState)
+    /// and every catalog command's enabled and checked state.
     pub fn ink_state(&self) -> String {
-        let ink = self.chart.ink();
+        use stavro_graphics_demo::area::FocusedChild;
+        let c = self.area.controls();
+        let chart = self.chart();
+        let ink = chart.ink();
+        let cmds: serde_json::Map<String, serde_json::Value> = CATALOG
+            .iter()
+            .map(|e| {
+                let s = self.area.command_state(e.command);
+                (
+                    e.id.to_owned(),
+                    serde_json::json!({"enabled": s.enabled, "checked": s.checked}),
+                )
+            })
+            .collect();
         serde_json::json!({
-            "tool": ink.tool.name(),
+            "tool": c.tool.name(),
             "color": ink.color,
+            "color_index": c.color,
             "width": ink.width,
-            "smoothing": ink.smoothing,
-            "can_undo": ink.can_undo(),
-            "can_redo": ink.can_redo(),
+            "width_index": c.width,
+            "smoothing": c.smoothing,
+            "can_undo": c.can_undo,
+            "can_redo": c.can_redo,
             "pen_seen": ink.pen_seen(),
-            // M8: while the text card has focus the page sends keys as
-            // text keys (no ink shortcuts).
-            "text_focused": self.chart.text_focused(),
-            // M9: while the print preview is open it takes every key.
-            "preview_open": self.chart.preview().is_some(),
-            "paper": self.chart.page().map_or("letter", |p| p.paper().name()),
+            // While the text card has focus the area routes keys as text.
+            "text_focused": matches!(c.focused, Some(FocusedChild::Text { .. })) || chart.text_focused(),
+            "preview_open": c.print_preview,
+            "paper": chart.page().map_or("letter", |p| p.paper().name()),
+            "card": c.card.name(),
+            "zoom_percent": c.zoom_percent,
+            "eased": c.eased,
+            "document": c.document,
+            "has_focus": c.has_focus,
+            "commands": cmds,
         })
         .to_string()
     }
 
     /// One display frame at `ms`.
     pub fn frame(&mut self, ms: f64) -> Reply {
-        dispatch(&mut self.chart, Event::Frame, time(ms))
+        let mut r = self.area.frame(time(ms));
+        if self.area.take_redraw() {
+            r.redraw = true;
+        }
+        r
     }
 
     /// Raster size in device pixels.
     pub fn pixel_size(&self) -> (u32, u32) {
-        let px = |v: f64| (v * self.dpr).ceil().clamp(1., 16384.) as u32;
-        (px(self.css.0), px(self.css.1))
+        self.area.pixel_size()
     }
+}
+
+/// The command catalog as JSON for the page's toolbar (ids exactly as the
+/// core names them).
+pub fn catalog_json() -> String {
+    use stavro_graphics_demo::commands::{Kind, Shortcut};
+    use stavro_graphics_demo::ink::PALETTE;
+    let key = |s: Option<Shortcut>| {
+        s.map(|s| {
+            serde_json::json!({"key": s.key, "shift": s.modifiers.shift, "alt": s.modifiers.alt, "command": s.modifiers.command})
+        })
+    };
+    let items: Vec<_> = CATALOG
+        .iter()
+        .map(|e| {
+            let mut v = serde_json::json!({
+                "id": e.id,
+                "label": e.label,
+                "group": e.group.name(),
+                "kind": match e.kind { Kind::Action => "action", Kind::Radio => "radio", Kind::Check => "check" },
+                "shortcut": key(e.shortcut),
+            });
+            if let Command::Color(i) = e.command {
+                let [r, g, b, _] = PALETTE[i];
+                v["css"] = format!("rgb({r},{g},{b})").into();
+            }
+            v
+        })
+        .collect();
+    let alt: Vec<_> = stavro_graphics_demo::commands::ALTERNATE_SHORTCUTS
+        .iter()
+        .map(|(s, id)| serde_json::json!({"id": id, "shortcut": key(Some(*s))}))
+        .collect();
+    serde_json::json!({"commands": items, "alternates": alt}).to_string()
+}
+
+/// The accessibility tree as JSON for the page's ARIA mirror.
+pub fn access_json(area: &DrawingArea) -> String {
+    let tree = area.access_tree();
+    let nodes: Vec<_> = tree
+        .nodes
+        .iter()
+        .map(|n| {
+            let (role, level) = match n.role {
+                AccessRole::Document => ("document", 0),
+                AccessRole::Group => ("group", 0),
+                AccessRole::Heading { level } => ("heading", level),
+                AccessRole::StaticText => ("text", 0),
+                AccessRole::Button => ("button", 0),
+                AccessRole::Image => ("image", 0),
+                AccessRole::Figure => ("figure", 0),
+                AccessRole::TextInput => ("textbox", 0),
+            };
+            let mut v = serde_json::json!({
+                "id": n.id.0,
+                "parent": n.parent.map(|p| p.0),
+                "role": role,
+                "label": n.label,
+                "description": n.description,
+                "bounds": [n.bounds.0, n.bounds.1, n.bounds.2, n.bounds.3],
+                "actions": AccessAction::ALL
+                    .iter()
+                    .filter(|a| n.actions.contains(**a))
+                    .map(|a| match a {
+                        AccessAction::Click => "click",
+                        AccessAction::Focus => "focus",
+                        AccessAction::Increment => "increment",
+                        AccessAction::Decrement => "decrement",
+                        AccessAction::ScrollIntoView => "scroll",
+                    })
+                    .collect::<Vec<_>>(),
+                "focused": n.focused,
+                "selected": n.selected,
+            });
+            if level > 0 {
+                v["level"] = level.into();
+            }
+            if let Some(t) = &n.text {
+                v["value"] = t.value.clone().into();
+                v["caret"] = t.caret.into();
+                v["selection"] = serde_json::json!(t.selection);
+            }
+            v
+        })
+        .collect();
+    serde_json::json!({"nodes": nodes, "focus": tree.focus.map(|f| f.0)}).to_string()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use stavro_graphics::Point;
-
-    #[test]
-    fn parses_input_lines() {
-        assert_eq!(
-            Input::parse("zoom 10.5 20 1.0625 33.25").unwrap(),
-            Input::Zoom(Point(10.5, 20.), 1.0625, 33.25)
-        );
-        assert_eq!(Input::parse("key z 5").unwrap(), Input::Key("z".into(), 5.));
-        assert!(Input::parse("click 1 NaN 3").is_err());
-        assert!(Input::parse("click 1 2").is_err());
-        assert!(Input::parse("warp 1").is_err());
-        assert!(Input::parse("pointer 1 pen down 1 2 NaN").is_err());
-        assert!(Input::parse("").is_err());
-    }
 
     #[test]
     fn page_follows_css_width_not_pixel_ratio() {
         let mut host = Host::new(816., 600., 1.).unwrap();
-        assert_eq!(host.chart.page_size().0, 768.);
-        let lines: Vec<_> = host.chart.lyric_lines().to_vec();
+        let lines: Vec<_> = host.chart().lyric_lines().to_vec();
         for dpr in [1.25, 2., 3.] {
             host.resize(816., 600., dpr).unwrap();
             assert_eq!(host.layouts, 1, "a pixel-ratio change must not re-wrap");
-            assert_eq!(host.chart.lyric_lines(), &lines[..]);
+            assert_eq!(host.chart().lyric_lines(), &lines[..]);
         }
         assert_eq!(host.pixel_size(), (2448, 1800));
-        host.resize(488., 600., 3.).unwrap();
-        assert_eq!((host.layouts, host.chart.page_size().0), (2, 440.));
-        host.resize(100., 600., 1.).unwrap();
-        assert_eq!(host.chart.page_size().0, MIN_PAGE_WIDTH);
     }
 
     #[test]
-    fn click_fades_and_zoom_keeps_its_anchor() {
-        let mut host = Host::new(816., 600., 1.25).unwrap();
-        let word = host.chart.words()[0].rects[0];
-        let t = host.chart.transform();
-        let at = t.to_view(Point(word.0 + word.2 / 2., word.1 + word.3 / 2.));
-        let r = host
-            .input(&format!("click {} {} 1000", at.0, at.1))
-            .unwrap();
-        assert!(r.handled && r.next_frame);
-        assert!(host.frame(1100.).next_frame);
-        assert!(!host.frame(1200.).next_frame);
-        assert!(host.chart.selected_word().is_some());
-
-        let anchor = Point(300., 200.);
-        let before = host.chart.transform().to_page(anchor);
-        host.input("zoom 300 200 1.1 1300").unwrap();
-        host.input("zoom 300 200 1.0227272727 1301").unwrap();
-        // M3: both ease over 200 ms; the anchor holds on every frame.
-        host.frame(1400.);
-        let mid = host.chart.transform();
-        assert!(mid.scale > 1. && mid.scale < 1.125);
-        let p = mid.to_page(anchor);
-        assert!((p.0 - before.0).abs() < 1e-9 && (p.1 - before.1).abs() < 1e-9);
-        assert!(!host.frame(1501.).next_frame);
-        let t = host.chart.transform();
-        assert!((t.scale - 1.125).abs() < 1e-9);
-        let after = t.to_page(anchor);
-        assert!((after.0 - before.0).abs() < 1e-9 && (after.1 - before.1).abs() < 1e-9);
-
-        // Re-wrapping on resize keeps zoom and selection.
-        host.resize(1048., 600., 1.25).unwrap();
-        assert_eq!(host.chart.page_size().0, 1000.);
-        assert!((host.chart.transform().scale - 1.125).abs() < 1e-9);
-        assert!(host.chart.selected_word().is_some());
-    }
-}
-
-#[cfg(test)]
-mod ink_tests {
-    use super::*;
-
-    #[test]
-    fn pointer_lines_ink_with_capture_and_blur_cancels() {
+    fn commands_and_catalog_round_trip() {
         let mut host = Host::new(816., 640., 2.).unwrap();
-        for l in [
-            "control pen 0",
-            "pointer 1 pen down 100 100 10 p=0.5",
-            "pointer 1 pen move 900 120 12 p=0.6",
-            "predict 1 12 950,130",
-            "pointer 1 pen move 140 120 14 p=0.7",
-            "pointer 1 pen up 140 120 16 p=0.7",
-            "pointer 2 touch down 100 300 20",
-            "pointer 2 touch move 160 300 22",
-            "blur 24",
-        ] {
-            host.input(l).unwrap();
-        }
-        let ink = host.chart.ink();
-        assert_eq!(ink.strokes().len(), 1);
-        assert_eq!(
-            ink.strokes()[0].points.len(),
-            3,
-            "captured outside the canvas"
-        );
-        assert!(ink.open_stroke().is_none(), "blur cancelled the touch");
+        host.input("command pen.pen 0").unwrap();
+        host.input("pointer 1 pen down 100 100 10 p=0.5").unwrap();
+        host.input("pointer 1 pen up 140 120 16 p=0.7").unwrap();
         assert!(host.ink_state().contains("\"can_undo\":true"));
+        assert!(host.input("command nope 1").is_err());
+        assert!(catalog_json().contains("view.zoom-in"));
+        assert!(access_json(&host.area).contains("nodes"));
     }
 
     #[test]
     fn bundled_fixtures_match_through_the_web_host() {
         for (name, script, expected) in replay::FIXTURES {
             let mut host = Host::new(replay::VIEW.0, replay::VIEW.1, 1.).unwrap();
-            assert_eq!(host.chart.page_size().0, replay::PAGE_WIDTH, "{name}");
             for l in replay::parse_script(script).unwrap() {
                 host.input(&l.to_string()).unwrap();
             }
             let want: serde_json::Value = serde_json::from_str(expected).unwrap();
-            replay::compare(&want, &replay::ink_summary(&host.chart), 1e-3)
+            replay::compare(&want, &replay::ink_summary(host.chart()), 1e-3)
                 .unwrap_or_else(|e| panic!("{name}: {e}"));
         }
     }

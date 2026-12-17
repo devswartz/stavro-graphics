@@ -33,7 +33,8 @@ use stavro_graphics_demo::perf_check::{self, Loss, Memory, PerfHost, PerfRun, Pr
 use stavro_graphics_skia::{
     FontBook, GlSurface, OffscreenPool, OffscreenStats, PaintError, Pixels, RasterSurface,
 };
-use stavro_graphics_web::host::Host;
+use stavro_graphics_demo::area::DrawingArea;
+use stavro_graphics_web::host::{access_json, catalog_json, Host};
 
 /// Canvas colour outside the page (the native apps use the same).
 /// Skia's GPU resource cache cap on the web (its default is about 256 MB).
@@ -81,21 +82,50 @@ impl Renderer {
 /// took over a second per page on SwiftShader (path masks are drawn on the
 /// CPU and uploaded one by one), where the CPU raster takes tens of ms.
 /// Everything else (the M5 board, M6 desk, M7 book) keeps GPU offscreens.
+/// What `refresh_gl` needs of the thing that owns the chart: the M10 suite
+/// refreshes a [FixtureChart] directly, the page's own area through
+/// [DrawingArea::refresh_caches].
+trait Caches {
+    fn chart(&self) -> &FixtureChart;
+    fn refresh(&mut self, offscreen: &mut dyn stavro_graphics::Offscreen) -> Result<(), String>;
+}
+
+struct Direct<'a>(&'a mut FixtureChart, f64);
+
+impl Caches for Direct<'_> {
+    fn chart(&self) -> &FixtureChart {
+        self.0
+    }
+    fn refresh(&mut self, o: &mut dyn stavro_graphics::Offscreen) -> Result<(), String> {
+        self.0
+            .refresh_caches(o, self.1)
+            .map(|_| ())
+            .map_err(|e| format!("offscreen: {e}"))
+    }
+}
+
+impl Caches for DrawingArea {
+    fn chart(&self) -> &FixtureChart {
+        DrawingArea::chart(self)
+    }
+    fn refresh(&mut self, o: &mut dyn stavro_graphics::Offscreen) -> Result<(), String> {
+        self.refresh_caches(o)
+    }
+}
+
 fn refresh_gl(
-    chart: &mut FixtureChart,
+    chart: &mut dyn Caches,
     surface: &mut GlSurface,
     pages: &mut OffscreenPool,
     book: &FontBook,
-    dpr: f64,
     warmed: &mut bool,
 ) -> Result<(), String> {
-    let r = if chart.document().is_some() {
-        chart.refresh_caches(&mut pages.raster(book), dpr)
+    if chart.chart().document().is_some() {
+        chart.refresh(&mut pages.raster(book))?;
     } else {
-        chart.refresh_caches(&mut surface.offscreen(book), dpr)
-    };
-    r.map_err(|e| format!("offscreen: {e}"))?;
-    if let Some(doc) = chart.document().filter(|_| !*warmed) {
+        chart.refresh(&mut surface.offscreen(book))?;
+    }
+    if let Some(doc) = chart.chart().document().filter(|_| !*warmed) {
         // Compile the document's shader programs now, once per context,
         // not in the first frame of a pinch or a drag (DocView::warm_up).
         // The caller clears and draws the real frame over this.
@@ -132,6 +162,8 @@ struct Instance {
     capture: bool,
     /// Last ink state sent to the page's toolbar.
     ink_state: String,
+    /// Last accessibility tree sent to the page's ARIA mirror.
+    access: String,
     /// The M10 suite, while it waits for the WebGL context to come back.
     perf: Option<Perf>,
 }
@@ -171,7 +203,7 @@ impl WebPerfHost<'_> {
                     run_script(format!("stavro.sizeCanvas({w}, {h})"));
                 }
                 surface.resize(w, h, dpr).map_err(|e| e.to_string())?;
-                refresh_gl(chart, surface, self.pages, self.book, dpr, self.warmed)?;
+                refresh_gl(&mut Direct(chart, dpr), surface, self.pages, self.book, self.warmed)?;
                 surface.clear(BACKGROUND);
                 chart.render(&mut surface.painter(self.book));
                 check(surface.take_errors())?;
@@ -301,8 +333,13 @@ impl Instance {
         for line in lines.lines().filter(|l| !l.is_empty()) {
             if line == "ink-summary" {
                 // Test hook: the committed ink, as every target compares it.
-                let v = stavro_graphics_demo::replay::ink_summary(&self.host.chart);
+                let v = stavro_graphics_demo::replay::ink_summary(self.host.chart());
                 run_script(format!("stavro.summary({v})"));
+                continue;
+            }
+            if line == "access-summary" {
+                // Test hook (M11): the accessibility tree, as the page gets it.
+                run_script(format!("stavro.summary({})", access_json(&self.host.area)));
                 continue;
             }
             if line == "capture" {
@@ -314,7 +351,7 @@ impl Instance {
             if line == "motion-summary" {
                 // Test hook (M2): the motion tile, its home and the view
                 // transform, so a test can find the tile in client pixels.
-                let chart = &self.host.chart;
+                let chart = self.host.chart();
                 let m = chart.motion();
                 let t = chart.transform();
                 let v = serde_json::json!({
@@ -332,7 +369,7 @@ impl Instance {
                 // selection and the navigation counters. The displayed
                 // transform is reported unrounded (the fixture summary rounds
                 // it), so the browser checks can test exactness.
-                let chart = &self.host.chart;
+                let chart = self.host.chart();
                 let mut v = stavro_graphics_demo::replay::viewport_summary(chart);
                 let t = chart.viewport().transform();
                 v["scale"] = serde_json::json!(t.scale);
@@ -368,7 +405,7 @@ impl Instance {
                 // renderer's offscreen counters, so a browser test can show
                 // that moving the cached page repeats no layout or painting
                 // and (WebGL) reads nothing back.
-                let chart = &self.host.chart;
+                let chart = self.host.chart();
                 let board = chart.board().map(|b| {
                     let c = b.counters();
                     serde_json::json!({
@@ -425,7 +462,7 @@ impl Instance {
                 // where its children are on the canvas (CSS px) for real
                 // browser input, and this renderer's offscreen counters.
                 use stavro_graphics_demo::desk::Kid;
-                let chart = &self.host.chart;
+                let chart = self.host.chart();
                 let desk = chart.desk().map(|d| {
                     let c = d.counters();
                     let at = |k: Kid, x: f64, y: f64| {
@@ -513,7 +550,7 @@ impl Instance {
                 // renderer's offscreen counters.
                 use stavro_graphics_demo::board::PAGE;
                 use stavro_graphics_demo::book::{mirror, Rest};
-                let chart = &self.host.chart;
+                let chart = self.host.chart();
                 let book = chart.book().map(|card| {
                     let c = card.counters();
                     let to_view = card.placement().to_parent.then(chart.book_to_view());
@@ -605,7 +642,7 @@ impl Instance {
                 // Test hook (M8): the text card's focus, caret, selection,
                 // text and boxes on the canvas, and the probe points (CSS
                 // px) for real browser input.
-                let mut v = stavro_graphics_demo::text_check::summary(&self.host.chart);
+                let mut v = stavro_graphics_demo::text_check::summary(self.host.chart());
                 v["renderer"] = serde_json::json!(if matches!(self.renderer, Renderer::Gl(_)) {
                     "gl"
                 } else {
@@ -670,7 +707,12 @@ impl Instance {
             run_script(format!("stavro.ink({state})"));
             self.ink_state = state;
         }
-        if self.host.chart.animating() {
+        let tree = access_json(&self.host.area);
+        if tree != self.access {
+            run_script(format!("stavro.access({tree})"));
+            self.access = tree;
+        }
+        if self.host.area.wants_frame() {
             self.dirty |= self.host.frame(get_now()).redraw;
         }
         if self.dirty && self.perf.is_none() {
@@ -686,7 +728,7 @@ impl Instance {
             // not be timed to whatever frame a later input causes.
             run_script("stavro.noFrame()");
         }
-        self.host.chart.animating()
+        self.host.area.wants_frame()
     }
 
     fn perf_step(&mut self, start: bool) {
@@ -741,7 +783,7 @@ impl Instance {
     fn draw(&mut self) -> Result<(), String> {
         let (w, h) = self.host.pixel_size();
         let dpr = self.host.dpr;
-        let page_width = self.host.chart.page_size().0;
+        let page_width = self.host.chart().page_size().0;
         let capture = std::mem::take(&mut self.capture);
         match &mut self.renderer {
             Renderer::Gl(surface) => {
@@ -751,16 +793,15 @@ impl Instance {
                 }
                 surface.resize(w, h, dpr).map_err(|e| e.to_string())?;
                 refresh_gl(
-                    &mut self.host.chart,
+                    &mut self.host.area,
                     surface,
                     &mut self.pages,
                     &self.host.book,
-                    dpr,
                     &mut self.warmed,
                 )?;
                 surface.clear(BACKGROUND);
                 self.host
-                    .chart
+                    .area
                     .render(&mut surface.painter(&self.host.book));
                 check(surface.take_errors())?;
                 if !surface.flush() {
@@ -781,9 +822,8 @@ impl Instance {
             }
             Renderer::Cpu(slot, pool) => {
                 self.host
-                    .chart
-                    .refresh_caches(&mut pool.raster(&self.host.book), dpr)
-                    .map_err(|e| format!("offscreen: {e}"))?;
+                    .area
+                    .refresh_caches(&mut pool.raster(&self.host.book))?;
                 if !matches!(slot, Some(s) if s.width() == w && s.height() == h) {
                     *slot = None;
                     *slot = Some(
@@ -794,7 +834,7 @@ impl Instance {
                 let surface = slot.as_mut().expect("surface was just created");
                 surface.clear(BACKGROUND);
                 self.host
-                    .chart
+                    .area
                     .render(&mut surface.painter(&self.host.book));
                 check(surface.take_errors())?;
                 let pixels = surface.pixels();
@@ -898,7 +938,7 @@ impl Instance {
             }
             _ => Renderer::Cpu(None, OffscreenPool::new()),
         };
-        let page = host.chart.page_size();
+        let page = host.chart().page_size();
         run_script(format!("stavro.ready({}, {})", page.0, page.1));
         Ok(Instance {
             host,
@@ -908,6 +948,7 @@ impl Instance {
             dirty: true,
             capture: false,
             ink_state: String::new(),
+            access: String::new(),
             perf: None,
         })
     }
@@ -944,7 +985,7 @@ impl Loop {
         let ids: Vec<u32> = self.areas.keys().copied().collect();
         for id in ids {
             let lines = per.remove(&id).unwrap_or_default();
-            let busy = self.areas.get(&id).is_some_and(|a| a.dirty || a.host.chart.animating() || a.perf.is_some());
+            let busy = self.areas.get(&id).is_some_and(|a| a.dirty || a.host.area.wants_frame() || a.perf.is_some());
             if lines.is_empty() && !busy {
                 continue;
             }
@@ -985,28 +1026,8 @@ impl Loop {
     }
 }
 
-/// Interim command catalog (until the shared core's CATALOG lands): the
-/// page builds its toolbar from this JSON. `send` is the input line.
-const CATALOG_JSON: &str = r##"[
-{"id":"tool-select","label":"Select","group":"Tool","kind":"tool","value":"select","send":"control select","shortcut":"V"},
-{"id":"tool-pen","label":"Pen","group":"Tool","kind":"tool","value":"pen","send":"control pen","shortcut":"P"},
-{"id":"tool-highlighter","label":"Highlighter","group":"Tool","kind":"tool","value":"highlighter","send":"control highlighter","shortcut":"H"},
-{"id":"tool-eraser","label":"Eraser","group":"Tool","kind":"tool","value":"eraser","send":"control eraser","shortcut":"E"},
-{"id":"color-red","label":"Red","group":"Colour","kind":"colour","value":"178,34,52","css":"#b22234","send":"control color 178,34,52","shortcut":"1"},
-{"id":"color-blue","label":"Blue","group":"Colour","kind":"colour","value":"24,84,160","css":"#1854a0","send":"control color 24,84,160","shortcut":"2"},
-{"id":"color-ink","label":"Ink","group":"Colour","kind":"colour","value":"32,39,47","css":"#20272f","send":"control color 32,39,47","shortcut":"3"},
-{"id":"color-green","label":"Green","group":"Colour","kind":"colour","value":"40,140,70","css":"#288c46","send":"control color 40,140,70","shortcut":"4"},
-{"id":"width-1","label":"Thin","group":"Pen","kind":"width","value":"1","send":"control width 1","shortcut":"["},
-{"id":"width-2","label":"Medium","group":"Pen","kind":"width","value":"2","send":"control width 2"},
-{"id":"width-4","label":"Thick","group":"Pen","kind":"width","value":"4","send":"control width 4","shortcut":"]"},
-{"id":"smooth","label":"Smoothing","group":"Pen","kind":"toggle","send":"control smooth","shortcut":"S"},
-{"id":"undo","label":"Undo","group":"History","kind":"action","send":"control undo","shortcut":"Ctrl+Z"},
-{"id":"redo","label":"Redo","group":"History","kind":"action","send":"control redo","shortcut":"Ctrl+Y"},
-{"id":"clear","label":"Clear","group":"History","kind":"action","send":"control clear"}
-]"##;
-
 pub fn run() {
-    run_script(format!("stavro.setCatalog({CATALOG_JSON})"));
+    run_script(format!("stavro.setCatalog({})", catalog_json()));
     run_script("stavro.use(0)");
     let first = match Instance::create() {
         Ok(i) => i,
