@@ -113,7 +113,8 @@ deep zoom cannot blow the budget.
   GPU resource count does not increase, and RSS / wasm heap grows by **≤ 8 MB**
   between the end of run 2 and the end of run N (allocator noise; annotations
   added by each run are a few KB). On macOS the 8 MB is judged on the
-  physical footprint, with a Core Animation leak guard (departure 13, below).
+  physical footprint less the medium zone's dirty pages plus any rise in live
+  malloc bytes, with a Core Animation leak guard (departures 13 and 15, below).
 - **Cache bound**: cache bytes never exceed the 64 MiB budget; evictions occur
   (the workload visits more pages than fit) and hits outnumber misses over the
   whole workload.
@@ -153,6 +154,29 @@ while the physical footprint moved by under 1 MB, and with the medium zone
 turned off (`MallocMediumZone=0`, diagnosis only) RSS growth fell to
 +0.56 MB. Evidence, run ids and figures:
 [M10-ACCEPTANCE.md](M10-ACCEPTANCE.md), departure 13.
+
+### Growth figure on macOS (departure 15, added after measurement)
+
+This narrows **which part** of the footprint departure 13 judges. It changes
+**no number**. The project manager approved it after the evidence below.
+
+- **Judged figure (macOS demo and app)**: the growth from the end of run 2
+  to the end of run N of
+  `phys_footprint − MALLOC_MEDIUM dirty`, plus `max(0, growth of the
+  allocated bytes in every malloc zone)` (the `TOTAL` row of
+  `vmmap -summary`). Budget unchanged: **≤ 8 MB**.
+- A rise in live malloc bytes is always counted; a fall never offsets
+  growth elsewhere. A missing footprint, zone total or Core Animation reading
+  **fails** the check. The Core Animation guard of departure 13 is unchanged.
+- Raw `phys_footprint` growth and RSS are still reported for every run.
+
+Why: the end-of-run sample is taken just after the loss purge frees the
+17 cached page images (about 52 MB). libmalloc's medium zone keeps freed
+blocks **dirty** until it hands them back to the system, and
+`phys_footprint` counts those pages. In Apple run 49939119016 attempt 1 the
+demo's footprint rose +9.9 MB over runs 2 → 3 while `MALLOC_MEDIUM` dirty
+rose 8.56 → 18.3 MB and live malloc bytes rose +0.14 MB. Evidence:
+[M10-ACCEPTANCE.md](M10-ACCEPTANCE.md), departure 15.
 
 ### Aggregation (added before the first measurement)
 

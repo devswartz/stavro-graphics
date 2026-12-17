@@ -998,6 +998,20 @@ impl PerfRun {
             );
             check("frame_p95", p95 <= b.p95, json!(round2(p95)), json!(b.p95));
             check("frame_p99", p99 <= b.p99, json!(round2(p99)), json!(b.p99));
+            // Frame time follows the runner's CPU model (SwiftShader runs the
+            // web's GL on it), so a miss names it.
+            if median > b.median || p95 > b.p95 || p99 > b.p99 {
+                self.failures.push(format!(
+                    "frame time over budget on {}: median {} ms (≤ {}), p95 {} ms (≤ {}), p99 {} ms (≤ {})",
+                    runner_cpu(&self.machine),
+                    round2(median),
+                    b.median,
+                    round2(p95),
+                    b.p95,
+                    round2(p99),
+                    b.p99
+                ));
+            }
             let f95 = percentile(&first, 95.);
             check(
                 "latency_first_p95",
@@ -1167,6 +1181,15 @@ pub fn run(host: &mut dyn PerfHost, fonts: &FontBook, runs: usize) -> Result<Val
             Progress::Done(v) => return Ok(v),
             Progress::Pending => host.recover()?,
         }
+    }
+}
+
+/// The runner's CPU model and core count, for failure messages.
+pub fn runner_cpu(machine: &Value) -> String {
+    let cpu = machine["cpu"].as_str().unwrap_or("an unknown CPU");
+    match machine["logical_cores"].as_u64() {
+        Some(n) if n > 0 => format!("{cpu} ({n} logical cores)"),
+        _ => cpu.to_owned(),
     }
 }
 

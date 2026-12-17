@@ -59,6 +59,9 @@ pub struct GlSurface {
     /// GPU-to-CPU copies made through this surface ([GlSurface::pixels],
     /// [GlSurface::image_pixels]). Must stay 0 on the interactive path.
     readbacks: u64,
+    /// Wall time of the last [GlSurface::finish]: Skia's flush, submit and
+    /// sync, then the one-pixel wait (diagnostic, M10 frame phases).
+    last_finish: [std::time::Duration; 2],
 }
 
 impl GlSurface {

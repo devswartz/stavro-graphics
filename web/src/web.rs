@@ -319,7 +319,7 @@ impl PerfHost for WebPerfHost<'_> {
         if self.phases.is_empty() {
             serde_json::Value::Null
         } else {
-            phase_summary(self.phases)
+            phase_summary(&self.phases[..])
         }
     }
     fn machine(&self) -> serde_json::Value {

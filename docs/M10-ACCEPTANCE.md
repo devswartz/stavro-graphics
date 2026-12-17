@@ -233,3 +233,14 @@ Each report lists the 12 slowest frames with their run, gesture, page renders an
     - **On macOS.** The loss still drops and recreates the raster target and the offscreen pool, and still redraws identical ops and pixels. The surface is kept (`RECREATE_WINDOW_SURFACE`).
     - **On Windows and Linux.** The surface is recreated as before.
     - **The readback buffer** is plain host memory and is kept on every OS. See the Linux note in the result above.
+15. **macOS growth excludes the medium zone's dirty free pages, and counts any rise in live malloc bytes.** Within departure 13, the judged figure is now the growth (end of run 2 to end of run N) of `phys_footprint − MALLOC_MEDIUM dirty`, plus `max(0, growth of allocated bytes in all malloc zones)`. The 8 MB budget, the Core Animation guard and the fail-on-missing-reading rule are unchanged. Raw footprint and RSS growth are still reported. The project manager approved it on the evidence below. It is in [M10-BUDGETS.md](M10-BUDGETS.md) and unit-tested (`macos_growth_is_judged_on_the_footprint_with_a_layer_guard`): the real failing sample passes, a synthetic medium-zone leak with allocated bytes rising +10 MB fails, and a fall in allocated bytes cannot offset growth.
+
+    - **The failure.** Apple run 49939119016 attempt 1 (56b5e46): the demo's footprint rose 45.9 → 55.8 MB (+9.9) over runs 2 → 3. `MALLOC_MEDIUM` dirty rose 8.56 → 18.3 MB, the allocated bytes of every zone 93.31 → 93.45 MB, and Core Animation stayed at 3.08 MB. Attempt 2 of the same commit grew +1.1 MB. The end-of-run sample follows the loss purge, which frees about 52 MB of page images; the medium zone keeps freed blocks dirty until it hands them back, and the footprint counts them.
+    - **The spread: 19 macOS reports with the default allocator** (Apple runs 49928324911, 49932041911, 49935770706, 49939119016 attempts 1 and 2, 49942197818; diagnosis run 49928324821, 3-run and 8-run repeats), all with caches and surfaces identical:
+      - raw footprint growth −4.2 to +39.4 MB (the 8-run app repeat: `MALLOC_MEDIUM` dirty 5.8 → 43.1 MB);
+      - `MALLOC_MEDIUM` dirty at the end of a run: 5.7 to 43.1 MB;
+      - allocated bytes: +0.0 to +0.6 MB;
+      - the judged figure: +0.20 to +1.66 MB over runs 2 → 3, and +2.35 and +3.50 MB over runs 2 → 8.
+    - **The control, with the medium zone off** (`MallocMediumZone=0`, diagnosis only). These are 8-run repeats in which the medium dirty is 0, so the judged figure equals the footprint growth. The demo grew +1.8 MB. The app grew +11.6 MB while its allocated bytes fell 1.9 MB: with the zone off, the same free pages sit in other zones and the rule does not exclude them. Judged runs never turn the zone off.
+
+    Not done: releasing malloc zones before sampling, or turning the medium zone off in a judged run (see departure 13).
