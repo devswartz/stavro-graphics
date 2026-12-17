@@ -122,11 +122,15 @@ Logged, not fixed in M0.
   and presents the whole window each frame. Partial present (softbuffer's
   damage rectangles, `setNeedsDisplayInRect`, a scissored GL pass) would be
   a host-side addition and would need a dirty-rectangle reply from the view.
-- **The desktop GPU renderer is not merged (M10).** The winit host's glutin
-  and GL path is on an unmerged branch, waiting for a decision on two unsafe
-  calls. The desktop M10 budgets and results are for the CPU renderer into
-  softbuffer, and resource loss on the desktop is simulated by recreating
-  the softbuffer surface, raster target and offscreen pool.
+- **Desktop M10 and the judged M11 Windows run measure the CPU path.** The
+  GPU renderer is merged (Windows and Linux winit windows and the M11
+  Windows shell, [DESKTOP-GPU.md](DESKTOP-GPU.md)), but `--perf-check` stays
+  on the CPU renderer into softbuffer (it refuses `--renderer=gpu`). The M10
+  desktop budgets and results are for that path, and resource loss on the
+  desktop is simulated by recreating the softbuffer surface, raster target
+  and offscreen pool; a real GL context loss is untested. The judged M11
+  Windows shell runs on `auto`, which on the runner's GDI GL is the CPU
+  fallback; the shell on Mesa llvmpipe is an informational CI step.
 - **Apple resource loss is CPU-only (M10).** The Apple hosts render on the
   CPU through the FFI (see above), so there is no GPU context to lose. The
   app's `--perf-check` exercises the same purge-and-recreate path as the

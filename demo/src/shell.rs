@@ -35,9 +35,10 @@ mod smoke;
 
 use commands::{Item, WindowCommand};
 use stavro_graphics::{
-    Event, Modifiers, Painter, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect,
-    Reply, Transform,
+    Event, Modifiers, Point, PointerId, PointerKind, PointerPhase, PointerSample, Reply,
 };
+#[cfg(any(windows, target_os = "linux"))]
+use stavro_graphics::{Painter, Rect, Transform};
 use stavro_graphics_demo::area::{DisposeReport, DrawingArea, BACKDROP};
 use stavro_graphics_demo::commands::{Command, CommandInfo};
 use stavro_graphics_demo::ink::{PALETTE, WIDTHS};
