@@ -83,7 +83,8 @@ pub fn detailed(id: &str) -> String {
 }
 
 fn info(c: Command) -> &'static CommandInfo {
-    c.info().expect("every command used by the window is in the catalog")
+    c.info()
+        .expect("every command used by the window is in the catalog")
 }
 
 /// GTK accelerator syntax for a portable shortcut.
@@ -297,7 +298,10 @@ pub fn build(app: &gtk::Application) -> Result<Built, String> {
     let header = gtk::HeaderBar::new();
     let previous = button("go-previous-symbolic", Command::Previous, "Previous card");
     let next = button("go-next-symbolic", Command::Next, "Next card");
-    let card_names: Vec<&str> = CARDS.iter().map(|c| info(Command::Show(*c)).label).collect();
+    let card_names: Vec<&str> = CARDS
+        .iter()
+        .map(|c| info(Command::Show(*c)).label)
+        .collect();
     let cards = gtk::DropDown::from_strings(&card_names);
     labelled(&cards, "Card", "Card");
     {
@@ -437,10 +441,7 @@ pub fn build(app: &gtk::Application) -> Result<Built, String> {
             let (Some(window), Some(app)) = (weak.upgrade(), app.upgrade()) else {
                 return None;
             };
-            let Some(b) = WINDOWS.with(|w| w.borrow().iter().find(|b| b.window == window).cloned())
-            else {
-                return None;
-            };
+            let b = WINDOWS.with(|w| w.borrow().iter().find(|b| b.window == window).cloned())?;
             syncing.set(true);
             sync(&b);
             syncing.set(false);

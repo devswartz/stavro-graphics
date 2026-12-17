@@ -31,15 +31,12 @@ fn main() -> std::process::ExitCode {
         println!("usage: stavro-graphics-gtk [--smoke [dir]]");
         return std::process::ExitCode::SUCCESS;
     }
-    let smoke_dir = match args.iter().position(|a| a == "--smoke") {
-        Some(i) => Some(
-            args.get(i + 1)
-                .filter(|a| !a.starts_with('-'))
-                .cloned()
-                .unwrap_or_else(|| ".".into()),
-        ),
-        None => None,
-    };
+    let smoke_dir = args.iter().position(|a| a == "--smoke").map(|i| {
+        args.get(i + 1)
+            .filter(|a| !a.starts_with('-'))
+            .cloned()
+            .unwrap_or_else(|| ".".into())
+    });
 
     // A smoke or accessibility run must not hand off to another instance.
     let app = gtk::Application::builder()

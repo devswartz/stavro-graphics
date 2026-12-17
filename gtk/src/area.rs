@@ -18,17 +18,17 @@
 //! - `EventControllerFocus`: losing focus cancels every captured contact.
 
 use crate::access;
-use stavro_graphics::access::{AccessAction, AccessId};
-use stavro_graphics_demo::area::{AreaLayout, ControlState, DisposeReport, DrawingArea};
-use stavro_graphics_demo::commands::{Command, CommandState};
-use stavro_graphics_skia::FontBook;
 use gtk::glib::subclass::Signal;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene};
+use stavro_graphics::access::{AccessAction, AccessId};
 use stavro_graphics::{
     Event, Modifiers, Point, PointerId, PointerKind, PointerPhase, PointerSample, Reply, Tilt,
 };
+use stavro_graphics_demo::area::{AreaLayout, ControlState, DisposeReport, DrawingArea};
+use stavro_graphics_demo::commands::{Command, CommandState};
+use stavro_graphics_skia::FontBook;
 use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -336,7 +336,8 @@ impl StavroArea {
 
     /// True if the focused text takes this accelerator (see `window.rs`).
     pub fn takes_shortcut(&self, key: &str, m: Modifiers) -> bool {
-        self.with_core(|c| c.takes_shortcut(key, m)).unwrap_or(false)
+        self.with_core(|c| c.takes_shortcut(key, m))
+            .unwrap_or(false)
     }
 
     fn fail(&self, e: String) {
@@ -413,7 +414,8 @@ impl StavroArea {
         c.presents += 1;
         c.first_present.get_or_insert(now);
         if let Some(began) = imp.frame_began.take() {
-            c.frame_micros.push(now.duration_since(began).as_micros() as u64);
+            c.frame_micros
+                .push(now.duration_since(began).as_micros() as u64);
         }
         if let Some((gesture, at)) = imp.rendered_input.take() {
             c.latencies.push((gesture, (mono_us() - at).max(0) as u64));
@@ -430,7 +432,8 @@ impl StavroArea {
     fn stamp(&self, event_ms: u32) {
         let imp = self.imp();
         let now = mono_us();
-        imp.frame_began.set(Some(imp.frame_began.get().unwrap_or_else(Instant::now)));
+        imp.frame_began
+            .set(Some(imp.frame_began.get().unwrap_or_else(Instant::now)));
         if imp.pending_input.get().is_some() || imp.rendered_input.get().is_some() {
             return;
         }
@@ -488,7 +491,8 @@ impl StavroArea {
         let id = self.add_tick_callback(|area, _clock| {
             let imp = area.imp();
             imp.counters.borrow_mut().ticks += 1;
-            imp.frame_began.set(Some(imp.frame_began.get().unwrap_or_else(Instant::now)));
+            imp.frame_began
+                .set(Some(imp.frame_began.get().unwrap_or_else(Instant::now)));
             let more = area
                 .with_core(|c| {
                     c.frame(now());
@@ -521,7 +525,9 @@ impl StavroArea {
     }
 
     pub fn send(&self, event: Event<'_>) -> Reply {
-        let r = self.with_core(|c| c.input(event, now())).unwrap_or_default();
+        let r = self
+            .with_core(|c| c.input(event, now()))
+            .unwrap_or_default();
         self.after(r);
         r
     }
@@ -598,7 +604,9 @@ impl StavroArea {
             move |g, dx, dy| {
                 area.stamp(g.current_event_time());
                 let imp = area.imp();
-                let Some(kind) = imp.drag_kind.get() else { return };
+                let Some(kind) = imp.drag_kind.get() else {
+                    return;
+                };
                 let (x, y) = imp.drag_start.get();
                 let m = Self::modifiers(g.current_event_state());
                 area.pointer(
@@ -612,7 +620,9 @@ impl StavroArea {
             move |g, dx, dy| {
                 area.stamp(g.current_event_time());
                 let imp = area.imp();
-                let Some(kind) = imp.drag_kind.take() else { return };
+                let Some(kind) = imp.drag_kind.take() else {
+                    return;
+                };
                 let (x, y) = imp.drag_start.get();
                 let m = Self::modifiers(g.current_event_state());
                 area.pointer(
@@ -636,8 +646,7 @@ impl StavroArea {
         // Pen: pressure, tilt, eraser end and the coalesced backlog.
         let stylus = gtk::GestureStylus::new();
         let pen = move |g: &gtk::GestureStylus, phase: PointerPhase, x: f64, y: f64| {
-            let mut s =
-                PointerSample::new(PointerId(PEN_ID), PointerKind::Pen, phase, Point(x, y));
+            let mut s = PointerSample::new(PointerId(PEN_ID), PointerKind::Pen, phase, Point(x, y));
             s.pressure = g.axis(gdk::AxisUse::Pressure);
             s.tilt = tilt(g.axis(gdk::AxisUse::Xtilt), g.axis(gdk::AxisUse::Ytilt));
             s.eraser = g

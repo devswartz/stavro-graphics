@@ -27,9 +27,7 @@ use stavro_graphics::access::{AccessAction, AccessRole};
 use stavro_graphics::recording::{Offscreen, Op, Surface};
 use stavro_graphics::{Event, Modifiers, Point};
 use stavro_graphics_demo::area::{live, DrawingArea, LiveCounts};
-use stavro_graphics_demo::commands::{
-    Card, Command, Kind, Shortcut, ALTERNATE_SHORTCUTS, CATALOG,
-};
+use stavro_graphics_demo::commands::{Card, Command, Kind, Shortcut, ALTERNATE_SHORTCUTS, CATALOG};
 use stavro_graphics_demo::ink::{Tool, PALETTE};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -246,7 +244,8 @@ fn commands_equal_shortcuts(book: &stavro_graphics_skia::FontBook) -> Result<Vec
     for (sc, command, id) in pairs {
         let t0 = Duration::from_secs(1);
         let make = || -> Result<DrawingArea, String> {
-            let mut a = DrawingArea::new((1000., 600.), 1., book.clone()).map_err(|e| e.to_string())?;
+            let mut a =
+                DrawingArea::new((1000., 600.), 1., book.clone()).map_err(|e| e.to_string())?;
             a.focus(true, t0);
             Ok(a)
         };
@@ -260,8 +259,10 @@ fn commands_equal_shortcuts(book: &stavro_graphics_skia::FontBook) -> Result<Vec
         }
         let same_state = state_key(&a.controls()) == state_key(&b.controls());
         let same_ops = norm(&record_all(&mut a)?) == norm(&record_all(&mut b)?);
-        out.push(json!({"id": id, "shortcut": shortcut_text(&sc), "handled": r.handled,
-            "same_state": same_state, "same_ops": same_ops}));
+        out.push(
+            json!({"id": id, "shortcut": shortcut_text(&sc), "handled": r.handled,
+            "same_state": same_state, "same_ops": same_ops}),
+        );
     }
     Ok(out)
 }
@@ -315,7 +316,11 @@ fn word_point(a: &StavroArea, word: &str) -> Option<Point> {
     a.with_core(|c| {
         let chart = c.chart();
         let r = chart.words().iter().find(|w| w.text == word)?.rects[0];
-        Some(chart.transform().to_view(Point(r.0 + r.2 / 2., r.1 + r.3 / 2.)))
+        Some(
+            chart
+                .transform()
+                .to_view(Point(r.0 + r.2 / 2., r.1 + r.3 / 2.)),
+        )
     })
     .flatten()
 }
@@ -340,13 +345,23 @@ fn strokes(a: &StavroArea) -> Vec<(Tool, [u8; 4], usize)> {
 
 /// Drag across the area from `from` to `to` (area coordinates) in `n`
 /// real X motion events about one frame apart.
-async fn drag(scr: &Screen, a: &StavroArea, from: (f64, f64), to: (f64, f64), n: usize) -> Result<(), String> {
+async fn drag(
+    scr: &Screen,
+    a: &StavroArea,
+    from: (f64, f64),
+    to: (f64, f64),
+    n: usize,
+) -> Result<(), String> {
     let p0 = scr.root(a, from.0, from.1);
     let mut args = vec![s("mousemove"), s(p0.0), s(p0.1), s("mousedown"), s("1")];
     for i in 1..=n {
         let t = i as f64 / n as f64;
         let wave = (t * std::f64::consts::TAU).sin() * 20.;
-        let p = scr.root(a, from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t + wave);
+        let p = scr.root(
+            a,
+            from.0 + (to.0 - from.0) * t,
+            from.1 + (to.1 - from.1) * t + wave,
+        );
         args.extend([s("sleep"), s("0.016"), s("mousemove"), s(p.0), s(p.1)]);
     }
     args.extend([s("sleep"), s("0.02"), s("mouseup"), s("1")]);
@@ -356,7 +371,10 @@ async fn drag(scr: &Screen, a: &StavroArea, from: (f64, f64), to: (f64, f64), n:
 }
 
 pub async fn run(app: &gtk::Application, b: Built, dir: &str, started: Instant) -> bool {
-    let mut r = Report { checks: Vec::new(), data: Map::new() };
+    let mut r = Report {
+        checks: Vec::new(),
+        data: Map::new(),
+    };
     let ok = match steps(app, &b, &mut r, started).await {
         Ok(()) => true,
         Err(e) => {
@@ -365,7 +383,12 @@ pub async fn run(app: &gtk::Application, b: Built, dir: &str, started: Instant) 
         }
     };
     let all = ok && r.checks.iter().all(|c| c["pass"] == true);
-    let failed: Vec<&Value> = r.checks.iter().filter(|c| c["pass"] != true).map(|c| &c["name"]).collect();
+    let failed: Vec<&Value> = r
+        .checks
+        .iter()
+        .filter(|c| c["pass"] != true)
+        .map(|c| &c["name"])
+        .collect();
     let doc = json!({
         "target": "linux-gtk4",
         "budgets": "docs/M11-BUDGETS.md",
@@ -377,10 +400,18 @@ pub async fn run(app: &gtk::Application, b: Built, dir: &str, started: Instant) 
         "data": Value::Object(r.data),
     });
     let path = std::path::Path::new(dir).join("m11-gtk-linux.json");
-    let wrote = std::fs::create_dir_all(dir)
-        .and_then(|_| std::fs::write(&path, serde_json::to_string_pretty(&doc).unwrap_or_default()));
+    let wrote = std::fs::create_dir_all(dir).and_then(|_| {
+        std::fs::write(
+            &path,
+            serde_json::to_string_pretty(&doc).unwrap_or_default(),
+        )
+    });
     match wrote {
-        Ok(()) => println!("smoke: wrote {} ({})", path.display(), if all { "PASS" } else { "FAIL" }),
+        Ok(()) => println!(
+            "smoke: wrote {} ({})",
+            path.display(),
+            if all { "PASS" } else { "FAIL" }
+        ),
         Err(e) => {
             eprintln!("smoke: could not write {}: {e}", path.display());
             return false;
@@ -389,16 +420,31 @@ pub async fn run(app: &gtk::Application, b: Built, dir: &str, started: Instant) 
     all
 }
 
-async fn steps(app: &gtk::Application, b: &Built, r: &mut Report, started: Instant) -> Result<(), String> {
+async fn steps(
+    app: &gtk::Application,
+    b: &Built,
+    r: &mut Report,
+    started: Instant,
+) -> Result<(), String> {
     let a = b.area.clone();
     let book = area::book()?;
 
     // First frame of the first window: the cold create.
     let presented = until(10_000, || a.counters().first_present.is_some()).await;
-    let cold = a.counters().first_present.map(|t| ms(t.duration_since(started)));
-    r.check("cold_create_to_first_frame", presented && cold.is_some_and(|c| c <= COLD_MS),
-        json!({"ms": cold, "budget": COLD_MS}));
-    let renderer = b.window.native().and_then(|n| n.renderer()).map(|x| x.type_().name().to_string());
+    let cold = a
+        .counters()
+        .first_present
+        .map(|t| ms(t.duration_since(started)));
+    r.check(
+        "cold_create_to_first_frame",
+        presented && cold.is_some_and(|c| c <= COLD_MS),
+        json!({"ms": cold, "budget": COLD_MS}),
+    );
+    let renderer = b
+        .window
+        .native()
+        .and_then(|n| n.renderer())
+        .map(|x| x.type_().name().to_string());
     let scale = a.device_scale();
     r.info("renderer", json!(renderer));
     r.info("device_scale", json!(scale));
@@ -416,11 +462,17 @@ async fn steps(app: &gtk::Application, b: &Built, r: &mut Report, started: Insta
     let tree = a.with_core(|c| c.access_tree()).ok_or("no core")?;
     let valid = tree.validate().is_ok();
     let mirrored = a.imp().access.borrow().len();
-    r.check("access_tree_mirrored", valid && mirrored == tree.nodes.len() && nodes >= mirrored,
-        json!({"nodes": tree.nodes.len(), "widgets": mirrored, "valid": valid}));
+    r.check(
+        "access_tree_mirrored",
+        valid && mirrored == tree.nodes.len() && nodes >= mirrored,
+        json!({"nodes": tree.nodes.len(), "widgets": mirrored, "valid": valid}),
+    );
 
     // Calibrate X root coordinates against the area's own pointer.
-    let mut scr = Screen { offset: (0., 0.), scale: f64::from(b.window.scale_factor()) };
+    let mut scr = Screen {
+        offset: (0., 0.),
+        scale: f64::from(b.window.scale_factor()),
+    };
     let target = scr.root(&a, 200., 150.);
     move_to(target).await?;
     sleep(80).await;
@@ -438,11 +490,18 @@ async fn steps(app: &gtk::Application, b: &Built, r: &mut Report, started: Insta
 
     // The menu model holds every catalog command; every action exists.
     let mut in_menu = Vec::new();
-    menu_actions(b.menu.menu_model().as_ref().ok_or("no menu model")?, &mut in_menu);
-    let missing: Vec<&str> = CATALOG.iter().map(|c| c.id)
+    menu_actions(
+        b.menu.menu_model().as_ref().ok_or("no menu model")?,
+        &mut in_menu,
+    );
+    let missing: Vec<&str> = CATALOG
+        .iter()
+        .map(|c| c.id)
         .filter(|id| !in_menu.contains(&window::detailed(id)))
         .collect();
-    let no_action: Vec<&str> = CATALOG.iter().map(|c| c.id)
+    let no_action: Vec<&str> = CATALOG
+        .iter()
+        .map(|c| c.id)
         .filter(|id| b.window.lookup_action(&window::action_name(id)).is_none())
         .collect();
     r.check("menu_has_every_command", missing.is_empty() && no_action.is_empty(),
@@ -463,8 +522,13 @@ async fn steps(app: &gtk::Application, b: &Built, r: &mut Report, started: Insta
     let mut sequence: Vec<Command> = CATALOG.iter().map(|c| c.command).collect();
     // Draw something first so Undo/Redo/Clear have work, then leave the
     // modes the catalog toggles.
-    sequence.extend([Command::Show(Card::Document), Command::PrintPreview, Command::Show(Card::Chart),
-        Command::ZoomActual, Command::Tool(Tool::Select)]);
+    sequence.extend([
+        Command::Show(Card::Document),
+        Command::PrintPreview,
+        Command::Show(Card::Chart),
+        Command::ZoomActual,
+        Command::Tool(Tool::Select),
+    ]);
     let mut acts = Vec::new();
     let mut acts_ok = true;
     for c in sequence {
@@ -482,22 +546,35 @@ async fn steps(app: &gtk::Application, b: &Built, r: &mut Report, started: Insta
         twin.frame(t);
         let real = a.controls().ok_or("no core")?;
         let same = state_key(&real) == state_key(&twin.controls());
-        let checked = match (c.info().map(|i| i.kind), action.as_ref().and_then(|x| x.state())) {
-            (Some(Kind::Radio | Kind::Check), Some(v)) => Some(v.get::<bool>() == a.command_state(c).map(|s| s.checked)),
+        let checked = match (
+            c.info().map(|i| i.kind),
+            action.as_ref().and_then(|x| x.state()),
+        ) {
+            (Some(Kind::Radio | Kind::Check), Some(v)) => {
+                Some(v.get::<bool>() == a.command_state(c).map(|s| s.checked))
+            }
             _ => None,
         };
         let ok = res.is_ok() && same && enabled_real == enabled_core && checked != Some(false);
         acts_ok &= ok;
-        acts.push(json!({"id": id, "activated": res.is_ok(), "enabled": enabled_real,
+        acts.push(
+            json!({"id": id, "activated": res.is_ok(), "enabled": enabled_real,
             "enabled_matches_core": enabled_real == enabled_core, "state_matches_twin": same,
-            "check_state_synced": checked, "state": state_key(&real)}));
+            "check_state_synced": checked, "state": state_key(&real)}),
+        );
     }
     drop(twin);
     r.check("every_action_runs_like_its_command", acts_ok, json!(acts));
 
     // Toolbar buttons and dropdowns (clicked as a user would, by signal).
     let mut tb = Vec::new();
-    fn press(tb: &mut Vec<Value>, name: &str, f: &dyn Fn(), want: &dyn Fn(&Value) -> bool, a: &StavroArea) -> bool {
+    fn press(
+        tb: &mut Vec<Value>,
+        name: &str,
+        f: &dyn Fn(),
+        want: &dyn Fn(&Value) -> bool,
+        a: &StavroArea,
+    ) -> bool {
         f();
         let v = a.controls().map(|c| state_key(&c)).unwrap_or(Value::Null);
         let ok = want(&v);
@@ -505,12 +582,42 @@ async fn steps(app: &gtk::Application, b: &Built, r: &mut Report, started: Insta
         ok
     }
     let mut tb_ok = true;
-    tb_ok &= press(&mut tb, "next", &|| b.next.emit_clicked(), &|v| v["card"] == Card::Gallery.name(), &a);
-    tb_ok &= press(&mut tb, "previous", &|| b.previous.emit_clicked(), &|v| v["card"] == Card::Chart.name(), &a);
-    tb_ok &= press(&mut tb, "cards", &|| b.cards.set_selected(2), &|v| v["card"] == Card::Board.name(), &a);
-    tb_ok &= press(&mut tb, "cards_back", &|| b.cards.set_selected(0), &|v| v["card"] == Card::Chart.name(), &a);
+    tb_ok &= press(
+        &mut tb,
+        "next",
+        &|| b.next.emit_clicked(),
+        &|v| v["card"] == Card::Gallery.name(),
+        &a,
+    );
+    tb_ok &= press(
+        &mut tb,
+        "previous",
+        &|| b.previous.emit_clicked(),
+        &|v| v["card"] == Card::Chart.name(),
+        &a,
+    );
+    tb_ok &= press(
+        &mut tb,
+        "cards",
+        &|| b.cards.set_selected(2),
+        &|v| v["card"] == Card::Board.name(),
+        &a,
+    );
+    tb_ok &= press(
+        &mut tb,
+        "cards_back",
+        &|| b.cards.set_selected(0),
+        &|v| v["card"] == Card::Chart.name(),
+        &a,
+    );
     settle(&a).await;
-    tb_ok &= press(&mut tb, "zoom_in", &|| b.zoom_in.emit_clicked(), &|_| true, &a);
+    tb_ok &= press(
+        &mut tb,
+        "zoom_in",
+        &|| b.zoom_in.emit_clicked(),
+        &|_| true,
+        &a,
+    );
     settle(&a).await;
     let zin = a.controls().map(|c| c.zoom_percent).unwrap_or(0.);
     let lbl_in = b.zoom_label.text().to_string();
@@ -525,8 +632,20 @@ async fn steps(app: &gtk::Application, b: &Built, r: &mut Report, started: Insta
     let zoom_ok = zin > 100. && zact == 100. && zout < 100. && lbl_in == format!("{zin:.0}%");
     tb_ok &= zoom_ok;
     tb.push(json!({"control": "zoom_in/actual/zoom_out", "ok": zoom_ok, "percent": [zin, zact, zout], "label_after_in": lbl_in}));
-    tb_ok &= press(&mut tb, "width", &|| b.width.set_selected(2), &|v| v["width"] == 2, &a);
-    tb_ok &= press(&mut tb, "smoothing", &|| b.smoothing.emit_clicked(), &|_| true, &a);
+    tb_ok &= press(
+        &mut tb,
+        "width",
+        &|| b.width.set_selected(2),
+        &|v| v["width"] == 2,
+        &a,
+    );
+    tb_ok &= press(
+        &mut tb,
+        "smoothing",
+        &|| b.smoothing.emit_clicked(),
+        &|_| true,
+        &a,
+    );
     let sm = a.controls().map(|c| c.smoothing);
     b.smoothing.emit_clicked();
     let sm2 = a.controls().map(|c| c.smoothing);
@@ -538,7 +657,9 @@ async fn steps(app: &gtk::Application, b: &Built, r: &mut Report, started: Insta
 
     // Command = shortcut (state and ops), headless pairs.
     let pairs = commands_equal_shortcuts(&book)?;
-    let pairs_ok = pairs.iter().all(|p| p["same_state"] == true && p["same_ops"] == true);
+    let pairs_ok = pairs
+        .iter()
+        .all(|p| p["same_state"] == true && p["same_ops"] == true);
     r.check("commands_equal_shortcuts", pairs_ok, json!(pairs));
 
     // Focus routing with real keys.
@@ -562,9 +683,13 @@ async fn steps(app: &gtk::Application, b: &Built, r: &mut Report, started: Insta
     key("h").await?;
     let tool_after_area = a.controls().map(|c| c.tool);
     let keys_after_area = a.counters().keys;
-    let routing_ok = button_focused && keys_after_button == keys0 && tool_after_button == Some(Tool::Select)
+    let routing_ok = button_focused
+        && keys_after_button == keys0
+        && tool_after_button == Some(Tool::Select)
         && card_by_accel == Some(Card::Gallery)
-        && area_focused && keys_after_area > keys_after_button && tool_after_area == Some(Tool::Highlighter);
+        && area_focused
+        && keys_after_area > keys_after_button
+        && tool_after_area == Some(Tool::Highlighter);
     r.check("focus_routing_keys", routing_ok, json!({
         "toolbar_button_focused": button_focused,
         "key_h_with_button_focused": {"area_keys_delta": keys_after_button - keys0, "tool": tool_after_button.map(|t| t.name())},
@@ -579,7 +704,15 @@ async fn steps(app: &gtk::Application, b: &Built, r: &mut Report, started: Insta
     let accels_before = app.accels_for_action(&undo);
     a.command(Command::Show(Card::Text));
     settle(&a).await;
-    let text_id = a.with_core(|c| c.access_tree().nodes.iter().find(|n| n.role == AccessRole::TextInput).map(|n| n.id)).flatten();
+    let text_id = a
+        .with_core(|c| {
+            c.access_tree()
+                .nodes
+                .iter()
+                .find(|n| n.role == AccessRole::TextInput)
+                .map(|n| n.id)
+        })
+        .flatten();
     if let Some(id) = text_id {
         a.access_action(id, AccessAction::Focus);
     }
@@ -597,7 +730,12 @@ async fn steps(app: &gtk::Application, b: &Built, r: &mut Report, started: Insta
     a.command(Command::Show(Card::Chart));
     settle(&a).await;
     let has = |v: &[glib::GString]| v.iter().any(|s| s == "<Control>z");
-    let withdraw_ok = text_id.is_some() && text_focused && text_left && has(&accels_before) && !has(&accels_text) && has(&accels_after);
+    let withdraw_ok = text_id.is_some()
+        && text_focused
+        && text_left
+        && has(&accels_before)
+        && !has(&accels_text)
+        && has(&accels_after);
     r.check("text_focus_withdraws_accelerators", withdraw_ok, json!({
         "text_input": text_id.map(|i| i.0), "text_focused": text_focused, "escape_left_text": text_left,
         "ctrl_z_before": has(&accels_before), "ctrl_z_while_text": has(&accels_text), "ctrl_z_after": has(&accels_after),
@@ -623,11 +761,14 @@ async fn steps(app: &gtk::Application, b: &Built, r: &mut Report, started: Insta
     let got = strokes(&a);
     let new = &got[before.min(got.len())..];
     let pen_ok = new.len() == 3
-        && new[0].0 == Tool::Pen && new[0].1 == PALETTE[0]
-        && new[1].0 == Tool::Pen && new[1].1 == PALETTE[1]
+        && new[0].0 == Tool::Pen
+        && new[0].1 == PALETTE[0]
+        && new[1].0 == Tool::Pen
+        && new[1].1 == PALETTE[1]
         && new[2].0 == Tool::Highlighter
         && new.iter().all(|s| s.2 >= 10)
-        && b.tools[2].is_active() && b.colours[1].is_active();
+        && b.tools[2].is_active()
+        && b.colours[1].is_active();
     r.check("pen_strokes_with_toolbar_switches", pen_ok, json!({
         "strokes": new.iter().map(|s| json!({"tool": s.0.name(), "color": s.1, "points": s.2})).collect::<Vec<_>>(),
     }));
@@ -635,8 +776,11 @@ async fn steps(app: &gtk::Application, b: &Built, r: &mut Report, started: Insta
     let undone = strokes(&a).len();
     click_widget(&scr, &b.redo).await?;
     let redone = strokes(&a).len();
-    r.check("undo_redo_buttons", undone + 1 == got.len() && redone == got.len(),
-        json!({"strokes": got.len(), "after_undo": undone, "after_redo": redone}));
+    r.check(
+        "undo_redo_buttons",
+        undone + 1 == got.len() && redone == got.len(),
+        json!({"strokes": got.len(), "after_undo": undone, "after_redo": redone}),
+    );
 
     // Focus-out cancels a drag: press, move, move focus away, release.
     a.grab_focus();
@@ -644,7 +788,19 @@ async fn steps(app: &gtk::Application, b: &Built, r: &mut Report, started: Insta
     let p0 = scr.root(&a, 150., y);
     let p1 = scr.root(&a, 300., y);
     let n0 = strokes(&a).len();
-    xdo(&[s("mousemove"), s(p0.0), s(p0.1), s("mousedown"), s("1"), s("sleep"), s("0.03"), s("mousemove"), s(p1.0), s(p1.1)]).await?;
+    xdo(&[
+        s("mousemove"),
+        s(p0.0),
+        s(p0.1),
+        s("mousedown"),
+        s("1"),
+        s("sleep"),
+        s("0.03"),
+        s("mousemove"),
+        s(p1.0),
+        s(p1.1),
+    ])
+    .await?;
     sleep(50).await;
     let dragging = a.imp().drag_kind.get().is_some();
     b.clear.grab_focus();
@@ -668,7 +824,14 @@ async fn steps(app: &gtk::Application, b: &Built, r: &mut Report, started: Insta
         if !mods.is_empty() {
             args.extend([s("keydown"), s(mods)]);
         }
-        args.extend([s("click"), s("--repeat"), s("8"), s("--delay"), s("40"), s(button)]);
+        args.extend([
+            s("click"),
+            s("--repeat"),
+            s("8"),
+            s("--delay"),
+            s("40"),
+            s(button),
+        ]);
         if !mods.is_empty() {
             args.extend([s("keyup"), s(mods)]);
         }
@@ -688,12 +851,21 @@ async fn steps(app: &gtk::Application, b: &Built, r: &mut Report, started: Insta
     }
 
     // Resize and back, scale change and back: identical ops.
-    let block = |a: &StavroArea| a.with_core(parity::record).ok_or("no core".to_string()).and_then(|r| r);
+    let block = |a: &StavroArea| {
+        a.with_core(parity::record)
+            .ok_or("no core".to_string())
+            .and_then(|r| r)
+    };
     let ops0 = block(&a)?;
     let size0 = a.with_core(|c| c.size()).ok_or("no core")?;
     let (dw, dh) = b.window.default_size();
-    b.window.set_default_size((size0.0 as i32 - 250).min(700), dh);
-    let resized = until(2000, || a.with_core(|c| c.size().0 < size0.0 - 100.).unwrap_or(false)).await;
+    b.window
+        .set_default_size((size0.0 as i32 - 250).min(700), dh);
+    let resized = until(2000, || {
+        a.with_core(|c| c.size().0 < size0.0 - 100.)
+            .unwrap_or(false)
+    })
+    .await;
     let size1 = a.with_core(|c| c.size());
     let page1 = a.with_core(|c| c.chart().words().first().map(|_| c.size().0));
     settle(&a).await;
@@ -702,9 +874,13 @@ async fn steps(app: &gtk::Application, b: &Built, r: &mut Report, started: Insta
     settle(&a).await;
     let ops1 = block(&a)?;
     let resize_ok = resized && back && ops0 == ops1;
-    r.check("resize_and_back", resize_ok, json!({"size": [size0.0, size0.1], "narrow": size1.map(|s| [s.0, s.1]),
+    r.check(
+        "resize_and_back",
+        resize_ok,
+        json!({"size": [size0.0, size0.1], "narrow": size1.map(|s| [s.0, s.1]),
         "narrow_seen": resized, "restored": back, "ops_identical": ops0 == ops1, "page": page1,
-        "difference": parity::first_difference(&ops1, &ops0)}));
+        "difference": parity::first_difference(&ops1, &ops0)}),
+    );
     let other = if scale == 2. { 1. } else { 2. };
     a.with_core(|c| c.set_scale(other));
     let ops_other = block(&a)?;
@@ -712,12 +888,19 @@ async fn steps(app: &gtk::Application, b: &Built, r: &mut Report, started: Insta
     let ops2 = block(&a)?;
     a.queue_draw();
     settle(&a).await;
-    r.check("display_change_and_back", ops2 == ops0, json!({"scale": scale, "via": other,
-        "ops_identical": ops2 == ops0, "ops_at_other_scale_identical": ops_other == ops0}));
+    r.check(
+        "display_change_and_back",
+        ops2 == ops0,
+        json!({"scale": scale, "via": other,
+        "ops_identical": ops2 == ops0, "ops_at_other_scale_identical": ops_other == ops0}),
+    );
 
     // Embedding parity in real windows at the M0 widths.
     let parity_rows = embedding_parity(app, &book, scale).await?;
-    let compared: Vec<&Value> = parity_rows.iter().filter(|p| p["status"] != "blocked").collect();
+    let compared: Vec<&Value> = parity_rows
+        .iter()
+        .filter(|p| p["status"] != "blocked")
+        .collect();
     let parity_ok = !compared.is_empty() && compared.iter().all(|p| p["status"] == "identical");
     r.check("embedding_parity_m0", parity_ok, json!(parity_rows));
 
@@ -737,7 +920,11 @@ async fn steps(app: &gtk::Application, b: &Built, r: &mut Report, started: Insta
     let mut seen = std::collections::HashSet::new();
     for (g, us) in &c.latencies {
         let v = *us as f64 / 1000.;
-        if seen.insert(*g) { first.push(v) } else { steady.push(v) }
+        if seen.insert(*g) {
+            first.push(v)
+        } else {
+            steady.push(v)
+        }
     }
     let first_max = first.iter().copied().fold(0., f64::max);
     let steady_med = pct(&steady, 50.);
@@ -764,8 +951,12 @@ async fn steps(app: &gtk::Application, b: &Built, r: &mut Report, started: Insta
     clock.disconnect(hid);
     let c1 = a.counters();
     let (ticks, renders) = (c1.ticks - c0.ticks, c1.renders - c0.renders);
-    r.check("idle_two_seconds", ticks == 0 && renders == 0, json!({"area_ticks": ticks, "area_renders": renders,
-        "window_paints": *paints.borrow(), "access_nodes": access::nodes_alive(), "budget": 0}));
+    r.check(
+        "idle_two_seconds",
+        ticks == 0 && renders == 0,
+        json!({"area_ticks": ticks, "area_renders": renders,
+        "window_paints": *paints.borrow(), "access_nodes": access::nodes_alive(), "budget": 0}),
+    );
     // M11 budgets growth, not peak, for hosts; the M10 peak row (192 MB)
     // is the demo binary's. Reported for comparison, not judged.
     r.info("rss_mb", json!({"mb": rss_mb(), "m10_demo_peak_budget_mb": RSS_MB,
@@ -801,7 +992,12 @@ async fn close(built: Built) -> Result<f64, String> {
 }
 
 async fn lifecycle(app: &gtk::Application, r: &mut Report) -> Result<(), String> {
-    let base = (live(), area::widgets_alive(), access::nodes_alive(), window::windows().len());
+    let base = (
+        live(),
+        area::widgets_alive(),
+        access::nodes_alive(),
+        window::windows().len(),
+    );
     let mut create = Vec::new();
     let mut dispose = Vec::new();
     let mut core_dispose = Vec::new();
@@ -828,10 +1024,17 @@ async fn lifecycle(app: &gtk::Application, r: &mut Report) -> Result<(), String>
                 core_dispose.push(ms(rep.took));
             }
         }
-        let now_counts = (live(), area::widgets_alive(), access::nodes_alive(), window::windows().len());
+        let now_counts = (
+            live(),
+            area::widgets_alive(),
+            access::nodes_alive(),
+            window::windows().len(),
+        );
         if now_counts != base {
-            leaks.push(json!({"cycle": i, "live": counts(now_counts.0), "widgets": now_counts.1,
-                "access_nodes": now_counts.2, "windows": now_counts.3}));
+            leaks.push(
+                json!({"cycle": i, "live": counts(now_counts.0), "widgets": now_counts.1,
+                "access_nodes": now_counts.2, "windows": now_counts.3}),
+            );
         }
         if i >= WARMUP {
             create.push(first);
@@ -862,15 +1065,23 @@ async fn lifecycle(app: &gtk::Application, r: &mut Report) -> Result<(), String>
 
 /// The area in its own window at each M0 width, zoom and scale, driven
 /// through the M0 steps and compared op for op with the reference.
-async fn embedding_parity(app: &gtk::Application, book: &stavro_graphics_skia::FontBook, device: f64) -> Result<Vec<Value>, String> {
+async fn embedding_parity(
+    app: &gtk::Application,
+    book: &stavro_graphics_skia::FontBook,
+    device: f64,
+) -> Result<Vec<Value>, String> {
     let mut rows = Vec::new();
     for (name, page, lyric) in parity::WIDTHS {
         for zoom in parity::ZOOMS {
             for scale in parity::SCALES {
                 let want = parity::reference(book, page, lyric, zoom)?;
                 let w = parity::area_width(page);
-                let window = gtk::ApplicationWindow::builder().application(app).title(window::TITLE)
-                    .default_width(w as i32).default_height(600).build();
+                let window = gtk::ApplicationWindow::builder()
+                    .application(app)
+                    .title(window::TITLE)
+                    .default_width(w as i32)
+                    .default_height(600)
+                    .build();
                 let area = StavroArea::with_layout(parity::layout(page, lyric))?;
                 area.set_hexpand(false);
                 area.set_vexpand(false);
@@ -880,7 +1091,11 @@ async fn embedding_parity(app: &gtk::Application, book: &stavro_graphics_skia::F
                 let ok = until(5000, || area.counters().first_present.is_some()).await;
                 settle(&area).await;
                 let size = area.with_core(|c| c.size());
-                let applied = if area.device_scale() == scale { "device" } else { "set_scale" };
+                let applied = if area.device_scale() == scale {
+                    "device"
+                } else {
+                    "set_scale"
+                };
                 let got = area.with_core(|c| {
                     if c.scale() != scale {
                         c.set_scale(scale);

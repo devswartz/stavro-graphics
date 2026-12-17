@@ -103,7 +103,11 @@ pub fn first_difference(a: &[Op], b: &[Op]) -> Option<String> {
     if a == b {
         return None;
     }
-    let i = a.iter().zip(b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
+    let i = a
+        .iter()
+        .zip(b)
+        .position(|(x, y)| x != y)
+        .unwrap_or(a.len().min(b.len()));
     Some(format!(
         "op {i} of {}/{}: area {:?} vs reference {:?}",
         a.len(),
@@ -126,8 +130,13 @@ mod tests {
             for zoom in ZOOMS {
                 for scale in SCALES {
                     let want = reference(&book, page, lyric, zoom).unwrap();
-                    let mut a =
-                        DrawingArea::with_layout((area_width(page), 600.), scale, book.clone(), layout(page, lyric)).unwrap();
+                    let mut a = DrawingArea::with_layout(
+                        (area_width(page), 600.),
+                        scale,
+                        book.clone(),
+                        layout(page, lyric),
+                    )
+                    .unwrap();
                     let got = drive(&mut a, zoom, Duration::from_secs(1)).unwrap();
                     if let Some(d) = first_difference(&got, &want) {
                         bad.push(format!("{name} zoom={zoom} scale={scale}: {d}"));
