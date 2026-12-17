@@ -208,7 +208,7 @@
         case "tool":
         case "colour": {
           const name = item.kind;
-          const input = el("input", { type: "radio", name: `${name}-group`, value: item.id, "data-line": item.send, "aria-label": item.kind === "colour" ? item.label : null, title });
+          const input = el("input", { type: "radio", name: `${name}-group`, value: item.id, "data-line": (item.send || "").replace(/^control /, ""), "aria-label": item.kind === "colour" ? item.label : null, title });
           const label = el("label", { class: item.kind === "colour" ? "choice swatch" : "choice", title }, input, el("span", item.kind === "colour" ? { style: `background:${item.css || "#888"}` } : { text: item.label }));
           input.addEventListener("change", () => input.checked && command(item));
           if (name === "tool") toolN += 1;
@@ -237,14 +237,14 @@
           break;
         }
         case "toggle": {
-          const input = el("input", { type: "checkbox", "data-line": item.send, title });
+          const input = el("input", { type: "checkbox", "data-line": (item.send || "").replace(/^control /, ""), title });
           input.addEventListener("change", () => command(item, input.checked ? "on" : "off"));
           fs.append(el("label", { class: "check", title }, input, item.label));
           ref = { input };
           break;
         }
         default: {
-          const b = el("button", { type: "button", "data-line": item.send, title, text: item.label });
+          const b = el("button", { type: "button", "data-line": (item.send || "").replace(/^control /, ""), title, text: item.label });
           if (item.kind === "action" || item.kind === "step") b.dataset.id = item.id;
           b.addEventListener("click", () => command(item));
           fs.append(b);
