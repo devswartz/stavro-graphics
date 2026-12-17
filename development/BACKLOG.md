@@ -65,13 +65,13 @@ Scott approved M0–M5 previews. Unreported hardware-specific checks above remai
 - [x] M5.5.01 Fractional sampling and SDK optimizations
 - [x] M5.5.02 Display scheduling and optional live overlay
 - [x] M5.5.03 Multi-rate tests and four-host comparison
-- [ ] M5.5.04 Physical smoothness and overlay review
+- [x] M5.5.04 Physical smoothness and overlay review
 
 ## M6 · Nested views
 
 - [x] M6.01 Public scene geometry and input contract
 - [x] M6.02 Composed page, clipping, focus and cache policy
 - [x] M6.03 All hosts, regressions and private preview
-- [ ] M6.04 Device verification
+- [x] M6.04 Device verification
 
 Keep M7 through M11 queued.

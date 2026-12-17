@@ -87,3 +87,7 @@ Scott approved the preview 29 Windows, Linux and Wasm versions and reported a su
 [Private preview 59](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m6-preview-59) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M6/REPORT.md) · [Manual checks](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M6/MANUAL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M6/USAGE.md)
 
 [Initial red test](https://github.com/scott1717/stavro-graphics/actions/runs/50067308361). The first integrated Lab run passed all eleven jobs. Verified all four application hashes against private release 59, including the web ZIP. All four proof archives and the comparison artifact matched their workflow digests. Matched all 14 frames per target and verified both idle densities.
+
+## December 17, 2026 · Manual acceptance
+
+On December 17, 2026, Scott approved M5.5 and M6 on Windows, macOS, Linux and WebAssembly. M5.5.04 and M6.04 are closed. Separate iPad, Pencil and device-specific measurements remain unreported.
