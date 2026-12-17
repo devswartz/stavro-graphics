@@ -817,6 +817,24 @@ impl FixtureChart {
         if self.text.is_some() {
             next.text = self.text.take();
         }
+        // The M9 page and preview and the M10 document are laid out on
+        // their own paper and views, not the page width: they keep their
+        // annotations, pages and open state, and the document keeps the
+        // host's measure (losing it made a resized chart unable to open
+        // the document).
+        next.show_gallery = self.show_gallery;
+        if self.page.is_some() {
+            next.page = self.page.take();
+        }
+        if self.preview.is_some() {
+            next.preview = self.preview.take();
+        }
+        next.preview_open = self.preview_open;
+        next.document = self.document.take();
+        next.document_open = self.document_open;
+        if self.doc_measure.is_some() {
+            next.doc_measure = self.doc_measure.take();
+        }
         *self = next;
         Ok(())
     }
