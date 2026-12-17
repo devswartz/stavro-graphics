@@ -19,6 +19,8 @@ mod parity;
 #[cfg(target_os = "linux")]
 mod smoke;
 #[cfg(target_os = "linux")]
+mod tiles;
+#[cfg(target_os = "linux")]
 mod window;
 
 #[cfg(target_os = "linux")]
@@ -30,7 +32,7 @@ fn main() -> std::process::ExitCode {
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("usage: stavro-graphics-gtk [--smoke [dir] [--unjudged]]");
+        println!("usage: stavro-graphics-gtk [--smoke [dir] [--unjudged] [--first-create-only]]");
         return std::process::ExitCode::SUCCESS;
     }
     let smoke_dir = args.iter().position(|a| a == "--smoke").map(|i| {
@@ -41,6 +43,7 @@ fn main() -> std::process::ExitCode {
     });
 
     let judged = !args.iter().any(|a| a == "--unjudged");
+    let first_only = args.iter().any(|a| a == "--first-create-only");
 
     // A smoke or accessibility run must not hand off to another instance.
     let app = gtk::Application::builder()
@@ -86,7 +89,7 @@ fn main() -> std::process::ExitCode {
                         // Keep the app alive while the script runs.
                         let hold = app.hold();
                         glib::MainContext::default().spawn_local(async move {
-                            let ok = smoke::run(&app, b, &dir, started, judged).await;
+                            let ok = smoke::run(&app, b, &dir, started, judged, first_only).await;
                             smoke_result.replace(Some(ok));
                             drop(hold);
                             app.quit();

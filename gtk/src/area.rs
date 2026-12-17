@@ -1,5 +1,6 @@
 //! The drawing area: a custom `gtk::Widget` that owns one engine area,
-//! draws its CPU frame as a `gdk::MemoryTexture` in `snapshot`, translates
+//! draws its CPU frame as tiled `gdk::MemoryTexture`s in `snapshot` (only
+//! the tiles that changed get a new texture; see `tiles.rs`), translates
 //! GTK input into portable events, and asks the frame clock for ticks only
 //! while the view wants frames (an idle area has no tick callback).
 //!
@@ -18,6 +19,7 @@
 //! - `EventControllerFocus`: losing focus cancels every captured contact.
 
 use crate::access;
+use crate::tiles::{self, Tiles};
 use gtk::glib::subclass::Signal;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
@@ -84,9 +86,12 @@ pub struct AreaCounters {
     /// Wall time of each render (CPU raster plus texture), microseconds.
     pub render_micros: Vec<u64>,
     /// The engine's share of each render (`render_rgba`: raster and read
-    /// back into its RGBA buffer), microseconds; the rest is the copy into
-    /// `glib::Bytes` and the `MemoryTexture`.
+    /// back into its RGBA buffer), microseconds; the rest is the host's
+    /// tiles: comparing them with the frame and rebuilding the changed ones.
     pub raster_micros: Vec<u64>,
+    /// Each render's tile update: grid tiles changed, tiles in the grid,
+    /// textures made, and whether the frame is now presented as tiles.
+    pub tiles: Vec<tiles::Update>,
     /// Pointer samples sent.
     pub pointer_samples: u64,
     /// Tick callbacks installed.
@@ -135,7 +140,7 @@ mod imp {
     #[derive(Default)]
     pub struct StavroArea {
         pub core: RefCell<Option<DrawingArea>>,
-        pub texture: RefCell<Option<gdk::MemoryTexture>>,
+        pub tiles: RefCell<Tiles>,
         pub stale: Cell<bool>,
         pub tick: RefCell<Option<gtk::TickCallbackId>>,
         pub cursor: Cell<(f64, f64)>,
@@ -223,7 +228,7 @@ mod imp {
             while let Some(child) = self.obj().first_child() {
                 child.unparent();
             }
-            self.texture.take();
+            self.tiles.borrow_mut().clear();
             if let Some(core) = self.core.take() {
                 let report = core.dispose();
                 LAST_DISPOSE.with(|d| d.replace(Some(report)));
@@ -338,12 +343,10 @@ mod imp {
                 .borrow_mut()
                 .as_mut()
                 .is_some_and(|c| c.take_redraw());
-            if redraw || self.stale.get() || self.texture.borrow().is_none() {
+            if redraw || self.stale.get() || self.tiles.borrow().is_empty() {
                 area.render();
             }
-            if let Some(t) = self.texture.borrow().as_ref() {
-                snapshot.append_texture(t, &graphene::Rect::new(0., 0., w as f32, h as f32));
-            }
+            self.tiles.borrow().append(snapshot, w, h);
         }
     }
 }
@@ -412,6 +415,15 @@ impl StavroArea {
             .unwrap_or_else(|| f64::from(self.scale_factor()))
     }
 
+    /// The area's origin in its surface, logical units (None before it is
+    /// in a realized native).
+    fn surface_origin(&self) -> Option<(f64, f64)> {
+        let native = self.native()?;
+        let p = self.compute_point(&native, &graphene::Point::zero())?;
+        let (sx, sy) = native.surface_transform();
+        Some((f64::from(p.x()) + sx, f64::from(p.y()) + sy))
+    }
+
     fn scale_changed(&self) {
         let scale = self.device_scale();
         self.with_core(|c| {
@@ -428,6 +440,8 @@ impl StavroArea {
         let imp = self.imp();
         let began = Instant::now();
         let scale = self.device_scale();
+        let (w, h) = (f64::from(self.width()), f64::from(self.height()));
+        let origin = self.surface_origin();
         let made = {
             let mut core = imp.core.borrow_mut();
             let Some(core) = core.as_mut() else { return };
@@ -436,27 +450,20 @@ impl StavroArea {
             }
             let frame = core.render_rgba();
             let rastered = began.elapsed();
-            frame
-                .map(|f| {
-                    let bytes = glib::Bytes::from(f.data);
-                    gdk::MemoryTexture::new(
-                        f.width as i32,
-                        f.height as i32,
-                        // The frame is cleared to the opaque BACKDROP, so every
-                        // pixel has alpha 255 and the unpremultiplied bytes are
-                        // also the premultiplied ones: tagging them premultiplied
-                        // lets GTK upload them as they are instead of converting
-                        // every pixel of every frame.
-                        gdk::MemoryFormat::R8g8b8a8Premultiplied,
-                        &bytes,
-                        f.width as usize * 4,
-                    )
-                })
-                .map(|t| (t, rastered))
+            frame.map(|f| {
+                // Tiles only where the frame maps 1:1 onto device pixels;
+                // elsewhere one texture, drawn exactly as before.
+                let whole =
+                    !origin.is_some_and(|o| tiles::one_to_one(f.width, f.height, w, h, scale, o));
+                let update = imp
+                    .tiles
+                    .borrow_mut()
+                    .update(f.data, f.width, f.height, whole);
+                (update, rastered)
+            })
         };
         match made {
-            Ok((t, rastered)) => {
-                imp.texture.replace(Some(t));
+            Ok((update, rastered)) => {
                 imp.stale.set(false);
                 imp.rendered.set(true);
                 if let Some(t) = imp.pending_input.take() {
@@ -468,6 +475,7 @@ impl StavroArea {
                 c.renders += 1;
                 c.render_micros.push(took.as_micros() as u64);
                 c.raster_micros.push(rastered.as_micros() as u64);
+                c.tiles.push(update);
                 c.first_render.get_or_insert((began, began + took));
             }
             Err(e) => self.fail(e),

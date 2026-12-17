@@ -222,6 +222,29 @@ m11() {
   # bus, with real X input (XTEST through xdotool). The screen is large
   # enough for the window at GDK_SCALE=2.
   xvfb=(xvfb-run -a -s "-screen 0 3200x2400x24")
+  # Mesa's disk shader cache, controlled: a fresh, empty directory for every
+  # run, never carried between CI runs (kept out of the uploaded reports).
+  # On llvmpipe an empty cache means compiling GSK's shaders inside the first
+  # create.
+  export MESA_SHADER_CACHE_DIR="$root/target/m11-mesa-shader-cache"
+  rm -rf "$MESA_SHADER_CACHE_DIR"
+  mkdir -p "$MESA_SHADER_CACHE_DIR"
+  # Step 1, its own process: the first create on the empty cache, timed and
+  # reported (unjudged; the true cold number). As a side effect it fills the
+  # cache. Nothing else runs in it.
+  d="$m11_dir/gtk-first-create-empty-mesa-cache"
+  mkdir -p "$d"
+  echo "M11 GTK: first create on an EMPTY Mesa shader cache ($(du -sk "$MESA_SHADER_CACHE_DIR" | cut -f1) KB), separate process"
+  STAVRO_MESA_SHADER_CACHE=empty dbus-run-session -- "${xvfb[@]}" "$gtk" --smoke "$d" --unjudged --first-create-only \
+    >"$d/log.txt" 2>&1 || rc=1
+  empty_report="$d/m11-gtk-linux-first-create-empty-mesa-cache.json"
+  if [ -f "$d/m11-gtk-linux.json" ]; then mv "$d/m11-gtk-linux.json" "$empty_report"; fi
+  # Step 2 onward, new processes: the judged smokes, whose first create now
+  # runs on the cache step 1 filled (approved departure, Linux GTK only; the
+  # row is named for it and carries the empty-cache number beside it).
+  export STAVRO_MESA_SHADER_CACHE=populated-by-prior-launch STAVRO_EMPTY_CACHE_REPORT="$empty_report"
+  du -sk "$MESA_SHADER_CACHE_DIR" >"$m11_dir/gtk-scale1/mesa-cache-before.txt"
+  echo "M11 GTK: judged smokes on the Mesa shader cache populated by that prior launch ($(cut -f1 "$m11_dir/gtk-scale1/mesa-cache-before.txt") KB)"
   dbus-run-session -- "${xvfb[@]}" "$gtk" --smoke "$m11_dir/gtk-scale1" >"$m11_dir/gtk-scale1/log.txt" 2>&1 || rc=1
   GDK_SCALE=2 dbus-run-session -- "${xvfb[@]}" "$gtk" --smoke "$m11_dir/gtk-scale2" >"$m11_dir/gtk-scale2/log.txt" 2>&1 || rc=1
   if [ -f "$m11_dir/gtk-scale2/m11-gtk-linux.json" ]; then
@@ -240,7 +263,8 @@ m11() {
   done
   dbus-run-session -- "${xvfb[@]}" python3 -I "$root/scripts/linux-a11y.py" "$gtk" "$m11_dir/a11y/m11-a11y-linux.json" \
     >"$m11_dir/a11y/log.txt" 2>&1 || rc=1
-  for f in "$m11_dir"/gtk-scale1/log.txt "$m11_dir"/gtk-scale2/log.txt "$m11_dir"/a11y/log.txt; do
+  unset MESA_SHADER_CACHE_DIR STAVRO_MESA_SHADER_CACHE STAVRO_EMPTY_CACHE_REPORT
+  for f in "$m11_dir"/gtk-first-create-empty-mesa-cache/log.txt "$m11_dir"/gtk-scale1/log.txt "$m11_dir"/gtk-scale2/log.txt "$m11_dir"/a11y/log.txt; do
     echo "== $f"; grep -E '^(FAIL|smoke:|a11y:)' "$f" || true
   done
   return $rc
