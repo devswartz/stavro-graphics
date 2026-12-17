@@ -22,6 +22,8 @@
 //! as textures with no readback; on the CPU path they are raster surfaces
 //! from an `OffscreenPool`.
 
+use std::collections::BTreeMap;
+
 use emscripten_functions::emscripten::{
     get_now, pause_main_loop, run_script, run_script_string, set_main_loop,
 };
@@ -117,7 +119,8 @@ fn add_stats(a: OffscreenStats, b: OffscreenStats) -> OffscreenStats {
     }
 }
 
-struct Loop {
+/// One drawing area's engine and surface (M11 lets a page hold several).
+struct Instance {
     host: Host,
     renderer: Renderer,
     /// CPU page images of the M10 document under WebGL 2 ([refresh_gl]).
@@ -291,9 +294,10 @@ impl PerfHost for WebPerfHost<'_> {
     }
 }
 
-impl Loop {
-    fn tick(&mut self) {
-        let lines = run_script_string("stavro.take()").unwrap_or_default();
+impl Instance {
+    /// Apply this area's input lines and draw if needed; true while it
+    /// still animates (the loop keeps running).
+    fn tick(&mut self, lines: &str) -> bool {
         for line in lines.lines().filter(|l| !l.is_empty()) {
             if line == "ink-summary" {
                 // Test hook: the committed ink, as every target compares it.
@@ -682,11 +686,7 @@ impl Loop {
             // not be timed to whatever frame a later input causes.
             run_script("stavro.noFrame()");
         }
-        if !self.host.chart.animating() {
-            // Idle until the page queues more input (stavro.push resumes).
-            pause_main_loop();
-            run_script("stavro.paused(() => MainLoop.resume())");
-        }
+        self.host.chart.animating()
     }
 
     fn perf_step(&mut self, start: bool) {
@@ -813,7 +813,7 @@ impl Loop {
     }
 }
 
-impl Loop {
+impl Instance {
     /// The annotated page in the preview's paper as `pdf` or `png`
     /// (300 dpi): the file name and its bytes.
     fn export_page(&self, what: &str) -> Result<(String, Vec<u8>), String> {
@@ -871,43 +871,149 @@ fn new_host() -> Result<Host, String> {
     }
 }
 
-pub fn run() {
-    let host = match new_host() {
-        Ok(host) => host,
-        Err(e) => return fail(&e),
-    };
-    // The page picks the renderer: it creates and makes current a WebGL 2
-    // context unless WebGL 2 is missing or the URL says ?renderer=cpu.
-    let renderer = match run_script_string("stavro.startRenderer()").as_deref() {
-        Some("gl") => {
-            let (w, h) = host.pixel_size();
-            run_script(format!("stavro.sizeCanvas({w}, {h})"));
-            match GlSurface::new_current(w, h, STENCIL_BITS, host.dpr) {
-                Ok(mut surface) => {
-                    surface.set_resource_cache_limit(GPU_CACHE_LIMIT);
-                    Renderer::Gl(surface)
-                }
-                Err(e) => {
-                    // The canvas now holds a WebGL context and cannot give a
-                    // 2D one: the page reloads itself with ?renderer=cpu.
-                    let quoted = serde_json::to_string(&e.to_string()).unwrap_or_default();
-                    return run_script(format!("stavro.glFailed({quoted})"));
+impl Instance {
+    /// The engine and surface for the area the page selected with
+    /// `stavro.use(id)`.
+    fn create() -> Result<Instance, String> {
+        let host = new_host()?;
+        // The page picks the renderer: it creates and makes current a WebGL 2
+        // context unless WebGL 2 is missing or the URL says ?renderer=cpu.
+        let renderer = match run_script_string("stavro.startRenderer()").as_deref() {
+            Some("gl") => {
+                let (w, h) = host.pixel_size();
+                run_script(format!("stavro.sizeCanvas({w}, {h})"));
+                match GlSurface::new_current(w, h, STENCIL_BITS, host.dpr) {
+                    Ok(mut surface) => {
+                        surface.set_resource_cache_limit(GPU_CACHE_LIMIT);
+                        Renderer::Gl(surface)
+                    }
+                    Err(e) => {
+                        // The canvas now holds a WebGL context and cannot give
+                        // a 2D one: the page reloads itself with ?renderer=cpu.
+                        let quoted = serde_json::to_string(&e.to_string()).unwrap_or_default();
+                        run_script(format!("stavro.glFailed({quoted})"));
+                        return Err(format!("WebGL: {e}"));
+                    }
                 }
             }
+            _ => Renderer::Cpu(None, OffscreenPool::new()),
+        };
+        let page = host.chart.page_size();
+        run_script(format!("stavro.ready({}, {})", page.0, page.1));
+        Ok(Instance {
+            host,
+            renderer,
+            pages: OffscreenPool::new(),
+            warmed: false,
+            dirty: true,
+            capture: false,
+            ink_state: String::new(),
+            perf: None,
+        })
+    }
+}
+
+/// Every drawing area on the page, keyed by the page's area id. The page
+/// prefixes each input line with `@id` and announces `@new id` / `@close id`.
+struct Loop {
+    areas: BTreeMap<u32, Instance>,
+}
+
+impl Loop {
+    fn tick(&mut self) {
+        let text = run_script_string("stavro.take()").unwrap_or_default();
+        let mut per: BTreeMap<u32, String> = BTreeMap::new();
+        for line in text.lines().filter(|l| !l.is_empty()) {
+            if let Some(id) = line.strip_prefix("@new ") {
+                if let Ok(id) = id.trim().parse::<u32>() {
+                    self.open(id);
+                }
+            } else if let Some(id) = line.strip_prefix("@close ") {
+                if let Ok(id) = id.trim().parse::<u32>() {
+                    self.close(id);
+                }
+            } else if let Some(rest) = line.strip_prefix('@') {
+                let Some((id, line)) = rest.split_once(' ') else { continue };
+                let Ok(id) = id.parse::<u32>() else { continue };
+                let buf = per.entry(id).or_default();
+                buf.push_str(line);
+                buf.push('\n');
+            }
         }
-        _ => Renderer::Cpu(None, OffscreenPool::new()),
+        let mut animating = false;
+        let ids: Vec<u32> = self.areas.keys().copied().collect();
+        for id in ids {
+            let lines = per.remove(&id).unwrap_or_default();
+            let busy = self.areas.get(&id).is_some_and(|a| a.dirty || a.host.chart.animating() || a.perf.is_some());
+            if lines.is_empty() && !busy {
+                continue;
+            }
+            run_script(format!("stavro.use({id})"));
+            if let Some(area) = self.areas.get_mut(&id) {
+                animating |= area.tick(&lines);
+            }
+        }
+        if !animating {
+            // Idle until the page queues more input (stavro.push resumes).
+            pause_main_loop();
+            run_script("stavro.paused(() => MainLoop.resume())");
+        }
+    }
+
+    fn open(&mut self, id: u32) {
+        run_script(format!("stavro.use({id})"));
+        match Instance::create() {
+            Ok(inst) => {
+                self.areas.insert(id, inst);
+            }
+            Err(e) => fail(&e),
+        }
+    }
+
+    /// Drop the area's engine and surface with its GL context current (the
+    /// surface releases its GPU objects on drop), then tell the page, which
+    /// loses the context and removes the canvas.
+    fn close(&mut self, id: u32) {
+        if id == 0 {
+            return;
+        }
+        run_script(format!("stavro.use({id})"));
+        if let Some(inst) = self.areas.remove(&id) {
+            drop(inst);
+        }
+        run_script("stavro.disposed()");
+    }
+}
+
+/// Interim command catalog (until the shared core's CATALOG lands): the
+/// page builds its toolbar from this JSON. `send` is the input line.
+const CATALOG_JSON: &str = r##"[
+{"id":"tool-select","label":"Select","group":"Tool","kind":"tool","value":"select","send":"control select","shortcut":"V"},
+{"id":"tool-pen","label":"Pen","group":"Tool","kind":"tool","value":"pen","send":"control pen","shortcut":"P"},
+{"id":"tool-highlighter","label":"Highlighter","group":"Tool","kind":"tool","value":"highlighter","send":"control highlighter","shortcut":"H"},
+{"id":"tool-eraser","label":"Eraser","group":"Tool","kind":"tool","value":"eraser","send":"control eraser","shortcut":"E"},
+{"id":"color-red","label":"Red","group":"Colour","kind":"colour","value":"178,34,52","css":"#b22234","send":"control color 178,34,52","shortcut":"1"},
+{"id":"color-blue","label":"Blue","group":"Colour","kind":"colour","value":"24,84,160","css":"#1854a0","send":"control color 24,84,160","shortcut":"2"},
+{"id":"color-ink","label":"Ink","group":"Colour","kind":"colour","value":"32,39,47","css":"#20272f","send":"control color 32,39,47","shortcut":"3"},
+{"id":"color-green","label":"Green","group":"Colour","kind":"colour","value":"40,140,70","css":"#288c46","send":"control color 40,140,70","shortcut":"4"},
+{"id":"width-1","label":"Thin","group":"Pen","kind":"width","value":"1","send":"control width 1","shortcut":"["},
+{"id":"width-2","label":"Medium","group":"Pen","kind":"width","value":"2","send":"control width 2"},
+{"id":"width-4","label":"Thick","group":"Pen","kind":"width","value":"4","send":"control width 4","shortcut":"]"},
+{"id":"smooth","label":"Smoothing","group":"Pen","kind":"toggle","send":"control smooth","shortcut":"S"},
+{"id":"undo","label":"Undo","group":"History","kind":"action","send":"control undo","shortcut":"Ctrl+Z"},
+{"id":"redo","label":"Redo","group":"History","kind":"action","send":"control redo","shortcut":"Ctrl+Y"},
+{"id":"clear","label":"Clear","group":"History","kind":"action","send":"control clear"}
+]"##;
+
+pub fn run() {
+    run_script(format!("stavro.setCatalog({CATALOG_JSON})"));
+    run_script("stavro.use(0)");
+    let first = match Instance::create() {
+        Ok(i) => i,
+        Err(e) => return fail(&e),
     };
-    let page = host.chart.page_size();
-    run_script(format!("stavro.ready({}, {})", page.0, page.1));
-    let mut state = Loop {
-        host,
-        renderer,
-        pages: OffscreenPool::new(),
-        warmed: false,
-        dirty: true,
-        capture: false,
-        ink_state: String::new(),
-        perf: None,
-    };
+    let mut areas = BTreeMap::new();
+    areas.insert(0, first);
+    let mut state = Loop { areas };
     set_main_loop(move || state.tick(), 0, true);
 }
