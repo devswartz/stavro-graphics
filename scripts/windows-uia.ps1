@@ -364,6 +364,10 @@ try {
   $missing = @($want | Where-Object { $msaaBar -notcontains $_ })
   Add-Check 'screen reader: MSAA exposes the menu bar (OBJID_MENU) with every menu by name' (
     $msaaBar.Count -gt 0 -and $msaaBar[0] -eq 'role 2' -and $missing.Count -eq 0) @{ msaa_objid_menu = $msaaBar; missing = $missing }
+  $ppMsaa = @(if ($null -ne $pp -and $pp.msaa -is [array]) { $pp.msaa } else { })
+  $missingRows = @('Zoom In', 'Zoom Out', 'Actual Size' | Where-Object { $n = $_; -not @($ppMsaa | Where-Object { $_ -is [string] -and $_.Split("`t")[0] -eq $n }) })
+  Add-Check 'screen reader: MSAA exposes the F10 drop-down (MENUPOPUP) with its rows by name' (
+    $ppMsaa.Count -gt 0 -and $ppMsaa[0] -eq 'role 11' -and $missingRows.Count -eq 0) @{ msaa_dropdown = $ppMsaa; missing = $missingRows }
   $uiaPopupOk = $null -ne $pp -and $pp.uia_type -eq 'ControlType.Menu' -and
     @(@($pp.uia_items) | Where-Object { $_ -like 'Zoom In*' }).Count -ge 1
   $screenReader = [ordered]@{
