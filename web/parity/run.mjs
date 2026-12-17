@@ -1823,6 +1823,7 @@ try {
     check(i1.raf === i0.raf && i1.frames === i0.frames, `idle: ${i1.raf - i0.raf} requestAnimationFrame requests and ${i1.frames - i0.frames} frames in ${IDLE_MS / 1000} s`);
     if (shots) await page.screenshot({ path: path.join(shots, `m11-web-${renderer}.png`) });
     metrics[`integration-${renderer}`] = m11;
+    if (shots) fs.writeFileSync(path.join(shots, `m11-web-${renderer}.json`), JSON.stringify(m11, null, 2) + "\n");
     check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
     await context.close();
   }

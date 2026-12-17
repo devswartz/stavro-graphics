@@ -149,6 +149,23 @@ jobs:
           files=(dist/web/parity/m10-perf-web-*.json)
           if [ ${#files[@]} -gt 0 ]; then python3 -I scripts/perf-summary.py "${files[@]}" >> "$GITHUB_STEP_SUMMARY" || true; fi
 
+      - name: Upload the M11 comparison files (integration reports per renderer, accessibility snapshots, screenshots)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: m11-comparison-web-${{ github.sha }}-r${{ github.run_attempt }}
+          path: |
+            dist/web/parity/m11-*
+            dist/web/parity/web-metrics.json
+          if-no-files-found: warn
+
+      - name: M11 regression summary
+        if: always()
+        run: |
+          if [ -f scripts/regression-summary.py ]; then
+            python3 -I scripts/regression-summary.py dist/web/parity >> "$GITHUB_STEP_SUMMARY" || true
+          fi
+
       - name: Summarise
         if: always()
         env:
