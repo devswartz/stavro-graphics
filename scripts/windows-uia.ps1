@@ -187,19 +187,21 @@ try {
   Add-Check 'activating a word (UIA Toggle) selects it' ($before -eq 'Off' -and $after -eq 'On') @{
     word = $wordName; before = $before; after = $after }
 
-  # 4. Real keystrokes reach the area only while its window has focus.
-  $decoy = New-Object System.Windows.Forms.Form
-  $decoy.Text = 'stavro-uia-decoy'
-  $decoy.Show(); [System.Windows.Forms.Application]::DoEvents()
-  $decoyFront = Focus-Handle $decoy.Handle
-  [System.Windows.Forms.Application]::DoEvents()
+  # 4. Real keystrokes reach the area only while its window has focus. The
+  # decoy is another process with its own message loop: SendKeys.SendWait
+  # waits for the foreground window to take the key, so a form owned by
+  # this (non-pumping) thread would deadlock it.
+  $decoyCmd = "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object System.Windows.Forms.Form; `$f.Text = 'stavro-uia-decoy'; [System.Windows.Forms.Application]::Run(`$f)"
+  $decoy = Start-Process -FilePath 'powershell' -ArgumentList @('-NoProfile', '-Command', $decoyCmd) -PassThru
+  $decoyWin = Wait-For { $A::RootElement.FindFirst($TS::Children, ($PC::new($A::NameProperty, 'stavro-uia-decoy'))) } 20000
+  $decoyFront = $false
+  if ($decoyWin) { $decoyFront = Focus-Window $decoyWin }
   $w0 = Width (Get-Word $win $wordName)
-  Send '='
-  [System.Windows.Forms.Application]::DoEvents()
+  if ($decoyFront) { Send '=' }
   $w1 = Width (Get-Word $win $wordName)
   Add-Check 'a key sent while another window has focus does not reach the area' ($decoyFront -and $w1 -eq $w0) @{
     decoy_foreground = $decoyFront; width_before = $w0; width_after = $w1 }
-  $decoy.Close(); $decoy.Dispose(); $decoy = $null
+  Stop-Process -Id $decoy.Id -Force -ErrorAction SilentlyContinue; $decoy = $null
 
   $front = Focus-Window $win
   Send '='
@@ -268,7 +270,7 @@ try {
 } catch {
   Add-Check 'script ran to the end' $false @{ error = $_.Exception.Message; at = $_.InvocationInfo.PositionMessage }
 } finally {
-  if ($decoy) { $decoy.Close() }
+  if ($decoy) { Stop-Process -Id $decoy.Id -Force -ErrorAction SilentlyContinue }
   if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
 }
 

@@ -109,8 +109,17 @@ function Invoke-M11 {
   $steps = [ordered]@{
     'shell smoke' = { Invoke-Native $exe @('--shell-smoke', $m11Dir) | Out-Null }
     'UI Automation' = {
-      & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'windows-uia.ps1') -Exe $exe -OutDir $m11Dir
-      if ($LASTEXITCODE -ne 0) { throw "windows-uia.ps1 failed with exit code $LASTEXITCODE" }
+      # A watchdog: a UI test that hangs must fail, not stall the job.
+      $uia = Start-Process -FilePath 'powershell' -NoNewWindow -PassThru -ArgumentList @(
+        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'windows-uia.ps1'),
+        '-Exe', $exe, '-OutDir', $m11Dir)
+      $null = $uia.Handle
+      if (-not $uia.WaitForExit(300000)) {
+        Stop-Process -Id $uia.Id -Force -ErrorAction SilentlyContinue
+        Get-Process -Name 'stavro-graphics-demo' -ErrorAction SilentlyContinue | Stop-Process -Force
+        throw 'windows-uia.ps1 did not finish in 5 minutes (killed)'
+      }
+      if ($uia.ExitCode -ne 0) { throw "windows-uia.ps1 failed with exit code $($uia.ExitCode)" }
     }
     'integration check' = { Invoke-Native $exe @('--integration-check', $m11Dir) }
     'regression check' = { Invoke-Native $exe @('--regression-check', $m11Dir) }

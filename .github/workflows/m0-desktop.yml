@@ -306,6 +306,7 @@ jobs:
       # its result, and the reports upload either way.
       - name: M11 native shell (shell smoke, UI Automation, integration and regression checks)
         if: ${{ !cancelled() }}
+        timeout-minutes: 25
         env:
           STAVRO_M11: dist/${{ matrix.folder }}/m11
         run: ./scripts/${{ matrix.script }} m11
