@@ -1,0 +1,274 @@
+# M11 Windows: drive the real shell window through UI Automation (the same
+# API Narrator and NVDA read) with real keystrokes and real mouse input.
+#   ./scripts/windows-uia.ps1 -Exe target/release/stavro-graphics-demo.exe -OutDir dist/windows/m11
+# Writes <OutDir>/m11-windows-uia.json and exits 1 if any check fails.
+# Every check is judged: the native menu bar and context menu are on by
+# default (feature native-menu), so the menu tests are not optional.
+# Windows PowerShell 5.1 (System.Windows.Automation ships with .NET
+# Framework); needs an interactive desktop session, as hosted runners have.
+param(
+  [Parameter(Mandatory = $true)][string]$Exe,
+  [Parameter(Mandatory = $true)][string]$OutDir
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
+
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class StavroUser32 {
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+  [DllImport("user32.dll")] public static extern IntPtr GetMenu(IntPtr h);
+  [DllImport("user32.dll")] public static extern int GetMenuItemCount(IntPtr m);
+  [DllImport("user32.dll")] public static extern IntPtr GetSubMenu(IntPtr m, int pos);
+  [DllImport("user32.dll")] public static extern uint GetMenuState(IntPtr m, uint id, uint flags);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetMenuString(IntPtr m, uint id, StringBuilder s, int max, uint flags);
+  const uint MF_BYPOSITION = 0x400, MF_CHECKED = 0x8;
+  static string Text(IntPtr m, int i) {
+    var sb = new StringBuilder(256);
+    GetMenuString(m, (uint)i, sb, 256, MF_BYPOSITION);
+    return sb.ToString().Replace("&", "").Split('\t')[0];
+  }
+  // Checked state of menu/item read straight from the window's HMENU:
+  // 1 checked, 0 unchecked, -1 not found.
+  public static int Checked(IntPtr hwnd, string menu, string item) {
+    IntPtr bar = GetMenu(hwnd);
+    if (bar == IntPtr.Zero) return -1;
+    for (int i = 0; i < GetMenuItemCount(bar); i++) {
+      if (Text(bar, i) != menu) continue;
+      IntPtr sub = GetSubMenu(bar, i);
+      for (int j = 0; j < GetMenuItemCount(sub); j++)
+        if (Text(sub, j) == item) return (GetMenuState(sub, (uint)j, MF_BYPOSITION) & MF_CHECKED) != 0 ? 1 : 0;
+    }
+    return -1;
+  }
+  public static bool HasMenu(IntPtr hwnd) { return GetMenu(hwnd) != IntPtr.Zero; }
+}
+'@
+
+$A = [System.Windows.Automation.AutomationElement]
+$CT = [System.Windows.Automation.ControlType]
+$TS = [System.Windows.Automation.TreeScope]
+$PC = [System.Windows.Automation.PropertyCondition]
+$Title = 'Stavro Graphics M0'
+$checks = New-Object System.Collections.Generic.List[object]
+
+function Add-Check([string]$name, [bool]$pass, $detail) {
+  $checks.Add([ordered]@{ name = $name; pass = $pass; detail = $detail })
+  Write-Host ("{0} {1}  {2}" -f $(if ($pass) { 'pass' } else { 'FAIL' }), $name, ($detail | ConvertTo-Json -Compress -Depth 4))
+}
+
+function Wait-For([scriptblock]$probe, [int]$ms = 10000) {
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  while ($sw.ElapsedMilliseconds -lt $ms) {
+    try { $r = & $probe; if ($r) { return $r } } catch { }
+    Start-Sleep -Milliseconds 100
+  }
+  return $null
+}
+
+function Get-Windows($proc) {
+  $c = New-Object System.Windows.Automation.AndCondition(
+    (New-Object $PC($A::ProcessIdProperty, $proc.Id)),
+    (New-Object $PC($A::NameProperty, $Title)))
+  return @($A::RootElement.FindAll($TS::Children, $c))
+}
+
+function Focus-Window($el) {
+  $h = [IntPtr]$el.Current.NativeWindowHandle
+  for ($i = 0; $i -lt 20; $i++) {
+    # A tapped Alt lets a background process take the foreground.
+    [StavroUser32]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
+    [StavroUser32]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+    [StavroUser32]::ShowWindow($h, 9) | Out-Null
+    [StavroUser32]::SetForegroundWindow($h) | Out-Null
+    Start-Sleep -Milliseconds 150
+    if ([StavroUser32]::GetForegroundWindow() -eq $h) { Start-Sleep -Milliseconds 200; return $true }
+  }
+  return $false
+}
+
+function Send([string]$keys) {
+  [System.Windows.Forms.SendKeys]::SendWait($keys)
+  Start-Sleep -Milliseconds 400
+}
+
+function Find-All($root, $type) {
+  return @($root.FindAll($TS::Descendants, (New-Object $PC($A::ControlTypeProperty, $type))))
+}
+
+function Get-Word($win, [string]$name) {
+  $c = New-Object System.Windows.Automation.AndCondition(
+    (New-Object $PC($A::ControlTypeProperty, $CT::Button)),
+    (New-Object $PC($A::NameProperty, $name)))
+  return $win.FindFirst($TS::Descendants, $c)
+}
+
+function Width($el) { return [double]$el.Current.BoundingRectangle.Width }
+
+function Toggle-State($el) {
+  $p = $el.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+  return [string]$p.Current.ToggleState
+}
+
+# Open menu `menu` on the menu bar of `win` and invoke `item`.
+function Invoke-MenuItem($win, [string]$menu, [string]$item) {
+  $bar = $win.FindFirst($TS::Descendants, (New-Object $PC($A::ControlTypeProperty, $CT::MenuBar)))
+  if (-not $bar) { throw 'no menu bar in the UIA tree' }
+  $top = $bar.FindFirst($TS::Children, (New-Object $PC($A::NameProperty, $menu)))
+  if (-not $top) { throw "no menu '$menu'" }
+  $top.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+  Invoke-PopupItem $item
+}
+
+# Invoke `item` in the open popup menu (a menu bar drop-down or the context menu).
+function Invoke-PopupItem([string]$item) {
+  $row = Wait-For {
+    foreach ($m in Find-All $A::RootElement $CT::Menu) {
+      foreach ($r in Find-All $m $CT::MenuItem) {
+        if ($r.Current.Name -eq $item -or $r.Current.Name -like "$item`t*") { return $r }
+      }
+    }
+  } 5000
+  if (-not $row) { Send '{ESC}{ESC}'; throw "no open menu row '$item'" }
+  $row.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Start-Sleep -Milliseconds 500
+}
+
+New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+$exePath = (Resolve-Path $Exe).Path
+$proc = Start-Process -FilePath $exePath -PassThru
+$decoy = $null
+try {
+  # 1. The window and its native menu bar.
+  $win = Wait-For { (Get-Windows $proc)[0] } 20000
+  Add-Check 'window "Stavro Graphics M0" appears' ($null -ne $win) @{ pid = $proc.Id }
+  if (-not $win) { throw 'window not found' }
+  $hwnd = [IntPtr]$win.Current.NativeWindowHandle
+  Add-Check 'native menu bar attached (HMENU)' ([StavroUser32]::HasMenu($hwnd)) @{ hwnd = [int64]$hwnd }
+
+  # 2. The tree: document, headings, lyric lines, word buttons.
+  $doc = Wait-For { $win.FindFirst($TS::Descendants, (New-Object $PC($A::ControlTypeProperty, $CT::Document))) } 10000
+  $texts = if ($doc) { Find-All $doc $CT::Text } else { @() }
+  $headings = @($texts | Where-Object { $_.Current.LocalizedControlType -eq 'heading' })
+  $groups = if ($doc) { @(Find-All $doc $CT::Group | Where-Object { $_.Current.Name.Trim().Length -gt 0 }) } else { @() }
+  $words = @()
+  foreach ($g in $groups) { $words += @(Find-All $g $CT::Button) }
+  Add-Check 'tree: document, headings, lyric lines, word buttons' (
+    $null -ne $doc -and $headings.Count -ge 1 -and $groups.Count -ge 1 -and $words.Count -ge 2) @{
+    document = $(if ($doc) { $doc.Current.Name } else { $null })
+    headings = @($headings | Select-Object -First 4 | ForEach-Object { $_.Current.Name })
+    lyric_lines = $groups.Count
+    first_line = $(if ($groups.Count) { $groups[0].Current.Name } else { $null })
+    words = $words.Count
+  }
+  if ($words.Count -lt 2) { throw 'no word buttons to drive' }
+  $wordName = $words[1].Current.Name
+
+  # 3. Invoke a word: the area selects it and the tree says so (pressed).
+  $before = Toggle-State $words[1]
+  $words[1].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  $after = Wait-For { $w = Get-Word $win $wordName; if ($w -and (Toggle-State $w) -eq 'On') { 'On' } } 5000
+  Add-Check 'Invoke on a word selects it' ($before -eq 'Off' -and $after -eq 'On') @{
+    word = $wordName; before = $before; after = $after }
+
+  # 4. Real keystrokes reach the area only while its window has focus.
+  $decoy = New-Object System.Windows.Forms.Form
+  $decoy.Text = 'stavro-uia-decoy'
+  $decoy.Show(); [System.Windows.Forms.Application]::DoEvents()
+  $decoy.Activate(); [System.Windows.Forms.Application]::DoEvents()
+  Start-Sleep -Milliseconds 300
+  $w0 = Width (Get-Word $win $wordName)
+  $decoyFront = [StavroUser32]::GetForegroundWindow() -eq $decoy.Handle
+  Send '='
+  [System.Windows.Forms.Application]::DoEvents()
+  $w1 = Width (Get-Word $win $wordName)
+  Add-Check 'a key sent while another window has focus does not reach the area' ($decoyFront -and $w1 -eq $w0) @{
+    decoy_foreground = $decoyFront; width_before = $w0; width_after = $w1 }
+  $decoy.Close(); $decoy.Dispose(); $decoy = $null
+
+  $front = Focus-Window $win
+  Send '='
+  $w2 = Wait-For { $x = Width (Get-Word $win $wordName); if ($x -gt $w0 * 1.05) { $x } } 3000
+  Add-Check 'a real "=" (zoom in) reaches the focused area' ($front -and $null -ne $w2) @{
+    foreground = $front; width_before = $w0; width_after = $(Width (Get-Word $win $wordName)) }
+  Send 'p'
+  $pen = [StavroUser32]::Checked($hwnd, 'Pen', 'Pen')
+  Add-Check 'a real "p" picks the pen and the native menu follows' ($pen -eq 1) @{ pen_checked = $pen }
+
+  # 5. Menu bar: View > Zoom In, Pen > Highlighter.
+  Focus-Window $win | Out-Null
+  $wa = Width (Get-Word $win $wordName)
+  $err = $null
+  try { Invoke-MenuItem $win 'View' 'Zoom In' } catch { $err = $_.Exception.Message }
+  $wb = Wait-For { $x = Width (Get-Word $win $wordName); if ($x -gt $wa * 1.05) { $x } } 3000
+  Add-Check 'menu View > Zoom In zooms the area' ($null -eq $err -and $null -ne $wb) @{
+    error = $err; width_before = $wa; width_after = $(Width (Get-Word $win $wordName)) }
+
+  $err = $null
+  try { Invoke-MenuItem $win 'Pen' 'Highlighter' } catch { $err = $_.Exception.Message }
+  $hi = Wait-For { if ([StavroUser32]::Checked($hwnd, 'Pen', 'Highlighter') -eq 1) { 1 } } 3000
+  $penAfter = [StavroUser32]::Checked($hwnd, 'Pen', 'Pen')
+  Add-Check 'menu Pen > Highlighter picks the highlighter (radio)' ($null -eq $err -and $hi -eq 1 -and $penAfter -eq 0) @{
+    error = $err; highlighter_checked = $hi; pen_checked = $penAfter }
+
+  # 6. The context menu: a real right-click on the area, then Zoom Out.
+  Focus-Window $win | Out-Null
+  $r = $doc.Current.BoundingRectangle
+  $wc = Width (Get-Word $win $wordName)
+  [StavroUser32]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + [Math]::Min($r.Height / 2, 200))) | Out-Null
+  Start-Sleep -Milliseconds 150
+  [StavroUser32]::mouse_event(0x8, 0, 0, 0, [UIntPtr]::Zero)
+  [StavroUser32]::mouse_event(0x10, 0, 0, 0, [UIntPtr]::Zero)
+  $err = $null
+  try { Invoke-PopupItem 'Zoom Out' } catch { $err = $_.Exception.Message }
+  $wd = Wait-For { $x = Width (Get-Word $win $wordName); if ($x -lt $wc * 0.95) { $x } } 3000
+  Add-Check 'right-click context menu > Zoom Out zooms the area out' ($null -eq $err -and $null -ne $wd) @{
+    error = $err; width_before = $wc; width_after = $(Width (Get-Word $win $wordName)) }
+
+  # 7. Ctrl+N opens a second window with its own tree; Ctrl+W closes it.
+  Focus-Window $win | Out-Null
+  Send '^n'
+  $two = Wait-For { $w = Get-Windows $proc; if ($w.Count -eq 2) { $w } } 10000
+  $secondDoc = $null
+  if ($two) {
+    $second = @($two | Where-Object { $_.Current.NativeWindowHandle -ne [int]$hwnd })[0]
+    $secondDoc = Wait-For { $second.FindFirst($TS::Descendants, (New-Object $PC($A::ControlTypeProperty, $CT::Document))) } 10000
+  }
+  Add-Check 'Ctrl+N opens a second window with its own tree' ($null -ne $two -and $null -ne $secondDoc) @{
+    windows = $(if ($two) { $two.Count } else { (Get-Windows $proc).Count }) }
+  if ($two) {
+    Focus-Window $second | Out-Null
+    Send '^w'
+  }
+  $one = Wait-For { if ((Get-Windows $proc).Count -eq 1) { 1 } } 10000
+  Add-Check 'Ctrl+W closes the focused window only' ($one -eq 1 -and -not $proc.HasExited) @{
+    windows = (Get-Windows $proc).Count; running = -not $proc.HasExited }
+
+  # 8. Closing the last window ends the process cleanly.
+  $win = (Get-Windows $proc)[0]
+  $win.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
+  $exited = $proc.WaitForExit(10000)
+  Add-Check 'closing the last window exits with status 0' ($exited -and $proc.ExitCode -eq 0) @{
+    exited = $exited; code = $(if ($exited) { $proc.ExitCode } else { $null }) }
+} catch {
+  Add-Check 'script ran to the end' $false @{ error = $_.Exception.Message; at = $_.InvocationInfo.PositionMessage }
+} finally {
+  if ($decoy) { $decoy.Close() }
+  if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+}
+
+$pass = @($checks | Where-Object { -not $_.pass }).Count -eq 0
+$report = [ordered]@{ target = 'windows'; api = 'UI Automation (System.Windows.Automation)'; native_menu = $true; pass = $pass; checks = $checks }
+$out = Join-Path $OutDir 'm11-windows-uia.json'
+[IO.File]::WriteAllText($out, ($report | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
+Write-Host "UIA report: $out ($(if ($pass) { 'pass' } else { 'FAIL' }))"
+if (-not $pass) { exit 1 }

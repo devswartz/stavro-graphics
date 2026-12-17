@@ -140,6 +140,16 @@ pub fn tree(f: &Frame<'_>) -> TreeUpdate {
         } else if n.role == AccessRole::Button {
             node.set_selected(false);
         }
+        // UI Automation shows no selection state on a plain button, so a
+        // selectable button is also a pressed toggle: Narrator says
+        // "pressed" and the Toggle pattern reads it.
+        if n.role == AccessRole::Button {
+            node.set_toggled(if n.selected {
+                Toggled::True
+            } else {
+                Toggled::False
+            });
+        }
         if let Some(t) = &n.text {
             node.set_value(t.value.as_str());
         }
@@ -216,6 +226,7 @@ mod tests {
         assert_eq!((b.x0, b.y0, b.x1, b.y1), (4., 86., 12., 96.));
         assert!(get(n(7)).supports_action(Action::Click));
         assert_eq!(get(n(7)).is_selected(), Some(false));
+        assert_eq!(get(n(7)).toggled(), Some(Toggled::False));
         assert_eq!(get(n(5)).level(), Some(1));
         assert_eq!(get(NodeId(STRIP_BUTTON)).toggled(), Some(Toggled::True));
         assert_eq!(u.focus, n(1));
