@@ -16,3 +16,5 @@ M1 marker fix. Use additive operation 5 for an explicitly connected segment in a
 Scott authorized M2 engineering on top of the tested M1 preview 23. No milestone was accepted. Keep M0.17 and M1.05 open, require both earlier suites in Actions and retain the package boundary.
 
 M2. Context-owned SDK tracks accept a caller clock and expose completion counts without callbacks. The Lab selects the four animated properties and maps pointer input. Hosts own repaint scheduling. Keep the chart and ink in memory while Motion is selected. PDF continues to use the sheet.
+
+Scott approved the preview 29 Windows, Linux and Wasm versions and reported a successful macOS visual review. Windows pixelation was previously observed. No claim of exhaustive physical testing. M3 authorized with all four targets and M0–M2 checks mandatory.

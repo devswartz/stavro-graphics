@@ -1,14 +1,18 @@
+# M3 · Viewport development authorized
+
+Scott approved Windows, Linux and WebAssembly on preview 29 and reported a successful macOS visual review. No additional hardware results inferred. Preserve the earlier device checklists. Start with the public viewport test.
+
 # M2.05 · Verify physical playback and drag handoff
 
 [Lab run 49898699755](https://github.com/scott1717/stavro-graphics-lab/actions/runs/49898699755) passed all eleven jobs. Lab [`c66f3838dca90af45951ba63fa2b29160d219eb7`](https://github.com/scott1717/stavro-graphics-lab/commit/c66f3838dca90af45951ba63fa2b29160d219eb7) consumed SDK 0.1.0-dev.1.0, ABI 1, `5c466eac44a035596e7b425164c3f918fea9c466`. [Private preview 29](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m2-preview-29) · [M2 results](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M2/REPORT.md)
 
-Start by verifying both private origins, the working trees and pending runs. Collect [device observations](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M2/MANUAL.md). Resolve any discrepancies through public tests and rerun all three suites across all four targets. Keep M0.17, M1.05 and M2.05 pending. No milestone has been accepted. M3 remains queued.
+Start by verifying both private origins, the working trees and pending runs. Collect [device observations](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M2/MANUAL.md). Resolve any discrepancies through public tests and rerun all three suites across all four targets. Keep M0.17, M1.05 and M2.05 pending. No milestone has been accepted. M3 engineering authorized.
 
 ## M1.05 · Physical pen and touch review
 
 [Lab run 49894113487](https://github.com/scott1717/stavro-graphics-lab/actions/runs/49894113487) passed all eleven jobs. Lab [`8f9956c50bd50c6edaa251ea161ce1ea02e5bd4c`](https://github.com/scott1717/stavro-graphics-lab/commit/8f9956c50bd50c6edaa251ea161ce1ea02e5bd4c) used SDK 0.1.0-dev.0.3, ABI 1, `4a47659a9aac6a0fe6854df155a1382466b952b3`. [Private preview 23](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m1-preview-23) · [M1 results](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M1/REPORT.md)
 
-Verify the tested revisions, private origins and runs before resuming. Collect [device observations](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M1/MANUAL.md) including pen feel, touch, pressure, palm rejection and capture loss. Review the 3,800-sample in-memory limit and highlighter overlap on real devices. Route any rendering gaps through a failing public test. Rerun both suites across all targets after changes. Keep both manual gates open and M3 queued.
+Verify the tested revisions, private origins and runs before resuming. Collect [device observations](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M1/MANUAL.md) including pen feel, touch, pressure, palm rejection and capture loss. Review the 3,800-sample in-memory limit and highlighter overlap on real devices. Route any rendering gaps through a failing public test. Rerun both suites across all targets after changes. Keep both manual gates open and M4 queued.
 
 ## M0.17 · Verify the tested preview on devices
 

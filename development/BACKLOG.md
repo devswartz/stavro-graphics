@@ -37,4 +37,11 @@
 - [x] M2.04 Host scheduling, idle, M0/M1 regressions and private packages
 - [ ] M2.05 Live display and input observations
 
-Keep M3 through M11 queued.
+## M3 · Viewport
+
+- [ ] M3.01 Public ordered transforms and installed SDK
+- [ ] M3.02 Integrated navigation, selection and ink
+- [ ] M3.03 Four adapters, clock oracle, regressions and private preview
+- [ ] M3.04 Device verification
+
+Keep M4 through M11 queued.

@@ -187,3 +187,24 @@ mod animation_contract {
         assert!(read(0, 402).is_nan());
     }
 }
+
+#[cfg(test)]
+mod viewport_contract {
+    use super::*;
+
+    #[test]
+    fn focal_zoom() {
+        let id = sg_create(1);
+        for ms in [0, 50, 100, 150, 200] {
+            assert!(sg_view(id, 4, ms, 135.5, 70.25, 1.1, 200, 1).is_finite());
+        }
+        let read = |op, ms| sg_view(id, op, ms, 135.5, 70.25, 1., 0, 0);
+        assert_eq!(read(6, 399), 1.);
+        assert!((read(2, 400) - 1.61051).abs() < 1e-12);
+        assert!((read(8, 400) - 135.5).abs() < 1e-10);
+        assert!((read(9, 400) - 70.25).abs() < 1e-10);
+        assert_eq!(read(6, 400), 0.);
+        assert_eq!(sg_destroy(id), 0);
+        assert!(read(2, 400).is_nan());
+    }
+}
