@@ -1067,7 +1067,7 @@ async fn steps(
                 "gtk_gsk": stats(c.frame_micros.iter().zip(&c.frame_own_micros).map(|(f, o)| f.saturating_sub(*o) as f64 / 1000.)),
                 "note": "stavro_own: input handlers, frame(t), render into the RGBA buffer, the tile diff and the changed tiles' MemoryTextures; gtk_gsk: the rest of the clock frame (layout, snapshot, GSK renderer, swap)",
             },
-            "definition": "M10: input handling plus the frame clock's update through after-paint (frame(t), render, texture, GSK present); the wait for the clock frame is in input_latency",
+            "definition": "M10: input handling plus the frame clock's before-paint through after-paint (frame(t), render, texture, GSK render and swap); the wait for the clock frame is in input_latency",
             "input_to_present_ms_info": {"count": waits.len(), "median": pct(&waits, 50.), "p95": pct(&waits, 95.)},
             "gsk_renderer": a.native().and_then(|n| n.renderer()).map(|r| r.type_().name().to_string()),
             "device_scale": a.device_scale(), "area_px": [a.width() * a.scale_factor(), a.height() * a.scale_factor()]}));
