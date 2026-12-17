@@ -13,10 +13,6 @@ mod access;
 #[cfg(target_os = "linux")]
 mod area;
 #[cfg(target_os = "linux")]
-mod catalog;
-#[cfg(target_os = "linux")]
-mod core;
-#[cfg(target_os = "linux")]
 mod smoke;
 #[cfg(target_os = "linux")]
 mod window;

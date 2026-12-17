@@ -18,8 +18,10 @@
 //! - `EventControllerFocus`: losing focus cancels every captured contact.
 
 use crate::access;
-use crate::core::{ControlState, Core};
-use crate::catalog::Command;
+use stavro_graphics::access::{AccessAction, AccessId};
+use stavro_graphics_demo::area::{ControlState, DisposeReport, DrawingArea};
+use stavro_graphics_demo::commands::{Command, CommandState};
+use stavro_graphics_skia::FontBook;
 use gtk::glib::subclass::Signal;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
@@ -30,6 +32,36 @@ use stavro_graphics::{
 use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
+
+thread_local! {
+    static BOOK: RefCell<Option<FontBook>> = const { RefCell::new(None) };
+    static LAST_DISPOSE: RefCell<Option<DisposeReport>> = const { RefCell::new(None) };
+    static WIDGETS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// The bundled faces, loaded once per process and shared by every area.
+fn book() -> Result<FontBook, String> {
+    BOOK.with(|b| {
+        let mut b = b.borrow_mut();
+        if b.is_none() {
+            *b = Some(
+                stavro_graphics_skia::fonts::bundled::book()
+                    .map_err(|e| format!("bundled fonts: {e}"))?,
+            );
+        }
+        Ok(b.clone().expect("loaded above"))
+    })
+}
+
+/// The report of the most recent area disposal on this thread.
+pub fn last_dispose() -> Option<DisposeReport> {
+    LAST_DISPOSE.with(|d| *d.borrow())
+}
+
+/// Area widgets alive (constructed and not yet finalized).
+pub fn widgets_alive() -> usize {
+    WIDGETS.with(Cell::get)
+}
 
 /// One process-wide monotonic origin for every area's `now`.
 pub fn now() -> Duration {
@@ -62,7 +94,7 @@ mod imp {
 
     #[derive(Default)]
     pub struct StavroArea {
-        pub core: RefCell<Option<Core>>,
+        pub core: RefCell<Option<DrawingArea>>,
         pub texture: RefCell<Option<gdk::MemoryTexture>>,
         pub stale: Cell<bool>,
         pub tick: RefCell<Option<gtk::TickCallbackId>>,
@@ -97,6 +129,7 @@ mod imp {
 
         fn constructed(&self) {
             self.parent_constructed();
+            WIDGETS.with(|w| w.set(w.get() + 1));
             let area = self.obj();
             area.set_focusable(true);
             area.set_can_focus(true);
@@ -126,8 +159,15 @@ mod imp {
             }
             self.texture.take();
             if let Some(core) = self.core.take() {
-                core.dispose();
+                let report = core.dispose();
+                LAST_DISPOSE.with(|d| d.replace(Some(report)));
             }
+        }
+    }
+
+    impl Drop for StavroArea {
+        fn drop(&mut self) {
+            WIDGETS.with(|w| w.set(w.get() - 1));
         }
     }
 
@@ -147,8 +187,11 @@ mod imp {
                 let mut core = self.core.borrow_mut();
                 match core.as_mut() {
                     Some(c) => {
-                        c.set_scale(scale);
-                        c.resize((f64::from(width), f64::from(height)))
+                        if c.scale() != scale {
+                            c.set_scale(scale);
+                        }
+                        c.resize(f64::from(width), f64::from(height))
+                            .map_err(|e| format!("re-layout: {e}"))
                     }
                     None => Ok(()),
                 }
@@ -200,11 +243,6 @@ mod imp {
             if let Some(t) = self.texture.borrow().as_ref() {
                 snapshot.append_texture(t, &graphene::Rect::new(0., 0., w as f32, h as f32));
             }
-            let mut child = area.first_child();
-            while let Some(c) = child {
-                area.snapshot_child(&c, snapshot);
-                child = c.next_sibling();
-            }
         }
     }
 }
@@ -218,14 +256,15 @@ glib::wrapper! {
 impl StavroArea {
     pub fn new() -> Result<Self, String> {
         let area: Self = glib::Object::new();
-        let core = Core::new((1000., 600.), 1.)?;
+        let core = DrawingArea::new((1000., 600.), 1., book()?)
+            .map_err(|e| format!("chart: {e}"))?;
         area.imp().core.replace(Some(core));
         area.sync_access();
         Ok(area)
     }
 
     /// Run `f` on the engine area (None after disposal).
-    pub fn with_core<R>(&self, f: impl FnOnce(&mut Core) -> R) -> Option<R> {
+    pub fn with_core<R>(&self, f: impl FnOnce(&mut DrawingArea) -> R) -> Option<R> {
         self.imp().core.borrow_mut().as_mut().map(f)
     }
 
@@ -239,6 +278,15 @@ impl StavroArea {
 
     pub fn controls(&self) -> Option<ControlState> {
         self.with_core(|c| c.controls())
+    }
+
+    pub fn command_state(&self, command: Command) -> Option<CommandState> {
+        self.with_core(|c| c.command_state(command))
+    }
+
+    /// True if the focused text takes this accelerator (see `window.rs`).
+    pub fn takes_shortcut(&self, key: &str, m: Modifiers) -> bool {
+        self.with_core(|c| c.takes_shortcut(key, m)).unwrap_or(false)
     }
 
     fn fail(&self, e: String) {
@@ -258,7 +306,11 @@ impl StavroArea {
 
     fn scale_changed(&self) {
         let scale = self.device_scale();
-        self.with_core(|c| c.set_scale(scale));
+        self.with_core(|c| {
+            if c.scale() != scale {
+                c.set_scale(scale)
+            }
+        });
         self.imp().stale.set(true);
         self.queue_draw();
     }
@@ -270,15 +322,17 @@ impl StavroArea {
         let made = {
             let mut core = imp.core.borrow_mut();
             let Some(core) = core.as_mut() else { return };
-            core.set_scale(scale);
-            core.render_rgba().map(|(px, w, h)| {
-                let bytes = glib::Bytes::from(px);
+            if core.scale() != scale {
+                core.set_scale(scale);
+            }
+            core.render_rgba().map(|f| {
+                let bytes = glib::Bytes::from(f.data);
                 gdk::MemoryTexture::new(
-                    w as i32,
-                    h as i32,
+                    f.width as i32,
+                    f.height as i32,
                     gdk::MemoryFormat::R8g8b8a8,
                     &bytes,
-                    w as usize * 4,
+                    f.width as usize * 4,
                 )
             })
         };
@@ -296,10 +350,9 @@ impl StavroArea {
 
     /// Act on a reply: repaint, schedule frames, update the controls.
     pub fn after(&self, reply: Reply) {
-        let _ = reply;
         let imp = self.imp();
-        let (redraw, frames) = match imp.core.borrow().as_ref() {
-            Some(c) => (true, c.wants_frame()),
+        let (redraw, frames) = match imp.core.borrow_mut().as_mut() {
+            Some(c) => (c.take_redraw() || reply.redraw, c.wants_frame()),
             None => return,
         };
         if redraw {
@@ -363,7 +416,9 @@ impl StavroArea {
 
     pub fn pointer(&self, sample: PointerSample) -> Reply {
         self.imp().counters.borrow_mut().pointer_samples += 1;
-        let r = self.with_core(|c| c.pointer(sample, now())).unwrap_or_default();
+        let r = self
+            .with_core(|c| c.input(Event::Pointer(sample), now()))
+            .unwrap_or_default();
         self.after(r);
         r
     }
@@ -377,15 +432,16 @@ impl StavroArea {
     }
 
     /// Run an accessible node's action (from AT-SPI).
-    pub fn access_action(&self, id: &str) {
-        if let Some(r) = self.with_core(|c| c.access_action(id, now())) {
+    pub fn access_action(&self, id: AccessId, action: AccessAction) {
+        if let Some(r) = self.with_core(|c| c.access_action(id, action, now())) {
             self.after(r);
         }
     }
 
     fn sync_access(&self) {
-        access::sync(self);
-        self.queue_allocate();
+        if access::sync(self) {
+            self.queue_allocate();
+        }
     }
 
     fn modifiers(state: gdk::ModifierType) -> Modifiers {
@@ -537,8 +593,8 @@ impl StavroArea {
                 }
             }
         ));
+        self.add_controller(zoom.clone());
         drag.group_with(&zoom);
-        self.add_controller(zoom);
 
         let motion = gtk::EventControllerMotion::new();
         motion.connect_motion(glib::clone!(
@@ -618,8 +674,8 @@ impl StavroArea {
             #[weak(rename_to = area)]
             self,
             move |_| {
-                area.with_core(|c| c.focus(true, now()));
-                area.queue_draw();
+                let r = area.with_core(|c| c.focus(true, now()));
+                area.after(r.unwrap_or_default());
             }
         ));
         focus.connect_leave(glib::clone!(
@@ -627,8 +683,8 @@ impl StavroArea {
             self,
             move |_| {
                 area.imp().drag_kind.take();
-                area.with_core(|c| c.focus(false, now()));
-                area.after(Reply::default());
+                let r = area.with_core(|c| c.focus(false, now()));
+                area.after(r.unwrap_or_default());
             }
         ));
         self.add_controller(focus);

@@ -1,64 +1,112 @@
-//! The area's accessibility tree on AT-SPI.
+//! The area's `AccessTree` on AT-SPI (through GTK's accessibility layer).
 //!
-//! GTK 4.14 exposes AT-SPI actions only for widgets (its action vtable lists
-//! a widget's own enabled, parameterless actions), and a custom
-//! `GtkAccessible` that is not a widget gets roles and names but no actions.
-//! So each node of the area's tree is a lightweight child widget of the
-//! area: it draws nothing, takes no pointer input (`can-target` off) and no
-//! keyboard focus, carries the node's role, label and states, is allocated
-//! at the node's bounds (so AT-SPI extents follow zoom, pan and rewrap), and
-//! installs `node.activate` (enabled only for nodes with an action), which
-//! runs the node's action through the area. The text input also implements
-//! `GtkAccessibleText`, so its status is readable as text.
+//! GTK 4.14 exposes AT-SPI actions only for widgets: its action vtable lists
+//! a widget's own *enabled*, parameterless actions, and a custom
+//! `GtkAccessible` that is not a widget gets a role and a name but no
+//! actions. So every node of the tree is a lightweight child widget, nested
+//! as the tree is (the root under the area, words under their lyric line):
+//!
+//! - it draws nothing, takes no pointer input (`can-target` off) and never
+//!   takes keyboard focus, so the area still gets every event;
+//! - it carries the node's role (set at construction), label, description,
+//!   heading level and selected state;
+//! - it is allocated at the node's bounds, so AT-SPI extents follow zoom,
+//!   pan and rewrap;
+//! - it installs one action per `AccessAction` (`node.click`, `node.focus`,
+//!   `node.increment`, `node.decrement`, `node.scroll-into-view`), enabled
+//!   only where the node accepts it; each runs `DrawingArea::access_action`;
+//! - text inputs implement `GtkAccessibleText` (value, caret, selection).
+//!
+//! Nodes are matched by id across rebuilds: the same ids, roles and parents
+//! update in place; anything else rebuilds the widgets.
 
 use crate::area::StavroArea;
-use crate::core::{Node, NodeRole};
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{glib, graphene};
-use std::cell::RefCell;
+use stavro_graphics::access::{AccessAction, AccessNode, AccessRole, AccessTree};
+use stavro_graphics::Rect;
+use std::cell::{Cell, RefCell};
+
+thread_local! {
+    static NODES: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Node widgets alive in the process (constructed and not yet finalized).
+pub fn nodes_alive() -> usize {
+    NODES.with(Cell::get)
+}
+
+const ACTIONS: [(AccessAction, &str); 5] = [
+    (AccessAction::Click, "node.click"),
+    (AccessAction::Focus, "node.focus"),
+    (AccessAction::Increment, "node.increment"),
+    (AccessAction::Decrement, "node.decrement"),
+    (AccessAction::ScrollIntoView, "node.scroll-into-view"),
+];
 
 mod imp {
     use super::*;
 
     #[derive(Default)]
-    pub struct AccessNode {
-        pub node: RefCell<Option<Node>>,
+    pub struct NodeWidget {
+        pub node: RefCell<Option<AccessNode>>,
     }
 
     #[glib::object_subclass]
-    impl ObjectSubclass for AccessNode {
+    impl ObjectSubclass for NodeWidget {
         const NAME: &'static str = "StavroAccessNode";
-        type Type = super::AccessNode;
+        type Type = super::NodeWidget;
         type ParentType = gtk::Widget;
         type Interfaces = (gtk::AccessibleText,);
 
         fn class_init(klass: &mut Self::Class) {
             klass.set_css_name("stavro-node");
-            klass.install_action("node.activate", None, |node, _, _| node.activate_node());
+            for (action, name) in ACTIONS {
+                klass.install_action(name, None, move |w, _, _| w.run(action));
+            }
         }
     }
 
-    impl ObjectImpl for AccessNode {
+    impl ObjectImpl for NodeWidget {
         fn constructed(&self) {
             self.parent_constructed();
+            NODES.with(|n| n.set(n.get() + 1));
             let w = self.obj();
             w.set_can_target(false);
             w.set_focusable(false);
             w.set_can_focus(false);
         }
+
+        fn dispose(&self) {
+            while let Some(child) = self.obj().first_child() {
+                child.unparent();
+            }
+        }
     }
 
-    impl WidgetImpl for AccessNode {
+    impl Drop for NodeWidget {
+        fn drop(&mut self) {
+            NODES.with(|n| n.set(n.get() - 1));
+        }
+    }
+
+    impl WidgetImpl for NodeWidget {
         fn measure(&self, _o: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
             (0, 0, -1, -1)
         }
+
+        fn size_allocate(&self, _w: i32, _h: i32, _baseline: i32) {
+            let origin = self.obj().bounds().map_or((0., 0.), |r| (r.0, r.1));
+            allocate_children(self.obj().upcast_ref(), origin);
+        }
+
         fn snapshot(&self, _snapshot: &gtk::Snapshot) {}
     }
 
-    impl AccessibleTextImpl for AccessNode {
+    impl AccessibleTextImpl for NodeWidget {
         fn contents(&self, start: u32, end: u32) -> Option<glib::Bytes> {
-            let text = self.obj().text();
+            let text = self.obj().text_value();
             let chars: Vec<char> = text.chars().collect();
             let end = (end as usize).min(chars.len());
             let start = (start as usize).min(end);
@@ -67,153 +115,230 @@ mod imp {
         }
 
         fn caret_position(&self) -> u32 {
-            0
+            self.obj().text_offsets().0
+        }
+
+        fn selection(&self) -> Vec<gtk::AccessibleTextRange> {
+            match self.obj().text_offsets().1 {
+                Some((a, b)) => vec![gtk::AccessibleTextRange::new(a as usize, (b - a) as usize)],
+                None => Vec::new(),
+            }
         }
     }
 }
 
 glib::wrapper! {
-    pub struct AccessNode(ObjectSubclass<imp::AccessNode>)
+    pub struct NodeWidget(ObjectSubclass<imp::NodeWidget>)
         @extends gtk::Widget,
         @implements gtk::Accessible, gtk::AccessibleText, gtk::Buildable, gtk::ConstraintTarget;
 }
 
-fn gtk_role(role: NodeRole) -> gtk::AccessibleRole {
+pub fn gtk_role(role: AccessRole) -> gtk::AccessibleRole {
     match role {
-        NodeRole::Heading(_) => gtk::AccessibleRole::Heading,
-        NodeRole::Paragraph | NodeRole::LyricLine => gtk::AccessibleRole::Paragraph,
-        NodeRole::Chord => gtk::AccessibleRole::Label,
-        NodeRole::Word => gtk::AccessibleRole::Button,
-        NodeRole::Staff => gtk::AccessibleRole::Img,
-        NodeRole::TextInput => gtk::AccessibleRole::TextBox,
+        AccessRole::Document => gtk::AccessibleRole::Document,
+        AccessRole::Group => gtk::AccessibleRole::Group,
+        AccessRole::Heading { .. } => gtk::AccessibleRole::Heading,
+        AccessRole::StaticText => gtk::AccessibleRole::Paragraph,
+        AccessRole::Button => gtk::AccessibleRole::Button,
+        AccessRole::Image | AccessRole::Figure => gtk::AccessibleRole::Img,
+        AccessRole::TextInput => gtk::AccessibleRole::TextBox,
     }
 }
 
-impl AccessNode {
-    fn new(node: &Node) -> Self {
+fn char_offset(s: &str, byte: usize) -> u32 {
+    let mut b = byte.min(s.len());
+    while !s.is_char_boundary(b) {
+        b -= 1;
+    }
+    s[..b].chars().count() as u32
+}
+
+impl NodeWidget {
+    fn new(node: &AccessNode) -> Self {
         let w: Self = glib::Object::builder()
             .property("accessible-role", gtk_role(node.role))
             .build();
-        w.set(node, true);
+        w.set(node, None);
         w
     }
 
-    fn text(&self) -> String {
+    fn text_value(&self) -> String {
         match self.imp().node.borrow().as_ref() {
-            Some(n) if n.role == NodeRole::TextInput => n.description.clone(),
+            Some(AccessNode { text: Some(t), .. }) => t.value.clone(),
             Some(n) => n.label.clone(),
             None => String::new(),
         }
     }
 
-    fn set(&self, node: &Node, fresh: bool) {
-        let old = self.imp().node.replace(Some(node.clone()));
-        if !fresh && old.as_ref() == Some(node) {
+    /// Caret and selection in characters.
+    fn text_offsets(&self) -> (u32, Option<(u32, u32)>) {
+        match self.imp().node.borrow().as_ref() {
+            Some(AccessNode { text: Some(t), .. }) => (
+                char_offset(&t.value, t.caret),
+                t.selection
+                    .map(|(a, b)| (char_offset(&t.value, a), char_offset(&t.value, b))),
+            ),
+            _ => (0, None),
+        }
+    }
+
+    /// Apply `node`, given what was applied before (None when fresh).
+    fn set(&self, node: &AccessNode, old: Option<&AccessNode>) {
+        if old == Some(node) {
             return;
         }
-        let o = old.as_ref();
-        if fresh || o.map(|o| &o.label) != Some(&node.label) {
+        if old.map(|o| &o.label) != Some(&node.label) {
             self.update_property(&[gtk::accessible::Property::Label(&node.label)]);
         }
-        if fresh || o.map(|o| &o.description) != Some(&node.description) {
+        if old.map(|o| &o.description) != Some(&node.description) {
             self.update_property(&[gtk::accessible::Property::Description(&node.description)]);
         }
-        if let NodeRole::Heading(level) = node.role {
-            self.update_property(&[gtk::accessible::Property::Level(i32::from(level))]);
+        if let AccessRole::Heading { level } = node.role {
+            if old.is_none() {
+                self.update_property(&[gtk::accessible::Property::Level(i32::from(level))]);
+            }
         }
-        if node.role == NodeRole::TextInput {
+        if node.role == AccessRole::TextInput && old.is_none() {
             self.update_property(&[gtk::accessible::Property::MultiLine(true)]);
         }
-        if node.role == NodeRole::Word {
+        if node.role == AccessRole::Button && old.map(|o| o.selected) != Some(node.selected) {
             self.update_state(&[gtk::accessible::State::Selected(Some(node.selected))]);
         }
-        self.action_set_enabled("node.activate", node.action.is_some());
-        if !fresh && node.role == NodeRole::TextInput {
-            self.update_contents();
+        if old.map(|o| o.actions) != Some(node.actions) {
+            for (action, name) in ACTIONS {
+                self.action_set_enabled(name, node.actions.contains(action));
+            }
+        }
+        let text_changed = old.map(|o| &o.text) != Some(&node.text);
+        self.imp().node.replace(Some(node.clone()));
+        if old.is_some() && text_changed && node.text.is_some() {
+            self.update_caret_position();
+            self.update_selection_bound();
         }
     }
 
-    fn update_contents(&self) {
-        let n = self.text().chars().count() as u32;
-        self.update_caret_position();
-        let _ = n;
-    }
-
-    fn bounds(&self) -> Option<stavro_graphics::Rect> {
+    fn bounds(&self) -> Option<Rect> {
         self.imp().node.borrow().as_ref().map(|n| n.bounds)
     }
 
-    fn activate_node(&self) {
-        let id = match self.imp().node.borrow().as_ref() {
-            Some(n) if n.action.is_some() => n.id.clone(),
-            _ => return,
+    fn run(&self, action: AccessAction) {
+        let Some(id) = self.imp().node.borrow().as_ref().map(|n| n.id) else {
+            return;
         };
-        if let Some(area) = self.parent().and_then(|p| p.downcast::<StavroArea>().ok()) {
-            area.access_action(&id);
+        let mut w: Option<gtk::Widget> = self.parent();
+        while let Some(p) = w {
+            if let Ok(area) = p.clone().downcast::<StavroArea>() {
+                area.access_action(id, action);
+                return;
+            }
+            w = p.parent();
         }
     }
 }
 
-/// The area's current node widgets.
+/// Allocate `parent`'s node children at their bounds relative to `origin`
+/// (the parent's own bounds' corner in area units).
+fn allocate_children(parent: &gtk::Widget, origin: (f64, f64)) {
+    let mut child = parent.first_child();
+    while let Some(c) = child {
+        if let Some(n) = c.downcast_ref::<NodeWidget>() {
+            if let Some(r) = n.bounds() {
+                let t = gtk::gsk::Transform::new().translate(&graphene::Point::new(
+                    (r.0 - origin.0) as f32,
+                    (r.1 - origin.1) as f32,
+                ));
+                c.allocate(
+                    (r.2.ceil() as i32).max(1),
+                    (r.3.ceil() as i32).max(1),
+                    -1,
+                    Some(t),
+                );
+            }
+        }
+        child = c.next_sibling();
+    }
+}
+
+/// The area's node widgets and the tree they show.
 #[derive(Default)]
 pub struct Nodes {
-    widgets: Vec<AccessNode>,
+    widgets: Vec<NodeWidget>,
+    tree: AccessTree,
 }
 
 impl Nodes {
     pub fn clear(&mut self) {
         for w in self.widgets.drain(..) {
-            w.unparent();
+            if w.parent().is_some() {
+                w.unparent();
+            }
         }
+        self.tree = AccessTree::default();
+    }
+
+    pub fn len(&self) -> usize {
+        self.widgets.len()
+    }
+
+    pub fn tree(&self) -> &AccessTree {
+        &self.tree
+    }
+
+    /// The widget showing node `label` with `role` (for the smoke run).
+    pub fn find(&self, role: AccessRole, label: &str) -> Option<NodeWidget> {
+        let i = self
+            .tree
+            .nodes
+            .iter()
+            .position(|n| n.role == role && n.label == label)?;
+        self.widgets.get(i).cloned()
     }
 }
 
-/// Bring the node widgets in step with the area's tree: the same ids and
-/// roles update in place, anything else is rebuilt. The caller allocates
-/// (directly inside `size_allocate`, else by queueing an allocation).
-pub fn sync(area: &StavroArea) {
-    let Some(nodes) = area.with_core(|c| c.access_nodes()) else {
-        return;
+/// Bring the node widgets in step with the area's tree. Returns true if
+/// anything changed. The caller allocates (directly inside
+/// `size_allocate`, else by queueing an allocation).
+pub fn sync(area: &StavroArea) -> bool {
+    let Some(tree) = area.with_core(|c| c.access_tree()) else {
+        return false;
     };
     let mut held = area.imp().access.borrow_mut();
-    let same = held.widgets.len() == nodes.len()
-        && held.widgets.iter().zip(&nodes).all(|(w, n)| {
-            w.imp()
-                .node
-                .borrow()
-                .as_ref()
-                .is_some_and(|o| o.id == n.id && o.role == n.role)
-        });
-    if same {
-        for (w, n) in held.widgets.iter().zip(&nodes) {
-            w.set(n, false);
+    if held.tree == tree {
+        return false;
+    }
+    let same_shape = held.tree.nodes.len() == tree.nodes.len()
+        && held
+            .tree
+            .nodes
+            .iter()
+            .zip(&tree.nodes)
+            .all(|(a, b)| a.id == b.id && a.role == b.role && a.parent == b.parent);
+    if same_shape {
+        for (i, n) in tree.nodes.iter().enumerate() {
+            let old = held.tree.nodes[i].clone();
+            held.widgets[i].set(n, Some(&old));
         }
     } else {
         held.clear();
-        for n in &nodes {
-            let w = AccessNode::new(n);
-            w.set_parent(area);
+        for n in &tree.nodes {
+            let w = NodeWidget::new(n);
+            let parent = n
+                .parent
+                .and_then(|p| tree.nodes.iter().position(|m| m.id == p))
+                .and_then(|i| held.widgets.get(i).cloned());
+            match parent {
+                Some(p) => w.set_parent(&p),
+                None => w.set_parent(area),
+            }
             held.widgets.push(w);
         }
     }
+    held.tree = tree;
+    true
 }
 
-/// Allocate each node widget at its bounds (called from the area's
-/// `size_allocate`).
+/// Allocate the top-level node widgets (called from the area's
+/// `size_allocate`; each node allocates its own children).
 pub fn allocate(area: &StavroArea) {
-    for w in area.imp().access.borrow().widgets.iter() {
-        let Some(r) = w.bounds() else { continue };
-        let t = gtk::gsk::Transform::new().translate(&graphene::Point::new(r.0 as f32, r.1 as f32));
-        w.allocate(
-            (r.2.ceil() as i32).max(1),
-            (r.3.ceil() as i32).max(1),
-            -1,
-            Some(t),
-        );
-    }
-}
-
-/// Node widgets alive under an area (for the smoke run's live counts).
-pub fn count(area: &StavroArea) -> usize {
-    area.imp().access.borrow().widgets.len()
+    allocate_children(area.upcast_ref(), (0., 0.));
 }
