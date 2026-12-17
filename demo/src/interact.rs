@@ -178,6 +178,10 @@ impl Interaction {
     }
 
     fn started(&mut self, id: Option<AnimationId>) -> Reply {
+        // An immediate step finished with the request: count it now, as
+        // immediate mode asks for no frame that would report it.
+        let done = self.viewport.take_unreported();
+        self.count(&done);
         match id {
             Some(_) => {
                 self.counts.started += 1;

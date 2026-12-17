@@ -171,6 +171,15 @@ impl Viewport {
         self.steps.is_empty()
     }
 
+    /// Take the completions of immediate steps now, rather than from the
+    /// next [Viewport::advance]: an immediate step is folded at once (the
+    /// viewport is settled and asks for no frame), so a caller that counts
+    /// completions reports it at the request itself. Each completion is
+    /// still reported once.
+    pub fn take_unreported(&mut self) -> Vec<Completion> {
+        std::mem::take(&mut self.pending)
+    }
+
     /// Steps not yet folded (running, or finished behind a running one).
     pub fn active(&self) -> usize {
         self.steps.len()
@@ -586,6 +595,17 @@ mod tests {
         assert_eq!(done.len(), 5);
         assert!(done.iter().all(|c| c.outcome == Outcome::Finished));
         assert!(v.advance(ms(20)).is_empty());
+    }
+
+    #[test]
+    fn immediate_completions_can_be_taken_at_the_request() {
+        let mut v = Viewport::new(START);
+        v.zoom_by(1.1, CURSOR, ms(0));
+        let done = v.take_unreported();
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0].outcome, Outcome::Finished);
+        assert!(v.take_unreported().is_empty());
+        assert!(v.advance(ms(10)).is_empty(), "reported once");
     }
 
     /// Continuous input: a pinch-like stream of fractional factors and
