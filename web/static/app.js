@@ -844,11 +844,11 @@
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
     if (e.target.matches && e.target.matches("input[type=text], input[type=search], textarea, [contenteditable]")) return;
     const k = e.key.toLowerCase();
-    const id = k === "z" ? (e.shiftKey ? "redo" : "undo") : k === "y" ? "redo" : null;
+    const id = k === "z" ? (e.shiftKey ? "edit.redo" : "edit.undo") : k === "y" ? "edit.redo" : null;
     const ref = id && ui && ui.cmd[id];
     if (!ref || ref.button.disabled) return;
     e.preventDefault();
-    command(ref.item);
+    command(id);
   });
 
   const primary = new Area(0, document.getElementById("primary"));

@@ -531,6 +531,19 @@ impl Instance {
                 self.perf_step(line == "perf-check");
                 continue;
             }
+            if line == "integration-check" {
+                // Test hook (M11): the shared integration check (the area's
+                // lifecycle loop, commands, focus routing, accessibility,
+                // display change), run inside this wasm build with its CPU
+                // raster. Memory is the wasm heap.
+                let mut heap = || {
+                    run_script_string("String(HEAPU8.buffer.byteLength)")
+                        .and_then(|s| s.parse::<u64>().ok())
+                };
+                let v = stavro_graphics_demo::integration_check::run(&self.host.book, &mut heap);
+                run_script(format!("stavro.summary({v})"));
+                continue;
+            }
             if line == "curl-check" {
                 // Test hook (M7): the shared page curl suite (follow, pause,
                 // reversal, release, re-grab, orientation, order, shadows,
@@ -702,6 +715,11 @@ impl Instance {
                 Err(e) => fail(&e),
             }
         }
+        if self.host.area.wants_frame() {
+            self.dirty |= self.host.frame(get_now()).redraw;
+        }
+        // Published after this tick's frame step, so the page never sees
+        // state one tick old (the end of an eased zoom, a focus change).
         let state = self.host.ink_state();
         if state != self.ink_state {
             run_script(format!("stavro.ink({state})"));
@@ -711,9 +729,6 @@ impl Instance {
         if tree != self.access {
             run_script(format!("stavro.access({tree})"));
             self.access = tree;
-        }
-        if self.host.area.wants_frame() {
-            self.dirty |= self.host.frame(get_now()).redraw;
         }
         if self.dirty && self.perf.is_none() {
             // (While the suite waits for a restored WebGL context the page
@@ -1021,6 +1036,9 @@ impl Loop {
         run_script(format!("stavro.use({id})"));
         if let Some(inst) = self.areas.remove(&id) {
             drop(inst);
+            // Skia's process-wide font, glyph and image caches keep what the
+            // area drew; a closed area gives that back to the allocator.
+            stavro_graphics_skia::skia_safe::graphics::purge_all_caches();
         }
         run_script("stavro.disposed()");
     }
