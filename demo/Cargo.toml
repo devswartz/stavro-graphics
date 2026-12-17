@@ -5,10 +5,11 @@ edition = "2021"
 publish = false
 
 [features]
-# The native window host (winit + softbuffer, software rendering). The FFI
-# crate and the headless tests do not need it.
+# The native window host (winit; Skia Ganesh over GL on Windows and Linux,
+# softbuffer CPU raster as the fallback and on macOS). The FFI crate and
+# the headless tests do not need it.
 default = ["window", "native-menu"]
-window = ["dep:winit", "dep:softbuffer", "dep:memory-stats", "dep:objc2", "dep:objc2-quartz-core", "dep:accesskit", "dep:accesskit_winit", "dep:rfd"]
+window = ["dep:winit", "dep:softbuffer", "dep:memory-stats", "dep:objc2", "dep:objc2-quartz-core", "dep:accesskit", "dep:accesskit_winit", "dep:rfd", "stavro-graphics-skia/desktop-gl"]
 # M11, Windows: a native Win32 menu bar and context menu through muda. On by
 # default (approved): muda's HWND attachment is `unsafe fn`, confined to the
 # one edge crate `edge/win-menu`. Other platforms ignore it. Without it

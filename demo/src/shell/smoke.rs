@@ -307,14 +307,29 @@ fn finish(app: &mut App) {
     let mut report = s.report;
     report.insert("pass".into(), json!(pass));
     report.insert("checks".into(), Value::Array(s.checks));
+    // The renderer of the first window (every later one uses the same
+    // unless the GPU failed to start for it, which the reason records).
+    let active = app.panes.first().map_or("none", |p| p.target.name());
+    let present = if active == "gpu" {
+        "winit + glutin (Skia Ganesh GL)"
+    } else {
+        "winit + softbuffer (Skia CPU raster)"
+    };
     report.insert(
         "host".into(),
         json!(if cfg!(windows) {
-            "winit + softbuffer + AccessKit (UI Automation)"
+            format!("{present} + AccessKit (UI Automation)")
         } else {
-            "winit + softbuffer"
+            present.to_owned()
         }),
     );
+    report.insert("renderer".into(), json!(active));
+    report.insert(
+        "renderer_requested".into(),
+        json!(format!("{:?}", app.renderer).to_lowercase()),
+    );
+    report.insert("renderer_why".into(), json!(app.renderer_why));
+    report.insert("gpu".into(), app.gpu_info.clone().unwrap_or(Value::Null));
     report.insert("os".into(), json!(std::env::consts::OS));
     report.insert(
         "native_menu".into(),

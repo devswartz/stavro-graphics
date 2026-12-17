@@ -1,8 +1,14 @@
 //! M11: the native application shell around [DrawingArea] (the default
 //! window on Windows; `--shell-smoke` on every window build).
 //!
-//! One winit window per document window, each with its own drawing area
-//! drawn on the CPU and presented with softbuffer. Around it:
+//! One winit window per document window, each with its own drawing area.
+//! On Windows and Linux a window draws with Skia Ganesh over OpenGL
+//! (`GlWindow`: its own glutin context, the area's caches as GPU render
+//! targets, nothing read back); the CPU path (Skia raster presented with
+//! softbuffer) is the fallback: `--renderer=cpu`, any GPU set-up failure
+//! under the default `--renderer=auto` (later windows then open on the CPU
+//! at once), and macOS. `--renderer=gpu` fails instead
+//! (docs/DESKTOP-GPU.md). Around it:
 //!
 //! - **Commands.** Every row of the menu table ([commands]) runs through
 //!   [App::run_item]: a catalog row calls [DrawingArea::command], the code
@@ -29,12 +35,16 @@ mod smoke;
 
 use commands::{Item, WindowCommand};
 use stavro_graphics::{
-    Event, Modifiers, Point, PointerId, PointerKind, PointerPhase, PointerSample, Reply,
+    Event, Modifiers, Painter, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect,
+    Reply, Transform,
 };
 use stavro_graphics_demo::area::{DisposeReport, DrawingArea, BACKDROP};
 use stavro_graphics_demo::commands::{Command, CommandInfo};
 use stavro_graphics_demo::ink::{PALETTE, WIDTHS};
 use stavro_graphics_demo::toolbar::{self, Toolbar};
+use stavro_graphics_demo::window::Renderer;
+#[cfg(any(windows, target_os = "linux"))]
+use stavro_graphics_skia::GlWindow;
 use stavro_graphics_skia::{fonts::bundled, FontBook, RasterSurface};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
@@ -70,7 +80,7 @@ impl From<accesskit_winit::Event> for UserEvent {
 
 /// Open the shell (`smoke`: `Some(dir)` runs the scripted check instead,
 /// writing its JSON to `dir` if given). Returns the exit code.
-pub fn run(smoke: Option<Option<PathBuf>>) -> Result<i32, String> {
+pub fn run(smoke: Option<Option<PathBuf>>, renderer: Renderer) -> Result<i32, String> {
     let book = bundled::book().map_err(|e| format!("bundled fonts: {e}"))?;
     let event_loop = EventLoop::<UserEvent>::with_user_event()
         .build()
@@ -86,6 +96,7 @@ pub fn run(smoke: Option<Option<PathBuf>>) -> Result<i32, String> {
         })));
     }
     let mut app = App::new(book, proxy, smoke)?;
+    app.renderer = renderer;
     event_loop
         .run_app(&mut app)
         .map_err(|e| format!("event loop: {e}"))?;
@@ -98,7 +109,8 @@ pub fn run(smoke: Option<Option<PathBuf>>) -> Result<i32, String> {
 }
 
 /// One document window. Fields drop in order: the menu (detached while the
-/// window lives), the accessibility adapter, the surface, then the window.
+/// window lives), the accessibility adapter, the area (its GPU images go
+/// before the context that made them), the frame target, then the window.
 pub(crate) struct Pane {
     /// Names the window in menu ids.
     #[cfg_attr(not(all(windows, feature = "native-menu")), allow(dead_code))]
@@ -108,11 +120,9 @@ pub(crate) struct Pane {
     /// Taken out briefly while the tree is built from the pane.
     #[cfg(windows)]
     adapter: Option<accesskit_winit::Adapter>,
-    surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
-    strip_px: Option<RasterSurface>,
-    strip_rgba: Vec<u8>,
-    window: Rc<Window>,
     area: Option<DrawingArea>,
+    target: Target,
+    window: Rc<Window>,
     /// The drawn ink strip is shown (no native menus).
     strip: bool,
     focused: bool,
@@ -122,6 +132,52 @@ pub(crate) struct Pane {
     touches: Vec<(u64, PointerKind)>,
     /// Paints presented.
     paints: u64,
+}
+
+impl Drop for Pane {
+    /// The area's cached images may be textures of this pane's context:
+    /// free them with that context current (another window's may be).
+    fn drop(&mut self) {
+        if self.area.is_some() {
+            let _ = self.target.make_current();
+            self.area = None;
+        }
+    }
+}
+
+/// Where a pane's frames go. Each variant keeps its own `Rc` of the window.
+enum Target {
+    /// Skia Ganesh over the window's own OpenGL context (boxed: it holds
+    /// the context and Skia's GPU state).
+    #[cfg(any(windows, target_os = "linux"))]
+    Gpu(Box<GlWindow>),
+    /// Skia CPU raster: the strip and the area's frame are copied into a
+    /// softbuffer buffer.
+    Cpu {
+        surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
+        strip_px: Option<RasterSurface>,
+        strip_rgba: Vec<u8>,
+    },
+}
+
+impl Target {
+    fn name(&self) -> &'static str {
+        match self {
+            #[cfg(any(windows, target_os = "linux"))]
+            Target::Gpu(_) => "gpu",
+            Target::Cpu { .. } => "cpu",
+        }
+    }
+
+    /// Make this pane's GL context current (several windows, several
+    /// contexts). Nothing to do on the CPU.
+    fn make_current(&self) -> Result<(), String> {
+        match self {
+            #[cfg(any(windows, target_os = "linux"))]
+            Target::Gpu(gl) => gl.make_current(),
+            Target::Cpu { .. } => Ok(()),
+        }
+    }
 }
 
 impl Pane {
@@ -282,6 +338,12 @@ pub(crate) struct App {
     paint_us: Vec<u64>,
     /// Create to first frame of every window, microseconds.
     open_us: Vec<u64>,
+    /// The renderer asked for (`--renderer=`), and why the CPU runs when
+    /// it does (`None` while every window is on the GPU).
+    pub(crate) renderer: Renderer,
+    pub(crate) renderer_why: Option<String>,
+    /// The first GPU window's context (smoke report).
+    pub(crate) gpu_info: Option<serde_json::Value>,
 }
 
 impl App {
@@ -305,6 +367,9 @@ impl App {
             exit_code: 0,
             paint_us: Vec::new(),
             open_us: Vec::new(),
+            renderer: Renderer::Auto,
+            renderer_why: None,
+            gpu_info: None,
         })
     }
 
@@ -338,10 +403,7 @@ impl App {
             .with_title(TITLE)
             .with_inner_size(LogicalSize::new(1000., 700.))
             .with_visible(false);
-        let window = Rc::new(
-            el.create_window(attrs)
-                .map_err(|e| format!("create window: {e}"))?,
-        );
+        let (window, target) = self.create_target(el, attrs)?;
         #[cfg(windows)]
         let adapter =
             accesskit_winit::Adapter::with_event_loop_proxy(el, &window, self.proxy.clone());
@@ -357,20 +419,15 @@ impl App {
         let strip = menu.is_none();
         #[cfg(not(all(windows, feature = "native-menu")))]
         let strip = true;
-        let surface = softbuffer::Context::new(window.clone())
-            .and_then(|ctx| softbuffer::Surface::new(&ctx, window.clone()))
-            .map_err(|e| format!("softbuffer: {e}"))?;
         let mut pane = Pane {
             seq,
             #[cfg(all(windows, feature = "native-menu"))]
             menu,
             #[cfg(windows)]
             adapter: Some(adapter),
-            surface,
-            strip_px: None,
-            strip_rgba: Vec::new(),
-            window,
             area: None,
+            target,
+            window,
             strip,
             focused: false,
             cursor: Point(0., 0.),
@@ -393,9 +450,83 @@ impl App {
         Ok(i)
     }
 
-    /// Close window `i`: dispose its area, then drop the window.
+    /// Make the window and its frame target: the GPU unless the CPU was
+    /// asked for or an earlier window fell back, else a window presented
+    /// through softbuffer.
+    fn create_target(
+        &mut self,
+        el: &ActiveEventLoop,
+        attrs: winit::window::WindowAttributes,
+    ) -> Result<(Rc<Window>, Target), String> {
+        if self.renderer == Renderer::Cpu {
+            self.renderer_why
+                .get_or_insert_with(|| "--renderer=cpu".into());
+        }
+        if self.renderer_why.is_none() {
+            match self.create_gpu(el, attrs.clone()) {
+                Ok(t) => return Ok(t),
+                Err(e) if self.renderer == Renderer::Gpu => {
+                    return Err(format!("GPU renderer (--renderer=gpu): {e}"));
+                }
+                Err(e) => {
+                    eprintln!(
+                        "stavro-graphics-demo: GPU renderer unavailable ({e}); using the CPU renderer"
+                    );
+                    self.renderer_why = Some(format!("GPU unavailable: {e}"));
+                }
+            }
+        }
+        let window = Rc::new(
+            el.create_window(attrs)
+                .map_err(|e| format!("create window: {e}"))?,
+        );
+        let surface = softbuffer::Context::new(window.clone())
+            .and_then(|ctx| softbuffer::Surface::new(&ctx, window.clone()))
+            .map_err(|e| format!("softbuffer: {e}"))?;
+        let target = Target::Cpu {
+            surface,
+            strip_px: None,
+            strip_rgba: Vec::new(),
+        };
+        Ok((window, target))
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    fn create_gpu(
+        &mut self,
+        el: &ActiveEventLoop,
+        attrs: winit::window::WindowAttributes,
+    ) -> Result<(Rc<Window>, Target), String> {
+        // The smoke run swaps without waiting for vertical sync, so its
+        // timings measure drawing rather than the display's refresh.
+        let gl = GlWindow::new(el, attrs, self.smoke.is_none())?;
+        if self.gpu_info.is_none() {
+            let i = gl.info();
+            self.gpu_info = Some(serde_json::json!({
+                "backend": "Skia Ganesh GL", "platform": i.platform, "api": i.api,
+                "version": i.version, "samples": i.samples,
+                "stencil_bits": i.stencil_bits, "vsync": i.vsync,
+            }));
+        }
+        Ok((gl.window().clone(), Target::Gpu(Box::new(gl))))
+    }
+
+    #[cfg(not(any(windows, target_os = "linux")))]
+    fn create_gpu(
+        &mut self,
+        _: &ActiveEventLoop,
+        _: winit::window::WindowAttributes,
+    ) -> Result<(Rc<Window>, Target), String> {
+        Err("this build has no GPU window renderer (macOS: Metal is a later step)".into())
+    }
+
+    /// Close window `i`: dispose its area (in its own GL context: its
+    /// cached images may be textures there), then drop the window.
     fn close_window(&mut self, i: usize) -> Option<DisposeReport> {
         let mut pane = self.panes.remove(i);
+        if let Err(e) = pane.target.make_current() {
+            eprintln!("stavro-graphics-demo: close: {e}");
+        }
         let report = pane.area.take().map(DrawingArea::dispose);
         drop(pane);
         report
@@ -633,7 +764,8 @@ impl App {
         self.push_access(i);
     }
 
-    /// Draw window `i` (strip and area) and present it.
+    /// Draw window `i` (strip and area) and present it, on the GPU or
+    /// through the CPU raster.
     fn paint(&mut self, i: usize) -> Result<(), String> {
         let began = Instant::now();
         let book = &self.book;
@@ -644,67 +776,38 @@ impl App {
             return Ok(());
         };
         let scale = pane.scale();
+        let top = pane.top();
         let (w, h) = (w.get(), h.get());
-        let top_px = ((pane.top() * scale).round() as u32).min(h);
-        if pane.strip && top_px > 0 {
-            if pane
-                .strip_px
-                .as_ref()
-                .is_none_or(|s| (s.width(), s.height()) != (w, top_px))
-            {
-                pane.strip_px = RasterSurface::new(w, top_px, scale);
-            }
-            if let (Some(s), Some(area)) = (pane.strip_px.as_mut(), pane.area.as_ref()) {
-                s.clear(BACKDROP);
-                {
-                    let mut p = s.painter(book);
-                    toolbar.render(&mut p, f64::from(w) / scale, area.chart().ink());
-                }
-                s.take_errors();
-                s.read_rgba_into(&mut pane.strip_rgba);
-            }
-        }
         let Pane {
-            surface,
+            target,
             area,
-            strip_rgba,
             strip,
             ..
         } = pane;
-        let frame = area.as_mut().expect("live pane").render_rgba()?;
-        surface
-            .resize(NonZeroU32::new(w).unwrap(), NonZeroU32::new(h).unwrap())
-            .map_err(|e| format!("softbuffer resize: {e}"))?;
-        let mut buf = surface
-            .buffer_mut()
-            .map_err(|e| format!("softbuffer buffer: {e}"))?;
-        let [br, bg, bb, _] = BACKDROP;
-        buf.fill((u32::from(br) << 16) | (u32::from(bg) << 8) | u32::from(bb));
-        let pack =
-            |px: &[u8; 4]| (u32::from(px[0]) << 16) | (u32::from(px[1]) << 8) | u32::from(px[2]);
-        let (wu, hu) = (w as usize, h as usize);
-        if *strip && strip_rgba.len() >= wu * top_px as usize * 4 {
-            for y in 0..top_px as usize {
-                let src = &strip_rgba[y * wu * 4..(y + 1) * wu * 4];
-                for (d, s) in buf[y * wu..(y + 1) * wu]
-                    .iter_mut()
-                    .zip(src.as_chunks::<4>().0)
-                {
-                    *d = pack(s);
-                }
+        let area = area.as_mut().expect("live pane");
+        match target {
+            #[cfg(any(windows, target_os = "linux"))]
+            Target::Gpu(gl) => paint_gpu(gl, book, toolbar, area, *strip, top, (w, h), scale)?,
+            Target::Cpu {
+                surface,
+                strip_px,
+                strip_rgba,
+            } => {
+                let top_px = ((top * scale).round() as u32).min(h);
+                paint_cpu(
+                    surface,
+                    strip_px,
+                    strip_rgba,
+                    book,
+                    toolbar,
+                    area,
+                    *strip,
+                    top_px,
+                    (w, h),
+                    scale,
+                )?
             }
         }
-        let (fw, fh) = (frame.width as usize, frame.height as usize);
-        let top = top_px as usize;
-        let cols = fw.min(wu);
-        for y in 0..fh.min(hu.saturating_sub(top)) {
-            let src = &frame.data[y * fw * 4..y * fw * 4 + cols * 4];
-            let row = (y + top) * wu;
-            for (d, s) in buf[row..row + cols].iter_mut().zip(src.as_chunks::<4>().0) {
-                *d = pack(s);
-            }
-        }
-        buf.present().map_err(|e| format!("present: {e}"))?;
         pane.paints += 1;
         self.paint_us.push(began.elapsed().as_micros() as u64);
         self.push_access(i);
@@ -946,6 +1049,119 @@ impl ApplicationHandler<UserEvent> for App {
             el.set_control_flow(ControlFlow::Wait);
         }
     }
+}
+
+/// One frame on the GPU: make the pane's context current, refresh the
+/// area's caches as render targets of that context, draw the strip and the
+/// area (translated below the strip and clipped to it) and present.
+#[cfg(any(windows, target_os = "linux"))]
+#[allow(clippy::too_many_arguments)]
+fn paint_gpu(
+    gl: &mut GlWindow,
+    book: &FontBook,
+    toolbar: &Toolbar,
+    area: &mut DrawingArea,
+    strip: bool,
+    top: f64,
+    (w, h): (u32, u32),
+    scale: f64,
+) -> Result<(), String> {
+    gl.make_current()?;
+    gl.resize(w, h, scale)?;
+    let surface = gl.surface();
+    area.refresh_caches(&mut surface.offscreen(book))?;
+    surface.clear(BACKDROP);
+    {
+        let mut p = surface.painter(book);
+        let width = f64::from(w) / scale;
+        if strip && top > 0. {
+            p.save();
+            p.clip(Rect(0., 0., width, top));
+            toolbar.render(&mut p, width, area.chart().ink());
+            p.restore();
+        }
+        let (aw, ah) = area.size();
+        p.save();
+        p.transform(Transform {
+            offset: Point(0., top),
+            scale: 1.,
+        });
+        p.clip(Rect(0., 0., aw, ah));
+        area.render(&mut p);
+        p.restore();
+    }
+    let errors = surface.take_errors();
+    if !errors.is_empty() {
+        return Err(format!("paint errors: {errors:?}"));
+    }
+    gl.present()
+}
+
+/// One frame on the CPU: the strip and the area's frame rasterised and
+/// copied into the window's softbuffer.
+#[allow(clippy::too_many_arguments)]
+fn paint_cpu(
+    surface: &mut softbuffer::Surface<Rc<Window>, Rc<Window>>,
+    strip_px: &mut Option<RasterSurface>,
+    strip_rgba: &mut Vec<u8>,
+    book: &FontBook,
+    toolbar: &Toolbar,
+    area: &mut DrawingArea,
+    strip: bool,
+    top_px: u32,
+    (w, h): (u32, u32),
+    scale: f64,
+) -> Result<(), String> {
+    if strip && top_px > 0 {
+        if strip_px
+            .as_ref()
+            .is_none_or(|s| (s.width(), s.height()) != (w, top_px))
+        {
+            *strip_px = RasterSurface::new(w, top_px, scale);
+        }
+        if let Some(s) = strip_px.as_mut() {
+            s.clear(BACKDROP);
+            {
+                let mut p = s.painter(book);
+                toolbar.render(&mut p, f64::from(w) / scale, area.chart().ink());
+            }
+            s.take_errors();
+            s.read_rgba_into(strip_rgba);
+        }
+    }
+    let frame = area.render_rgba()?;
+    surface
+        .resize(NonZeroU32::new(w).unwrap(), NonZeroU32::new(h).unwrap())
+        .map_err(|e| format!("softbuffer resize: {e}"))?;
+    let mut buf = surface
+        .buffer_mut()
+        .map_err(|e| format!("softbuffer buffer: {e}"))?;
+    let [br, bg, bb, _] = BACKDROP;
+    buf.fill((u32::from(br) << 16) | (u32::from(bg) << 8) | u32::from(bb));
+    let pack = |px: &[u8; 4]| (u32::from(px[0]) << 16) | (u32::from(px[1]) << 8) | u32::from(px[2]);
+    let (wu, hu) = (w as usize, h as usize);
+    if strip && strip_rgba.len() >= wu * top_px as usize * 4 {
+        for y in 0..top_px as usize {
+            let src = &strip_rgba[y * wu * 4..(y + 1) * wu * 4];
+            for (d, s) in buf[y * wu..(y + 1) * wu]
+                .iter_mut()
+                .zip(src.as_chunks::<4>().0)
+            {
+                *d = pack(s);
+            }
+        }
+    }
+    let (fw, fh) = (frame.width as usize, frame.height as usize);
+    let top = top_px as usize;
+    let cols = fw.min(wu);
+    for y in 0..fh.min(hu.saturating_sub(top)) {
+        let src = &frame.data[y * fw * 4..y * fw * 4 + cols * 4];
+        let row = (y + top) * wu;
+        for (d, s) in buf[row..row + cols].iter_mut().zip(src.as_chunks::<4>().0) {
+            *d = pack(s);
+        }
+    }
+    buf.present().map_err(|e| format!("present: {e}"))
 }
 
 fn mouse(phase: PointerPhase, at: Point) -> PointerSample {

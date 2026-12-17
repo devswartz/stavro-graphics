@@ -10,9 +10,11 @@
 # and poppler (pdfinfo, pdffonts, pdftotext, pdftoppm) on PATH for validation:
 #   choco install poppler -y        (on CI this script does it when $env:CI is "true")
 # Skia is downloaded as a prebuilt binary by skia-bindings on first build
-# (key jpegd-jpege-pdf-textlayout exists for x86_64-pc-windows-msvc).
-# Since M11 the default Windows app is the native shell (winit + softbuffer, muda menus,
-# AccessKit for UI Automation); see demo/src/shell.rs.
+# (key ganesh-gl-jpegd-jpege-pdf-textlayout, with Ganesh GL for the window,
+# exists for x86_64-pc-windows-msvc).
+# Since M11 the default Windows app is the native shell (winit, Skia Ganesh over GL with the
+# softbuffer CPU raster as the fallback, muda menus, AccessKit for UI Automation); see
+# demo/src/shell.rs and docs/DESKTOP-GPU.md.
 param([Parameter(Position = 0)][string]$Command = '')
 
 $ErrorActionPreference = 'Stop'

@@ -83,6 +83,11 @@ Logged, not fixed in M0.
   shapes outside such layers stay vector. The board keeps its page text
   vector by casting the page's shadow from the paper rectangle alone. The
   offscreen caches are never printed: print draws every view directly.
+- **Desktop GPU is proven only on a software GL in CI.** The Windows and
+  Linux windows render with Skia Ganesh over OpenGL (falling back to the
+  CPU). CI runs that path on Mesa llvmpipe; real drivers, vsync feel and
+  multi-monitor scale changes are hands-on rows ([DESKTOP-GPU.md](DESKTOP-GPU.md)).
+  The winit demo on macOS stays on the CPU (Metal is the Apple hosts' task).
 - **Offscreen caches on Apple are CPU raster.** The Apple hosts render
   through the CPU raster surface, so their board caches are raster images
   too (no GPU, nothing to read back). WebGL 2 keeps its caches as textures

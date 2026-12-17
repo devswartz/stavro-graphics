@@ -16,7 +16,11 @@
 #                               (PDFs, PNGs, preview capture and report to $STAVRO_M9,
 #                               default dist/linux/m9, validated with poppler),
 #                               then run the scripted window (--smoke) under a virtual display
-#                               and save its timings to $STAVRO_SMOKE; with GTK 4 present
+#                               on the GPU (--renderer=gpu: Skia Ganesh over GL, Mesa llvmpipe
+#                               without a GPU) and on the CPU (--renderer=cpu), and once with GL
+#                               broken (GALLIUM_DRIVER=none) to prove the automatic CPU fallback;
+#                               saves the GPU run to $STAVRO_SMOKE and the others beside it
+#                               (smoke-cpu.json, smoke-fallback.json); with GTK 4 present
 #                               (pkg-config gtk4; required when STAVRO_GTK=1) the archive
 #                               also carries the M11 GTK host, stavro-graphics-gtk
 #   ./scripts/linux.sh m11      the M11 checks into $STAVRO_M11 (default dist/linux/m11):
@@ -26,7 +30,9 @@
 #                               scripts/regression-summary.py over the folder
 # Prerequisites: Rust (rustup), a C/C++ toolchain, clang, and poppler-utils
 # (pdfinfo, pdffonts, pdftotext, pdftoppm) plus python3 for validation.
-# The smoke run needs a display: an existing $DISPLAY, or xvfb-run (xvfb + xauth).
+# The smoke run needs a display: an existing $DISPLAY, or xvfb-run (xvfb + xauth),
+# and for the GPU run an OpenGL driver (Mesa: libgl1-mesa-dri, libegl1, libglx-mesa0).
+# Set STAVRO_SMOKE_GPU=0 to skip the GPU run on a machine without GL.
 # M11 also needs libgtk-4-dev, xdotool, dbus (dbus-run-session), at-spi2-core,
 # python3-gi and gir1.2-atspi-2.0.
 # Skia is downloaded as a prebuilt binary by skia-bindings on first build.
@@ -58,20 +64,25 @@ with_gtk() {
   return 1
 }
 
-# Run the scripted window (input replay, two idle seconds, timings). Prints the
-# JSON line, writes it to $2, and fails if the app requested any idle frame.
+# Run the scripted window (input replay, two idle seconds, timings) with the
+# renderer $3 (gpu, cpu or auto). Prints the JSON lines, writes them to $2, and
+# fails if the run fails (any idle frame, a parity miss, an interactive GPU
+# readback) or if the renderer that ran is not $4.
 smoke() {
-  bin="$1"; out="$2"
+  bin="$1"; out="$2"; renderer="$3"; expect="$4"
   mkdir -p "$(dirname "$out")"
   if [ -n "${DISPLAY:-}" ]; then
-    run=("$bin" --smoke)
+    run=("$bin" --smoke "--renderer=$renderer")
   elif command -v xvfb-run >/dev/null; then
-    run=(xvfb-run -a -s "-screen 0 1280x800x24" "$bin" --smoke)
+    run=(xvfb-run -a -s "-screen 0 1280x800x24" "$bin" --smoke "--renderer=$renderer")
   else
     echo "smoke: no display and no xvfb-run (apt install xvfb xauth)" >&2; return 1
   fi
   "${run[@]}" | tee "$out"
   test -s "$out"
+  grep -q "^{\"host\": .*\"renderer\": \"$expect\"" "$out" || {
+    echo "smoke: expected the $expect renderer (--renderer=$renderer)" >&2; return 1
+  }
 }
 
 check() {
@@ -170,8 +181,11 @@ DIR/m11-gtk-linux.json.
 The fonts are compiled into the binary; fonts/ holds copies and licences.
 It needs an X11 or Wayland session and these shared libraries, which every
 desktop distribution ships: libc, libfontconfig1, libfreetype6, libX11,
-libxkbcommon (and libxkbcommon-x11 on X11). On a headless machine run it
-under a virtual display: xvfb-run -a ./stavro-graphics-demo --smoke
+libxkbcommon (and libxkbcommon-x11 on X11). It draws on the GPU through
+OpenGL (EGL or GLX, loaded at run time) and falls back to the CPU when GL
+is missing or fails; --renderer=cpu forces the CPU, --renderer=gpu refuses
+the fallback. On a headless machine run it under a virtual display:
+xvfb-run -a ./stavro-graphics-demo --smoke
 RUNEOF
   rm -f "$archive" "$pdf"
   tar -C "$work/stage" -czf "$archive" "$name"
@@ -201,7 +215,16 @@ RUNEOF
   (cd "$work/cwd" && "$work/extract/$name/stavro-graphics-demo" --print-check "$m9_dir" >/dev/null)
   python3 -I "$root/scripts/validate-print.py" "$m9_dir" "$m9_dir/poppler-check.json"
   case "$smoke_json" in /*) ;; *) smoke_json="$root/$smoke_json" ;; esac
-  (cd "$work/cwd" && smoke "$work/extract/$name/stavro-graphics-demo" "$smoke_json")
+  smoke_dir="$(dirname "$smoke_json")"
+  app="$work/extract/$name/stavro-graphics-demo"
+  if [ "${STAVRO_SMOKE_GPU:-1}" != 0 ]; then
+    (cd "$work/cwd" && smoke "$app" "$smoke_json" gpu gpu)
+    (cd "$work/cwd" && smoke "$app" "$smoke_dir/smoke-cpu.json" cpu cpu)
+    # GPU set-up fails for real (Mesa cannot load a driver): auto falls back.
+    (cd "$work/cwd" && GALLIUM_DRIVER=none smoke "$app" "$smoke_dir/smoke-fallback.json" auto cpu)
+  else
+    (cd "$work/cwd" && smoke "$app" "$smoke_json" cpu cpu)
+  fi
   test -s "$archive" && test -s "$pdf"
   echo "Archive: $archive"
   echo "PDF: $pdf"

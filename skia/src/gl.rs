@@ -1,4 +1,6 @@
-//! GPU Surface over the current OpenGL / WebGL 2 context (feature `gl`).
+//! GPU Surface over the current OpenGL / WebGL 2 context (feature `gl` on the
+//! web; always built on Windows and Linux, where the desktop window uses it
+//! through `GlWindow`).
 //!
 //! Skia's Ganesh GL backend draws straight into the context's default
 //! framebuffer (framebuffer 0). The host creates the context, makes it
@@ -52,6 +54,7 @@ pub struct GlSurface {
     // Field order: the surface must drop before the context that owns it.
     surface: skia_safe::Surface,
     context: DirectContext,
+    samples: usize,
     stencil_bits: usize,
     device_scale: f64,
     errors: Vec<PaintError>,
@@ -76,11 +79,26 @@ impl GlSurface {
         device_scale: f64,
     ) -> Result<Self, GlError> {
         let interface = Interface::new_native().ok_or(GlError::NoInterface)?;
+        Self::with_interface(interface, width, height, 0, stencil_bits, device_scale)
+    }
+
+    /// Like [GlSurface::new_current], with a GL interface the host built
+    /// (a desktop host loads it through its context's `get_proc_address`)
+    /// and the default framebuffer's sample count (0 or 1: none).
+    pub fn with_interface(
+        interface: Interface,
+        width: u32,
+        height: u32,
+        samples: usize,
+        stencil_bits: usize,
+        device_scale: f64,
+    ) -> Result<Self, GlError> {
         let mut context = direct_contexts::make_gl(interface, None).ok_or(GlError::NoContext)?;
-        let surface = wrap(&mut context, width, height, stencil_bits)?;
+        let surface = wrap(&mut context, width, height, samples, stencil_bits)?;
         Ok(Self {
             surface,
             context,
+            samples,
             stencil_bits,
             device_scale: checked_scale(device_scale)?,
             errors: Vec::new(),
@@ -95,7 +113,13 @@ impl GlSurface {
     pub fn resize(&mut self, width: u32, height: u32, device_scale: f64) -> Result<(), GlError> {
         self.device_scale = checked_scale(device_scale)?;
         if width != self.width() || height != self.height() {
-            self.surface = wrap(&mut self.context, width, height, self.stencil_bits)?;
+            self.surface = wrap(
+                &mut self.context,
+                width,
+                height,
+                self.samples,
+                self.stencil_bits,
+            )?;
         }
         Ok(())
     }
@@ -260,6 +284,7 @@ fn wrap(
     context: &mut DirectContext,
     width: u32,
     height: u32,
+    samples: usize,
     stencil_bits: usize,
 ) -> Result<skia_safe::Surface, GlError> {
     let bad = GlError::BadSize(width, height);
@@ -275,7 +300,7 @@ fn wrap(
         format: GL_RGBA8,
         protected: gpu::Protected::No,
     };
-    let target = backend_render_targets::make_gl(size, 0, stencil_bits, info);
+    let target = backend_render_targets::make_gl(size, samples, stencil_bits, info);
     // GL's default framebuffer has its origin at the bottom left.
     gpu::surfaces::wrap_backend_render_target(
         context,

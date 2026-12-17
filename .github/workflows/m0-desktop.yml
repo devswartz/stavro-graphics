@@ -2,7 +2,10 @@ name: Stavro Graphics M0
 
 # Linux and Windows run on push, pull_request and workflow_dispatch. Both build,
 # test, package a runnable app, export the print sheet and run the scripted
-# window (--smoke: input replay, 2 idle seconds, frame time and memory). They
+# window (--smoke: input replay, 2 idle seconds, frame time and memory) on the
+# GPU renderer (Skia Ganesh over OpenGL: Mesa llvmpipe, as hosted runners have
+# no GPU), on the CPU renderer, and through the automatic GPU-to-CPU fallback
+# (docs/DESKTOP-GPU.md). They
 # are separate jobs because a job-level `if` cannot read `matrix`. Keep the Linux and desktop step lists in sync. macOS is not in this matrix:
 # apple.yml runs scripts/macos.sh check and package (the native app and its
 # PDF) plus the demo PDF on every push, so building it here would duplicate it.
@@ -32,19 +35,21 @@ jobs:
       - name: Install Rust formatting and lint tools
         run: rustup component add rustfmt clippy
 
-      - name: Install host packages (build and PDF validation)
+      - name: Install host packages (build, PDF validation, software OpenGL)
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential clang pkg-config libfontconfig1-dev libfreetype-dev \
             python3 poppler-utils xvfb xauth libxkbcommon-x11-0 libx11-dev libxkbcommon-dev \
-            libgtk-4-dev xdotool dbus dbus-x11 at-spi2-core python3-gi gir1.2-atspi-2.0
+            libgtk-4-dev xdotool dbus dbus-x11 at-spi2-core python3-gi gir1.2-atspi-2.0 \
+            libgl1 libegl1 libglx-mesa0 libegl-mesa0 libgl1-mesa-dri
 
       - name: Check the workspace
         run: ./scripts/linux.sh check
 
       # The native package script runs the extracted demo with --export-pdf,
-      # validates the rendered sheet and returns nonzero on any failure.
+      # validates the rendered sheet and returns nonzero on any failure. Its
+      # window smoke runs on the GPU (llvmpipe), the CPU and the fallback.
       - name: Package the demo and export its PDF on this runner
         run: ./scripts/linux.sh package
 
@@ -60,11 +65,21 @@ jobs:
           grep -q 'stavro-graphics-demo/fonts/' <<<"$list"
           grep -q 'stavro-graphics-demo/stavro-graphics-gtk$' <<<"$list"
 
-      - name: Ink fixture replay, frame time, memory and idle frames (window smoke run)
+      - name: Ink fixture replay, frame time, memory and idle frames (window smoke runs)
         shell: bash
         run: |
           test -s "$STAVRO_SMOKE"
-          { printf '### Window smoke run · linux-x86_64\n\n```json\n'; cat "$STAVRO_SMOKE"; printf '```\n\n'; } >> "$GITHUB_STEP_SUMMARY"
+          for run in "GPU (llvmpipe):$STAVRO_SMOKE" "CPU:dist/linux/smoke-cpu.json" "auto with GL broken (fallback):dist/linux/smoke-fallback.json"; do
+            test -s "${run#*:}"
+            { printf '### Window smoke run · linux-x86_64 · %s\n\n```json\n' "${run%%:*}"; cat "${run#*:}"; printf '```\n\n'; } >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Upload the window smoke results (GPU, CPU, fallback)
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke-linux-x86_64-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/linux/smoke*.json
+          if-no-files-found: error
 
       - name: Upload the M4 comparison files (gallery capture, path report)
         uses: actions/upload-artifact@v7
@@ -183,6 +198,34 @@ jobs:
           path: dist/linux/m11/
           if-no-files-found: error
 
+      # Informational: the winit shell (the Windows M11 host, built on Linux
+      # too) on the GPU renderer (Mesa llvmpipe) and the CPU renderer. The
+      # Linux M11 host is the GTK app above; this does not judge it.
+      - name: Winit shell smoke on the GPU and CPU renderers (informational)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          set -uo pipefail
+          d=dist/linux/m11-renderers
+          mkdir -p "$d/gpu" "$d/cpu"
+          rc=0
+          for r in gpu cpu; do
+            xvfb-run -a -s "-screen 0 1600x1200x24" ./target/release/stavro-graphics-demo --shell-smoke "$d/$r" --renderer=$r > "$d/$r/out.txt" || rc=1
+            f="$d/$r/m11-winit-linux.json"
+            [ -s "$f" ] || { printf '### Winit shell · %s\n\n**FAIL**: no report\n\n' "$r" >> "$GITHUB_STEP_SUMMARY"; rc=1; continue; }
+            python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); print("### Winit shell (informational) · --renderer=%s · %s · %s\n" % (sys.argv[2], d.get("renderer"), "pass" if d["pass"] else "FAIL")); [print("- %s %s `%s`" % ("pass" if c["pass"] else "**FAIL**", c["name"], json.dumps(c.get("detail"))[:160])) for c in d["checks"]]; print()' "$f" "$r" >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit $rc
+
+      - name: Upload the winit shell results on the GPU and CPU renderers
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: m11-renderers-linux-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/linux/m11-renderers/
+          if-no-files-found: warn
+
   desktop:
     name: Demo / ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
@@ -223,13 +266,43 @@ jobs:
           test -s "$STAVRO_PDF"
           test "$(head -c 5 "$STAVRO_PDF")" = '%PDF-'
 
-      - name: Frame time, memory and idle frames (window smoke run)
+      # Three window runs (docs/DESKTOP-GPU.md): auto on the runner's own
+      # OpenGL (Microsoft's GDI 1.1 software GL, which Skia cannot use, so the
+      # host must fall back to the CPU), --renderer=cpu, and --renderer=gpu
+      # with Mesa's llvmpipe opengl32.dll beside a copy of the exe (Windows
+      # loads opengl32.dll from the application folder first).
+      - name: Frame time, memory and idle frames (window smoke runs)
         shell: bash
+        env:
+          MESA_VERSION: 26.3.1
+          MESA_SHA256: 64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1
         run: |
-          mkdir -p dist/${{ matrix.folder }}
-          ./target/release/stavro-graphics-demo.exe --replay-check
-          ./target/release/stavro-graphics-demo.exe --smoke | tee dist/${{ matrix.folder }}/smoke.json
-          { printf '### Window smoke run · %s\n\n```json\n' '${{ matrix.platform }}'; cat dist/${{ matrix.folder }}/smoke.json; printf '```\n\n'; } >> "$GITHUB_STEP_SUMMARY"
+          out=dist/${{ matrix.folder }}
+          exe=./target/release/stavro-graphics-demo.exe
+          mkdir -p "$out"
+          "$exe" --replay-check
+          "$exe" --smoke | tee "$out/smoke-auto.json"
+          "$exe" --smoke --renderer=cpu | tee "$out/smoke-cpu.json"
+          grep -q '^{"host": .*"renderer": "cpu"' "$out/smoke-cpu.json"
+          mesa="$RUNNER_TEMP/mesa"
+          mkdir -p "$mesa/app"
+          curl -fsSL -o "$mesa/mesa.7z" "https://github.com/pal1000/mesa-dist-win/releases/download/$MESA_VERSION/mesa3d-$MESA_VERSION-release-msvc.7z"
+          echo "$MESA_SHA256  $mesa/mesa.7z" | sha256sum -c -
+          7z e -y "-o$mesa/app" "$mesa/mesa.7z" x64/opengl32.dll x64/libgallium_wgl.dll >/dev/null
+          cp "$exe" "$mesa/app/"
+          GALLIUM_DRIVER=llvmpipe "$mesa/app/stavro-graphics-demo.exe" --smoke --renderer=gpu | tee "$out/smoke.json"
+          grep -q '^{"host": .*"renderer": "gpu"' "$out/smoke.json"
+          for run in "GPU (Mesa llvmpipe):smoke.json" "CPU:smoke-cpu.json" "auto on the runner's GDI GL:smoke-auto.json"; do
+            { printf '### Window smoke run · %s · %s\n\n```json\n' '${{ matrix.platform }}' "${run%%:*}"; cat "$out/${run#*:}"; printf '```\n\n'; } >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Upload the window smoke results (GPU, CPU, auto)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke-${{ matrix.platform }}-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/${{ matrix.folder }}/smoke*.json
+          if-no-files-found: warn
 
       - name: Upload the M4 comparison files (gallery capture, path report)
         uses: actions/upload-artifact@v7
@@ -357,3 +430,34 @@ jobs:
           name: m11-comparison-${{ matrix.folder }}-${{ github.sha }}-r${{ github.run_attempt }}
           path: dist/${{ matrix.folder }}/m11/
           if-no-files-found: error
+
+      # Informational, outside the judged m11 folder: the M11 shell smoke on
+      # the GPU renderer (Mesa llvmpipe beside the exe copy made by the window
+      # smoke step) and on --renderer=cpu. The judged run above uses auto,
+      # which on this runner's GDI GL is the CPU fallback (docs/DESKTOP-GPU.md).
+      - name: M11 shell smoke on the GPU and CPU renderers (informational)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          set -uo pipefail
+          d=dist/${{ matrix.folder }}/m11-renderers
+          mkdir -p "$d/gpu" "$d/cpu"
+          rc=0
+          GALLIUM_DRIVER=llvmpipe "$RUNNER_TEMP/mesa/app/stavro-graphics-demo.exe" --shell-smoke "$d/gpu" --renderer=gpu > "$d/gpu/out.txt" || rc=1
+          ./target/release/stavro-graphics-demo.exe --shell-smoke "$d/cpu" --renderer=cpu > "$d/cpu/out.txt" || rc=1
+          for r in gpu cpu; do
+            f="$d/$r/m11-windows.json"
+            [ -s "$f" ] || { printf '### M11 shell · %s\n\n**FAIL**: no report\n\n' "$r" >> "$GITHUB_STEP_SUMMARY"; rc=1; continue; }
+            python -I -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); print("### M11 shell (informational) · --renderer=%s · %s · %s\n" % (sys.argv[2], d.get("renderer"), "pass" if d["pass"] else "FAIL")); [print("- %s %s `%s`" % ("pass" if c["pass"] else "**FAIL**", c["name"], json.dumps(c.get("detail"))[:160])) for c in d["checks"]]; print()' "$f" "$r" >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit $rc
+
+      - name: Upload the M11 shell results on the GPU and CPU renderers
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: m11-renderers-${{ matrix.folder }}-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/${{ matrix.folder }}/m11-renderers/
+          if-no-files-found: warn

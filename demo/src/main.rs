@@ -1,4 +1,5 @@
-//! `stavro-graphics-demo`: the desktop window (winit + software Skia), the
+//! `stavro-graphics-demo`: the desktop window (winit + Skia on the GPU or
+//! the CPU), the
 //! scripted `--smoke` run, and headless `--export-pdf <path>`. The native
 //! Apple apps under `apple/` reach the same view through `stavro-graphics-ffi`.
 //!
@@ -10,6 +11,8 @@ mod shell;
 
 use stavro_graphics_demo::export::export_pdf;
 use stavro_graphics_demo::replay;
+#[cfg(feature = "window")]
+use stavro_graphics_demo::window::Renderer;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
@@ -30,6 +33,9 @@ usage: stavro-graphics-demo                  open the window (on Windows the
        stavro-graphics-demo --smoke          scripted window run: replay input,
                                              two idle seconds, print timings
        stavro-graphics-demo --export-pdf <path>
+       stavro-graphics-demo --renderer=gpu|cpu|auto [<window, --shell, --shell-smoke, --smoke or --record>]
+                                             pick the window's renderer (default
+                                             auto: GPU, else the CPU)
        stavro-graphics-demo --record <path>   open the window and append every
                                              input to <path> as replay lines
        stavro-graphics-demo --replay-check   replay the bundled ink fixtures
@@ -159,7 +165,9 @@ usage: stavro-graphics-demo                  open the window (on Windows the
                        125% with a selected word below). No display or GPU.
                        Prints the two sample regions as JSON on success.
 
-The window is a winit + softbuffer host with software rendering. Click a word
+The window is a winit host drawn by Skia: on the GPU over OpenGL (glutin) on
+Windows and Linux, else on the CPU through softbuffer (macOS, --renderer=cpu,
+or when the GPU cannot start; --renderer=gpu fails instead). Click a word
 to select it (200 ms fade), press Z to toggle 100% / 125%, G to ease to the
 M4 path gallery below the page, J to the M5 image board below it (Y slides
 the cached page, W edits its annotation, U turns the page cache off and on)
@@ -176,7 +184,25 @@ X cancels, T sends it home, B scale, O opacity, C colour, L eased or velocity
 release; drag it with the Select tool, throw it, and catch it again. The macOS and iPad hosts are the native apps (see apple/README.md).";
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(feature = "window")]
+    let mut renderer = Renderer::default();
+    if let Some(i) = args.iter().position(|a| a.starts_with("--renderer=")) {
+        let arg = args.remove(i);
+        #[cfg(feature = "window")]
+        match Renderer::parse(&arg["--renderer=".len()..]) {
+            Some(r) => renderer = r,
+            None => {
+                eprintln!("{USAGE}");
+                return ExitCode::from(2);
+            }
+        }
+        #[cfg(not(feature = "window"))]
+        {
+            eprintln!("stavro-graphics-demo: {arg}: this build has no window");
+            return ExitCode::from(2);
+        }
+    }
     match args.as_slice() {
         [flag, path] if flag == "--export-pdf" => match export_pdf(std::path::Path::new(path)) {
             Ok(sheet) => {
@@ -226,23 +252,29 @@ fn main() -> ExitCode {
         // M11: on Windows the default window is the native shell (menus,
         // UI Automation, several windows); elsewhere the M0-M10 window.
         #[cfg(all(feature = "window", windows))]
-        [] => shell_exit(None),
+        [] => shell_exit(None, renderer),
         #[cfg(all(feature = "window", not(windows)))]
-        [] => window_exit(false, None),
+        [] => window_exit(false, None, renderer),
         #[cfg(feature = "window")]
-        [flag] if flag == "--shell" => shell_exit(None),
+        [flag] if flag == "--shell" => shell_exit(None, renderer),
         #[cfg(feature = "window")]
-        [flag] if flag == "--shell-smoke" => shell_exit(Some(None)),
+        [flag] if flag == "--shell-smoke" => shell_exit(Some(None), renderer),
         #[cfg(feature = "window")]
-        [flag, dir] if flag == "--shell-smoke" => shell_exit(Some(Some(dir.into()))),
+        [flag, dir] if flag == "--shell-smoke" => shell_exit(Some(Some(dir.into())), renderer),
+        // M10's window suite measures the CPU path only (docs/DESKTOP-GPU.md).
+        #[cfg(feature = "window")]
+        [flag, ..] if flag == "--perf-check" && renderer != Renderer::Auto => {
+            eprintln!("stavro-graphics-demo: --perf-check runs on the CPU renderer only");
+            ExitCode::from(2)
+        }
         #[cfg(feature = "window")]
         [flag] if flag == "--perf-check" => perf_check(None),
         #[cfg(feature = "window")]
         [flag, dir] if flag == "--perf-check" => perf_check(Some(dir)),
         #[cfg(feature = "window")]
-        [flag] if flag == "--smoke" => window_exit(true, None),
+        [flag] if flag == "--smoke" => window_exit(true, None, renderer),
         #[cfg(feature = "window")]
-        [flag, path] if flag == "--record" => window_exit(false, Some(path.into())),
+        [flag, path] if flag == "--record" => window_exit(false, Some(path.into()), renderer),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -647,8 +679,8 @@ fn replay_bless(dir: &str) -> ExitCode {
 }
 
 #[cfg(feature = "window")]
-fn shell_exit(smoke: Option<Option<std::path::PathBuf>>) -> ExitCode {
-    match shell::run(smoke) {
+fn shell_exit(smoke: Option<Option<std::path::PathBuf>>, renderer: Renderer) -> ExitCode {
+    match shell::run(smoke, renderer) {
         Ok(0) => ExitCode::SUCCESS,
         Ok(code) => ExitCode::from(code as u8),
         Err(e) => {
@@ -659,8 +691,8 @@ fn shell_exit(smoke: Option<Option<std::path::PathBuf>>) -> ExitCode {
 }
 
 #[cfg(feature = "window")]
-fn window_exit(smoke: bool, record: Option<std::path::PathBuf>) -> ExitCode {
-    match stavro_graphics_demo::window::run(smoke, record) {
+fn window_exit(smoke: bool, record: Option<std::path::PathBuf>, renderer: Renderer) -> ExitCode {
+    match stavro_graphics_demo::window::run_with(smoke, record, renderer) {
         Ok(0) => ExitCode::SUCCESS,
         Ok(code) => ExitCode::from(code as u8),
         Err(e) => {

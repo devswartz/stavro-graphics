@@ -20,11 +20,34 @@ skia-safe = { version = "=0.159.0", default-features = false, features = [
     "textlayout",
 ] }
 
+# Windows and Linux always use the Ganesh GL build of Skia (key
+# `ganesh-gl-jpegd-jpege-pdf-textlayout`, published for x86_64-pc-windows-msvc
+# and x86_64-unknown-linux-gnu), so the desktop window can draw on the GPU
+# (docs/DESKTOP-GPU.md). The headless checks and the PDF do not touch GL.
+# macOS and iOS keep the CPU-only key above; Metal is a later step.
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+skia-safe = { version = "=0.159.0", default-features = false, features = [
+    "binary-cache",
+    "embed-icudtl",
+    "gl",
+    "pdf",
+    "textlayout",
+] }
+# The desktop window's GL context (feature `desktop-gl`).
+glutin = { version = "0.32", optional = true }
+glutin-winit = { version = "0.5", optional = true }
+winit = { version = "0.30", optional = true }
+raw-window-handle = { version = "0.6", optional = true }
+
 [features]
-# Skia Ganesh over OpenGL / WebGL 2 and the GlSurface. Changes the
-# skia-binaries key, so only the web host (which builds Skia from source)
-# enables it, through an emscripten-only dependency in web/Cargo.toml.
+# Skia Ganesh over OpenGL / WebGL 2 and the GlSurface. The web host (which
+# builds Skia from source) enables it through an emscripten-only dependency
+# in web/Cargo.toml; on Windows and Linux GL is always on (see above).
 gl = ["skia-safe/gl"]
+# The desktop window GL context and its Surface (`GlWindow`): glutin +
+# winit, Windows and Linux only (a no-op elsewhere). The demo's `window`
+# feature enables it. This module holds the crate's only unsafe code.
+desktop-gl = ["dep:glutin", "dep:glutin-winit", "dep:winit", "dep:raw-window-handle"]
 
 [dev-dependencies]
 stavro-graphics-demo = { path = "../demo" }

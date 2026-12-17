@@ -1,6 +1,7 @@
 //! `--perf-check` in the demo's real window: the M10 suite ([crate::perf_check])
-//! on a winit window presenting through softbuffer, the same CPU path the
-//! interactive window uses. The window is created at the workload's view
+//! on a winit window presenting through softbuffer: the CPU path, which is
+//! the interactive window's `--renderer=cpu` and fallback path (the GPU path
+//! is not measured here; see docs/DESKTOP-GPU.md). The window is created at the workload's view
 //! size and every frame the suite asks for is rasterised at the window's
 //! scale factor into a surface kept between frames and copied to the window.
 //!
