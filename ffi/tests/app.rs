@@ -206,5 +206,6 @@ fn application_shell() {
     let report = integration_check().unwrap();
     let v: serde_json::Value = serde_json::from_str(&report).unwrap();
     assert_eq!(v["pass"], true, "{report}");
+    assert_eq!(v["ops_parity_cases"], 13, "{report}");
     assert_eq!(live_counts(), base);
 }

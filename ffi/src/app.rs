@@ -11,10 +11,9 @@
 //! their keys: a menu item and its shortcut give the same state and frame.
 use crate::{bounds, time, ChartEngine, EngineError, InkTool, Inner, Reply};
 use stavro_graphics::access as core_access;
-use stavro_graphics::{Event, Modifiers};
+use stavro_graphics::Modifiers;
 use stavro_graphics_demo::area;
-use stavro_graphics_demo::commands::{self as cmds, Card, Command, CATALOG};
-use stavro_graphics_demo::ink::{self, Control, PALETTE, WIDTHS};
+use stavro_graphics_demo::commands::{self as cmds, Command, CATALOG};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
@@ -364,162 +363,32 @@ impl AccessTree {
 
 // ------------------------------------------------- the engine as an area
 //
-// These follow `stavro_graphics_demo::area::DrawingArea` step for step on
-// the engine's chart and router. The engine moves onto a `DrawingArea`
-// itself once the core exposes a fixed page width and mutable chart and
-// router access (the M0-M10 replay, pointer and summary entry points need
-// them); the records and exports above do not change when it does.
+// The engine wraps a `stavro_graphics_demo::area::DrawingArea`: commands,
+// key routing, focus, control state and the tree are the area's own.
 
 impl Inner {
-    fn neighbour(&self, next: bool) -> Option<Card> {
-        let chart = &self.chart;
-        let cards: Vec<Card> = Card::PAGE_ORDER
-            .into_iter()
-            .filter(|c| chart.card_top(*c).is_some())
-            .collect();
-        let i = cards.iter().position(|c| *c == chart.current_card())?;
-        if next {
-            cards.get(i + 1).copied()
-        } else {
-            i.checked_sub(1).and_then(|j| cards.get(j).copied())
-        }
-    }
-
-    fn run(&mut self, command: Command, now: Duration) -> Reply {
-        let text = self.chart.text_focused();
-        let c = &mut self.chart;
-        let cmd = |key: &str, shift: bool| Event::ModifiedKey {
-            key: if key == "p" { "p" } else { "z" },
-            modifiers: Modifiers {
-                command: true,
-                shift,
-                alt: false,
-            },
-        };
-        let r: stavro_graphics::Reply = match command {
-            Command::Show(card) => c.show_card(card, now),
-            Command::Next | Command::Previous => match self.neighbour(command == Command::Next) {
-                Some(card) => self.chart.show_card(card, now),
-                None => stavro_graphics::Reply::default(),
-            },
-            Command::ZoomIn => c.view_key("+", now),
-            Command::ZoomOut => c.view_key("-", now),
-            Command::ZoomActual => c.view_key("0", now),
-            Command::Zoom125 => c.view_key("z", now),
-            Command::Eased => c.view_key("i", now),
-            Command::PrintPreview => stavro_graphics::dispatch(c, cmd("p", false), now),
-            Command::Undo | Command::Redo if text => {
-                stavro_graphics::dispatch(c, cmd("z", command == Command::Redo), now)
-            }
-            Command::Undo => c.control(Control::Undo),
-            Command::Redo => c.control(Control::Redo),
-            Command::Clear => c.control(Control::Clear),
-            Command::Tool(t) => c.control(Control::Tool(t)),
-            Command::Color(i) => match PALETTE.get(i) {
-                Some(&rgba) => c.control(Control::Color(rgba)),
-                None => stavro_graphics::Reply::default(),
-            },
-            Command::Width(i) => match WIDTHS.get(i) {
-                Some(&w) => c.control(Control::Width(w)),
-                None => stavro_graphics::Reply::default(),
-            },
-            Command::Narrower | Command::Wider => {
-                let key = if command == Command::Wider { "]" } else { "[" };
-                match ink::shortcut(c.ink(), key, false, false) {
-                    Some(ctl) => c.control(ctl),
-                    None => stavro_graphics::Reply::default(),
-                }
-            }
-            Command::Smoothing => {
-                let on = !c.ink().smoothing;
-                c.control(Control::Smoothing(on))
-            }
-        };
-        r.into()
-    }
-
-    fn command_state(&self, command: Command) -> cmds::CommandState {
-        let chart = &self.chart;
-        let ink = chart.ink();
-        let on = |checked| cmds::CommandState {
-            enabled: true,
-            checked,
-        };
-        let enabled = |enabled| cmds::CommandState {
-            enabled,
-            checked: false,
-        };
-        let (can_undo, can_redo) = self.undo_redo();
-        match command {
-            Command::Show(Card::Document) => cmds::CommandState {
-                enabled: chart.document_available(),
-                checked: chart.document_open(),
-            },
-            Command::Show(card) => enabled(chart.card_top(card).is_some()),
-            Command::Next => enabled(self.neighbour(true).is_some()),
-            Command::Previous => enabled(self.neighbour(false).is_some()),
-            Command::ZoomIn | Command::ZoomOut | Command::ZoomActual => enabled(true),
-            Command::Zoom125 => on(chart.transform().scale == 1.25),
-            Command::Eased => on(chart.eased()),
-            Command::PrintPreview => on(chart.preview_open()),
-            Command::Tool(t) => on(ink.tool == t),
-            Command::Color(i) => cmds::CommandState {
-                enabled: i < PALETTE.len(),
-                checked: PALETTE.get(i) == Some(&ink.color),
-            },
-            Command::Width(i) => cmds::CommandState {
-                enabled: i < WIDTHS.len(),
-                checked: WIDTHS.get(i) == Some(&ink.width),
-            },
-            Command::Narrower => enabled(ink.width > WIDTHS[0]),
-            Command::Wider => enabled(ink.width < WIDTHS[WIDTHS.len() - 1]),
-            Command::Smoothing => on(ink.smoothing),
-            Command::Undo => enabled(can_undo),
-            Command::Redo => enabled(can_redo),
-            Command::Clear => enabled(!ink.strokes().is_empty()),
-        }
-    }
-
-    fn undo_redo(&self) -> (bool, bool) {
-        match self.chart.text().filter(|_| self.chart.text_focused()) {
-            Some(t) => {
-                let (u, r) = t.undo_depth();
-                (u > 0, r > 0)
-            }
-            None => (self.chart.ink().can_undo(), self.chart.ink().can_redo()),
-        }
-    }
-
     pub(crate) fn controls(&self) -> ControlState {
-        let chart = &self.chart;
-        let ink = chart.ink();
-        let (can_undo, can_redo) = self.undo_redo();
+        let c = self.area.controls();
         ControlState {
-            card: chart.current_card().name().to_owned(),
-            zoom_percent: chart.transform().scale * 100.,
-            tool: InkTool::from_demo(ink.tool),
-            color: PALETTE
-                .iter()
-                .position(|c| *c == ink.color)
-                .map(|i| i as u32),
-            width: WIDTHS
-                .iter()
-                .position(|w| *w == ink.width)
-                .map(|i| i as u32),
-            smoothing: ink.smoothing,
-            can_undo,
-            can_redo,
-            eased: chart.eased(),
-            print_preview: chart.preview_open(),
-            document: chart.document_open(),
-            has_focus: self.focused,
-            text_focused: chart.text_focused(),
+            card: c.card.name().to_owned(),
+            zoom_percent: c.zoom_percent,
+            tool: InkTool::from_demo(c.tool),
+            color: c.color.map(|i| i as u32),
+            width: c.width.map(|i| i as u32),
+            smoothing: c.smoothing,
+            can_undo: c.can_undo,
+            can_redo: c.can_redo,
+            eased: c.eased,
+            print_preview: c.print_preview,
+            document: c.document,
+            has_focus: c.has_focus,
+            text_focused: self.chart().text_focused(),
             commands: CATALOG
                 .iter()
-                .map(|c| {
-                    let s = self.command_state(c.command);
+                .map(|e| {
+                    let s = self.area.command_state(e.command);
                     CommandState {
-                        id: c.id.to_owned(),
+                        id: e.id.to_owned(),
                         enabled: s.enabled,
                         checked: s.checked,
                     }
@@ -528,124 +397,16 @@ impl Inner {
         }
     }
 
-    pub(crate) fn takes_shortcut(&self, key: &str, m: Modifiers) -> bool {
-        if !self.chart.text_focused() {
-            return false;
-        }
-        if !(m.command || m.alt) {
-            return true;
-        }
-        if m.alt {
-            return false;
-        }
-        matches!(
-            key.to_ascii_lowercase().as_str(),
-            "z" | "y"
-                | "a"
-                | "arrowleft"
-                | "arrowright"
-                | "arrowup"
-                | "arrowdown"
-                | "home"
-                | "end"
-                | "backspace"
-                | "delete"
-        )
-    }
-
-    pub(crate) fn route_key(&mut self, key: &str, m: Modifiers, now: Duration) -> Reply {
-        let named = is_named(key);
-        if self.chart.text_focused() {
-            if m.command && !m.alt && key.eq_ignore_ascii_case("p") {
-                return self.run(Command::PrintPreview, now);
-            }
-            if !self.takes_shortcut(key, m) {
-                return Reply::default();
-            }
-            let c = &mut self.chart;
-            let r = if m.command || m.alt || (named && m.shift && key != " ") {
-                let lower = key.to_lowercase();
-                stavro_graphics::dispatch(
-                    c,
-                    Event::ModifiedKey {
-                        key: &lower,
-                        modifiers: m,
-                    },
-                    now,
-                )
-            } else {
-                stavro_graphics::dispatch(c, Event::Key(key), now)
-            };
-            return r.into();
-        }
-        if named {
-            if m.command || m.alt {
-                return Reply::default();
-            }
-            return match key {
-                "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | "Escape" => {
-                    stavro_graphics::dispatch(&mut self.chart, Event::Key(key), now).into()
-                }
-                _ => Reply::default(),
-            };
-        }
-        if m.command && !m.alt {
-            match key.to_ascii_lowercase().as_str() {
-                "p" => return self.run(Command::PrintPreview, now),
-                "[" => return self.run(Command::Previous, now),
-                "]" => return self.run(Command::Next, now),
-                _ => {}
-            }
-        }
-        let plain = !(m.command || m.alt || m.shift);
-        if plain || (m.command && !m.alt) {
-            if let Some(c) = ink::shortcut(self.chart.ink(), key, m.command, m.shift) {
-                return self.chart.control(c).into();
-            }
-        }
-        if !(m.command || m.alt) {
-            return stavro_graphics::dispatch(&mut self.chart, Event::Key(key), now).into();
-        }
-        Reply::default()
-    }
-
-    /// Focus in or out; focus-out cancels every contact (the M6 path).
+    /// Focus in or out; focus-out cancels every contact (the M6 path). The
+    /// host repaints either way (the focus ring and caret change).
     pub(crate) fn focus(&mut self, focused: bool, now: Duration) -> Reply {
-        self.focused = focused;
-        if focused {
-            return Reply {
-                repaint: true,
-                ..Reply::default()
-            };
-        }
-        let r: Reply = self.router.cancel_all(&mut self.chart, now).into();
+        let r: Reply = self.area.focus(focused, now).into();
         Reply { repaint: true, ..r }
     }
 
     pub(crate) fn access(&self) -> core_access::AccessTree {
-        let mut tree = core_access::AccessTree::new();
-        stavro_graphics::View::access(&self.chart, &mut tree);
-        tree
+        self.area.access_tree()
     }
-}
-
-fn is_named(key: &str) -> bool {
-    matches!(
-        key,
-        "ArrowUp"
-            | "ArrowDown"
-            | "ArrowLeft"
-            | "ArrowRight"
-            | "Home"
-            | "End"
-            | "Backspace"
-            | "Delete"
-            | "Enter"
-            | "Escape"
-            | "Tab"
-            | "PageUp"
-            | "PageDown"
-    )
 }
 
 fn mods(shift: bool, alt: bool, command: bool) -> Modifiers {
@@ -663,7 +424,7 @@ impl ChartEngine {
     /// runs as a no-op.
     pub fn command(&self, id: String, time: f64) -> Reply {
         self.input(move |i| match (Command::from_id(&id), self::time(time)) {
-            (Some(c), Some(now)) => i.run(c, now),
+            (Some(c), Some(now)) => i.area.command(c, now).into(),
             _ => Reply::default(),
         })
     }
@@ -685,7 +446,7 @@ impl ChartEngine {
     /// True if the focused text card takes `key` with these modifiers, so
     /// the host must not run its menu accelerator for it.
     pub fn takes_shortcut(&self, key: String, shift: bool, alt: bool, command: bool) -> bool {
-        self.call(move |i| i.takes_shortcut(&key, mods(shift, alt, command)))
+        self.call(move |i| i.area.takes_shortcut(&key, mods(shift, alt, command)))
             .unwrap_or(false)
     }
 
@@ -695,7 +456,7 @@ impl ChartEngine {
     /// false leaves the key to the host.
     pub fn area_key(&self, key: String, shift: bool, alt: bool, command: bool, time: f64) -> Reply {
         self.input(move |i| match self::time(time) {
-            Some(now) => i.route_key(&key, mods(shift, alt, command), now),
+            Some(now) => i.area.key(&key, mods(shift, alt, command), now).into(),
             None => Reply::default(),
         })
     }
@@ -712,13 +473,10 @@ impl ChartEngine {
     /// Perform an assistive technology's action on node `id`.
     pub fn access_action(&self, id: u64, action: AccessAction, time: f64) -> Reply {
         self.input(move |i| match self::time(time) {
-            Some(now) => stavro_graphics::View::on_access_action(
-                &mut i.chart,
-                core_access::AccessId(id),
-                action.core(),
-                now,
-            )
-            .into(),
+            Some(now) => i
+                .area
+                .access_action(core_access::AccessId(id), action.core(), now)
+                .into(),
             None => Reply::default(),
         })
     }
@@ -753,6 +511,128 @@ fn snapshot(e: &ChartEngine) -> Result<String, EngineError> {
         e.ink_summary(),
         e.viewport_summary()
     ))
+}
+
+/// The engine's draw ops for one pass on a recording surface (caches
+/// refreshed into a recording offscreen), flattened.
+fn engine_ops(e: &ChartEngine) -> Result<Vec<String>, EngineError> {
+    use stavro_graphics::recording;
+    e.call(|i| {
+        i.area
+            .refresh_caches(&mut recording::Offscreen::default())
+            .map_err(|message| EngineError::Render { message })?;
+        let mut s = recording::Surface::default();
+        i.area.render(&mut s.painter());
+        Ok(recording::flatten(&s.ops)
+            .iter()
+            .map(|op| format!("{op:?}"))
+            .collect())
+    })?
+}
+
+/// The M0 chart path for the same page: a plain `FixtureChart` with the
+/// engine's page width, lyric size, faces and view, zoomed to `zoom`
+/// with the chart's own key, drawn on a recording surface.
+fn chart_ops(e: &ChartEngine, zoom125: bool, t: f64) -> Result<Vec<String>, EngineError> {
+    use stavro_graphics::recording;
+    use stavro_graphics_demo::chart::{ChartConfig, FixtureChart};
+    e.call(move |i| {
+        let fail = |message: String| EngineError::Render { message };
+        let layout = i.area.layout();
+        let (w, h) = i.area.size();
+        let config = ChartConfig::bundled(i.area.page_width(), layout.lyric_size);
+        let mut chart = FixtureChart::new(&config, &i.book).map_err(|e| fail(e.to_string()))?;
+        chart.set_text_measure(std::rc::Rc::new(i.book.clone()));
+        chart.set_view(stavro_graphics::Rect(0., 0., w, h));
+        if zoom125 {
+            let mut now = Duration::from_secs_f64(t);
+            let mut more = chart.view_key("z", now).next_frame;
+            for _ in 0..40 {
+                if !more {
+                    break;
+                }
+                now += Duration::from_millis(50);
+                more = stavro_graphics::dispatch(&mut chart, stavro_graphics::Event::Frame, now)
+                    .next_frame;
+            }
+        }
+        chart
+            .refresh_caches(&mut recording::Offscreen::default(), i.area.scale())
+            .map_err(|e| fail(format!("offscreen: {e}")))?;
+        let mut s = recording::Surface::default();
+        stavro_graphics::View::render(&chart, &mut s.painter());
+        Ok(recording::flatten(&s.ops)
+            .iter()
+            .map(|op| format!("{op:?}"))
+            .collect())
+    })?
+}
+
+/// The first op that differs, for a failure message.
+fn first_diff(a: &[String], b: &[String]) -> String {
+    match a.iter().zip(b).position(|(x, y)| x != y) {
+        Some(k) => format!("op {k}: {} vs {}", a[k], b[k]),
+        None => format!("{} ops vs {}", a.len(), b.len()),
+    }
+}
+
+/// M11 embedding parity: the area's ops equal the M0 chart path's at 100 %
+/// and 125 % and device scales 1, 1.25 and 2 (both page layouts the Apple
+/// hosts use); and a display change (resize and a new scale, then back)
+/// gives ops identical to a fresh area. Returns (cases, failures).
+fn ops_parity() -> Result<(usize, Vec<String>), EngineError> {
+    use crate::PageWidth;
+    let mut failures = vec![];
+    let mut cases = 0;
+    for (page, (w, h)) in [
+        (PageWidth::MacWindow, (1100., 800.)),
+        (PageWidth::FollowView, (900., 700.)),
+    ] {
+        for scale in [1., 1.25, 2.] {
+            for zoom125 in [false, true] {
+                let e = ChartEngine::new(page, w, h, scale)?;
+                let t = 1.;
+                if zoom125 {
+                    e.command("view.zoom-125".into(), t);
+                    let mut t = t;
+                    for _ in 0..40 {
+                        t += 0.05;
+                        e.frame(t);
+                    }
+                }
+                let (a, b) = (engine_ops(&e)?, chart_ops(&e, zoom125, t)?);
+                cases += 1;
+                if a.len() < 100 {
+                    failures.push(format!("parity {page:?}: only {} ops", a.len()));
+                }
+                if a != b {
+                    failures.push(format!(
+                        "parity {page:?} scale {scale} zoom {}: {}",
+                        if zoom125 { 125 } else { 100 },
+                        first_diff(&a, &b)
+                    ));
+                }
+            }
+        }
+    }
+    // Display change: resize and rescale, then back, vs a fresh area.
+    let e = ChartEngine::new(PageWidth::FollowView, 900., 700., 2.)?;
+    e.render()?;
+    e.resize(520., 640., 1.)?;
+    e.render()?;
+    e.resize(900., 700., 1.25)?;
+    e.render()?;
+    e.resize(900., 700., 2.)?;
+    let fresh = ChartEngine::new(PageWidth::FollowView, 900., 700., 2.)?;
+    let (a, b) = (engine_ops(&e)?, engine_ops(&fresh)?);
+    cases += 1;
+    if a != b {
+        failures.push(format!("display change: {}", first_diff(&a, &b)));
+    }
+    if e.render()?.rgba != fresh.render()?.rgba {
+        failures.push("display change: pixels differ from a fresh area".into());
+    }
+    Ok((cases, failures))
 }
 
 /// The M11 engine check, headless (no window): the create → first frame →
@@ -852,6 +732,9 @@ pub fn integration_check() -> Result<String, EngineError> {
         shortcut_pairs += 1;
     }
 
+    let (parity_cases, parity) = ops_parity()?;
+    failures.extend(parity);
+
     // Back at the chart, at 100 %, for the tree.
     e.command("navigate.chart".into(), t);
     settle(&e, &mut t);
@@ -884,6 +767,7 @@ pub fn integration_check() -> Result<String, EngineError> {
         "live_baseline": format!("{base:?}"),
         "commands": commands,
         "shortcut_pairs": shortcut_pairs,
+        "ops_parity_cases": parity_cases,
         "access_roles": roles,
         "access_nodes": tree.nodes.len(),
     });
