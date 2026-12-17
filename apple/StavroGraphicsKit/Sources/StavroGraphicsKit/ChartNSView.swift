@@ -29,14 +29,44 @@ import QuartzCore
 ///   pixel density without changing zoom.
 /// - A display link exists only while the engine wants frames; once settled
 ///   the view is idle with no timers.
+/// - M11: keys reach the chart only while it is first responder (gaining
+///   and losing it is the area's focus; losing it cancels open strokes).
+///   Catalog commands from menus and toolbars arrive as
+///   `runCatalogCommand(_:)` through the responder chain and are validated
+///   (enabled, checked) from the area's control state. The area claims a
+///   key before the menus only when it takes it (the focused text card's
+///   Cmd+Z, Cmd+Shift+Z, Cmd+A, and its typing), and its plain-key catalog
+///   shortcuts while it is first responder. Tab is never taken, so it moves
+///   along the window's key-view loop.
+/// - M11 accessibility: the view is the document root of the engine's
+///   tree; its nodes are NSAccessibilityElements kept by id (see
+///   `ChartAccessibility`). Layout, focus, value and selection
+///   notifications are posted once the chart is at rest, never during a
+///   fade or zoom animation.
 @MainActor
-public final class ChartNSView: NSView {
+public final class ChartNSView: NSView, NSMenuItemValidation {
     public let controller: ChartController
     private var link: CADisplayLink?
     private let errorLabel = NSTextField(wrappingLabelWithString: "")
-    private lazy var accessibility = ChartAccessibility(view: self)
+    private lazy var accessibility = ChartAccessibility(controller: controller)
+    private let accessElements = ChartAccessibility.MacElements()
+    private var accessChildren: [Any] = []
+    private var accessPending = false
+    private var accessScheduled = false
+    private var postedTree: AccessTree?
     private var penEraser = false
+    private var pointerDown = false
     private var resignObserver: NSObjectProtocol?
+
+    /// Accessibility notifications posted, by name (for the integration check).
+    public private(set) var accessibilityNotifications: [String: Int] = [:]
+    /// Notifications posted while a display link was running (must stay 0).
+    public private(set) var accessibilityNotificationsWhileAnimating = 0
+    /// Display-link callbacks and frames shown (for the idle and latency checks).
+    public private(set) var ticks = 0
+    public private(set) var framesShown = 0
+    /// Called after each frame is set on the layer.
+    public var onFrameShown: () -> Void = {}
 
     public init(controller: ChartController) {
         self.controller = controller
@@ -56,7 +86,11 @@ public final class ChartNSView: NSView {
             errorLabel.topAnchor.constraint(equalTo: topAnchor, constant: 12),
         ])
 
-        controller.onNeedsDisplay = { [weak self] in self?.needsDisplay = true }
+        controller.onNeedsDisplay = { [weak self] in
+            guard let self else { return }
+            needsDisplay = true
+            accessibilityChanged()
+        }
         controller.onFramesNeeded = { [weak self] on in self?.setFramesRunning(on) }
         controller.onError = { [weak self] message in
             self?.errorLabel.stringValue = message ?? ""
@@ -75,6 +109,8 @@ public final class ChartNSView: NSView {
         guard let layer else { return }
         layer.contentsScale = backingScale
         layer.contents = controller.currentImage()
+        framesShown += 1
+        onFrameShown()
     }
 
     private var backingScale: Double {
@@ -88,6 +124,9 @@ public final class ChartNSView: NSView {
         controller.resize(newSize, scale: backingScale)
     }
 
+    /// Moving to a display with another backing scale (or the scale
+    /// changing under the window) re-renders at the new pixel density; the
+    /// zoom, the page width and the ink are kept.
     public override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         controller.resize(bounds.size, scale: backingScale)
@@ -134,6 +173,7 @@ public final class ChartNSView: NSView {
 
     public override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        pointerDown = true
         controller.pointer([sample(event, .down)])
     }
 
@@ -142,43 +182,101 @@ public final class ChartNSView: NSView {
     }
 
     public override func mouseUp(with event: NSEvent) {
+        pointerDown = false
         controller.pointer([sample(event, .up)])
+        accessibilityChanged()
+    }
+
+    // MARK: Focus (M11)
+
+    public override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok { controller.focus(true) }
+        return ok
+    }
+
+    public override func resignFirstResponder() -> Bool {
+        let ok = super.resignFirstResponder()
+        if ok {
+            pointerDown = false
+            controller.focus(false)
+        }
+        return ok
+    }
+
+    /// True while this view is its window's first responder.
+    public var hasKeyboardFocus: Bool { window?.firstResponder === self }
+
+    // MARK: Catalog commands (M11)
+
+    /// A menu item or toolbar control whose `representedObject` (or, for
+    /// a sender that is a string, the sender itself) is a catalog id.
+    @objc public func runCatalogCommand(_ sender: Any?) {
+        guard let id = Self.commandId(sender) else { return }
+        controller.command(id)
+    }
+
+    /// Enabled and checked from the area's control state; items that are
+    /// not catalog commands fall through to AppKit.
+    public func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard item.action == #selector(runCatalogCommand(_:)) else { return true }
+        guard let id = item.representedObject as? String, let c = controller.controls(),
+              let state = c.command(id) else { return false }
+        item.state = state.checked ? .on : .off
+        return state.enabled
+    }
+
+    static func commandId(_ sender: Any?) -> String? {
+        if let item = sender as? NSMenuItem { return item.representedObject as? String }
+        if let s = sender as? String { return s }
+        if let c = sender as? NSControl { return c.identifier?.rawValue }
+        return nil
     }
 
     public override func tabletProximity(with event: NSEvent) {
         penEraser = event.isEnteringProximity && event.pointingDeviceType == .eraser
     }
 
-    /// Cmd+Z / Cmd+Shift+Z / Cmd+Y reach the view here when no menu item
-    /// claims them.
+    /// AppKit offers every key here (to the whole view hierarchy) before
+    /// the main menu sees it. The chart claims a key only while it is first
+    /// responder, and then only (1) what the focused text card takes
+    /// (Cmd+Z / Cmd+Shift+Z / Cmd+A and typing, M8), (2) every key while the
+    /// print preview is open (M9), and (3) its plain-key catalog shortcuts,
+    /// so a menu item showing one does not take it from the chart. Cmd keys
+    /// otherwise go to the menus, which run the same catalog commands.
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        // M8: while the text card has focus Cmd+Z / Cmd+Shift+Z / Cmd+A are
-        // its own (text undo, redo, select all), not the ink shortcuts.
-        if window?.firstResponder === self, event.modifierFlags.contains(.command), controller.textFocused {
-            if let press = textPress(event), controller.textKey(press, time: event.timestamp).handled {
+        guard hasKeyboardFocus, event.type == .keyDown else { return super.performKeyEquivalent(with: event) }
+        let flags = event.modifierFlags
+        let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if flags.contains(.control) || event.specialKey == .tab || event.specialKey == .backTab {
+            return super.performKeyEquivalent(with: event)
+        }
+        if controller.textFocused {
+            let name = Self.keyName(event) ?? chars
+            if controller.takesShortcut(
+                name, shift: flags.contains(.shift), alt: flags.contains(.option), command: flags.contains(.command)
+            ) {
+                if let press = textPress(event) { controller.textKey(press, time: event.timestamp) }
                 return true
             }
             return super.performKeyEquivalent(with: event)
         }
-        guard window?.firstResponder === self,
-              event.modifierFlags.intersection([.command, .control, .option]) == .command,
-              let chars = event.charactersIgnoringModifiers?.lowercased()
-        else { return super.performKeyEquivalent(with: event) }
-        // M9: Cmd+P opens and closes the print preview.
-        if controller.previewKey(
-            chars, command: true, shift: event.modifierFlags.contains(.shift), time: event.timestamp
-        ).handled {
+        if controller.previewOpen {
+            let name = event.keyCode == 53 ? "Escape" : chars
+            controller.previewKey(name, command: flags.contains(.command), shift: flags.contains(.shift), time: event.timestamp)
             return true
         }
-        if controller.shortcut(chars, command: true, shift: event.modifierFlags.contains(.shift)).handled {
+        if !flags.contains(.command), !flags.contains(.option),
+           Catalog.command(key: chars, shift: flags.contains(.shift), alt: false, command: false) != nil {
+            keyDown(with: event)
             return true
         }
         return super.performKeyEquivalent(with: event)
     }
 
-    /// The text card's view of a key event (see `TextKey`).
-    private func textPress(_ event: NSEvent) -> TextKey.Press? {
-        let name: String? = switch event.specialKey {
+    /// The portable name of a special key, if it has one.
+    static func keyName(_ event: NSEvent) -> String? {
+        switch event.specialKey {
         case .leftArrow?: "ArrowLeft"
         case .rightArrow?: "ArrowRight"
         case .upArrow?: "ArrowUp"
@@ -188,10 +286,16 @@ public final class ChartNSView: NSView {
         case .delete?, .backspace?: "Backspace"
         case .deleteForward?: "Delete"
         case .carriageReturn?, .enter?, .newline?: "Enter"
+        case .tab?, .backTab?: "Tab"
         case nil where event.keyCode == 53: "Escape"
         case _?: "Unknown"
         case nil: nil
         }
+    }
+
+    /// The text card's view of a key event (see `TextKey`).
+    private func textPress(_ event: NSEvent) -> TextKey.Press? {
+        let name = Self.keyName(event)
         let flags = event.modifierFlags
         return TextKey.press(
             name: name, characters: event.characters ?? "",
@@ -202,6 +306,11 @@ public final class ChartNSView: NSView {
     }
 
     public override func keyDown(with event: NSEvent) {
+        // Tab and Shift+Tab move along the key-view loop.
+        if event.specialKey == .tab || event.specialKey == .backTab {
+            super.keyDown(with: event)
+            return
+        }
         // M8: the text card takes every key while it has focus; keys it
         // does not know are swallowed rather than becoming ink shortcuts.
         if controller.textFocused {
@@ -226,22 +335,19 @@ public final class ChartNSView: NSView {
         case .rightArrow?: ArrowKey.right
         default: nil
         }
+        let shift = event.modifierFlags.contains(.shift)
         if let arrow, mods.isEmpty {
             // A held arrow repeats: each repeat is one more eased step.
-            controller.key(arrow, time: event.timestamp)
-        } else if mods.isEmpty, !event.isARepeat, ["=", "+", "-", "_"].contains(chars) {
-            // Zoom keys, with or without Shift (+ is Shift+= on many layouts).
-            controller.key(chars, time: event.timestamp)
-        } else if mods.isEmpty, chars == "z" {
-            controller.key("z", time: event.timestamp)
-        } else if event.modifierFlags.intersection([.control, .option]).isEmpty,
-                  controller.shortcut(
-                      chars, command: mods.contains(.command), shift: event.modifierFlags.contains(.shift)
+            controller.areaKey(arrow, shift: shift, alt: false, command: false, time: event.timestamp)
+        } else if mods.isEmpty, event.keyCode == 53 {
+            controller.areaKey("Escape", shift: shift, alt: false, command: false, time: event.timestamp)
+        } else if !mods.contains(.control), !mods.contains(.option), !event.isARepeat, chars.count == 1,
+                  controller.areaKey(
+                      chars, shift: shift, alt: false, command: mods.contains(.command), time: event.timestamp
                   ).handled {
-            return
-        } else if mods.isEmpty, !event.modifierFlags.contains(.shift), !event.isARepeat, chars.count == 1,
-                  controller.key(chars, time: event.timestamp).handled {
-            // The demo's own keys (the M2 motion tile: M N R X T B O C L).
+            // The catalog's shortcuts (zoom, cards, pen, edit) and the
+            // cards' own keys (the M2 motion tile: M N R X T B O C L), as
+            // the area routes them on every host.
             return
         } else {
             super.keyDown(with: event)
@@ -274,6 +380,7 @@ public final class ChartNSView: NSView {
         } else {
             link?.invalidate()
             link = nil
+            accessibilityChanged()
         }
     }
 
@@ -281,21 +388,147 @@ public final class ChartNSView: NSView {
     public var isAnimating: Bool { link != nil }
 
     @objc private func step(_ link: CADisplayLink) {
+        ticks += 1
         controller.tick(time: link.timestamp)
     }
 
-    // MARK: Accessibility (stub, see apple/ACCESSIBILITY.md)
+    // MARK: Accessibility (M11, see apple/ACCESSIBILITY.md)
 
-    // AppKit does not promote the custom children of an ignored view, so the
-    // chart is a group element that owns its text elements.
+    // The view is the tree's root (the document): AppKit does not promote
+    // the custom children of an ignored view.
     public override func isAccessibilityElement() -> Bool { true }
 
     public override func accessibilityRole() -> NSAccessibility.Role? { .group }
 
-    public override func accessibilityLabel() -> String? { "Chart" }
+    public override func accessibilityRoleDescription() -> String? { "document" }
+
+    public override func accessibilityLabel() -> String? {
+        accessibility.root?.label ?? "Chart"
+    }
 
     public override func accessibilityChildren() -> [Any]? {
-        accessibility.macElements()
+        if accessibility.refresh() || accessChildren.isEmpty {
+            accessChildren = accessibility.syncMac(self, into: accessElements)
+        }
+        return accessChildren
+    }
+
+    public override func accessibilityFocusedUIElement() -> Any? {
+        _ = accessibilityChildren()
+        guard let id = accessibility.tree.focus, let e = accessElements.byId[id] else { return self }
+        return e
+    }
+
+    public override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        _ = accessibilityChildren()
+        // The smallest element under the point (words inside their lines).
+        var best: (Any, CGFloat)?
+        for (id, e) in accessElements.byId {
+            let r = accessibilityScreenFrame(of: id)
+            guard r.contains(point) else { continue }
+            let area = r.width * r.height
+            if best == nil || area < best!.1 { best = (e, area) }
+        }
+        return best?.0 ?? self
+    }
+
+    public override func accessibilityPerformIncrement() -> Bool {
+        guard let root = accessibility.root, root.actions.contains(.increment) else { return false }
+        return performAccess(id: root.id, action: .increment)
+    }
+
+    public override func accessibilityPerformDecrement() -> Bool {
+        guard let root = accessibility.root, root.actions.contains(.decrement) else { return false }
+        return performAccess(id: root.id, action: .decrement)
+    }
+
+    public override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSView.accessibilityPerformIncrement), #selector(NSView.accessibilityPerformDecrement): true
+        default: super.isAccessibilitySelectorAllowed(selector)
+        }
+    }
+
+    /// The node's frame in screen coordinates (what AppKit expects), from
+    /// its bounds in view points: right after zoom, pan, rewrap or a window
+    /// move. Zero for an unknown node.
+    public func accessibilityScreenFrame(of id: UInt64) -> NSRect {
+        guard let n = accessibility.node(id), let window else { return .zero }
+        return window.convertToScreen(convert(ChartAccessibility.rect(n.bounds), to: nil))
+    }
+
+    /// Whether node `id` has the area's keyboard focus.
+    public func accessibilityNodeFocused(_ id: UInt64) -> Bool {
+        accessibility.node(id)?.focused ?? false
+    }
+
+    /// The kept element for node `id` (the view itself for the root).
+    public func accessibilityElement(for id: UInt64) -> Any? {
+        _ = accessibilityChildren()
+        if accessibility.root?.id == id { return self }
+        return accessElements.byId[id]
+    }
+
+    /// The current tree (re-read after a change).
+    public var accessTree: AccessTree {
+        accessibility.refresh()
+        return accessibility.tree
+    }
+
+    /// Run an accessibility action from an element.
+    @discardableResult
+    public func performAccess(id: UInt64, action: AccessAction) -> Bool {
+        if action == .focus, !hasKeyboardFocus { window?.makeFirstResponder(self) }
+        return controller.accessAction(id: id, action: action).handled
+    }
+
+    /// The engine may have changed: re-read the tree lazily, and post the
+    /// notifications once the chart is at rest (never during an animation,
+    /// never in the middle of a stroke), coalesced to one per run-loop turn.
+    private func accessibilityChanged() {
+        accessibility.invalidate()
+        accessPending = true
+        guard !accessScheduled else { return }
+        accessScheduled = true
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            MainActor.assumeIsolated { self?.flushAccessibility() }
+        }
+    }
+
+    /// Post what changed since the last post. Called when idle; also by the
+    /// integration check.
+    public func flushAccessibility() {
+        accessScheduled = false
+        guard accessPending, !pointerDown else { return }
+        if isAnimating {
+            // Posted when the animation stops (setFramesRunning(false)).
+            return
+        }
+        accessPending = false
+        accessibility.refresh()
+        let tree = accessibility.tree
+        guard tree != postedTree else { return }
+        let before = postedTree
+        postedTree = tree
+        accessChildren = accessibility.syncMac(self, into: accessElements)
+        post(self, .layoutChanged)
+        if before?.focus != tree.focus {
+            post(tree.focus.flatMap { accessElements.byId[$0] } ?? self, .focusedUIElementChanged)
+        }
+        let old = Dictionary((before?.nodes ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for n in tree.nodes where n.role == .textInput {
+            guard let e = accessElements.byId[n.id], let o = old[n.id] else { continue }
+            if o.value != n.value { post(e, .valueChanged) }
+            if o.selectionStart != n.selectionStart || o.selectionLength != n.selectionLength {
+                post(e, .selectedTextChanged)
+            }
+        }
+    }
+
+    private func post(_ element: Any, _ name: NSAccessibility.Notification) {
+        if isAnimating { accessibilityNotificationsWhileAnimating += 1 }
+        accessibilityNotifications[name.rawValue, default: 0] += 1
+        NSAccessibility.post(element: element, notification: name)
     }
 }
 #endif
