@@ -47,7 +47,8 @@ use crate::ink::{Control, Tool, PALETTE, WIDTHS};
 use crate::pointers::PointerRouter;
 use stavro_graphics::access::{AccessAction, AccessId, AccessTree};
 use stavro_graphics::{Event, Modifiers, Offscreen, Painter, Rect, Reply, Rgba, View};
-use stavro_graphics_skia::{FontBook, OffscreenPool, RasterSurface};
+use stavro_graphics_skia::{FontBook, OffscreenPool, OffscreenStats, RasterSurface};
+use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -94,6 +95,15 @@ pub fn live() -> LiveCounts {
         cache_entries: CACHE_ENTRIES.load(Ordering::SeqCst),
         cache_bytes: CACHE_BYTES.load(Ordering::SeqCst),
     }
+}
+
+static EXCLUSIVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Hold while judging [live] against a baseline: other code creating areas
+/// on other threads (parallel tests) takes it too, so counts don't move
+/// underneath the judge.
+pub fn exclusive() -> std::sync::MutexGuard<'static, ()> {
+    EXCLUSIVE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn adjust(counter: &AtomicUsize, from: usize, to: usize) {
@@ -179,6 +189,8 @@ pub struct DrawingArea {
     buffer: Vec<u8>,
     pool: OffscreenPool,
     held: Held,
+    /// How the page is laid out; kept across resizes.
+    layout: AreaLayout,
 }
 
 impl DrawingArea {
@@ -186,8 +198,23 @@ impl DrawingArea {
     /// per unit, laid out with the faces of `book` (the bundled book unless
     /// the host has its own). Allocates no pixels until the first render.
     pub fn new(size: (f64, f64), device_scale: f64, book: FontBook) -> Result<Self, ChartError> {
+        Self::with_layout(size, device_scale, book, AreaLayout::default())
+    }
+
+    /// Like [DrawingArea::new] with the page laid out as `layout` says,
+    /// across every resize: the M0 cases are `AreaLayout::fixed(768., 16.)`
+    /// (iPad portrait), `fixed(1000., 16.)` (mac window) and
+    /// `fixed(440., 10.)` (print), and the replay and perf checks' fixed
+    /// widths likewise.
+    pub fn with_layout(
+        size: (f64, f64),
+        device_scale: f64,
+        book: FontBook,
+        layout: AreaLayout,
+    ) -> Result<Self, ChartError> {
         let size = (size.0.max(1.), size.1.max(1.));
-        let mut session = Session::new(&config(size.0), &book)?;
+        let layout = layout.sane();
+        let mut session = Session::new(&layout.config(size.0), &book)?;
         session.set_text_measure(Rc::new(book.clone()));
         let view = Rect(0., 0., size.0, size.1);
         session.set_view(view);
@@ -203,6 +230,7 @@ impl DrawingArea {
             buffer: Vec::new(),
             pool: OffscreenPool::new(),
             held: Held::default(),
+            layout,
         })
     }
 
@@ -217,6 +245,53 @@ impl DrawingArea {
     /// The chart (read only), for hosts' status text and tests.
     pub fn chart(&self) -> &FixtureChart {
         self.session().chart()
+    }
+
+    /// The width the page wraps to now.
+    pub fn page_width(&self) -> f64 {
+        self.layout.width(self.size.0)
+    }
+
+    /// The layout the area was created with.
+    pub fn layout(&self) -> AreaLayout {
+        self.layout
+    }
+
+    /// Escape hatch for hosts with M0–M10 paths that need the chart itself
+    /// (replay fixtures, ink/motion/viewport summaries). The guard derefs to
+    /// the chart; when it drops the area schedules a repaint and one frame
+    /// (the chart rests again after it if nothing animates) and brings
+    /// [live] up to date, so the area's caches and counts stay coherent.
+    /// Prefer [DrawingArea::apply] when the change returns a [Reply].
+    pub fn chart_mut(&mut self) -> ChartMut<'_> {
+        ChartMut { area: self }
+    }
+
+    /// Escape hatch for the shared pointer router (predicted touches,
+    /// `set_fallback`). Same guard rules as [DrawingArea::chart_mut]. To
+    /// route or cancel contacts, which need the chart too, use
+    /// [DrawingArea::apply].
+    pub fn router_mut(&mut self) -> RouterMut<'_> {
+        RouterMut { area: self }
+    }
+
+    /// Run `f` with the chart and the pointer router (a replay line, a
+    /// routed or predicted sample, `cancel_all`). Its reply is counted and
+    /// scheduled exactly like [DrawingArea::input], and [live] is synced.
+    pub fn apply(
+        &mut self,
+        f: impl FnOnce(&mut FixtureChart, &mut PointerRouter) -> Reply,
+    ) -> Reply {
+        let router = &mut self.router;
+        let reply = self.session.as_mut().expect("live").apply(|c| f(c, router));
+        self.sync_live();
+        reply
+    }
+
+    /// The area's offscreen pool counters (renders, surfaces created and
+    /// reused, live surfaces) for the CPU path ([DrawingArea::render_rgba]).
+    pub fn offscreen_stats(&self) -> OffscreenStats {
+        self.pool.stats()
     }
 
     /// The logical size.
@@ -238,9 +313,9 @@ impl DrawingArea {
     /// scroll and selection survive.
     pub fn resize(&mut self, width: f64, height: f64) -> Result<(), ChartError> {
         let size = (width.max(1.), height.max(1.));
-        if page_width(size.0) != page_width(self.size.0) {
-            let book = self.book.clone();
-            self.session_mut().resize(&config(size.0), &book)?;
+        if self.layout.width(size.0) != self.layout.width(self.size.0) {
+            let (book, config) = (self.book.clone(), self.layout.config(size.0));
+            self.session_mut().resize(&config, &book)?;
         }
         self.size = size;
         let view = Rect(0., 0., size.0, size.1);
@@ -281,6 +356,10 @@ impl DrawingArea {
     pub fn takes_shortcut(&self, key: &str, modifiers: Modifiers) -> bool {
         let chart = self.chart();
         if !chart.text_focused() {
+            return false;
+        }
+        if key == "Tab" {
+            // Focus traversal stays the host's.
             return false;
         }
         if !(modifiers.command || modifiers.alt) {
@@ -325,7 +404,12 @@ impl DrawingArea {
             }
             let s = self.session_mut();
             return if m.command || m.alt || (named && m.shift && key != " ") {
-                let lower = key.to_lowercase();
+                // Characters by their unshifted letter; named keys as named.
+                let lower = if named {
+                    key.to_owned()
+                } else {
+                    key.to_lowercase()
+                };
                 s.input(
                     Event::ModifiedKey {
                         key: &lower,
@@ -582,12 +666,28 @@ impl DrawingArea {
         painter: &mut dyn Painter,
         offscreen: &mut dyn Offscreen,
     ) -> Result<(), String> {
+        self.refresh_caches(offscreen)?;
+        self.render(painter);
+        Ok(())
+    }
+
+    /// The first half of [DrawingArea::render_with]: bring the caches up to
+    /// date in `offscreen` (a host's GPU offscreen, e.g. the web's
+    /// `GlSurface::offscreen`) at the area's device scale.
+    pub fn refresh_caches(&mut self, offscreen: &mut dyn Offscreen) -> Result<(), String> {
         let scale = self.scale;
         self.session_mut()
             .refresh_caches(offscreen, scale)
             .map_err(|e| format!("offscreen: {e}"))?;
-        self.session().chart().render(painter);
+        self.sync_live();
         Ok(())
+    }
+
+    /// The second half of [DrawingArea::render_with]: draw the page with
+    /// `painter` (already scaled to logical units). Call
+    /// [DrawingArea::refresh_caches] first in the same pass.
+    pub fn render(&self, painter: &mut dyn Painter) {
+        self.session().chart().render(painter);
     }
 
     /// Draw a frame on the CPU into the area's kept raster surface and
@@ -664,6 +764,18 @@ impl DrawingArea {
         }
     }
 
+    /// After an escape-hatch guard: repaint, one frame, sync [live].
+    fn after_escape(&mut self) {
+        if let Some(s) = self.session.as_mut() {
+            s.absorb(Reply {
+                redraw: true,
+                next_frame: true,
+                ..Reply::default()
+            });
+        }
+        self.sync_live();
+    }
+
     /// Bring this area's share of [live] up to date.
     fn sync_live(&mut self) {
         let Some(s) = &self.session else { return };
@@ -717,8 +829,104 @@ impl Drop for DrawingArea {
     }
 }
 
-fn config(logical_width: f64) -> ChartConfig<'static> {
-    ChartConfig::bundled(page_width(logical_width), LYRIC_SIZE)
+/// How an area lays its page out. The default follows the area's width
+/// ([page_width]) at [LYRIC_SIZE], the interactive window's layout.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AreaLayout {
+    /// `None` wraps to [page_width] of the area; `Some(w)` wraps to `w`
+    /// whatever the area's size.
+    pub page_width: Option<f64>,
+    /// Lyric font size in points.
+    pub lyric_size: f64,
+}
+
+impl Default for AreaLayout {
+    fn default() -> Self {
+        Self {
+            page_width: None,
+            lyric_size: LYRIC_SIZE,
+        }
+    }
+}
+
+impl AreaLayout {
+    /// A fixed page width at `lyric_size`.
+    pub fn fixed(page_width: f64, lyric_size: f64) -> Self {
+        Self {
+            page_width: Some(page_width),
+            lyric_size,
+        }
+    }
+
+    fn sane(self) -> Self {
+        Self {
+            page_width: self.page_width.filter(|w| w.is_finite() && *w > 0.),
+            lyric_size: if self.lyric_size.is_finite() && self.lyric_size > 0. {
+                self.lyric_size
+            } else {
+                LYRIC_SIZE
+            },
+        }
+    }
+
+    /// The page width in an area `logical_width` wide.
+    pub fn width(&self, logical_width: f64) -> f64 {
+        self.page_width.unwrap_or_else(|| page_width(logical_width))
+    }
+
+    fn config(&self, logical_width: f64) -> ChartConfig<'static> {
+        ChartConfig::bundled(self.width(logical_width), self.lyric_size)
+    }
+}
+
+/// [DrawingArea::chart_mut]'s guard. Derefs to the chart; on drop the area
+/// repaints, runs one frame and syncs [live].
+pub struct ChartMut<'a> {
+    area: &'a mut DrawingArea,
+}
+
+impl Deref for ChartMut<'_> {
+    type Target = FixtureChart;
+    fn deref(&self) -> &FixtureChart {
+        self.area.chart()
+    }
+}
+
+impl DerefMut for ChartMut<'_> {
+    fn deref_mut(&mut self) -> &mut FixtureChart {
+        self.area.session_mut().chart_mut()
+    }
+}
+
+impl Drop for ChartMut<'_> {
+    fn drop(&mut self) {
+        self.area.after_escape();
+    }
+}
+
+/// [DrawingArea::router_mut]'s guard. Derefs to the router; syncs on drop
+/// like [ChartMut].
+pub struct RouterMut<'a> {
+    area: &'a mut DrawingArea,
+}
+
+impl Deref for RouterMut<'_> {
+    type Target = PointerRouter;
+    fn deref(&self) -> &PointerRouter {
+        &self.area.router
+    }
+}
+
+impl DerefMut for RouterMut<'_> {
+    fn deref_mut(&mut self) -> &mut PointerRouter {
+        &mut self.area.router
+    }
+}
+
+impl Drop for RouterMut<'_> {
+    fn drop(&mut self) {
+        self.area.after_escape();
+    }
 }
 
 fn sane_scale(s: f64) -> f64 {
@@ -760,5 +968,167 @@ fn neighbour(chart: &FixtureChart, next: bool) -> Option<Card> {
         cards.get(i + 1).copied()
     } else {
         i.checked_sub(1).map(|j| cards[j])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stavro_graphics::recording;
+    use stavro_graphics_skia::fonts::bundled;
+
+    fn area(size: (f64, f64), width: Option<f64>) -> DrawingArea {
+        let layout = AreaLayout {
+            page_width: width,
+            ..AreaLayout::default()
+        };
+        DrawingArea::with_layout(size, 1., bundled::book().unwrap(), layout).unwrap()
+    }
+
+    #[test]
+    fn a_fixed_page_width_survives_resizes() {
+        let _g = exclusive();
+        let mut a = area((900., 600.), Some(768.));
+        assert_eq!(a.page_width(), 768.);
+        let page = a.chart().page_size();
+        a.resize(500., 400.).unwrap();
+        assert_eq!(a.page_width(), 768.);
+        assert_eq!(a.chart().page_size(), page);
+        let mut b = area((900., 600.), None);
+        assert_eq!(b.page_width(), page_width(900.));
+        b.resize(500., 400.).unwrap();
+        assert_eq!(b.page_width(), page_width(500.));
+    }
+
+    #[test]
+    fn a_rewrap_keeps_the_document_and_preview() {
+        let _g = exclusive();
+        let now = Duration::from_secs(1);
+        let mut a = area((1048., 700.), None);
+        a.resize(500., 700.).unwrap();
+        assert!(
+            a.chart().document_available(),
+            "rewrapped chart lost the measure"
+        );
+        assert!(a.command(Command::Show(Card::Document), now).handled);
+        a.resize(900., 700.).unwrap();
+        assert!(a.chart().document_open(), "rewrap closed the document");
+        a.command(Command::Show(Card::Document), now);
+        a.command(Command::PrintPreview, now);
+        a.resize(700., 700.).unwrap();
+        assert!(a.chart().preview_open(), "rewrap closed the preview");
+    }
+
+    #[test]
+    fn render_with_is_refresh_then_render() {
+        let _g = exclusive();
+        let mut a = area((1048., 700.), None);
+        let mut one = recording::Surface::default();
+        a.render_with(&mut one.painter(), &mut recording::Offscreen::default())
+            .unwrap();
+        let mut two = recording::Surface::default();
+        a.refresh_caches(&mut recording::Offscreen::default())
+            .unwrap();
+        a.render(&mut two.painter());
+        assert_eq!(
+            format!("{:?}", recording::flatten(&one.ops)).len(),
+            format!("{:?}", recording::flatten(&two.ops)).len()
+        );
+        assert_eq!(one.ops.len(), two.ops.len());
+    }
+
+    #[test]
+    fn escape_hatches_keep_the_area_coherent() {
+        let _g = exclusive();
+        let base = live();
+        let mut a = area((1048., 700.), None);
+        a.render_rgba().unwrap();
+        while a.take_redraw() {}
+        {
+            let mut chart = a.chart_mut();
+            chart.show_card(Card::Board, Duration::from_secs(1));
+        }
+        assert!(a.take_redraw(), "chart_mut schedules a repaint");
+        assert!(a.wants_frame());
+        let mut now = Duration::from_secs(1);
+        for _ in 0..200 {
+            if !a.wants_frame() {
+                break;
+            }
+            now += Duration::from_millis(16);
+            a.frame(now);
+        }
+        assert!(!a.wants_frame(), "the area rests again");
+        a.render_rgba().unwrap();
+        assert!(a.offscreen_stats().renders > 0);
+        assert_eq!(
+            live().offscreen_surfaces,
+            base.offscreen_surfaces + a.offscreen_stats().live_surfaces
+        );
+        {
+            let router = a.router_mut();
+            let _ = router.active();
+        }
+        let r = a.apply(|chart, router| router.cancel_all(chart, now));
+        assert!(!r.capture);
+        drop(a);
+        assert_eq!(live(), base);
+    }
+
+    /// The replay fixtures through the area as a host drives it: `frame`
+    /// lines only when the area asked for one, everything else through
+    /// [DrawingArea::apply]. Each must end where the unconditional M3 path
+    /// ends (viewport, ink, motion). The viewport fixture's last frame
+    /// follows an immediate zoom, whose completion only a requested frame
+    /// reports.
+    #[test]
+    fn replay_fixtures_through_requested_frames() {
+        use crate::replay::{self, Line};
+        let _g = exclusive();
+        let book = bundled::book().unwrap();
+        for (name, script, _) in replay::FIXTURES {
+            let mut want = replay::Replayer::new(&book).unwrap();
+            want.run(script).unwrap();
+            let layout = AreaLayout::fixed(replay::PAGE_WIDTH, replay::LYRIC_SIZE);
+            let mut a = DrawingArea::with_layout(replay::VIEW, 1., book.clone(), layout).unwrap();
+            let mut skipped = 0;
+            for line in replay::parse_script(script).unwrap() {
+                match line {
+                    Line::Frame(ms) => {
+                        if a.wants_frame() {
+                            a.frame(replay::time(ms));
+                        } else {
+                            skipped += 1;
+                        }
+                    }
+                    l => {
+                        a.apply(|c, r| replay::apply(c, r, &l));
+                    }
+                }
+            }
+            assert_eq!(
+                replay::viewport_summary(a.chart()),
+                replay::viewport_summary(&want.chart),
+                "{name}: viewport ({skipped} frames not requested)"
+            );
+            assert_eq!(
+                replay::ink_summary(a.chart()),
+                replay::ink_summary(&want.chart),
+                "{name}: ink"
+            );
+            if name == "viewport" {
+                let v = replay::viewport_summary(a.chart());
+                assert_eq!(v["finished"], 40, "{v:#}");
+            }
+            // At rest afterwards: no frame requested.
+            let mut now = replay::time(10_000.);
+            for _ in 0..10 {
+                if a.wants_frame() {
+                    now += Duration::from_millis(16);
+                    a.frame(now);
+                }
+            }
+            assert!(!a.wants_frame(), "{name}: rests");
+        }
     }
 }
