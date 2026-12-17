@@ -28,12 +28,12 @@ use emscripten_functions::emscripten::{
     get_now, pause_main_loop, run_script, run_script_string, set_main_loop,
 };
 use stavro_graphics::View;
+use stavro_graphics_demo::area::DrawingArea;
 use stavro_graphics_demo::chart::FixtureChart;
 use stavro_graphics_demo::perf_check::{self, Loss, Memory, PerfHost, PerfRun, Progress, Target};
 use stavro_graphics_skia::{
     FontBook, GlSurface, OffscreenPool, OffscreenStats, PaintError, Pixels, RasterSurface,
 };
-use stavro_graphics_demo::area::DrawingArea;
 use stavro_graphics_web::host::{access_json, catalog_json, Host};
 
 /// Canvas colour outside the page (the native apps use the same).
@@ -203,7 +203,13 @@ impl WebPerfHost<'_> {
                     run_script(format!("stavro.sizeCanvas({w}, {h})"));
                 }
                 surface.resize(w, h, dpr).map_err(|e| e.to_string())?;
-                refresh_gl(&mut Direct(chart, dpr), surface, self.pages, self.book, self.warmed)?;
+                refresh_gl(
+                    &mut Direct(chart, dpr),
+                    surface,
+                    self.pages,
+                    self.book,
+                    self.warmed,
+                )?;
                 surface.clear(BACKGROUND);
                 chart.render(&mut surface.painter(self.book));
                 check(surface.take_errors())?;
@@ -815,9 +821,7 @@ impl Instance {
                     &mut self.warmed,
                 )?;
                 surface.clear(BACKGROUND);
-                self.host
-                    .area
-                    .render(&mut surface.painter(&self.host.book));
+                self.host.area.render(&mut surface.painter(&self.host.book));
                 check(surface.take_errors())?;
                 if !surface.flush() {
                     return Err("Skia could not flush the frame to WebGL".into());
@@ -848,9 +852,7 @@ impl Instance {
                 }
                 let surface = slot.as_mut().expect("surface was just created");
                 surface.clear(BACKGROUND);
-                self.host
-                    .area
-                    .render(&mut surface.painter(&self.host.book));
+                self.host.area.render(&mut surface.painter(&self.host.book));
                 check(surface.take_errors())?;
                 let pixels = surface.pixels();
                 if capture {
@@ -989,7 +991,9 @@ impl Loop {
                     self.close(id);
                 }
             } else if let Some(rest) = line.strip_prefix('@') {
-                let Some((id, line)) = rest.split_once(' ') else { continue };
+                let Some((id, line)) = rest.split_once(' ') else {
+                    continue;
+                };
                 let Ok(id) = id.parse::<u32>() else { continue };
                 let buf = per.entry(id).or_default();
                 buf.push_str(line);
@@ -1000,7 +1004,10 @@ impl Loop {
         let ids: Vec<u32> = self.areas.keys().copied().collect();
         for id in ids {
             let lines = per.remove(&id).unwrap_or_default();
-            let busy = self.areas.get(&id).is_some_and(|a| a.dirty || a.host.area.wants_frame() || a.perf.is_some());
+            let busy = self
+                .areas
+                .get(&id)
+                .is_some_and(|a| a.dirty || a.host.area.wants_frame() || a.perf.is_some());
             if lines.is_empty() && !busy {
                 continue;
             }

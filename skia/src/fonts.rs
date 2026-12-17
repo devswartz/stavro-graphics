@@ -201,8 +201,33 @@ pub mod bundled {
     pub const SERIF_ALL_SCRIPTS: [FontId; 7] =
         [SERIF, TEXT, KOREAN, HEBREW, ARABIC, DEVANAGARI, EMOJI];
 
-    /// Load the bundled faces with the ids above.
+    thread_local! {
+        /// The bundled faces, loaded once per thread (see [book]).
+        static BOOK: std::cell::OnceCell<FontBook> = const { std::cell::OnceCell::new() };
+    }
+
+    /// The bundled faces with the ids above.
+    ///
+    /// Loaded once per thread and cloned after that (a clone shares the
+    /// typefaces and the paragraph font collection). Each fresh load copies
+    /// about 4.5 MB of font bytes into new typefaces, and Skia's HarfBuzz
+    /// shaper keeps a process-wide cache of up to 100 faces keyed by
+    /// typeface id that holds each face's bytes after its book is dropped:
+    /// a host that loaded a book per drawing area retained one book per
+    /// closed area until that cache filled (M11).
     pub fn book() -> Result<FontBook, FontError> {
+        BOOK.with(|cell| {
+            if let Some(book) = cell.get() {
+                return Ok(book.clone());
+            }
+            let book = load()?;
+            Ok(cell.get_or_init(|| book).clone())
+        })
+    }
+
+    /// Load a fresh, unshared copy of the bundled faces (new typeface ids).
+    /// Prefer [book].
+    pub fn load() -> Result<FontBook, FontError> {
         FontBook::from_bytes([
             ("Noto Sans (subset)", NOTO_SANS),
             ("Noto Sans KR (subset)", NOTO_SANS_KR),
@@ -215,5 +240,27 @@ pub mod bundled {
             ("Noto Emoji (subset)", NOTO_EMOJI),
             ("Noto Serif (subset)", NOTO_SERIF),
         ])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bundled;
+
+    #[test]
+    fn bundled_book_is_loaded_once_per_thread() {
+        // A second call shares the typefaces (same ids), so dropping an
+        // area's book leaves nothing behind in Skia's shaper cache.
+        let a = bundled::book().unwrap();
+        let b = bundled::book().unwrap();
+        assert_eq!(a.faces.len(), b.faces.len());
+        for (x, y) in a.faces.iter().zip(&b.faces) {
+            assert_eq!(x.typeface.unique_id(), y.typeface.unique_id());
+        }
+        let fresh = bundled::load().unwrap();
+        assert_ne!(
+            fresh.faces[0].typeface.unique_id(),
+            a.faces[0].typeface.unique_id()
+        );
     }
 }
