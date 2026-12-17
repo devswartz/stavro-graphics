@@ -11,5 +11,9 @@ public final class GraphicsContext {
                         duration: UInt32 = 0, curve: UInt32 = 0) -> Double {
         sg_animate(handle,channel,operation,ms,value,duration,curve)
     }
+    public func viewport(_ op: UInt32, at ms: UInt32, x: Double, y: Double, scale: Double = 1,
+                         duration: UInt32 = 0, curve: UInt32 = 0) -> Double {
+        sg_view(handle,op,ms,x,y,scale,duration,curve)
+    }
     deinit { _ = sg_destroy(handle) }
 }

@@ -11,6 +11,7 @@ static NEXT: AtomicU32 = AtomicU32::new(1);
 #[derive(Default)]
 struct Context {
     tracks: [stavro_drawing::animation::Track; 16],
+    viewport: stavro_drawing::viewport::Viewport,
     fonts: Fonts,
     input: Vec<u8>,
     output: Vec<u8>,
@@ -186,6 +187,22 @@ mod animation_contract {
         assert_eq!(sg_destroy(id), 0);
         assert!(read(0, 402).is_nan());
     }
+}
+
+#[no_mangle]
+pub extern "C" fn sg_view(
+    id: u32,
+    op: u32,
+    ms: u32,
+    x: f64,
+    y: f64,
+    k: f64,
+    duration: u32,
+    curve: u32,
+) -> f64 {
+    with(id, f64::NAN, |ctx| {
+        ctx.viewport.apply(op, ms, x, y, k, duration, curve)
+    })
 }
 
 #[cfg(test)]

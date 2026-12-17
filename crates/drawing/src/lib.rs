@@ -6,6 +6,7 @@ use ttf_parser::{Face, OutlineBuilder};
 
 pub mod animation;
 mod pdf;
+pub mod viewport;
 #[derive(Debug, PartialEq)]
 pub enum Error {
     Invalid,

@@ -79,7 +79,7 @@ def publish(version,rev):
             report.write(f"- [{n}]({m['url']}) · `{m['sha256']}`\n")
     # Reject reruns with a reused version. Never overwrite an earlier release.
     run('gh','release','create',tag,'--repo',REPO,'--target',rev,'--prerelease','--title',
-        'Stavro Graphics '+version,'--notes','Private M2 candidate. Acceptance pending.\n\n'+json.dumps(pin,indent=2),*files)
+        'Stavro Graphics '+version,'--notes','Private M3 candidate. Acceptance pending.\n\n'+json.dumps(pin,indent=2),*files)
     # Only the published SDK binaries and public headers travel through the npm registry.
     config=Path(os.environ['RUNNER_TEMP'])/'stavro.npmrc'
     config.write_text('//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}\n')

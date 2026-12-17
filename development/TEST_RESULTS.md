@@ -45,3 +45,5 @@ Verified the four application archives, comparison sheets, ink PDF and reference
 Verified all four app archives, comparison PDFs, ink exports, reference images, motion sample and animated replay against the private release digests. [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M2/USAGE.md). No physical acceptance.
 
 Scott approved the preview 29 Windows, Linux and Wasm versions and reported a successful macOS visual review. Windows pixelation was previously observed. No claim of exhaustive physical testing. M3 authorized with all four targets and M0–M2 checks mandatory.
+
+[Contract run](https://github.com/scott1717/stavro-graphics/actions/runs/49989305085) exposed the missing sg_view API. Added ordered transforms and tests for focal invariance, mixed durations and retargeting.

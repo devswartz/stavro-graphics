@@ -41,3 +41,20 @@ ABI 1 adds sg_animate(id, channel, op, ms, value, duration, curve) returning a d
 | 8 | Inspect active storage capacity in elements |
 
 Moves take 1–600000 ms. Curve 0 is linear, 1 smoothstep and 2 cubic ease-out. The origin is the start of the current uninterrupted additive group or latest redirect. Replacement and cancellation do not complete interrupted moves. Finished moves fold into settled state. Storage is released when empty. Notifications saturate at UINT32_MAX. Errors return NaN for an invalid context, channel, operation, move parameters, nonfinite value, absolute input above 10¹² or exceeding 4096 concurrent moves per track. Use zero for unused arguments.
+
+### Optional viewport · 0.1.0-dev.1.1
+
+sg_view(id, op, ms, x, y, k, duration, curve) maintains a uniform document-to-view transform per context. Defaults are zero except k=1. Use the same monotonic clock and curves as sg_animate. Duration zero is immediate. Nonzero durations up to 600000 ms ease the relative transform from identity. Sample the transform once per frame and apply view = scale × document + translation. Input coordinates and translations are logical points.
+
+| Operation | Meaning |
+|---|---|
+| 0, 1, 2 | Read translation X, translation Y or scale |
+| 3 | Absolute destination x, y, k from the current transform. Zero duration also resets the clock |
+| 4 | Relative zoom by k at view point x, y |
+| 5 | Add x, y pan in view coordinates. Scroll by negating the scroll delta |
+| 6 | Count retained operations, zero at rest |
+| 7 | Freeze and discard remaining motion |
+| 8, 9 | Map x or y back to document space |
+| 10 | Read the composed destination scale |
+
+Mutations return sampled scale. Zoom factors multiply. Each relative operation acts on the result of its predecessors. Only completed prefixes settle. The portable Viewport also exposes pan_easy, scroll_easy and zoom_easy. Invalid inputs return NaN. Use finite coordinates up to ±10⁹, positive factors, destination scales 1/16 through 32 and at most 8192 retained operations.
