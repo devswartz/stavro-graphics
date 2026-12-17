@@ -1,0 +1,953 @@
+//! M11: the native application shell around [DrawingArea] (the default
+//! window on Windows; `--shell-smoke` on every window build).
+//!
+//! One winit window per document window, each with its own drawing area
+//! drawn on the CPU and presented with softbuffer. Around it:
+//!
+//! - **Commands.** Every row of the menu table ([commands]) runs through
+//!   [App::run_item]: a catalog row calls [DrawingArea::command], the code
+//!   its shortcut runs; the File rows (New Window, Close, Export PDF, Exit)
+//!   are the window's own. With the opt-in `native-menu` feature (Windows)
+//!   the rows are a Win32 menu bar and a right-click menu; without it the
+//!   drawn ink strip stays above the area and every command keeps its key.
+//! - **Keys.** A key goes to the area only while its window has focus. A key
+//!   the area leaves unhandled (and that is not an OS repeat) falls through
+//!   to the File shortcuts ([commands::window_shortcut]).
+//! - **Focus.** Window focus is area focus: losing it cancels every contact.
+//! - **Accessibility (Windows).** AccessKit's UI Automation adapter, fed the
+//!   area's own tree ([access::tree]) after every paint and on request;
+//!   assistive-technology actions run [DrawingArea::access_action].
+//! - **Display changes.** A scale change sets the area's scale; a resize
+//!   re-wraps the page. Closing a window disposes its area and checks that
+//!   the process's live resources ([area::live]) went with it.
+
+pub mod access;
+pub mod commands;
+#[cfg(all(windows, feature = "native-menu"))]
+mod menu;
+mod smoke;
+
+use commands::{Item, WindowCommand};
+use stavro_graphics::{
+    Event, Modifiers, Point, PointerId, PointerKind, PointerPhase, PointerSample, Reply,
+};
+use stavro_graphics_demo::area::{DisposeReport, DrawingArea, BACKDROP};
+use stavro_graphics_demo::commands::{Command, CommandInfo};
+use stavro_graphics_demo::ink::{PALETTE, WIDTHS};
+use stavro_graphics_demo::toolbar::{self, Toolbar};
+use stavro_graphics_skia::{fonts::bundled, FontBook, RasterSurface};
+use std::num::NonZeroU32;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+use winit::application::ApplicationHandler;
+use winit::dpi::{LogicalSize, PhysicalPosition};
+use winit::event::{ElementState, Force, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::window::{Window, WindowId};
+
+pub const TITLE: &str = "Stavro Graphics M0";
+const WHEEL_ZOOM_STEP: f64 = 1.1;
+const WHEEL_PAN_LINE: f64 = 24.;
+const EXPORT_NAME: &str = "stavro-graphics-m0.pdf";
+
+/// Events from outside winit: AccessKit requests and menu choices.
+#[derive(Debug)]
+pub enum UserEvent {
+    #[cfg(windows)]
+    Access(accesskit_winit::Event),
+    #[cfg(all(windows, feature = "native-menu"))]
+    Menu(muda::MenuEvent),
+}
+
+#[cfg(windows)]
+impl From<accesskit_winit::Event> for UserEvent {
+    fn from(e: accesskit_winit::Event) -> Self {
+        UserEvent::Access(e)
+    }
+}
+
+/// Open the shell (`smoke`: `Some(dir)` runs the scripted check instead,
+/// writing its JSON to `dir` if given). Returns the exit code.
+pub fn run(smoke: Option<Option<PathBuf>>) -> Result<i32, String> {
+    let book = bundled::book().map_err(|e| format!("bundled fonts: {e}"))?;
+    let event_loop = EventLoop::<UserEvent>::with_user_event()
+        .build()
+        .map_err(|e| format!("event loop: {e}"))?;
+    let proxy = event_loop.create_proxy();
+    #[cfg(all(windows, feature = "native-menu"))]
+    {
+        let p = std::sync::Mutex::new(proxy.clone());
+        muda::MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e| {
+            if let Ok(p) = p.lock() {
+                let _ = p.send_event(UserEvent::Menu(e));
+            }
+        })));
+    }
+    let mut app = App::new(book, proxy, smoke)?;
+    event_loop
+        .run_app(&mut app)
+        .map_err(|e| format!("event loop: {e}"))?;
+    #[cfg(all(windows, feature = "native-menu"))]
+    muda::MenuEvent::set_event_handler(None);
+    match app.error {
+        Some(e) => Err(e),
+        None => Ok(app.exit_code),
+    }
+}
+
+/// One document window. Fields drop in order: the menu (detached while the
+/// window lives), the accessibility adapter, the surface, then the window.
+pub(crate) struct Pane {
+    /// Names the window in menu ids.
+    #[cfg_attr(not(all(windows, feature = "native-menu")), allow(dead_code))]
+    seq: u64,
+    #[cfg(all(windows, feature = "native-menu"))]
+    menu: Option<menu::PaneMenu>,
+    /// Taken out briefly while the tree is built from the pane.
+    #[cfg(windows)]
+    adapter: Option<accesskit_winit::Adapter>,
+    surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
+    strip_px: Option<RasterSurface>,
+    strip_rgba: Vec<u8>,
+    window: Rc<Window>,
+    area: Option<DrawingArea>,
+    /// The drawn ink strip is shown (no native menus).
+    strip: bool,
+    focused: bool,
+    cursor: Point,
+    mouse_down: bool,
+    mods: ModifiersState,
+    touches: Vec<(u64, PointerKind)>,
+    /// Paints presented.
+    paints: u64,
+}
+
+impl Pane {
+    fn area(&self) -> &DrawingArea {
+        self.area.as_ref().expect("live pane")
+    }
+
+    fn area_mut(&mut self) -> &mut DrawingArea {
+        self.area.as_mut().expect("live pane")
+    }
+
+    fn scale(&self) -> f64 {
+        self.window.scale_factor()
+    }
+
+    /// Top of the area in the client area, logical units.
+    fn top(&self) -> f64 {
+        if self.strip {
+            toolbar::HEIGHT
+        } else {
+            0.
+        }
+    }
+
+    /// Logical size of the client area.
+    fn client(&self) -> (f64, f64) {
+        let s = self.window.inner_size();
+        let k = self.scale();
+        (f64::from(s.width) / k, f64::from(s.height) / k)
+    }
+
+    fn area_size(&self) -> (f64, f64) {
+        let (w, h) = self.client();
+        (w, (h - self.top()).max(1.))
+    }
+
+    fn logical(&self, p: PhysicalPosition<f64>) -> Point {
+        let s = self.scale();
+        Point(p.x / s, p.y / s)
+    }
+
+    fn area_point(&self, p: Point) -> Point {
+        Point(p.0, p.1 - self.top())
+    }
+
+    fn modifiers(&self) -> Modifiers {
+        Modifiers {
+            shift: self.mods.shift_key(),
+            alt: self.mods.alt_key(),
+            command: self.mods.control_key(),
+        }
+    }
+
+    /// Ask for a paint if the area changed or animates.
+    fn schedule(&mut self) {
+        let area = self.area_mut();
+        let redraw = area.take_redraw() | area.wants_frame();
+        if redraw {
+            self.window.request_redraw();
+        }
+    }
+}
+
+/// What a key press did.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum KeyOutcome {
+    /// The window does not have focus: nothing saw the key.
+    Unfocused,
+    Area(Reply),
+    Window(WindowCommand),
+}
+
+/// The key path shared by the window and the smoke run: the area first
+/// (OS repeats only for named keys), then the File shortcuts.
+pub fn route_key(
+    area: &mut DrawingArea,
+    focused: bool,
+    key: &str,
+    named: bool,
+    repeat: bool,
+    m: Modifiers,
+    now: Duration,
+) -> KeyOutcome {
+    if !focused {
+        return KeyOutcome::Unfocused;
+    }
+    if repeat && !named {
+        return KeyOutcome::Area(Reply::default());
+    }
+    let reply = area.key(key, m, now);
+    if !reply.handled && !repeat {
+        if let Some(c) = commands::window_shortcut(key, m) {
+            return KeyOutcome::Window(c);
+        }
+    }
+    KeyOutcome::Area(reply)
+}
+
+/// A catalog row, as a menu or the context menu runs it.
+pub fn run_catalog(area: &mut DrawingArea, info: &CommandInfo, now: Duration) -> Reply {
+    area.command(info.command, now)
+}
+
+/// The catalog command a drawn strip button runs.
+pub fn strip_command(item: toolbar::Item) -> Option<Command> {
+    Some(match item {
+        toolbar::Item::Tool(t) => Command::Tool(t),
+        toolbar::Item::Color(c) => Command::Color(PALETTE.iter().position(|p| *p == c)?),
+        toolbar::Item::Width(w) => Command::Width(WIDTHS.iter().position(|x| *x == w)?),
+        toolbar::Item::Smoothing => Command::Smoothing,
+        toolbar::Item::Undo => Command::Undo,
+        toolbar::Item::Redo => Command::Redo,
+        toolbar::Item::Clear => Command::Clear,
+    })
+}
+
+/// The DOM-style name of a winit key, and whether it is a named key.
+fn key_name(key: &Key) -> Option<(String, bool)> {
+    match key {
+        Key::Named(n) => {
+            let s = match n {
+                NamedKey::ArrowUp => "ArrowUp",
+                NamedKey::ArrowDown => "ArrowDown",
+                NamedKey::ArrowLeft => "ArrowLeft",
+                NamedKey::ArrowRight => "ArrowRight",
+                NamedKey::Escape => "Escape",
+                NamedKey::Backspace => "Backspace",
+                NamedKey::Delete => "Delete",
+                NamedKey::Enter => "Enter",
+                NamedKey::Home => "Home",
+                NamedKey::End => "End",
+                NamedKey::Tab => "Tab",
+                NamedKey::PageUp => "PageUp",
+                NamedKey::PageDown => "PageDown",
+                NamedKey::Space => return Some((" ".into(), false)),
+                _ => return None,
+            };
+            Some((s.into(), true))
+        }
+        Key::Character(c) => Some((c.to_string(), false)),
+        _ => None,
+    }
+}
+
+pub(crate) struct App {
+    book: FontBook,
+    toolbar: Toolbar,
+    panes: Vec<Pane>,
+    start: Instant,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    proxy: EventLoopProxy<UserEvent>,
+    seq: u64,
+    started: bool,
+    smoke: Option<smoke::Smoke>,
+    error: Option<String>,
+    exit_code: i32,
+    /// Wall time of every paint (render, blit and present), microseconds.
+    paint_us: Vec<u64>,
+    /// Create to first frame of every window, microseconds.
+    open_us: Vec<u64>,
+}
+
+impl App {
+    fn new(
+        book: FontBook,
+        proxy: EventLoopProxy<UserEvent>,
+        smoke: Option<Option<PathBuf>>,
+    ) -> Result<Self, String> {
+        let toolbar =
+            Toolbar::new(&book, &bundled::TEXT_FALLBACK).map_err(|e| format!("toolbar: {e}"))?;
+        Ok(Self {
+            book,
+            toolbar,
+            panes: Vec::new(),
+            start: Instant::now(),
+            proxy,
+            seq: 0,
+            started: false,
+            smoke: smoke.map(smoke::Smoke::new),
+            error: None,
+            exit_code: 0,
+            paint_us: Vec::new(),
+            open_us: Vec::new(),
+        })
+    }
+
+    fn now(&self) -> Duration {
+        self.start.elapsed()
+    }
+
+    fn find(&self, id: WindowId) -> Option<usize> {
+        self.panes.iter().position(|p| p.window.id() == id)
+    }
+
+    #[cfg_attr(not(all(windows, feature = "native-menu")), allow(dead_code))]
+    fn find_seq(&self, seq: u64) -> Option<usize> {
+        self.panes.iter().position(|p| p.seq == seq)
+    }
+
+    fn fail(&mut self, e: String) {
+        eprintln!("stavro-graphics-demo: {e}");
+        self.error.get_or_insert(e);
+    }
+
+    /// Open a window with its own drawing area and present its first frame.
+    /// Returns the pane's index.
+    fn open_window(&mut self, el: &ActiveEventLoop) -> Result<usize, String> {
+        let began = Instant::now();
+        self.seq += 1;
+        let seq = self.seq;
+        // Invisible until the accessibility adapter is attached (AccessKit
+        // must see the window before the OS shows it).
+        let attrs = Window::default_attributes()
+            .with_title(TITLE)
+            .with_inner_size(LogicalSize::new(1000., 700.))
+            .with_visible(false);
+        let window = Rc::new(
+            el.create_window(attrs)
+                .map_err(|e| format!("create window: {e}"))?,
+        );
+        #[cfg(windows)]
+        let adapter =
+            accesskit_winit::Adapter::with_event_loop_proxy(el, &window, self.proxy.clone());
+        #[cfg(all(windows, feature = "native-menu"))]
+        let menu = match menu::PaneMenu::attach(window.clone(), seq) {
+            Ok(m) => Some(m),
+            Err(e) => {
+                eprintln!("stavro-graphics-demo: native menu unavailable ({e}); drawn strip");
+                None
+            }
+        };
+        #[cfg(all(windows, feature = "native-menu"))]
+        let strip = menu.is_none();
+        #[cfg(not(all(windows, feature = "native-menu")))]
+        let strip = true;
+        let surface = softbuffer::Context::new(window.clone())
+            .and_then(|ctx| softbuffer::Surface::new(&ctx, window.clone()))
+            .map_err(|e| format!("softbuffer: {e}"))?;
+        let mut pane = Pane {
+            seq,
+            #[cfg(all(windows, feature = "native-menu"))]
+            menu,
+            #[cfg(windows)]
+            adapter: Some(adapter),
+            surface,
+            strip_px: None,
+            strip_rgba: Vec::new(),
+            window,
+            area: None,
+            strip,
+            focused: false,
+            cursor: Point(0., 0.),
+            mouse_down: false,
+            mods: ModifiersState::empty(),
+            touches: Vec::new(),
+            paints: 0,
+        };
+        let size = pane.area_size();
+        let area = DrawingArea::new(size, pane.scale(), self.book.clone())
+            .map_err(|e| format!("drawing area: {e}"))?;
+        pane.area = Some(area);
+        pane.window.set_visible(true);
+        self.panes.push(pane);
+        let i = self.panes.len() - 1;
+        // The window may have come up at another size or scale.
+        self.sync_geometry(i);
+        self.paint(i)?;
+        self.open_us.push(began.elapsed().as_micros() as u64);
+        Ok(i)
+    }
+
+    /// Close window `i`: dispose its area, then drop the window.
+    fn close_window(&mut self, i: usize) -> Option<DisposeReport> {
+        let mut pane = self.panes.remove(i);
+        let report = pane.area.take().map(DrawingArea::dispose);
+        drop(pane);
+        report
+    }
+
+    /// Bring the area's size and scale in line with the window.
+    fn sync_geometry(&mut self, i: usize) {
+        let pane = &mut self.panes[i];
+        let scale = pane.scale();
+        let (w, h) = pane.area_size();
+        let area = pane.area_mut();
+        if area.scale() != scale {
+            area.set_scale(scale);
+        }
+        if area.size() != (w, h) {
+            if let Err(e) = area.resize(w, h) {
+                eprintln!("stavro-graphics-demo: resize: {e}");
+            }
+        }
+        pane.window.request_redraw();
+    }
+
+    /// Run a File command for window `i`.
+    fn window_command(&mut self, el: &ActiveEventLoop, i: usize, c: WindowCommand) {
+        match c {
+            WindowCommand::NewWindow => {
+                if let Err(e) = self.open_window(el) {
+                    eprintln!("stavro-graphics-demo: new window: {e}");
+                }
+            }
+            WindowCommand::CloseWindow => {
+                self.close_window(i);
+                if self.panes.is_empty() {
+                    el.exit();
+                }
+            }
+            WindowCommand::ExportPdf => {
+                if let Some(path) = self.export_path(i) {
+                    match stavro_graphics_demo::export::export_pdf(&path) {
+                        Ok(_) => println!("{}", path.display()),
+                        Err(e) => eprintln!("stavro-graphics-demo: export: {e}"),
+                    }
+                }
+            }
+            WindowCommand::Exit => {
+                while !self.panes.is_empty() {
+                    self.close_window(self.panes.len() - 1);
+                }
+                el.exit();
+            }
+        }
+    }
+
+    /// Where Export PDF writes: the system save dialog on Windows.
+    fn export_path(&self, i: usize) -> Option<PathBuf> {
+        #[cfg(windows)]
+        {
+            rfd::FileDialog::new()
+                .set_parent(&*self.panes[i].window)
+                .set_title("Export PDF")
+                .add_filter("PDF", &["pdf"])
+                .set_file_name(EXPORT_NAME)
+                .save_file()
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = i;
+            Some(std::env::temp_dir().join(EXPORT_NAME))
+        }
+    }
+
+    /// Run a menu row (bar, context menu, smoke) for window `i`.
+    fn run_item(&mut self, el: &ActiveEventLoop, i: usize, item: Item) {
+        match item {
+            Item::Window(w) => self.window_command(el, i, w.command),
+            Item::Catalog(c) => {
+                let now = self.now();
+                run_catalog(self.panes[i].area_mut(), c, now);
+                self.after(i);
+            }
+        }
+    }
+
+    /// A key press in window `i`.
+    fn key(&mut self, el: &ActiveEventLoop, i: usize, key: &str, named: bool, repeat: bool) {
+        let now = self.now();
+        let pane = &mut self.panes[i];
+        let m = pane.modifiers();
+        let focused = pane.focused;
+        match route_key(pane.area_mut(), focused, key, named, repeat, m, now) {
+            KeyOutcome::Window(c) => self.window_command(el, i, c),
+            KeyOutcome::Area(_) => self.after(i),
+            KeyOutcome::Unfocused => {}
+        }
+    }
+
+    fn focus(&mut self, i: usize, focused: bool) {
+        let now = self.now();
+        let pane = &mut self.panes[i];
+        pane.focused = focused;
+        if !focused {
+            pane.mouse_down = false;
+            pane.touches.clear();
+        }
+        pane.area_mut().focus(focused, now);
+        self.after(i);
+    }
+
+    fn pointer(&mut self, i: usize, s: PointerSample) {
+        let now = self.now();
+        self.panes[i].area_mut().input(Event::Pointer(s), now);
+        self.after(i);
+    }
+
+    fn send(&mut self, i: usize, e: Event<'_>) {
+        let now = self.now();
+        self.panes[i].area_mut().input(e, now);
+        self.after(i);
+    }
+
+    /// A press on the drawn strip at `at` (strip units).
+    fn strip_press(&mut self, i: usize, at: Point) {
+        let hit = self
+            .toolbar
+            .items()
+            .find(|(r, _)| r.contains(at))
+            .and_then(|(_, item)| strip_command(item));
+        if let Some(c) = hit {
+            let now = self.now();
+            self.panes[i].area_mut().command(c, now);
+            self.after(i);
+        }
+    }
+
+    /// After anything that may change the area: schedule a paint and bring
+    /// the native menus' check marks up to date.
+    fn after(&mut self, i: usize) {
+        let Some(pane) = self.panes.get_mut(i) else {
+            return;
+        };
+        pane.schedule();
+        #[cfg(all(windows, feature = "native-menu"))]
+        if let (Some(m), Some(a)) = (&pane.menu, &pane.area) {
+            m.sync(a);
+        }
+    }
+
+    /// The strip's buttons for the accessibility tree.
+    fn strip_buttons(&self, area: &DrawingArea) -> Vec<access::StripButton> {
+        self.toolbar
+            .items()
+            .filter_map(|(r, item)| {
+                let c = strip_command(item)?;
+                let info = c.info()?;
+                let s = area.command_state(c);
+                Some(access::StripButton {
+                    label: info.label.to_owned(),
+                    bounds: r,
+                    enabled: s.enabled,
+                    toggled: (info.kind != stavro_graphics_demo::commands::Kind::Action)
+                        .then_some(s.checked),
+                })
+            })
+            .collect()
+    }
+
+    /// The window's accessibility tree now.
+    fn access_update(&self, i: usize) -> accesskit::TreeUpdate {
+        let pane = &self.panes[i];
+        let area = pane.area();
+        let strip = if pane.strip {
+            self.strip_buttons(area)
+        } else {
+            Vec::new()
+        };
+        let tree = area.access_tree();
+        access::tree(&access::Frame {
+            title: TITLE,
+            size: pane.client(),
+            scale: pane.scale(),
+            area_top: pane.top(),
+            strip: &strip,
+            area: &tree,
+            area_focused: pane.focused,
+        })
+    }
+
+    /// Push the tree to an active screen reader (no work when none is).
+    fn push_access(&mut self, i: usize) {
+        #[cfg(windows)]
+        if let Some(mut adapter) = self.panes[i].adapter.take() {
+            adapter.update_if_active(|| self.access_update(i));
+            self.panes[i].adapter = Some(adapter);
+        }
+        #[cfg(not(windows))]
+        let _ = i;
+    }
+
+    /// An assistive technology's action on node `target` of window `i`.
+    fn access_action(&mut self, i: usize, target: accesskit::NodeId, action: accesskit::Action) {
+        use stavro_graphics::access::AccessAction;
+        match access::target(target) {
+            access::Target::Window => {
+                if action == accesskit::Action::Focus {
+                    self.panes[i].window.focus_window();
+                }
+            }
+            access::Target::Strip(n) => {
+                if action == accesskit::Action::Click {
+                    let c = self
+                        .toolbar
+                        .items()
+                        .nth(n)
+                        .and_then(|(_, item)| strip_command(item));
+                    if let Some(c) = c {
+                        let now = self.now();
+                        self.panes[i].area_mut().command(c, now);
+                    }
+                }
+            }
+            access::Target::Area(id) => {
+                let a = match action {
+                    accesskit::Action::Click => AccessAction::Click,
+                    accesskit::Action::Focus => AccessAction::Focus,
+                    accesskit::Action::Increment => AccessAction::Increment,
+                    accesskit::Action::Decrement => AccessAction::Decrement,
+                    accesskit::Action::ScrollIntoView => AccessAction::ScrollIntoView,
+                    _ => return,
+                };
+                let now = self.now();
+                self.panes[i].area_mut().access_action(id, a, now);
+            }
+        }
+        self.after(i);
+        self.push_access(i);
+    }
+
+    /// Draw window `i` (strip and area) and present it.
+    fn paint(&mut self, i: usize) -> Result<(), String> {
+        let began = Instant::now();
+        let book = &self.book;
+        let toolbar = &self.toolbar;
+        let pane = &mut self.panes[i];
+        let size = pane.window.inner_size();
+        let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
+            return Ok(());
+        };
+        let scale = pane.scale();
+        let (w, h) = (w.get(), h.get());
+        let top_px = ((pane.top() * scale).round() as u32).min(h);
+        if pane.strip && top_px > 0 {
+            if pane
+                .strip_px
+                .as_ref()
+                .is_none_or(|s| (s.width(), s.height()) != (w, top_px))
+            {
+                pane.strip_px = RasterSurface::new(w, top_px, scale);
+            }
+            if let (Some(s), Some(area)) = (pane.strip_px.as_mut(), pane.area.as_ref()) {
+                s.clear(BACKDROP);
+                {
+                    let mut p = s.painter(book);
+                    toolbar.render(&mut p, f64::from(w) / scale, area.chart().ink());
+                }
+                s.take_errors();
+                s.read_rgba_into(&mut pane.strip_rgba);
+            }
+        }
+        let Pane {
+            surface,
+            area,
+            strip_rgba,
+            strip,
+            ..
+        } = pane;
+        let frame = area.as_mut().expect("live pane").render_rgba()?;
+        surface
+            .resize(NonZeroU32::new(w).unwrap(), NonZeroU32::new(h).unwrap())
+            .map_err(|e| format!("softbuffer resize: {e}"))?;
+        let mut buf = surface
+            .buffer_mut()
+            .map_err(|e| format!("softbuffer buffer: {e}"))?;
+        let [br, bg, bb, _] = BACKDROP;
+        buf.fill((u32::from(br) << 16) | (u32::from(bg) << 8) | u32::from(bb));
+        let pack =
+            |px: &[u8; 4]| (u32::from(px[0]) << 16) | (u32::from(px[1]) << 8) | u32::from(px[2]);
+        let (wu, hu) = (w as usize, h as usize);
+        if *strip && strip_rgba.len() >= wu * top_px as usize * 4 {
+            for y in 0..top_px as usize {
+                let src = &strip_rgba[y * wu * 4..(y + 1) * wu * 4];
+                for (d, s) in buf[y * wu..(y + 1) * wu]
+                    .iter_mut()
+                    .zip(src.as_chunks::<4>().0)
+                {
+                    *d = pack(s);
+                }
+            }
+        }
+        let (fw, fh) = (frame.width as usize, frame.height as usize);
+        let top = top_px as usize;
+        let cols = fw.min(wu);
+        for y in 0..fh.min(hu.saturating_sub(top)) {
+            let src = &frame.data[y * fw * 4..y * fw * 4 + cols * 4];
+            let row = (y + top) * wu;
+            for (d, s) in buf[row..row + cols].iter_mut().zip(src.as_chunks::<4>().0) {
+                *d = pack(s);
+            }
+        }
+        buf.present().map_err(|e| format!("present: {e}"))?;
+        pane.paints += 1;
+        self.paint_us.push(began.elapsed().as_micros() as u64);
+        self.push_access(i);
+        Ok(())
+    }
+
+    fn handle_user(&mut self, el: &ActiveEventLoop, event: UserEvent) {
+        let _ = el;
+        match event {
+            #[cfg(windows)]
+            UserEvent::Access(e) => {
+                let Some(i) = self.find(e.window_id) else {
+                    return;
+                };
+                match e.window_event {
+                    accesskit_winit::WindowEvent::InitialTreeRequested => self.push_access(i),
+                    accesskit_winit::WindowEvent::ActionRequested(r) => {
+                        self.access_action(i, r.target_node, r.action)
+                    }
+                    accesskit_winit::WindowEvent::AccessibilityDeactivated => {}
+                }
+            }
+            #[cfg(all(windows, feature = "native-menu"))]
+            UserEvent::Menu(e) => {
+                let Some((item, seq)) = menu::parse(&e.id) else {
+                    return;
+                };
+                if let Some(i) = self.find_seq(seq) {
+                    self.run_item(el, i, item);
+                }
+            }
+        }
+    }
+}
+
+impl ApplicationHandler<UserEvent> for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.started {
+            return;
+        }
+        self.started = true;
+        if let Err(e) = self.open_window(el) {
+            self.fail(e);
+            return el.exit();
+        }
+        if self.smoke.is_some() {
+            smoke::script(self, el);
+        }
+    }
+
+    fn user_event(&mut self, el: &ActiveEventLoop, event: UserEvent) {
+        self.handle_user(el, event);
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let Some(i) = self.find(id) else { return };
+        #[cfg(windows)]
+        {
+            let pane = &mut self.panes[i];
+            if let Some(a) = pane.adapter.as_mut() {
+                a.process_event(&pane.window, &event);
+            }
+        }
+        match event {
+            WindowEvent::CloseRequested => {
+                self.close_window(i);
+                if self.panes.is_empty() {
+                    el.exit();
+                }
+            }
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                self.sync_geometry(i);
+                self.push_access(i);
+            }
+            WindowEvent::RedrawRequested => {
+                let now = self.now();
+                let area = self.panes[i].area_mut();
+                if area.wants_frame() {
+                    area.frame(now);
+                }
+                area.take_redraw();
+                if let Err(e) = self.paint(i) {
+                    eprintln!("stavro-graphics-demo: paint: {e}");
+                }
+                if self.panes[i].area().wants_frame() {
+                    self.panes[i].window.request_redraw();
+                }
+            }
+            WindowEvent::Focused(f) => self.focus(i, f),
+            WindowEvent::ModifiersChanged(m) => self.panes[i].mods = m.state(),
+            WindowEvent::KeyboardInput { event, .. } => {
+                if event.state != ElementState::Pressed {
+                    return;
+                }
+                if let Some((key, named)) = key_name(&event.logical_key) {
+                    self.key(el, i, &key, named, event.repeat);
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let pane = &mut self.panes[i];
+                pane.cursor = pane.logical(position);
+                if pane.mouse_down {
+                    let at = pane.area_point(pane.cursor);
+                    let m = pane.modifiers();
+                    self.pointer(i, mouse(PointerPhase::Move, at).with_modifiers(m));
+                }
+            }
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } => {
+                let pane = &mut self.panes[i];
+                let m = pane.modifiers();
+                let at = pane.area_point(pane.cursor);
+                match state {
+                    // Windows also reports touch and pen contacts as mouse
+                    // presses; while a contact is down the mouse is ignored.
+                    ElementState::Pressed if !pane.touches.is_empty() => {}
+                    ElementState::Pressed if pane.strip && pane.cursor.1 < toolbar::HEIGHT => {
+                        let c = pane.cursor;
+                        self.strip_press(i, c);
+                    }
+                    ElementState::Pressed => {
+                        pane.mouse_down = true;
+                        self.pointer(i, mouse(PointerPhase::Down, at).with_modifiers(m));
+                    }
+                    ElementState::Released => {
+                        if std::mem::take(&mut pane.mouse_down) {
+                            self.pointer(i, mouse(PointerPhase::Up, at).with_modifiers(m));
+                        }
+                    }
+                }
+            }
+            #[cfg(all(windows, feature = "native-menu"))]
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Right,
+                ..
+            } => {
+                if let (Some(m), Some(a)) = (&self.panes[i].menu, &self.panes[i].area) {
+                    m.sync(a);
+                    m.popup();
+                }
+            }
+            WindowEvent::Touch(t) => {
+                let pane = &mut self.panes[i];
+                let id = t.id + 1;
+                let at = pane.area_point(pane.logical(t.location));
+                let phase = match t.phase {
+                    TouchPhase::Started => PointerPhase::Down,
+                    TouchPhase::Moved => PointerPhase::Move,
+                    TouchPhase::Ended => PointerPhase::Up,
+                    TouchPhase::Cancelled => PointerPhase::Cancel,
+                };
+                let pressure = t.force.map(|f| match f {
+                    Force::Normalized(p) => p,
+                    f @ Force::Calibrated { .. } => f.normalized(),
+                });
+                if phase == PointerPhase::Down {
+                    // A press that reports a force on Windows is Windows Ink.
+                    let kind = if cfg!(windows) && pressure.is_some() {
+                        PointerKind::Pen
+                    } else {
+                        PointerKind::Touch
+                    };
+                    pane.touches.retain(|(i, _)| *i != id);
+                    pane.touches.push((id, kind));
+                }
+                let kind = pane
+                    .touches
+                    .iter()
+                    .find(|(i, _)| *i == id)
+                    .map_or(PointerKind::Touch, |(_, k)| *k);
+                if matches!(phase, PointerPhase::Up | PointerPhase::Cancel) {
+                    pane.touches.retain(|(i, _)| *i != id);
+                }
+                let mut s = PointerSample::new(PointerId(id), kind, phase, at);
+                s.pressure = pressure;
+                self.pointer(i, s);
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let pane = &self.panes[i];
+                let cursor = pane.area_point(pane.cursor);
+                let scale = pane.scale();
+                let (ctrl, shift) = (pane.mods.control_key(), pane.mods.shift_key());
+                let step = stavro_graphics_demo::interact::SCROLL_STEP;
+                match delta {
+                    MouseScrollDelta::LineDelta(x, y) if !ctrl => {
+                        let (x, y) = if shift && x == 0. { (y, 0.) } else { (x, y) };
+                        self.send(
+                            i,
+                            Event::Scroll {
+                                delta: Point(-f64::from(x) * step, -f64::from(y) * step),
+                            },
+                        );
+                    }
+                    MouseScrollDelta::PixelDelta(p) if !ctrl => self.send(
+                        i,
+                        Event::Pan {
+                            delta: Point(p.x / scale, p.y / scale),
+                        },
+                    ),
+                    MouseScrollDelta::LineDelta(_, y) => self.send(
+                        i,
+                        Event::Zoom {
+                            anchor: cursor,
+                            factor: WHEEL_ZOOM_STEP.powf(f64::from(y)),
+                        },
+                    ),
+                    MouseScrollDelta::PixelDelta(p) => self.send(
+                        i,
+                        Event::Zoom {
+                            anchor: cursor,
+                            factor: WHEEL_ZOOM_STEP.powf(p.y / scale / WHEEL_PAN_LINE),
+                        },
+                    ),
+                }
+            }
+            WindowEvent::PinchGesture { delta, .. } => {
+                let pane = &self.panes[i];
+                let anchor = pane.area_point(pane.cursor);
+                self.send(
+                    i,
+                    Event::Zoom {
+                        anchor,
+                        factor: 1. + delta,
+                    },
+                );
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if self.smoke.is_some() {
+            smoke::about_to_wait(self, el);
+        } else if !self.panes.is_empty() {
+            el.set_control_flow(ControlFlow::Wait);
+        }
+    }
+}
+
+fn mouse(phase: PointerPhase, at: Point) -> PointerSample {
+    PointerSample::new(PointerId(0), PointerKind::Mouse, phase, at)
+}

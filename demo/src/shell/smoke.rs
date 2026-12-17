@@ -1,0 +1,860 @@
+//! `--shell-smoke [dir]`: the shell's own acceptance run (M11). It drives
+//! the real windows through the same handlers the OS events and the menus
+//! use, measures against docs/M11-BUDGETS.md, prints the report and writes
+//! it to `dir` as `m11-windows.json` (`m11-winit-<os>.json` elsewhere).
+//!
+//! What it cannot do from inside the process is noted in the report: real
+//! keystrokes, the native menus and UI Automation are driven from outside
+//! by `scripts/windows-uia.ps1`.
+
+use super::commands::{self, Item, WindowCommand, FILE};
+use super::{route_key, run_catalog, App, KeyOutcome};
+use serde_json::{json, Value};
+use stavro_graphics::access::{AccessAction, AccessRole};
+use stavro_graphics::recording::{self, Op};
+use stavro_graphics::{
+    Modifiers, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect, View,
+};
+use stavro_graphics_demo::area::{self, DrawingArea, LiveCounts};
+use stavro_graphics_demo::commands::{Command, Kind, ALTERNATE_SHORTCUTS, CATALOG};
+use stavro_graphics_demo::host::Session;
+use stavro_graphics_demo::ink::{Tool, PALETTE};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+use winit::event_loop::{ActiveEventLoop, ControlFlow};
+use winit::keyboard::ModifiersState;
+
+const IDLE: Duration = Duration::from_secs(2);
+const WARM_UP: usize = 5;
+const MEASURED: usize = 50;
+const SETTLE: Duration = Duration::from_secs(3);
+
+// docs/M11-BUDGETS.md, Windows row (Linux has the same numbers).
+const COLD_MS: f64 = 500.;
+const WARM_MEDIAN_MS: f64 = 150.;
+const WARM_P95_MS: f64 = 250.;
+const DISPOSE_MEDIAN_MS: f64 = 20.;
+const DISPOSE_P95_MS: f64 = 50.;
+const GROWTH_MB: f64 = 8.;
+const FRAME_MS: [f64; 3] = [25., 50., 100.];
+const LATENCY_FIRST_MS: f64 = 100.;
+const LATENCY_STEADY_MS: f64 = 33.;
+
+pub(crate) struct Smoke {
+    dir: Option<PathBuf>,
+    checks: Vec<Value>,
+    report: serde_json::Map<String, Value>,
+    idle: Option<(std::time::Instant, u64, u64)>,
+    /// Input to presented frame, microseconds, first gesture sample first.
+    latency_us: Vec<u64>,
+}
+
+impl Smoke {
+    pub fn new(dir: Option<PathBuf>) -> Self {
+        Self {
+            dir,
+            checks: Vec::new(),
+            report: serde_json::Map::new(),
+            idle: None,
+            latency_us: Vec::new(),
+        }
+    }
+}
+
+fn check(app: &mut App, name: &str, pass: bool, detail: impl Into<Value>) {
+    if !pass {
+        eprintln!("shell smoke: FAIL {name}");
+    }
+    let s = app.smoke.as_mut().expect("smoke run");
+    s.checks
+        .push(json!({"name": name, "pass": pass, "detail": detail.into()}));
+}
+
+fn put(app: &mut App, key: &str, v: Value) {
+    app.smoke
+        .as_mut()
+        .expect("smoke run")
+        .report
+        .insert(key.into(), v);
+}
+
+fn ms(us: u64) -> f64 {
+    us as f64 / 1000.
+}
+
+/// Sorted percentile (nearest rank) in milliseconds.
+fn pct(sorted: &[u64], p: f64) -> f64 {
+    if sorted.is_empty() {
+        return f64::NAN;
+    }
+    let i = ((sorted.len() as f64 * p).ceil() as usize).clamp(1, sorted.len()) - 1;
+    ms(sorted[i])
+}
+
+fn sorted(v: &[u64]) -> Vec<u64> {
+    let mut v = v.to_vec();
+    v.sort_unstable();
+    v
+}
+
+fn rss_mb() -> Option<f64> {
+    memory_stats::memory_stats().map(|m| m.physical_mem as f64 / 1_048_576.)
+}
+
+/// The area's draw ops, offscreen images flattened to the ops they hold.
+fn ops(area: &mut DrawingArea) -> Result<Vec<Op>, String> {
+    let mut surface = recording::Surface::default();
+    let mut off = recording::Offscreen::default();
+    {
+        let mut p = surface.painter();
+        area.render_with(&mut p, &mut off)?;
+    }
+    Ok(recording::flatten(&surface.ops))
+}
+
+/// Ops equal, with a decoded image (each area decodes the bundled photos
+/// itself, so its handle differs) compared by size and scale.
+fn same(a: &[Op], b: &[Op]) -> bool {
+    // Bundled photos get a fresh image id in every area (an image op, a mesh
+    // or a layer mask), so compare ops with ids blanked; sizes and scales stay.
+    fn key(op: &Op) -> String {
+        let s = format!("{op:?}");
+        let mut out = String::with_capacity(s.len());
+        let mut rest = s.as_str();
+        while let Some(i) = rest.find("Image(") {
+            out.push_str(&rest[..i + 6]);
+            rest = &rest[i + 6..];
+            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+            if digits > 0 && rest[digits..].starts_with(' ') {
+                out.push('#');
+                rest = &rest[digits..];
+            }
+        }
+        out.push_str(rest);
+        out
+    }
+    let differ = a
+        .iter()
+        .zip(b)
+        .position(|(x, y)| x != y && key(x) != key(y));
+    let ok = a.len() == b.len() && differ.is_none();
+    if !ok && std::env::var_os("SHELL_SMOKE_DEBUG").is_some() {
+        eprintln!(
+            "ops differ: {} vs {}; {:?}",
+            a.len(),
+            b.len(),
+            differ.map(|i| (i, &a[i], &b[i]))
+        );
+    }
+    ok
+}
+
+/// Run an area's animation out on its own clock from `t`.
+fn settle_at(area: &mut DrawingArea, mut t: Duration) -> Duration {
+    for _ in 0..1000 {
+        if !area.wants_frame() {
+            break;
+        }
+        t += Duration::from_millis(16);
+        area.frame(t);
+    }
+    area.take_redraw();
+    t
+}
+
+/// Run window `i`'s animation out in real time, painting each frame.
+fn settle(app: &mut App, i: usize) {
+    let until = Instant::now() + SETTLE;
+    while app.panes[i].area().wants_frame() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(16));
+        let now = app.now();
+        app.panes[i].area_mut().frame(now);
+        let _ = app.paint(i);
+    }
+    app.panes[i].area_mut().take_redraw();
+}
+
+fn shortcut_mods(m: Modifiers) -> ModifiersState {
+    let mut s = ModifiersState::empty();
+    s.set(ModifiersState::CONTROL, m.command);
+    s.set(ModifiersState::ALT, m.alt);
+    s.set(ModifiersState::SHIFT, m.shift);
+    s
+}
+
+fn is_named(key: &str) -> bool {
+    key.chars().count() > 1
+}
+
+/// The scripted run, from `resumed` after the first window is up.
+pub(crate) fn script(app: &mut App, el: &ActiveEventLoop) {
+    let cold = app.open_us.first().copied().map(ms);
+    put(app, "cold_create_ms", json!(cold));
+    check(
+        app,
+        "lifecycle: create to first frame, cold",
+        cold.is_some_and(|c| c <= COLD_MS),
+        json!({"ms": cold, "budget_ms": COLD_MS}),
+    );
+    type Step = fn(&mut App, &ActiveEventLoop) -> Result<(), String>;
+    let steps: [(&str, Step); 9] = [
+        ("commands", commands_vs_shortcuts),
+        ("menu rows", menu_rows),
+        ("focus", focus_routing),
+        ("ink", ink_with_commands),
+        ("display", display_change),
+        ("parity", parity),
+        ("access", accessibility),
+        ("windows", window_shortcuts),
+        ("lifecycle", lifecycle),
+    ];
+    for (name, step) in steps {
+        if let Err(e) = step(app, el) {
+            check(app, &format!("{name}: ran"), false, e);
+        }
+        if app.panes.is_empty() {
+            break;
+        }
+    }
+    // Come to rest, then two idle seconds.
+    if !app.panes.is_empty() {
+        settle(app, 0);
+        let _ = app.paint(0);
+    }
+    let requested: u64 = app
+        .panes
+        .iter()
+        .map(|p| p.area().stats().frames_requested)
+        .sum();
+    let paints: u64 = app.panes.iter().map(|p| p.paints).sum();
+    let until = Instant::now() + IDLE;
+    app.smoke.as_mut().expect("smoke").idle = Some((until, requested, paints));
+    el.set_control_flow(ControlFlow::WaitUntil(until));
+}
+
+pub(crate) fn about_to_wait(app: &mut App, el: &ActiveEventLoop) {
+    let Some((until, requested, paints)) = app.smoke.as_ref().and_then(|s| s.idle) else {
+        return el.exit();
+    };
+    if Instant::now() < until {
+        return el.set_control_flow(ControlFlow::WaitUntil(until));
+    }
+    let now_requested: u64 = app
+        .panes
+        .iter()
+        .map(|p| p.area().stats().frames_requested)
+        .sum();
+    let now_paints: u64 = app.panes.iter().map(|p| p.paints).sum();
+    let idle = now_requested - requested;
+    check(
+        app,
+        "idle: frames requested in 2 s at rest",
+        idle == 0,
+        json!({"frames_requested": idle, "os_repaints": now_paints - paints, "budget": 0}),
+    );
+    finish(app);
+    el.exit();
+}
+
+fn finish(app: &mut App) {
+    // Frame time over every paint of the run.
+    let frames = sorted(&app.paint_us);
+    let f = [pct(&frames, 0.5), pct(&frames, 0.95), pct(&frames, 0.99)];
+    check(
+        app,
+        "frame time median / p95 / p99",
+        !frames.is_empty() && f.iter().zip(FRAME_MS).all(|(v, b)| *v <= b),
+        json!({"frames": frames.len(), "ms": f, "max_ms": frames.last().copied().map(ms), "budget_ms": FRAME_MS}),
+    );
+    let lat = app.smoke.as_ref().expect("smoke").latency_us.clone();
+    let first = lat.first().copied().map(ms);
+    let steady = pct(&sorted(lat.get(1..).unwrap_or_default()), 0.5);
+    check(
+        app,
+        "input latency first / steady",
+        first.is_some_and(|f| f <= LATENCY_FIRST_MS) && steady <= LATENCY_STEADY_MS,
+        json!({"samples": lat.len(), "first_ms": first, "steady_median_ms": steady,
+               "budget_ms": [LATENCY_FIRST_MS, LATENCY_STEADY_MS]}),
+    );
+    put(app, "memory_mb", json!(rss_mb()));
+    let s = app.smoke.take().expect("smoke");
+    let pass = s.checks.iter().all(|c| c["pass"] == true);
+    let mut report = s.report;
+    report.insert("pass".into(), json!(pass));
+    report.insert("checks".into(), Value::Array(s.checks));
+    report.insert(
+        "host".into(),
+        json!(if cfg!(windows) {
+            "winit + softbuffer + AccessKit (UI Automation)"
+        } else {
+            "winit + softbuffer"
+        }),
+    );
+    report.insert("os".into(), json!(std::env::consts::OS));
+    report.insert(
+        "native_menu".into(),
+        json!(cfg!(all(windows, feature = "native-menu"))),
+    );
+    report.insert(
+        "not_covered_here".into(),
+        json!([
+            "real keystrokes and the UI Automation tree (scripts/windows-uia.ps1)",
+            "a physical pen and a real monitor DPI change (hands-on)"
+        ]),
+    );
+    let text = serde_json::to_string_pretty(&Value::Object(report)).unwrap_or_default();
+    println!("{text}");
+    if let Some(dir) = s.dir {
+        let name = if cfg!(windows) {
+            "m11-windows.json".to_owned()
+        } else {
+            format!("m11-winit-{}.json", std::env::consts::OS)
+        };
+        if let Err(e) = stavro_graphics_demo::export::write_file(
+            &dir.join(name),
+            format!("{text}\n").as_bytes(),
+        ) {
+            app.fail(e);
+        }
+    }
+    if !pass {
+        eprintln!("stavro-graphics-demo: shell smoke: a budget or check failed");
+        app.exit_code = 1;
+    }
+}
+
+fn fresh(app: &App, size: (f64, f64), scale: f64) -> Result<DrawingArea, String> {
+    DrawingArea::new(size, scale, app.book.clone()).map_err(|e| format!("area: {e}"))
+}
+
+/// Every catalog shortcut (and alternate) against its command, through the
+/// shell's key path and its menu path, on fresh areas.
+fn commands_vs_shortcuts(app: &mut App, _: &ActiveEventLoop) -> Result<(), String> {
+    let size = app.panes[0].area().size();
+    let t = Duration::from_secs(1);
+    let mut rows = Vec::new();
+    let mut all = true;
+    let pairs = CATALOG
+        .iter()
+        .filter_map(|c| c.shortcut.map(|s| (s, c)))
+        .chain(
+            ALTERNATE_SHORTCUTS
+                .iter()
+                .filter_map(|(s, id)| CATALOG.iter().find(|c| c.id == *id).map(|c| (*s, c))),
+        );
+    for (shortcut, info) in pairs {
+        let mut by_menu = fresh(app, size, 1.)?;
+        let mut by_key = fresh(app, size, 1.)?;
+        // Give undo something to undo: one command first on both.
+        for a in [&mut by_menu, &mut by_key] {
+            a.focus(true, t);
+            a.command(Command::Tool(Tool::Pen), t);
+        }
+        run_catalog(&mut by_menu, info, t);
+        let named = is_named(shortcut.key);
+        let outcome = route_key(
+            &mut by_key,
+            true,
+            shortcut.key,
+            named,
+            false,
+            shortcut.modifiers,
+            t,
+        );
+        let ta = settle_at(&mut by_menu, t);
+        settle_at(&mut by_key, t);
+        let _ = ta;
+        let same_state = by_menu.controls() == by_key.controls();
+        let same_ops = same(&ops(&mut by_menu)?, &ops(&mut by_key)?);
+        let reached = matches!(outcome, KeyOutcome::Area(_));
+        let ok = same_state && same_ops && reached;
+        all &= ok;
+        if !ok {
+            rows.push(
+                json!({"id": info.id, "key": shortcut.key, "same_state": same_state,
+                             "same_ops": same_ops, "reached_area": reached}),
+            );
+        }
+    }
+    check(
+        app,
+        "commands: every shortcut equals its menu command (state and ops)",
+        all,
+        json!({"failures": rows}),
+    );
+    Ok(())
+}
+
+/// Every menu row through the shell's menu handler on window 0: it runs,
+/// and a radio row is checked afterwards.
+fn menu_rows(app: &mut App, el: &ActiveEventLoop) -> Result<(), String> {
+    let mut bad = Vec::new();
+    let mut ran = 0;
+    for item in commands::all_items() {
+        let Item::Catalog(c) = item else { continue };
+        let (enabled, _) = item.state(app.panes[0].area());
+        if !enabled {
+            continue;
+        }
+        app.run_item(el, 0, item);
+        ran += 1;
+        settle(app, 0);
+        let (_, checked) = item.state(app.panes[0].area());
+        if c.kind == Kind::Radio && !checked {
+            bad.push(c.id);
+        }
+    }
+    // Back to the chart at rest, select tool, actual size.
+    for id in [
+        "navigate.chart",
+        "view.zoom-actual",
+        "pen.select",
+        "edit.clear",
+    ] {
+        if let Some(item) = commands::find(id) {
+            if item.state(app.panes[0].area()).0 {
+                app.run_item(el, 0, item);
+            }
+        }
+    }
+    // Check rows (eased, smoothing, print preview) end where they began.
+    for c in CATALOG.iter().filter(|c| c.kind == Kind::Check) {
+        if app.panes[0].area().command_state(c.command).checked {
+            app.run_item(el, 0, Item::Catalog(c));
+        }
+    }
+    settle(app, 0);
+    check(
+        app,
+        "menus: every enabled row runs through the menu handler; radio rows checked after",
+        bad.is_empty() && ran > 0,
+        json!({"ran": ran, "rows": commands::all_items().count(), "radio_not_checked": bad}),
+    );
+    Ok(())
+}
+
+fn press(app: &mut App, el: &ActiveEventLoop, i: usize, key: &str, m: Modifiers) {
+    app.panes[i].mods = shortcut_mods(m);
+    app.key(el, i, key, is_named(key), false);
+    // Ctrl+W may have closed the window.
+    if let Some(p) = app.panes.get_mut(i) {
+        p.mods = ModifiersState::empty();
+    }
+}
+
+/// Keys reach the area only while its window has focus; focus loss cancels
+/// an open stroke.
+fn focus_routing(app: &mut App, el: &ActiveEventLoop) -> Result<(), String> {
+    app.focus(0, false);
+    let now = app.now();
+    app.panes[0]
+        .area_mut()
+        .command(Command::Tool(Tool::Select), now);
+    press(app, el, 0, "p", Modifiers::NONE);
+    let unfocused_tool = app.panes[0].area().controls().tool;
+    let unfocused_has = app.panes[0].area().controls().has_focus;
+    let windows = app.panes.len();
+    press(
+        app,
+        el,
+        0,
+        "n",
+        Modifiers {
+            command: true,
+            ..Modifiers::NONE
+        },
+    );
+    let no_window = app.panes.len() == windows;
+    app.focus(0, true);
+    press(app, el, 0, "p", Modifiers::NONE);
+    let focused_tool = app.panes[0].area().controls().tool;
+    let has = app.panes[0].area().controls().has_focus;
+    // A stroke open when focus goes is cancelled: no stroke is left.
+    let strokes = app.panes[0].area().chart().ink().strokes().len();
+    pen(app, 0, PointerPhase::Down, Point(200., 200.));
+    pen(app, 0, PointerPhase::Move, Point(240., 210.));
+    app.focus(0, false);
+    let after_blur = app.panes[0].area().chart().ink().strokes().len();
+    pen(app, 0, PointerPhase::Up, Point(240., 210.));
+    app.focus(0, true);
+    let ok = unfocused_tool == Tool::Select
+        && !unfocused_has
+        && no_window
+        && focused_tool == Tool::Pen
+        && has
+        && after_blur == strokes;
+    check(
+        app,
+        "focus: keys only while focused; blur cancels the open stroke",
+        ok,
+        json!({"unfocused_p_tool": format!("{unfocused_tool:?}"), "unfocused_ctrl_n_opened": !no_window,
+               "focused_p_tool": format!("{focused_tool:?}"), "has_focus": has,
+               "strokes_before": strokes, "strokes_after_blur": after_blur}),
+    );
+    Ok(())
+}
+
+/// A pen sample through the window's pointer path; paints and records the
+/// input-to-present latency.
+fn pen(app: &mut App, i: usize, phase: PointerPhase, at: Point) {
+    let began = Instant::now();
+    let mut s = PointerSample::new(PointerId(7), PointerKind::Pen, phase, at);
+    s.pressure = Some(0.5);
+    app.pointer(i, s);
+    app.panes[i].area_mut().take_redraw();
+    let _ = app.paint(i);
+    let us = began.elapsed().as_micros() as u64;
+    app.smoke.as_mut().expect("smoke").latency_us.push(us);
+}
+
+/// Strokes with the tool and colour switched by menu commands between them
+/// (and once mid-stroke).
+fn ink_with_commands(app: &mut App, el: &ActiveEventLoop) -> Result<(), String> {
+    let find = |id| commands::find(id).ok_or(format!("no row {id}"));
+    app.run_item(el, 0, find("edit.clear")?);
+    let before = app.panes[0].area().chart().ink().strokes().len();
+    app.run_item(el, 0, find("pen.pen")?);
+    app.run_item(el, 0, find("pen.color-red")?);
+    let y = 160.;
+    pen(app, 0, PointerPhase::Down, Point(60., y));
+    for k in 1..=20 {
+        pen(
+            app,
+            0,
+            PointerPhase::Move,
+            Point(60. + 12. * f64::from(k), y + f64::from(k % 5)),
+        );
+        if k == 10 {
+            app.run_item(el, 0, find("pen.color-blue")?);
+        }
+    }
+    pen(app, 0, PointerPhase::Up, Point(300., y));
+    let first = app.panes[0]
+        .area()
+        .chart()
+        .ink()
+        .strokes()
+        .last()
+        .map(|s| s.color);
+    pen(app, 0, PointerPhase::Down, Point(60., y + 40.));
+    for k in 1..=20 {
+        pen(
+            app,
+            0,
+            PointerPhase::Move,
+            Point(60. + 12. * f64::from(k), y + 40.),
+        );
+    }
+    pen(app, 0, PointerPhase::Up, Point(300., y + 40.));
+    let second = app.panes[0]
+        .area()
+        .chart()
+        .ink()
+        .strokes()
+        .last()
+        .map(|s| s.color);
+    app.run_item(el, 0, find("pen.highlighter")?);
+    let tool = app.panes[0].area().controls().tool;
+    let n = app.panes[0].area().chart().ink().strokes().len() - before;
+    app.run_item(el, 0, find("edit.undo")?);
+    let undone = app.panes[0].area().chart().ink().strokes().len() - before;
+    app.run_item(el, 0, find("edit.clear")?);
+    app.run_item(el, 0, find("pen.select")?);
+    let ok = n == 2
+        && first == Some(PALETTE[0])
+        && second == Some(PALETTE[1])
+        && tool == Tool::Highlighter
+        && undone == 1;
+    check(
+        app,
+        "ink: strokes while switching tool and colour through menu commands",
+        ok,
+        json!({"strokes": n, "first_color": first, "second_color": second,
+               "tool_after_menu": format!("{tool:?}"), "after_undo": undone}),
+    );
+    Ok(())
+}
+
+/// A scale change and a resize, and back, give the ops of a fresh area;
+/// the window's own handler follows a resize.
+fn display_change(app: &mut App, _: &ActiveEventLoop) -> Result<(), String> {
+    let size = app.panes[0].area().size();
+    let scale = app.panes[0].scale();
+    let t = Duration::from_secs(1);
+    let mut a = fresh(app, size, scale)?;
+    let base = ops(&mut a)?;
+    let mut rows = Vec::new();
+    for s in [1.25, 2.] {
+        a.set_scale(s);
+        a.render_rgba()?;
+        let mut f = fresh(app, size, s)?;
+        rows.push(json!({"scale": s, "same_as_fresh": same(&ops(&mut a)?, &ops(&mut f)?)}));
+    }
+    a.set_scale(scale);
+    let back = same(&ops(&mut a)?, &base);
+    let narrow = ((size.0 * 0.6).max(area::MIN_PAGE_WIDTH), size.1);
+    a.resize(narrow.0, narrow.1).map_err(|e| e.to_string())?;
+    settle_at(&mut a, t);
+    let mut f = fresh(app, narrow, scale)?;
+    let narrow_same = same(&ops(&mut a)?, &ops(&mut f)?);
+    let root_w = |a: &DrawingArea| a.access_tree().root().map(|r| r.bounds.2);
+    let rewrap = root_w(&a) != Some(size.0) || size.0 == narrow.0;
+    a.resize(size.0, size.1).map_err(|e| e.to_string())?;
+    settle_at(&mut a, t);
+    let wide_back = same(&ops(&mut a)?, &base);
+    drop(a);
+    // The real window: request a new size and let the handler follow.
+    let ok = rows.iter().all(|r| r["same_as_fresh"] == true)
+        && back
+        && narrow_same
+        && wide_back
+        && rewrap;
+    check(
+        app,
+        "display change: scale and resize and back equal a fresh area",
+        ok,
+        json!({"scales": rows, "scale_back": back, "resize_same_as_fresh": narrow_same,
+               "resize_back": wide_back, "access_root_follows_width": rewrap}),
+    );
+    // Through the window's resize handler: a smaller window re-wraps the
+    // pane's area to it.
+    let pane = &app.panes[0];
+    let _ = pane
+        .window
+        .request_inner_size(winit::dpi::LogicalSize::new(640., 520.));
+    app.sync_geometry(0);
+    let want = app.panes[0].area_size();
+    let got = app.panes[0].area().size();
+    check(
+        app,
+        "resize: the window handler gives the area the client size below the strip",
+        (want.0 - got.0).abs() < 1e-6 && (want.1 - got.1).abs() < 1e-6,
+        json!({"client_minus_strip": [want.0, want.1], "area": [got.0, got.1]}),
+    );
+    Ok(())
+}
+
+/// The area's ops equal the M0 chart path's at 100 % and 125 % zoom and
+/// scales 1, 1.25 and 2.
+fn parity(app: &mut App, _: &ActiveEventLoop) -> Result<(), String> {
+    let size = (1000., 700. - stavro_graphics_demo::toolbar::HEIGHT);
+    let mut rows = Vec::new();
+    let mut all = true;
+    for scale in [1., 1.25, 2.] {
+        for zoom in [false, true] {
+            let t = Duration::from_secs(1);
+            let mut a = fresh(app, size, scale)?;
+            let config = stavro_graphics_demo::chart::ChartConfig::bundled(
+                area::page_width(size.0),
+                area::LYRIC_SIZE,
+            );
+            let mut m0 = Session::new(&config, &app.book).map_err(|e| format!("chart: {e}"))?;
+            m0.set_text_measure(std::rc::Rc::new(app.book.clone()));
+            m0.set_view(Rect(0., 0., size.0, size.1));
+            if zoom {
+                a.command(Command::Zoom125, t);
+                m0.input(stavro_graphics::Event::Key("z"), t);
+            }
+            settle_at(&mut a, t);
+            let mut tm = t;
+            for _ in 0..1000 {
+                if !m0.wants_frame() {
+                    break;
+                }
+                tm += Duration::from_millis(16);
+                m0.frame(tm);
+            }
+            let ours = ops(&mut a)?;
+            let mut surface = recording::Surface::default();
+            let mut off = recording::Offscreen::default();
+            m0.refresh_caches(&mut off, scale)
+                .map_err(|e| format!("{e}"))?;
+            {
+                let mut p = surface.painter();
+                m0.chart().render(&mut p);
+            }
+            let theirs = recording::flatten(&surface.ops);
+            let same = same(&ours, &theirs);
+            all &= same;
+            rows.push(
+                json!({"scale": scale, "zoom_percent": if zoom {125} else {100},
+                             "ops": ours.len(), "identical": same}),
+            );
+        }
+    }
+    check(
+        app,
+        "embedding parity: area ops equal the M0 chart path",
+        all,
+        json!(rows),
+    );
+    Ok(())
+}
+
+/// The window's AccessKit tree: roles, a word clicked through the action
+/// path, bounds that follow zoom.
+fn accessibility(app: &mut App, el: &ActiveEventLoop) -> Result<(), String> {
+    let _ = el;
+    let tree = app.panes[0].area().access_tree();
+    let valid = tree.validate().is_ok();
+    let roles = |r: fn(&AccessRole) -> bool| tree.nodes.iter().filter(|n| r(&n.role)).count();
+    let documents = roles(|r| *r == AccessRole::Document);
+    let headings = roles(|r| matches!(r, AccessRole::Heading { .. }));
+    let words: Vec<_> = tree
+        .nodes
+        .iter()
+        .filter(|n| n.role == AccessRole::Button && n.actions.contains(AccessAction::Click))
+        .map(|n| (n.id, n.label.clone(), n.bounds))
+        .collect();
+    let update = app.access_update(0);
+    let ak_nodes = update.nodes.len();
+    let ak_has_window = update
+        .nodes
+        .iter()
+        .any(|(id, _)| *id == super::access::WINDOW);
+    let mut clicked = json!(null);
+    let mut selected = false;
+    let mut grows = false;
+    if let Some((id, label, before)) = words.first().cloned() {
+        app.access_action(0, super::access::area_node(id), accesskit::Action::Click);
+        selected = app.panes[0]
+            .area()
+            .access_tree()
+            .get(id)
+            .is_some_and(|n| n.selected);
+        let now = app.now();
+        app.panes[0].area_mut().command(Command::ZoomIn, now);
+        settle(app, 0);
+        let after = app.panes[0].area().access_tree().get(id).map(|n| n.bounds);
+        grows = after.is_some_and(|a| a.2 > before.2 * 1.01);
+        let now = app.now();
+        app.panes[0].area_mut().command(Command::ZoomActual, now);
+        app.panes[0].area_mut().key("Escape", Modifiers::NONE, now);
+        settle(app, 0);
+        clicked = json!({"word": label, "selected_after_click": selected,
+                         "width_before": before.2, "width_after_zoom_in": after.map(|a| a.2)});
+    }
+    let ok = valid
+        && documents >= 1
+        && headings >= 1
+        && !words.is_empty()
+        && selected
+        && grows
+        && ak_has_window;
+    check(
+        app,
+        "accessibility: roles, Click on a word selects it, bounds follow zoom",
+        ok,
+        json!({"valid": valid, "documents": documents, "headings": headings, "word_buttons": words.len(),
+               "accesskit_nodes": ak_nodes, "word": clicked}),
+    );
+    Ok(())
+}
+
+/// Ctrl+N opens a window and Ctrl+W in it closes it, through the key path.
+fn window_shortcuts(app: &mut App, el: &ActiveEventLoop) -> Result<(), String> {
+    let n = app.panes.len();
+    let ctrl = Modifiers {
+        command: true,
+        ..Modifiers::NONE
+    };
+    let new_key = FILE
+        .iter()
+        .find(|w| w.command == WindowCommand::NewWindow)
+        .and_then(|w| w.key)
+        .unwrap_or("n");
+    let close_key = FILE
+        .iter()
+        .find(|w| w.command == WindowCommand::CloseWindow)
+        .and_then(|w| w.key)
+        .unwrap_or("w");
+    press(app, el, 0, new_key, ctrl);
+    let opened = app.panes.len() == n + 1;
+    let mut closed = false;
+    if opened {
+        let i = app.panes.len() - 1;
+        app.focus(i, true);
+        press(app, el, i, close_key, ctrl);
+        closed = app.panes.len() == n;
+    }
+    check(
+        app,
+        "windows: Ctrl+N opens a window, Ctrl+W closes it",
+        opened && closed,
+        json!({"opened": opened, "closed": closed}),
+    );
+    Ok(())
+}
+
+/// 5 warm-up and 50 measured create/use/dispose cycles of a second window.
+fn lifecycle(app: &mut App, el: &ActiveEventLoop) -> Result<(), String> {
+    let baseline = area::live();
+    let mut warm_rss = None;
+    let mut open = Vec::new();
+    let mut dispose = Vec::new();
+    let mut leaks: Vec<Value> = Vec::new();
+    for cycle in 0..WARM_UP + MEASURED {
+        if cycle == WARM_UP {
+            warm_rss = rss_mb();
+        }
+        let before = app.open_us.len();
+        let i = app.open_window(el)?;
+        let created = app.open_us.get(before).copied();
+        // One click and one key, then the reply rendered.
+        app.focus(i, true);
+        let at = Point(120., 120.);
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            app.pointer(
+                i,
+                PointerSample::new(PointerId(0), PointerKind::Mouse, phase, at),
+            );
+        }
+        press(app, el, i, "p", Modifiers::NONE);
+        app.panes[i].area_mut().take_redraw();
+        app.paint(i)?;
+        let began = Instant::now();
+        let report = app.close_window(i);
+        let took = began.elapsed().as_micros() as u64;
+        let live: LiveCounts = area::live();
+        if live != baseline || report.is_none_or(|r| r.offscreen_left != 0) {
+            leaks.push(json!({"cycle": cycle, "live": format!("{live:?}")}));
+        }
+        if cycle >= WARM_UP {
+            open.extend(created);
+            dispose.push(took);
+        }
+    }
+    let end_rss = rss_mb();
+    let (o, d) = (sorted(&open), sorted(&dispose));
+    let warm = [pct(&o, 0.5), pct(&o, 0.95)];
+    check(
+        app,
+        "lifecycle: create to first frame, warm median / p95",
+        o.len() == MEASURED && warm[0] <= WARM_MEDIAN_MS && warm[1] <= WARM_P95_MS,
+        json!({"cycles": o.len(), "ms": warm, "max_ms": o.last().copied().map(ms), "budget_ms": [WARM_MEDIAN_MS, WARM_P95_MS]}),
+    );
+    let disp = [pct(&d, 0.5), pct(&d, 0.95)];
+    check(
+        app,
+        "lifecycle: dispose median / p95",
+        d.len() == MEASURED && disp[0] <= DISPOSE_MEDIAN_MS && disp[1] <= DISPOSE_P95_MS,
+        json!({"ms": disp, "max_ms": d.last().copied().map(ms), "budget_ms": [DISPOSE_MEDIAN_MS, DISPOSE_P95_MS]}),
+    );
+    check(
+        app,
+        "lifecycle: live resources back to baseline after every dispose",
+        leaks.is_empty(),
+        json!({"baseline": format!("{baseline:?}"), "after_loop": format!("{:?}", area::live()), "leaks": leaks}),
+    );
+    let growth = match (warm_rss, end_rss) {
+        (Some(a), Some(b)) => Some(b - a),
+        _ => None,
+    };
+    check(
+        app,
+        "lifecycle: memory growth over the measured cycles",
+        growth.is_some_and(|g| g <= GROWTH_MB),
+        json!({"mb": growth, "warm_up_rss_mb": warm_rss, "end_rss_mb": end_rss, "budget_mb": GROWTH_MB}),
+    );
+    Ok(())
+}

@@ -88,17 +88,15 @@ mod win {
         /// delivered through muda's receiver as usual).
         pub fn popup(&self, items: &dyn ContextMenu, at: Option<(i32, i32)>) -> bool {
             let position = at.map(|(x, y)| muda::dpi::PhysicalPosition::new(x, y).into());
-                // SAFETY: `self.hwnd` is the HWND of `self.window`, which this
+            // SAFETY: `self.hwnd` is the HWND of `self.window`, which this
             // value keeps alive (see `attach`).
-            unsafe {
-                items.show_context_menu_for_hwnd(self.hwnd, position)
-            }
+            unsafe { items.show_context_menu_for_hwnd(self.hwnd, position) }
         }
     }
 
     impl Drop for NativeMenu {
         fn drop(&mut self) {
-                // SAFETY: `self.window` is still alive here (fields drop after
+            // SAFETY: `self.window` is still alive here (fields drop after
             // this body), so `self.hwnd` names a live window.
             unsafe {
                 let _ = self.menu.remove_for_hwnd(self.hwnd);

@@ -5,6 +5,9 @@
 //! The export needs no display or GPU, and no files next to the executable:
 //! the fonts are embedded in the binary by the Skia backend crate.
 
+#[cfg(feature = "window")]
+mod shell;
+
 use stavro_graphics_demo::export::export_pdf;
 use stavro_graphics_demo::replay;
 use std::process::ExitCode;
@@ -12,7 +15,18 @@ use std::process::ExitCode;
 const USAGE: &str = "\
 Stavro Graphics M0 demo
 
-usage: stavro-graphics-demo                  open the window
+usage: stavro-graphics-demo                  open the window (on Windows the
+                                             M11 native shell: menu bar, context
+                                             menu, UI Automation, New Window)
+       stavro-graphics-demo --shell          open the M11 shell (every platform)
+       stavro-graphics-demo --shell-smoke [dir]
+                                             scripted M11 shell run: commands vs
+                                             shortcuts, focus, ink, display change,
+                                             parity, accessibility, 5+50 window
+                                             create/dispose cycles, frame time,
+                                             latency, idle; print the report
+                                             (exit 1 on any failure); with a dir,
+                                             also write m11-windows.json there
        stavro-graphics-demo --smoke          scripted window run: replay input,
                                              two idle seconds, print timings
        stavro-graphics-demo --export-pdf <path>
@@ -178,8 +192,18 @@ fn main() -> ExitCode {
         [flag, path, paper, dpi] if flag == "--print-png" => print_png(path, paper, dpi),
         [flag, path] if flag == "--replay" => replay_file(path),
         [flag, dir] if flag == "--replay-bless" => replay_bless(dir),
-        #[cfg(feature = "window")]
+        // M11: on Windows the default window is the native shell (menus,
+        // UI Automation, several windows); elsewhere the M0-M10 window.
+        #[cfg(all(feature = "window", windows))]
+        [] => shell_exit(None),
+        #[cfg(all(feature = "window", not(windows)))]
         [] => window_exit(false, None),
+        #[cfg(feature = "window")]
+        [flag] if flag == "--shell" => shell_exit(None),
+        #[cfg(feature = "window")]
+        [flag] if flag == "--shell-smoke" => shell_exit(Some(None)),
+        #[cfg(feature = "window")]
+        [flag, dir] if flag == "--shell-smoke" => shell_exit(Some(Some(dir.into()))),
         #[cfg(feature = "window")]
         [flag] if flag == "--perf-check" => perf_check(None),
         #[cfg(feature = "window")]
@@ -563,6 +587,18 @@ fn replay_bless(dir: &str) -> ExitCode {
     };
     match run() {
         Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("stavro-graphics-demo: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(feature = "window")]
+fn shell_exit(smoke: Option<Option<std::path::PathBuf>>) -> ExitCode {
+    match shell::run(smoke) {
+        Ok(0) => ExitCode::SUCCESS,
+        Ok(code) => ExitCode::from(code as u8),
         Err(e) => {
             eprintln!("stavro-graphics-demo: {e}");
             ExitCode::FAILURE
