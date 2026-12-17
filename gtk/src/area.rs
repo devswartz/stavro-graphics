@@ -19,7 +19,7 @@
 
 use crate::access;
 use stavro_graphics::access::{AccessAction, AccessId};
-use stavro_graphics_demo::area::{ControlState, DisposeReport, DrawingArea};
+use stavro_graphics_demo::area::{AreaLayout, ControlState, DisposeReport, DrawingArea};
 use stavro_graphics_demo::commands::{Command, CommandState};
 use stavro_graphics_skia::FontBook;
 use gtk::glib::subclass::Signal;
@@ -299,8 +299,13 @@ glib::wrapper! {
 
 impl StavroArea {
     pub fn new() -> Result<Self, String> {
+        Self::with_layout(AreaLayout::default())
+    }
+
+    /// An area whose page is laid out as `layout` says (kept across resizes).
+    pub fn with_layout(layout: AreaLayout) -> Result<Self, String> {
         let area: Self = glib::Object::new();
-        let core = DrawingArea::new((1000., 600.), 1., book()?)
+        let core = DrawingArea::with_layout((1000., 600.), 1., book()?, layout)
             .map_err(|e| format!("chart: {e}"))?;
         area.imp().core.replace(Some(core));
         area.imp().counters.borrow_mut().created = Some(Instant::now());

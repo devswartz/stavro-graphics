@@ -8,7 +8,7 @@
 
 use stavro_graphics::recording::{top_level_blocks, Offscreen, Op, Surface};
 use stavro_graphics::{dispatch, Event, Point, View};
-use stavro_graphics_demo::area::{DrawingArea, PAGE_ORIGIN};
+use stavro_graphics_demo::area::{AreaLayout, DrawingArea, PAGE_ORIGIN};
 use stavro_graphics_demo::chart::{
     ChartConfig, FixtureChart, IPAD_PORTRAIT, MAC_WINDOW, PRINT, PRINT_LYRIC_SIZE,
 };
@@ -61,6 +61,16 @@ pub fn reference(book: &FontBook, width: f64, lyric: f64, zoom: bool) -> Result<
 }
 
 /// The area's logical width for a page width.
+/// The area layout that reaches an M0 case: the print case fixes its page
+/// and lyric size; the window cases follow the area's width at LYRIC_SIZE.
+pub fn layout(page: f64, lyric: f64) -> AreaLayout {
+    if lyric == stavro_graphics_demo::area::LYRIC_SIZE {
+        AreaLayout::default()
+    } else {
+        AreaLayout::fixed(page, lyric)
+    }
+}
+
 pub fn area_width(page: f64) -> f64 {
     page + 2. * PAGE_ORIGIN
 }
@@ -117,7 +127,7 @@ mod tests {
                 for scale in SCALES {
                     let want = reference(&book, page, lyric, zoom).unwrap();
                     let mut a =
-                        DrawingArea::new((area_width(page), 600.), scale, book.clone()).unwrap();
+                        DrawingArea::with_layout((area_width(page), 600.), scale, book.clone(), layout(page, lyric)).unwrap();
                     let got = drive(&mut a, zoom, Duration::from_secs(1)).unwrap();
                     if let Some(d) = first_difference(&got, &want) {
                         bad.push(format!("{name} zoom={zoom} scale={scale}: {d}"));

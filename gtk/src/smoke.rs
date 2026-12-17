@@ -640,8 +640,9 @@ async fn steps(app: &gtk::Application, b: &Built, r: &mut Report, started: Insta
 
     // Focus-out cancels a drag: press, move, move focus away, release.
     a.grab_focus();
-    let p0 = scr.root(&a, 150., 540.);
-    let p1 = scr.root(&a, 300., 540.);
+    let y = (a.height() as f64 - 40.).min(540.);
+    let p0 = scr.root(&a, 150., y);
+    let p1 = scr.root(&a, 300., y);
     let n0 = strokes(&a).len();
     xdo(&[s("mousemove"), s(p0.0), s(p0.1), s("mousedown"), s("1"), s("sleep"), s("0.03"), s("mousemove"), s(p1.0), s(p1.1)]).await?;
     sleep(50).await;
@@ -649,7 +650,7 @@ async fn steps(app: &gtk::Application, b: &Built, r: &mut Report, started: Insta
     b.clear.grab_focus();
     sleep(30).await;
     let cancelled = a.imp().drag_kind.get().is_none();
-    let p2 = scr.root(&a, 400., 540.);
+    let p2 = scr.root(&a, 400., y);
     xdo(&[s("mousemove"), s(p2.0), s(p2.1), s("mouseup"), s("1")]).await?;
     sleep(50).await;
     let points_after = strokes(&a).last().map(|s| s.2);
@@ -691,7 +692,7 @@ async fn steps(app: &gtk::Application, b: &Built, r: &mut Report, started: Insta
     let ops0 = block(&a)?;
     let size0 = a.with_core(|c| c.size()).ok_or("no core")?;
     let (dw, dh) = b.window.default_size();
-    b.window.set_default_size(700, dh);
+    b.window.set_default_size((size0.0 as i32 - 250).min(700), dh);
     let resized = until(2000, || a.with_core(|c| c.size().0 < size0.0 - 100.).unwrap_or(false)).await;
     let size1 = a.with_core(|c| c.size());
     let page1 = a.with_core(|c| c.chart().words().first().map(|_| c.size().0));
@@ -725,8 +726,12 @@ async fn steps(app: &gtk::Application, b: &Built, r: &mut Report, started: Insta
     let frames: Vec<f64> = c.frame_micros.iter().map(|u| *u as f64 / 1000.).collect();
     let fm = [pct(&frames, 50.), pct(&frames, 95.), pct(&frames, 99.)];
     let fmax = frames.iter().copied().fold(0., f64::max);
+    // Where the time goes: the CPU render (Skia raster + texture) of each frame.
+    let renders: Vec<f64> = c.render_micros.iter().map(|u| *u as f64 / 1000.).collect();
     r.check("frame_time", !frames.is_empty() && fm.iter().zip(FRAME_MS).all(|(v, b)| *v <= b),
-        json!({"frames": frames.len(), "median": fm[0], "p95": fm[1], "p99": fm[2], "max": fmax, "budget": FRAME_MS}));
+        json!({"frames": frames.len(), "median": fm[0], "p95": fm[1], "p99": fm[2], "max": fmax, "budget": FRAME_MS,
+            "render_ms": {"count": renders.len(), "median": pct(&renders, 50.), "p95": pct(&renders, 95.)},
+            "device_scale": a.device_scale(), "area_px": [a.width() * a.scale_factor(), a.height() * a.scale_factor()]}));
     let mut first = Vec::new();
     let mut steady = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -863,17 +868,10 @@ async fn embedding_parity(app: &gtk::Application, book: &stavro_graphics_skia::F
         for zoom in parity::ZOOMS {
             for scale in parity::SCALES {
                 let want = parity::reference(book, page, lyric, zoom)?;
-                if lyric != stavro_graphics_demo::area::LYRIC_SIZE {
-                    // The area lays out at LYRIC_SIZE only (no layout option
-                    // in the core API yet): not comparable, not a pass.
-                    rows.push(json!({"width": name, "page": page, "lyric": lyric, "zoom": if zoom {1.25} else {1.}, "scale": scale,
-                        "status": "blocked", "reason": "DrawingArea has no lyric-size option yet (requested: with_layout)"}));
-                    continue;
-                }
                 let w = parity::area_width(page);
                 let window = gtk::ApplicationWindow::builder().application(app).title(window::TITLE)
                     .default_width(w as i32).default_height(600).build();
-                let area = StavroArea::new()?;
+                let area = StavroArea::with_layout(parity::layout(page, lyric))?;
                 area.set_hexpand(false);
                 area.set_vexpand(false);
                 area.set_size_request(w as i32, 600);
