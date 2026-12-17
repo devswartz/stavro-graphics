@@ -179,7 +179,9 @@ def main():
             proc.kill()
     ok = bool(checks) and all(c["pass"] for c in checks)
     with open(out_path, "w", encoding="utf-8") as f:
-        json.dump({"target": "linux-gtk4-atspi", "pass": ok, "summary": summary, "checks": checks},
+        json.dump({"check": "a11y", "target": "linux-gtk4 AT-SPI", "pass": ok,
+                   "failures": [c["name"] for c in checks if not c["pass"]],
+                   "summary": summary, "checks": checks},
                   f, indent=1, ensure_ascii=False)
     print(f"a11y: wrote {out_path} ({'PASS' if ok else 'FAIL'})")
     return 0 if ok else 1

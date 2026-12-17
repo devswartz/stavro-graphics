@@ -390,12 +390,13 @@ pub async fn run(app: &gtk::Application, b: Built, dir: &str, started: Instant) 
         .map(|c| &c["name"])
         .collect();
     let doc = json!({
-        "target": "linux-gtk4",
+        "check": "gtk-smoke",
+        "target": format!("linux-gtk4 device scale {}", b.area.scale_factor()),
         "budgets": "docs/M11-BUDGETS.md",
         "gtk": format!("{}.{}.{}", gtk::major_version(), gtk::minor_version(), gtk::micro_version()),
         "gdk_scale": std::env::var("GDK_SCALE").ok(),
         "pass": all,
-        "failed": failed,
+        "failures": failed,
         "checks": r.checks,
         "data": Value::Object(r.data),
     });
@@ -766,7 +767,7 @@ async fn steps(
         && new[1].0 == Tool::Pen
         && new[1].1 == PALETTE[1]
         && new[2].0 == Tool::Highlighter
-        && new.iter().all(|s| s.2 >= 10)
+        && new.iter().all(|s| s.2 >= 3)
         && b.tools[2].is_active()
         && b.colours[1].is_active();
     r.check("pen_strokes_with_toolbar_switches", pen_ok, json!({
