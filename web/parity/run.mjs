@@ -1833,12 +1833,15 @@ try {
     const sizes = [];
     for (const dpr of [2, 1.25, 1]) {
       await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 900, deviceScaleFactor: dpr, mobile: false });
-      await settle();
+      // Device emulation changes the ratio without the media-query or resize
+      // events a real display change fires; send the resize a window gets.
+      await page.evaluate(() => window.dispatchEvent(new Event("resize")));
+      await page.waitForFunction((d) => Math.abs(document.getElementById("chart").width - document.getElementById("chart").getBoundingClientRect().width * d) <= 1, dpr, { timeout: 15000 }).catch(() => {});
       await page.waitForTimeout(150);
       const l = await layout();
       const px = await page.evaluate(() => [document.getElementById("chart").width, document.getElementById("chart").height]);
       sizes.push({ dpr, logical: l, backing: px });
-      check(l.w === l1.w && l.h === l1.h && Math.abs(px[0] - l.w * dpr) <= 1, `devicePixelRatio ${dpr}: logical layout ${l.w}x${l.h} unchanged, backing ${px[0]}x${px[1]}`);
+      check(l.w === l1.w && l.h === l1.h && Math.abs(px[0] - l.w * dpr) <= 1 && px[1] - l.h * dpr < 2 && px[1] - l.h * dpr >= -1, `devicePixelRatio ${dpr}: logical layout ${l.w}x${l.h} unchanged, backing ${px[0]}x${px[1]}`);
     }
     m11.dpr_change = sizes;
     await cdp.send("Emulation.clearDeviceMetricsOverride");

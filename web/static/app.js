@@ -446,10 +446,20 @@
   }
   // A devicePixelRatio change (browser zoom, moving to another display) only
   // changes the raster size, never the layout.
+  let ratio = devicePixelRatio;
+  let ratioQuery = null; // kept referenced so the listener stays alive
+  function ratioChanged() {
+    if (devicePixelRatio === ratio) return;
+    ratio = devicePixelRatio;
+    for (const a of areas.values()) resized(a);
+  }
   (function watchRatio() {
-    matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener(
-      "change", () => { for (const a of areas.values()) resized(a); watchRatio(); }, { once: true });
+    ratioQuery = matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
+    ratioQuery.addEventListener("change", () => { ratioChanged(); watchRatio(); }, { once: true });
   })();
+  // A browser may change the ratio without the media query firing (device
+  // emulation, some zoom paths): a window resize checks it too.
+  window.addEventListener("resize", ratioChanged);
 
   // ---- window.stavro --------------------------------------------------------
   const api = {
