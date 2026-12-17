@@ -53,9 +53,9 @@
 
 ## M5 · Compositing
 
-- [ ] M5.01 Image and offscreen contracts, installed SDK
-- [ ] M5.02 Moving page, thumbnail, edits and counters
-- [ ] M5.03 Four hosts, parity, regressions and evidence
+- [x] M5.01 Image and offscreen contracts, installed SDK
+- [x] M5.02 Moving page, thumbnail, edits and counters
+- [x] M5.03 Four hosts, parity, regressions and evidence
 - [ ] M5.04 Physical verification
 
 Keep M6 through M11 queued.

@@ -26,3 +26,7 @@ Keep ordered transforms in the SDK behind additive ABI 1 sg_view. Lab owns scale
 ## M4 · Vector paths
 
 Scott authorized M4 while leaving M3.04 open. Extend the public display list under ABI 1. The portable renderer builds contours before raster or PDF output. Defer the mesh interface to M7. Lab owns plate layout and glyph choice. Hosts only select the tool, present and export.
+
+## M5 · Compositing
+
+Scott authorized M5 while leaving M4.04 open. Extend the ABI 1 display list with context-owned, transactional image slots. The SDK owns sampling, masks, shadow falloff and pixel memory. Lab owns content, cache invalidation and counters. Hosts translate input and present the result.

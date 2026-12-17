@@ -1,6 +1,10 @@
-# M5 · Images, offscreen surfaces and compositing
+# M5.04 · Review layer compositing on devices
 
-Scott authorized M5 through Actions. Keep M4.04 and earlier reviews open. Start with the public cache contract.
+[SDK run 49994682581](https://github.com/scott1717/stavro-graphics/actions/runs/49994682581) passed five jobs on `fcfeb07dd72f4c52e4912f3495cf8ff9858edd35` (0.1.0-dev.1.3, ABI 1). [Lab run 49995705886](https://github.com/scott1717/stavro-graphics-lab/actions/runs/49995705886) passed eleven jobs on `5ec7f3c378de0a977af481f1bc62b2f676aaf470`. Windows, macOS, Linux and WebAssembly passed with the same package pin.
+
+[Private preview 49](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m5-preview-49) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M5/REPORT.md) · [Manual checks](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M5/MANUAL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M5/USAGE.md)
+
+Next run `git status -sb && git log -1 --oneline` in both repositories, verify origins, pin and runs, then collect physical observations. M0.17, M1.05, M2.05, M3.04, M4.04 and M5.04 remain open. M6 is queued.
 
 # M4.04 · Review vector studies on devices
 
