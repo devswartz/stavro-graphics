@@ -54,11 +54,14 @@ impl Layout {
         if self.source.is_empty() || !(64..=524288).contains(&width) {
             return Err(Invalid);
         }
-        let faces = fonts
+        let mut faces = fonts
             .0
             .iter()
             .map(|f| Face::from_slice(f, 0).ok_or(Font))
             .collect::<Result<Vec<_>>>()?;
+        for face in &mut faces {
+            regular(face);
+        }
         let bidi = BidiInfo::new(&self.source, None);
         if bidi.paragraphs.len() != 1 {
             return Err(Invalid);
@@ -249,4 +252,10 @@ impl Layout {
             .find(|(_, c)| c[trailing as usize] == index)
             .map(|(i, c)| 2 * i + (trailing ^ c[5]) as usize)
     }
+}
+
+// Use a common regular weight even when the source defaults to Thin.
+// Legacy scalar rendering retains the original default instance.
+pub(super) fn regular(face: &mut ttf_parser::Face<'_>) {
+    let _ = face.set_variation(ttf_parser::Tag::from_bytes(b"wght"), 400.);
 }

@@ -153,7 +153,11 @@ impl View for [Command] {
                     x,
                     y,
                     w as f32 / 64.,
-                    h,
+                    {
+                        let mut f = self.fonts.face(h)?;
+                        text::regular(&mut f);
+                        f
+                    },
                     ttf_parser::GlyphId(extra as u16),
                     color,
                 )?,
@@ -284,18 +288,17 @@ impl Painter<'_> {
         if ch.is_whitespace() {
             return Ok(());
         }
-        self.outlined(x, y, size, id, glyph, color)
+        self.outlined(x, y, size, font, glyph, color)
     }
     fn outlined(
         &mut self,
         x: f32,
         y: f32,
         size: f32,
-        id: u32,
+        font: Face<'_>,
         glyph: ttf_parser::GlyphId,
         color: u32,
     ) -> Result<()> {
-        let font = self.fonts.face(id)?;
         if glyph.0 >= font.number_of_glyphs() {
             return Err(Error::Invalid);
         }
