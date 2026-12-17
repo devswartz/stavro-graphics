@@ -177,11 +177,14 @@ try {
   if ($words.Count -lt 2) { throw 'no word buttons to drive' }
   $wordName = $words[1].Current.Name
 
-  # 3. Invoke a word: the area selects it and the tree says so (pressed).
+  # 3. Activate a word: the area selects it and the tree says so (pressed).
+  # A word is a toggle button (its selection is its state), so its UIA
+  # activation is the Toggle pattern, which AccessKit sends as the same
+  # Click action; AccessKit gives a stateful button no Invoke pattern.
   $before = Toggle-State $words[1]
-  $words[1].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  $words[1].GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
   $after = Wait-For { $w = Get-Word $win $wordName; if ($w -and (Toggle-State $w) -eq 'On') { 'On' } } 5000
-  Add-Check 'Invoke on a word selects it' ($before -eq 'Off' -and $after -eq 'On') @{
+  Add-Check 'activating a word (UIA Toggle) selects it' ($before -eq 'Off' -and $after -eq 'On') @{
     word = $wordName; before = $before; after = $after }
 
   # 4. Real keystrokes reach the area only while its window has focus.

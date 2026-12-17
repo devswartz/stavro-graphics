@@ -141,8 +141,9 @@ pub fn tree(f: &Frame<'_>) -> TreeUpdate {
             node.set_selected(false);
         }
         // UI Automation shows no selection state on a plain button, so a
-        // selectable button is also a pressed toggle: Narrator says
-        // "pressed" and the Toggle pattern reads it.
+        // selectable button is a toggle: Narrator says "pressed", and UIA's
+        // Toggle pattern reads it and activates it (AccessKit sends Click).
+        // AccessKit gives a stateful button no Invoke pattern.
         if n.role == AccessRole::Button {
             node.set_toggled(if n.selected {
                 Toggled::True

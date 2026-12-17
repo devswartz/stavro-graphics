@@ -45,6 +45,8 @@ pub(crate) struct Smoke {
     checks: Vec<Value>,
     report: serde_json::Map<String, Value>,
     idle: Option<(std::time::Instant, u64, u64)>,
+    /// The open/close cycles, one step per event-loop turn.
+    life: Option<Life>,
     /// Input to presented frame, microseconds, first gesture sample first.
     latency_us: Vec<u64>,
 }
@@ -56,6 +58,7 @@ impl Smoke {
             checks: Vec::new(),
             report: serde_json::Map::new(),
             idle: None,
+            life: None,
             latency_us: Vec::new(),
         }
     }
@@ -197,7 +200,7 @@ pub(crate) fn script(app: &mut App, el: &ActiveEventLoop) {
         json!({"ms": cold, "budget_ms": COLD_MS}),
     );
     type Step = fn(&mut App, &ActiveEventLoop) -> Result<(), String>;
-    let steps: [(&str, Step); 9] = [
+    let steps: [(&str, Step); 8] = [
         ("commands", commands_vs_shortcuts),
         ("menu rows", menu_rows),
         ("focus", focus_routing),
@@ -206,7 +209,6 @@ pub(crate) fn script(app: &mut App, el: &ActiveEventLoop) {
         ("parity", parity),
         ("access", accessibility),
         ("windows", window_shortcuts),
-        ("lifecycle", lifecycle),
     ];
     for (name, step) in steps {
         if let Err(e) = step(app, el) {
@@ -216,7 +218,19 @@ pub(crate) fn script(app: &mut App, el: &ActiveEventLoop) {
             break;
         }
     }
-    // Come to rest, then two idle seconds.
+    if app.panes.is_empty() {
+        return start_idle(app, el);
+    }
+    // The open/close cycles run one step per event-loop turn (about_to_wait),
+    // so the OS processes each window's teardown as it would for a user:
+    // Windows frees a destroyed window's resources only as its message queue
+    // is pumped, which a loop inside one callback never does.
+    app.smoke.as_mut().expect("smoke").life = Some(Life::new());
+    el.set_control_flow(ControlFlow::Poll);
+}
+
+/// Come to rest, then two idle seconds.
+fn start_idle(app: &mut App, el: &ActiveEventLoop) {
     if !app.panes.is_empty() {
         settle(app, 0);
         let _ = app.paint(0);
@@ -233,6 +247,17 @@ pub(crate) fn script(app: &mut App, el: &ActiveEventLoop) {
 }
 
 pub(crate) fn about_to_wait(app: &mut App, el: &ActiveEventLoop) {
+    if let Some(mut life) = app.smoke.as_mut().and_then(|s| s.life.take()) {
+        match life.step(app, el) {
+            Ok(false) => {
+                app.smoke.as_mut().expect("smoke").life = Some(life);
+                return el.set_control_flow(ControlFlow::Poll);
+            }
+            Ok(true) => life.report(app),
+            Err(e) => check(app, "lifecycle: ran", false, e),
+        }
+        return start_idle(app, el);
+    }
     let Some((until, requested, paints)) = app.smoke.as_ref().and_then(|s| s.idle) else {
         return el.exit();
     };
@@ -787,15 +812,61 @@ fn window_shortcuts(app: &mut App, el: &ActiveEventLoop) -> Result<(), String> {
 }
 
 /// 5 warm-up and 50 measured create/use/dispose cycles of a second window.
-fn lifecycle(app: &mut App, el: &ActiveEventLoop) -> Result<(), String> {
-    let baseline = area::live();
-    let mut warm_rss = None;
-    let mut open = Vec::new();
-    let mut dispose = Vec::new();
-    let mut leaks: Vec<Value> = Vec::new();
-    for cycle in 0..WARM_UP + MEASURED {
-        if cycle == WARM_UP {
-            warm_rss = rss_mb();
+/// Event-loop turns given to the OS after the last close before the final
+/// memory reading, so pending teardown messages are handled.
+const DRAIN_TURNS: usize = 20;
+
+/// The open/close cycles: open a window in one turn, click, key and paint
+/// it, close it in the next.
+pub(crate) struct Life {
+    baseline: LiveCounts,
+    cycle: usize,
+    open_pane: Option<(usize, Option<u64>)>,
+    drain: usize,
+    warm_rss: Option<f64>,
+    open: Vec<u64>,
+    dispose: Vec<u64>,
+    leaks: Vec<Value>,
+}
+
+impl Life {
+    fn new() -> Self {
+        Self {
+            baseline: area::live(),
+            cycle: 0,
+            open_pane: None,
+            drain: 0,
+            warm_rss: None,
+            open: Vec::new(),
+            dispose: Vec::new(),
+            leaks: Vec::new(),
+        }
+    }
+
+    /// One turn's work; `true` when every cycle is done and drained.
+    fn step(&mut self, app: &mut App, el: &ActiveEventLoop) -> Result<bool, String> {
+        if let Some((i, created)) = self.open_pane.take() {
+            let began = Instant::now();
+            let report = app.close_window(i);
+            let took = began.elapsed().as_micros() as u64;
+            let live: LiveCounts = area::live();
+            if live != self.baseline || report.is_none_or(|r| r.offscreen_left != 0) {
+                self.leaks
+                    .push(json!({"cycle": self.cycle, "live": format!("{live:?}")}));
+            }
+            if self.cycle >= WARM_UP {
+                self.open.extend(created);
+                self.dispose.push(took);
+            }
+            self.cycle += 1;
+            return Ok(false);
+        }
+        if self.cycle == WARM_UP + MEASURED {
+            self.drain += 1;
+            return Ok(self.drain > DRAIN_TURNS);
+        }
+        if self.cycle == WARM_UP {
+            self.warm_rss = rss_mb();
         }
         let before = app.open_us.len();
         let i = app.open_window(el)?;
@@ -812,49 +883,42 @@ fn lifecycle(app: &mut App, el: &ActiveEventLoop) -> Result<(), String> {
         press(app, el, i, "p", Modifiers::NONE);
         app.panes[i].area_mut().take_redraw();
         app.paint(i)?;
-        let began = Instant::now();
-        let report = app.close_window(i);
-        let took = began.elapsed().as_micros() as u64;
-        let live: LiveCounts = area::live();
-        if live != baseline || report.is_none_or(|r| r.offscreen_left != 0) {
-            leaks.push(json!({"cycle": cycle, "live": format!("{live:?}")}));
-        }
-        if cycle >= WARM_UP {
-            open.extend(created);
-            dispose.push(took);
-        }
+        self.open_pane = Some((i, created));
+        Ok(false)
     }
-    let end_rss = rss_mb();
-    let (o, d) = (sorted(&open), sorted(&dispose));
-    let warm = [pct(&o, 0.5), pct(&o, 0.95)];
-    check(
-        app,
-        "lifecycle: create to first frame, warm median / p95",
-        o.len() == MEASURED && warm[0] <= WARM_MEDIAN_MS && warm[1] <= WARM_P95_MS,
-        json!({"cycles": o.len(), "ms": warm, "max_ms": o.last().copied().map(ms), "budget_ms": [WARM_MEDIAN_MS, WARM_P95_MS]}),
-    );
-    let disp = [pct(&d, 0.5), pct(&d, 0.95)];
-    check(
-        app,
-        "lifecycle: dispose median / p95",
-        d.len() == MEASURED && disp[0] <= DISPOSE_MEDIAN_MS && disp[1] <= DISPOSE_P95_MS,
-        json!({"ms": disp, "max_ms": d.last().copied().map(ms), "budget_ms": [DISPOSE_MEDIAN_MS, DISPOSE_P95_MS]}),
-    );
-    check(
-        app,
-        "lifecycle: live resources back to baseline after every dispose",
-        leaks.is_empty(),
-        json!({"baseline": format!("{baseline:?}"), "after_loop": format!("{:?}", area::live()), "leaks": leaks}),
-    );
-    let growth = match (warm_rss, end_rss) {
-        (Some(a), Some(b)) => Some(b - a),
-        _ => None,
-    };
-    check(
-        app,
-        "lifecycle: memory growth over the measured cycles",
-        growth.is_some_and(|g| g <= GROWTH_MB),
-        json!({"mb": growth, "warm_up_rss_mb": warm_rss, "end_rss_mb": end_rss, "budget_mb": GROWTH_MB}),
-    );
-    Ok(())
+
+    fn report(self, app: &mut App) {
+        let end_rss = rss_mb();
+        let (o, d) = (sorted(&self.open), sorted(&self.dispose));
+        let warm = [pct(&o, 0.5), pct(&o, 0.95)];
+        check(
+            app,
+            "lifecycle: create to first frame, warm median / p95",
+            o.len() == MEASURED && warm[0] <= WARM_MEDIAN_MS && warm[1] <= WARM_P95_MS,
+            json!({"cycles": o.len(), "ms": warm, "max_ms": o.last().copied().map(ms), "budget_ms": [WARM_MEDIAN_MS, WARM_P95_MS]}),
+        );
+        let disp = [pct(&d, 0.5), pct(&d, 0.95)];
+        check(
+            app,
+            "lifecycle: dispose median / p95",
+            d.len() == MEASURED && disp[0] <= DISPOSE_MEDIAN_MS && disp[1] <= DISPOSE_P95_MS,
+            json!({"ms": disp, "max_ms": d.last().copied().map(ms), "budget_ms": [DISPOSE_MEDIAN_MS, DISPOSE_P95_MS]}),
+        );
+        check(
+            app,
+            "lifecycle: live resources back to baseline after every dispose",
+            self.leaks.is_empty(),
+            json!({"baseline": format!("{:?}", self.baseline), "after_loop": format!("{:?}", area::live()), "leaks": self.leaks}),
+        );
+        let growth = match (self.warm_rss, end_rss) {
+            (Some(a), Some(b)) => Some(b - a),
+            _ => None,
+        };
+        check(
+            app,
+            "lifecycle: memory growth over the measured cycles",
+            growth.is_some_and(|g| g <= GROWTH_MB),
+            json!({"mb": growth, "warm_up_rss_mb": self.warm_rss, "end_rss_mb": end_rss, "budget_mb": GROWTH_MB, "cycles": MEASURED, "one_cycle_per_event_loop_turn": true}),
+        );
+    }
 }
