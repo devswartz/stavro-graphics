@@ -220,6 +220,32 @@ jobs:
           path: dist/macos/m10/
           if-no-files-found: error
 
+      # M11 (docs/M11-BUDGETS.md): the shared core's integration and
+      # regression checks (the demo binary; memory is the vmmap physical
+      # footprint), and the AppKit app's own integration check in real
+      # NSWindows (menus, toolbar, key routing, accessibility, display
+      # change, 5 + 50 window create/close cycles, frame time, latency and
+      # idle, area ops vs the M0 chart). All reports are uploaded whether or
+      # not they pass.
+      - name: M11 integration and regression checks (core and AppKit app)
+        run: |
+          set -euo pipefail
+          mkdir -p dist/macos/m11/app
+          rc=0
+          ./target/release/stavro-graphics-demo --integration-check dist/macos/m11 >/dev/null || rc=$?
+          ./target/release/stavro-graphics-demo --regression-check dist/macos/m11 >/dev/null || rc=$?
+          "target/xcode/Build/Products/Release/Stavro Graphics M0.app/Contents/MacOS/Stavro Graphics M0" --integration-check dist/macos/m11/app >/dev/null || rc=$?
+          python3 -I scripts/regression-summary.py dist/macos/m11 || rc=$?
+          exit $rc
+
+      - name: Upload the M11 comparison files (integration and regression reports, app check)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: m11-comparison-macos-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/macos/m11/
+          if-no-files-found: error
+
 
   # ------------------------------------------------------------------------
   # TestFlight upload of the iPad app (App Store Connect record

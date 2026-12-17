@@ -32,7 +32,10 @@ public final class ChartController {
         engine = try ChartEngine(page: page, viewWidth: size.width, viewHeight: size.height, deviceScale: scale)
         viewSize = size
         deviceScale = scale
+        KitLive.controllers.add(1)
     }
+
+    deinit { KitLive.controllers.add(-1) }
 
     /// Monotonic seconds, the same clock as event and display-link timestamps.
     public nonisolated static func now() -> Double { CACurrentMediaTime() }
@@ -194,7 +197,7 @@ public final class ChartController {
     /// smoothing or the undo stack.
     public var onInkChanged: () -> Void = {}
 
-    private func inkChanged() {
+    func inkChanged() {
         if let s = state() { tool = s.tool }
         onInkChanged()
     }
@@ -273,7 +276,7 @@ public final class ChartController {
     // MARK: Private
 
     @discardableResult
-    private func handle(_ reply: Reply, force: Bool = false) -> Reply {
+    func handle(_ reply: Reply, force: Bool = false) -> Reply {
         let host = HostReply(repaint: reply.repaint || force, wantsFrame: reply.wantsFrame)
         if pacer.apply(host) == .start { onFramesNeeded(true) }
         if pacer.needsDisplay { image = nil; onNeedsDisplay() }
