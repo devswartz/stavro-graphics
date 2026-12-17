@@ -608,7 +608,19 @@ async fn steps(
         return Err("X pointer does not reach the area; real-input steps cannot run".into());
     }
 
-    // The menu model holds every catalog command; every action exists.
+    // The menu opens (its model and popover are made on first open), its
+    // model holds every catalog command and every action exists.
+    let had_model = b.menu.menu_model().is_some();
+    b.menu.popup();
+    sleep(150).await;
+    let popped = b.menu.popover().is_some_and(|p| p.is_visible());
+    b.menu.popdown();
+    sleep(80).await;
+    r.check(
+        "menu_opens",
+        popped,
+        json!({"popover_visible": popped, "model_before_first_open": had_model}),
+    );
     let mut in_menu = Vec::new();
     menu_actions(
         b.menu.menu_model().as_ref().ok_or("no menu model")?,
@@ -626,12 +638,6 @@ async fn steps(
         .collect();
     r.check("menu_has_every_command", missing.is_empty() && no_action.is_empty(),
         json!({"menu_items": in_menu.len(), "missing_from_menu": missing, "missing_actions": no_action}));
-    b.menu.popup();
-    sleep(150).await;
-    let popped = b.menu.popover().is_some_and(|p| p.is_visible());
-    b.menu.popdown();
-    sleep(80).await;
-    r.check("menu_opens", popped, json!({"popover_visible": popped}));
     a.grab_focus();
     settle(&a).await;
 

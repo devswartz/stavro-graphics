@@ -411,7 +411,9 @@ pub fn build(app: &gtk::Application) -> Result<Built, String> {
 
     let menu = gtk::MenuButton::new();
     menu.set_icon_name("open-menu-symbolic");
-    menu.set_menu_model(Some(&primary_menu()));
+    // The menu model, and the popover GTK builds from it (most of the
+    // window's widget time), are made when the menu first opens.
+    menu.set_create_popup_func(|m| m.set_menu_model(Some(&primary_menu())));
     menu.set_primary(true);
     labelled(&menu, "Main menu", "Main menu (F10)");
     header.pack_end(&menu);
