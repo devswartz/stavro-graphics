@@ -5,6 +5,7 @@ struct Image {
     w: usize,
     h: usize,
     pixels: Vec<u8>,
+    opaque: bool,
 }
 #[derive(Default, Clone)]
 pub struct Layers {
@@ -115,7 +116,12 @@ impl Painter<'_> {
                     })?;
                     surface.finish()
                 };
-                self.layers.slots[id] = Some(Rc::new(Image { w, h, pixels }));
+                self.layers.slots[id] = Some(Rc::new(Image {
+                    w,
+                    h,
+                    opaque: pixels.chunks_exact(4).all(|p| p[3] == 255),
+                    pixels,
+                }));
                 Ok(())
             }
             [34, slot, 0, 0, 0, 0, 0, 0] if !self.child => {
@@ -125,7 +131,7 @@ impl Painter<'_> {
             [32, x, y, w, h, 0, 0, 0] => {
                 self.composite(*commands.next().ok_or(Invalid)?, Some([x, y, w, h]))
             }
-            [33, ..] | [35, ..] => self.composite(cmd, None),
+            [33, ..] | [35..=37, ..] => self.composite(cmd, None),
             _ => Err(Invalid),
         }
     }
@@ -141,10 +147,10 @@ impl Painter<'_> {
         {
             return Err(Invalid);
         }
-        let shadow = op == 35;
+        let shadow = op == 35 || op == 37;
         let src = if shadow && crop.is_none() && id <= 128 {
             None
-        } else if op == 33 {
+        } else if op == 33 || op == 36 {
             Some(self.layers.slots[index(id)?].as_ref().ok_or(Invalid)?)
         } else {
             return Err(Invalid);
@@ -171,8 +177,52 @@ impl Painter<'_> {
         else {
             return Err(Invalid);
         };
-        let (x, y, w, h) = (x as i32 as f64, y as i32 as f64, w as f64, h as f64);
+        let unit = if op >= 36 { 64. } else { 1. };
+        let (x, y, w, h) = (
+            x as i32 as f64 / unit,
+            y as i32 as f64 / unit,
+            w as f64,
+            h as f64,
+        );
         let [l, t, right, bottom] = self.clip.map(f64::from);
+        // One-to-one opaque translations can copy entire scanlines. Interpolate
+        // only horizontal neighbors for fractional motion, including both edges.
+        if let Some(img) = src {
+            if img.opaque
+                && alpha == 255
+                && radius == 0
+                && w == sw as f64
+                && h == sh as f64
+                && y.fract() == 0.
+                && x >= l.max(0.)
+                && y >= t.max(0.)
+                && x + w <= right.min(*width as f64)
+                && y + h <= bottom.min(*height as f64)
+            {
+                let frac = (x.fract() * 64.) as u32;
+                let len = sw as usize * 4;
+                for row in 0..sh as usize {
+                    let a = ((sy as usize + row) * img.w + sx as usize) * 4;
+                    let b = ((y as usize + row) * *width + x as usize) * 4;
+                    let input = &img.pixels[a..a + len];
+                    let dst = &mut rgba[b..];
+                    if frac == 0 {
+                        dst[..len].copy_from_slice(input);
+                        continue;
+                    }
+                    let mix =
+                        |a: u8, b: u8| ((a as u32 * frac + b as u32 * (64 - frac) + 32) >> 6) as u8;
+                    for c in 0..4 {
+                        dst[c] = mix(dst[c], input[c]);
+                        dst[len + c] = mix(input[len - 4 + c], dst[len + c]);
+                    }
+                    for ((out, &a), &b) in dst[4..len].iter_mut().zip(input).zip(&input[4..]) {
+                        *out = mix(a, b)
+                    }
+                }
+                return Ok(());
+            }
+        }
         let blur = if shadow { id as f64 } else { 0. };
         let radius = radius as f64;
         for j in (y - blur).max(t).floor() as usize

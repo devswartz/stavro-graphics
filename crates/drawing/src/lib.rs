@@ -95,7 +95,7 @@ impl View for [Command] {
     fn draw(&self, p: &mut Painter<'_>) -> Result<()> {
         let mut commands = self.iter().peekable();
         while let Some(&[op, x, y, w, h, color, extra, reserved]) = commands.next() {
-            if (30..=35).contains(&op) {
+            if (30..=37).contains(&op) {
                 p.layer([op, x, y, w, h, color, extra, reserved], &mut commands)?;
                 continue;
             }
@@ -337,6 +337,26 @@ impl Painter<'_> {
                 height,
                 rgba,
             } => {
+                // Interior pixels of an opaque, aligned rectangle need no coverage calculation.
+                if parts.is_empty()
+                    && a == 255
+                    && [x, y, right, bottom, l, t, h, v]
+                        .iter()
+                        .all(|q| q.fract() == 0.)
+                {
+                    let left = (x.max(l) as usize).min(*width);
+                    let end = (right.min(h) as usize).min(*width);
+                    if left < end {
+                        for row in y.max(t) as usize..(bottom.min(v) as usize).min(*height) {
+                            for px in rgba[(row * *width + left) * 4..(row * *width + end) * 4]
+                                .chunks_exact_mut(4)
+                            {
+                                px.copy_from_slice(&color.to_be_bytes());
+                            }
+                        }
+                    }
+                    return;
+                }
                 let mut blend = |i: usize, j: usize, coverage: f32| {
                     if i >= *width || j >= *height {
                         return;

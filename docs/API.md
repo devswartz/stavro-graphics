@@ -93,3 +93,7 @@ ABI 1 extends sg_render format 0. The following commands use integer pixels in t
 | Soft black shadow | 35, edge spread 0–128, x, y, width, height, opacity 0–255, corner radius |
 
 The offscreen pass has a fresh clip and can sample previous immutable slots. It cannot mutate slots. Its count includes all words grouped as eight-word commands. The normal 8192-command batch limit applies. Source extents are 1–4096 each, subject to a combined 64 MiB pixel limit. Destination dimensions are 1–8192. Radius cannot exceed half the smaller dimension. Crop must be inside the image. Sampling uses bilinear interpolation of premultiplied colors with edge clamping and source-over blending. No host readback is needed to move a cached Surface. PDF image commands are deferred to M9.
+
+### Fractional positioning · 0.1.0-dev.1.4
+
+ABI 1 adds command 36 for image composition and 37 for shadows. They match 33 and 35 respectively except that x and y are signed 64ths of a destination pixel. Width, height, corner radius and shadow spread remain in pixels. Command 32 may precede 36. Round only after converting to the destination density. Bilinear sampling and edge coverage preserve fractional movement. Use zero fractional bits to compare against legacy integer placements.
