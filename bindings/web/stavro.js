@@ -158,16 +158,18 @@ export async function loadAccelerated(canvas){
   return loadGraphics();
 }
 
-// A dedicated host canvas. Retain one source attachment between blits.
+// A dedicated host canvas. Rust owns the eviction policy. Detach deleted textures from the read FBO.
 function retainedSurface(canvas,guard,bytes){
-  let g,texture,framebuffer,width,height;
+  const textures=new Map();
+  let g,framebuffer,width,height;
   const ready=()=>g&&!g.isContextLost()&&g.drawingBufferWidth===width&&
     g.drawingBufferHeight===height&&g.getError()===g.NO_ERROR;
   function close(){
     if(g){
       g.deleteFramebuffer(framebuffer);
-      g.deleteTexture(texture);
-      framebuffer=texture=g=null;
+      for(const texture of textures.values())g.deleteTexture(texture);
+      textures.clear();
+      framebuffer=g=null;
     }
   }
   return {
@@ -176,12 +178,23 @@ function retainedSurface(canvas,guard,bytes){
       g=canvas.getContext("webgl2",{antialias:false,preserveDrawingBuffer:true});
       if(!g)return 0;
       width=w;height=h;
-      texture=g.createTexture();
       framebuffer=g.createFramebuffer();
-      if(texture&&framebuffer&&ready())return 1;
+      if(framebuffer&&ready())return 1;
       close();return 0;
     }),
-    surface_store:guard((w,h,p)=>{
+    surface_remove:guard(key=>{
+      if(!ready()||!textures.has(key))return 0;
+      g.bindFramebuffer(g.READ_FRAMEBUFFER,framebuffer);
+      g.framebufferTexture2D(g.READ_FRAMEBUFFER,g.COLOR_ATTACHMENT0,g.TEXTURE_2D,null,0);
+      g.deleteTexture(textures.get(key));
+      textures.delete(key);
+      return +ready();
+    }),
+    surface_store:guard((key,w,h,p)=>{
+      if(!ready()||textures.has(key))return 0;
+      const texture=g.createTexture();
+      if(!texture)return 0;
+      textures.set(key,texture);
       if(!ready())return 0;
       g.bindTexture(g.TEXTURE_2D,texture);
       g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MIN_FILTER,g.LINEAR);
@@ -190,12 +203,12 @@ function retainedSurface(canvas,guard,bytes){
       g.framebufferTexture2D(g.READ_FRAMEBUFFER,g.COLOR_ATTACHMENT0,g.TEXTURE_2D,texture,0);
       return +(g.checkFramebufferStatus(g.READ_FRAMEBUFFER)===g.FRAMEBUFFER_COMPLETE&&ready());
     }),
-    surface_draw:guard((sw,sh,x,y,w,h)=>{
+    surface_draw:guard((key,sw,sh,x,y,w,h,clear)=>{
       if(!ready())return 0;
       g.bindFramebuffer(g.DRAW_FRAMEBUFFER,null);
-      g.clearColor(1,1,1,1);
-      g.clear(g.COLOR_BUFFER_BIT);
+      if(clear){g.clearColor(1,1,1,1);g.clear(g.COLOR_BUFFER_BIT)}
       g.bindFramebuffer(g.READ_FRAMEBUFFER,framebuffer);
+      g.framebufferTexture2D(g.READ_FRAMEBUFFER,g.COLOR_ATTACHMENT0,g.TEXTURE_2D,textures.get(key),0);
       g.blitFramebuffer(0,0,sw,sh,x,height-y,x+w,height-y-h,g.COLOR_BUFFER_BIT,g.LINEAR);
       g.flush();
       return +ready();

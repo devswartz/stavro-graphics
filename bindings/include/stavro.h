@@ -97,3 +97,19 @@ uint32_t sg_surface_stat(SGContext id,uint32_t key);
 }
 #endif
 #endif
+
+#ifndef STAVRO_SURFACE_LAYERS_H
+#define STAVRO_SURFACE_LAYERS_H
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* Up to eight opaque layers. Key zero is the legacy surface slot.
+   Statistics 6..10 are resident bytes, count, evictions, invalidations and budget. */
+int32_t sg_surface_budget(SGContext id,uint32_t bytes);
+int32_t sg_surface_put(SGContext id,uint32_t key);
+int32_t sg_surface_forget(SGContext id,uint32_t key);
+int32_t sg_surface_blit(SGContext id,uint32_t key,int32_t x,int32_t y,uint32_t width,uint32_t height,uint32_t clear);
+#ifdef __cplusplus
+}
+#endif
+#endif

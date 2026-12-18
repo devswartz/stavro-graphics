@@ -3,7 +3,7 @@ members = ["crates/drawing", "bindings/abi"]
 resolver = "2"
 
 [workspace.package]
-version = "0.1.0-dev.1.107"
+version = "0.1.0-dev.1.108"
 edition = "2021"
 
 [profile.release]

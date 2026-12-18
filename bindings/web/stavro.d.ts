@@ -48,3 +48,9 @@ export interface Graphics {
   sg_surface_capture(id:number):number;
   sg_surface_stat(id:number,key:number):number;
 }
+export interface Graphics {
+  sg_surface_budget(id:number,bytes:number):number;
+  sg_surface_put(id:number,key:number):number;
+  sg_surface_forget(id:number,key:number):number;
+  sg_surface_blit(id:number,key:number,x:number,y:number,width:number,height:number,clear:number):number;
+}

@@ -1,12 +1,68 @@
-//! One retained opaque frame per context. No implicit readback or swap.
+//! Bounded retained opaque layers per context. No implicit readback or swap.
 use super::with;
 type Size = (u32, u32);
 pub(crate) struct Target {
     device: backend::Device,
     size: Size,
-    source: Option<Size>,
+    layers: Vec<(u32, Size)>,
     drawn: bool,
-    stats: [u32; 6],
+    stats: [u32; 11],
+}
+const LIMIT: u32 = 64 * 1024 * 1024;
+const CAP: usize = 8;
+impl Target {
+    // Oldest first. A short ordered list makes eviction deterministic even on Wasm.
+    fn index(&self, key: u32) -> Option<usize> {
+        self.layers.iter().position(|e| e.0 == key)
+    }
+    fn remove(&mut self, index: usize, counter: usize) -> bool {
+        let (key, (w, h)) = self.layers.remove(index);
+        self.stats[6] -= w * h * 4;
+        self.stats[7] -= 1;
+        self.stats[counter] = self.stats[counter].saturating_add(1);
+        self.drawn = false;
+        self.device.remove(key)
+    }
+    fn trim(&mut self, incoming: u32) -> bool {
+        while self.stats[6] + incoming > self.stats[10]
+            || (incoming > 0 && self.layers.len() >= CAP)
+        {
+            if !self.remove(0, 8) {
+                return false;
+            }
+        }
+        true
+    }
+}
+#[no_mangle]
+pub extern "C" fn sg_surface_budget(id: u32, bytes: u32) -> i32 {
+    with(id, -1, |c| {
+        let Some(t) = &mut c.target else { return -2 };
+        if c.pass.is_some() || !(4..=LIMIT).contains(&bytes) {
+            return -2;
+        }
+        t.stats[10] = bytes;
+        if !t.trim(0) {
+            c.target = None;
+            return -5;
+        }
+        0
+    })
+}
+#[no_mangle]
+pub extern "C" fn sg_surface_forget(id: u32, key: u32) -> i32 {
+    with(id, -1, |c| {
+        let Some(t) = &mut c.target else { return -2 };
+        if c.pass.is_some() {
+            return -2;
+        }
+        let Some(i) = t.index(key) else { return -2 };
+        if !t.remove(i, 9) {
+            c.target = None;
+            return -5;
+        }
+        0
+    })
 }
 fn valid(w: u32, h: u32) -> bool {
     (1..=8192).contains(&w) && (1..=8192).contains(&h) && w * h <= 16777216
@@ -32,32 +88,43 @@ pub extern "C" fn sg_surface_target(id: u32, mode: u32, w: u32, h: u32) -> i32 {
         c.target = Some(Target {
             device,
             size: (w, h),
-            source: None,
+            layers: Vec::new(),
             drawn: false,
-            stats: [mode, 0, 0, 0, 0, 0],
+            stats: [mode, 0, 0, 0, 0, 0, 0, 0, 0, 0, LIMIT],
         });
         0
     })
 }
 #[no_mangle]
 pub extern "C" fn sg_surface_store(id: u32) -> i32 {
+    sg_surface_put(id, 0)
+}
+#[no_mangle]
+pub extern "C" fn sg_surface_put(id: u32, key: u32) -> i32 {
     with(id, -1, |c| {
         let (Some(t), Some((w, h)), None) = (&mut c.target, c.rgba, &c.pass) else {
             return -2;
         };
         if !valid(w, h)
+            || w * h * 4 > t.stats[10]
             || c.output.len() != (w * h * 4) as usize
             || c.output.chunks_exact(4).any(|p| p[3] != 255)
         {
             return -2;
         }
-        if !t.device.store((w, h), &c.output) {
+        if let Some(i) = t.index(key) {
+            if !t.remove(i, 4) {
+                c.target = None;
+                return -5;
+            }
+        }
+        if !t.trim(w * h * 4) || !t.device.store(key, (w, h), &c.output) {
             c.target = None;
             return -5;
         }
-        if t.source.replace((w, h)).is_some() {
-            t.stats[4] = t.stats[4].saturating_add(1)
-        }
+        t.layers.push((key, (w, h)));
+        t.stats[6] += w * h * 4;
+        t.stats[7] += 1;
         t.stats[1] = t.stats[1].saturating_add(1);
         t.stats[5] = t.stats[5].saturating_add(w * h * 4);
         t.drawn = false;
@@ -66,10 +133,24 @@ pub extern "C" fn sg_surface_store(id: u32) -> i32 {
 }
 #[no_mangle]
 pub extern "C" fn sg_surface_draw(id: u32, x: i32, y: i32, w: u32, h: u32) -> i32 {
+    sg_surface_blit(id, 0, x, y, w, h, 1)
+}
+#[no_mangle]
+pub extern "C" fn sg_surface_blit(
+    id: u32,
+    key: u32,
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+    clear: u32,
+) -> i32 {
     with(id, -1, |c| {
         let Some(t) = &mut c.target else { return -2 };
-        let Some(src) = t.source else { return -2 };
+        let Some(index) = t.index(key) else { return -2 };
         if c.pass.is_some()
+            || clear > 1
+            || (clear == 0 && !t.drawn)
             || x.unsigned_abs() > 32768
             || y.unsigned_abs() > 32768
             || !(1..=32768).contains(&w)
@@ -77,7 +158,9 @@ pub extern "C" fn sg_surface_draw(id: u32, x: i32, y: i32, w: u32, h: u32) -> i3
         {
             return -2;
         }
-        if !t.device.draw(src, x, y, w, h) {
+        let entry = t.layers.remove(index);
+        t.layers.push(entry);
+        if !t.device.draw(key, entry.1, x, y, w, h, clear) {
             c.target = None;
             return -5;
         }
@@ -128,7 +211,7 @@ mod backend {
         fn stavro_current() -> *mut c_void;
     }
     pub struct Device {
-        frame: Option<Image>,
+        frames: std::collections::HashMap<u32, Image>,
         dest: Surface,
         gpu: Option<gpu::DirectContext>,
         owner: *mut c_void,
@@ -154,7 +237,7 @@ mod backend {
         pub fn open(mode: u32, size: Size) -> Option<Self> {
             if mode == 3 {
                 return Some(Self {
-                    frame: None,
+                    frames: Default::default(),
                     dest: surfaces::raster(&info(size), None, None)?,
                     gpu: None,
                     owner: std::ptr::null_mut(),
@@ -165,6 +248,7 @@ mod backend {
                 return None;
             }
             let mut g = gpu::direct_contexts::make_gl(gpu::gl::Interface::new_native()?, None)?;
+            g.set_resource_cache_limit(super::LIMIT as usize);
             let fb = gpu::gl::FramebufferInfo {
                 fboid: 0,
                 format: gpu::gl::Format::RGBA8.into(),
@@ -180,7 +264,7 @@ mod backend {
                 None,
             )?;
             Some(Self {
-                frame: None,
+                frames: Default::default(),
                 dest,
                 gpu: Some(g),
                 owner,
@@ -192,7 +276,10 @@ mod backend {
                 Some(g) => self.owner == unsafe { stavro_current() } && !g.is_device_lost(),
             }
         }
-        pub fn store(&mut self, size: Size, data: &[u8]) -> bool {
+        pub fn remove(&mut self, key: u32) -> bool {
+            self.ready() && self.frames.remove(&key).is_some()
+        }
+        pub fn store(&mut self, key: u32, size: Size, data: &[u8]) -> bool {
             if !self.ready() {
                 return false;
             }
@@ -201,21 +288,36 @@ mod backend {
             else {
                 return false;
             };
-            self.frame = match &mut self.gpu {
+            let frame = match &mut self.gpu {
                 Some(g) => {
                     gpu::images::texture_from_image(g, &img, gpu::Mipmapped::No, gpu::Budgeted::Yes)
                 }
                 None => Some(img),
             };
-            self.frame.is_some()
+            let Some(image) = frame else { return false };
+            self.frames.insert(key, image);
+            true
         }
-        pub fn draw(&mut self, _: Size, x: i32, y: i32, w: u32, h: u32) -> bool {
+        pub fn draw(
+            &mut self,
+            key: u32,
+            _: Size,
+            x: i32,
+            y: i32,
+            w: u32,
+            h: u32,
+            clear: u32,
+        ) -> bool {
             if !self.ready() {
                 return false;
             }
-            let Some(img) = &self.frame else { return false };
+            let Some(img) = self.frames.get(&key) else {
+                return false;
+            };
             let canvas = self.dest.canvas();
-            canvas.clear(Color::WHITE);
+            if clear == 1 {
+                canvas.clear(Color::WHITE);
+            }
             canvas.draw_image_rect_with_sampling_options(
                 img,
                 None,
@@ -244,8 +346,18 @@ mod backend {
     #[link(wasm_import_module = "compositor")]
     extern "C" {
         fn surface_open(w: u32, h: u32) -> i32;
-        fn surface_store(w: u32, h: u32, p: *const u8) -> i32;
-        fn surface_draw(sw: u32, sh: u32, x: i32, y: i32, w: u32, h: u32) -> i32;
+        fn surface_remove(key: u32) -> i32;
+        fn surface_store(key: u32, w: u32, h: u32, p: *const u8) -> i32;
+        fn surface_draw(
+            key: u32,
+            sw: u32,
+            sh: u32,
+            x: i32,
+            y: i32,
+            w: u32,
+            h: u32,
+            clear: u32,
+        ) -> i32;
         fn surface_capture(p: *mut u8) -> i32;
         fn surface_close();
     }
@@ -265,15 +377,30 @@ mod backend {
             }
             None
         }
-        pub fn store(&mut self, s: Size, data: &[u8]) -> bool {
+        pub fn remove(&mut self, key: u32) -> bool {
             #[cfg(feature = "browser")]
-            return unsafe { surface_store(s.0, s.1, data.as_ptr()) == 1 };
+            return unsafe { surface_remove(key) == 1 };
             #[cfg(not(feature = "browser"))]
             false
         }
-        pub fn draw(&mut self, s: Size, x: i32, y: i32, w: u32, h: u32) -> bool {
+        pub fn store(&mut self, key: u32, s: Size, data: &[u8]) -> bool {
             #[cfg(feature = "browser")]
-            return unsafe { surface_draw(s.0, s.1, x, y, w, h) == 1 };
+            return unsafe { surface_store(key, s.0, s.1, data.as_ptr()) == 1 };
+            #[cfg(not(feature = "browser"))]
+            false
+        }
+        pub fn draw(
+            &mut self,
+            key: u32,
+            s: Size,
+            x: i32,
+            y: i32,
+            w: u32,
+            h: u32,
+            clear: u32,
+        ) -> bool {
+            #[cfg(feature = "browser")]
+            return unsafe { surface_draw(key, s.0, s.1, x, y, w, h, clear) == 1 };
             #[cfg(not(feature = "browser"))]
             false
         }
@@ -312,5 +439,41 @@ fn retained_frame() {
     assert_eq!(sg_surface_store(id), -2);
     assert_eq!(sg_surface_target(id, 0, 0, 0), 0);
     assert_eq!(sg_surface_stat(id, 0), 0);
+    assert_eq!(sg_destroy(id), 0);
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn layer_limits() {
+    use super::*;
+    let id = sg_create(1);
+    assert_eq!(sg_surface_target(id, 3, 2, 2), 0);
+    assert_eq!(sg_begin(id, 2, 2), 0);
+    assert_eq!(sg_surface_budget(id, 16), -2);
+    assert_eq!(sg_rect(id, 0., 0., 2., 2., 0xff0000ff), 0);
+    assert_eq!(sg_finish(id, 0), 0);
+    for i in 0..8 {
+        assert_eq!(sg_surface_put(id, i), 0)
+    }
+    assert_eq!(sg_surface_draw(id, 0, 0, 2, 2), 0);
+    assert_eq!(sg_surface_put(id, 8), 0);
+    assert_eq!(sg_surface_forget(id, 1), -2);
+    assert_eq!(sg_surface_stat(id, 8), 1);
+    assert_eq!(sg_surface_stat(id, 6), 128);
+    assert_eq!(sg_surface_budget(id, 0), -2);
+    assert_eq!(sg_surface_budget(id, 32), 0);
+    assert_eq!(sg_surface_stat(id, 8), 7);
+    assert_eq!(sg_surface_blit(id, 8, 0, 0, 2, 2, 0), -2);
+    assert_eq!(sg_surface_draw(id, 0, 0, 2, 2), 0);
+    assert_eq!(sg_surface_forget(id, 8), 0);
+    assert_eq!(sg_surface_stat(id, 9), 1);
+    assert_eq!(sg_begin(id, 4, 4), 0);
+    assert_eq!(sg_rect(id, 0., 0., 4., 4., 0x0000ffff), 0);
+    assert_eq!(sg_finish(id, 0), 0);
+    assert_eq!(sg_surface_put(id, 0), -2);
+    assert_eq!(sg_surface_stat(id, 6), 16);
+    assert_eq!(sg_surface_draw(id, 0, 0, 2, 2), 0);
+    assert_eq!(sg_surface_capture(id), 0);
+    with(id, (), |c| assert_eq!(c.output, [255, 0, 0, 255].repeat(4)));
     assert_eq!(sg_destroy(id), 0);
 }
