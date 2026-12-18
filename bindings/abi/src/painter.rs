@@ -1,10 +1,17 @@
 //! One bounded pass per context. No borrowed application pointers or callbacks.
 use super::{render_ops, with, Command, Context, Error};
+mod extra;
+pub use extra::*;
+#[derive(Default)]
 pub(super) struct Pass {
     width: u32,
     height: u32,
     ops: Vec<Command>,
     path: bool,
+    depth: usize,
+    child: Option<usize>,
+    paths: [Option<std::ops::Range<usize>>; 16],
+    ink_end: usize,
 }
 fn units(v: f64) -> Result<u32, Error> {
     if !(-8192.0..=8192.0).contains(&v) {
@@ -68,8 +75,7 @@ pub extern "C" fn sg_begin(id: u32, width: u32, height: u32) -> i32 {
         ctx.pass = Some(Pass {
             width,
             height,
-            ops: vec![],
-            path: false,
+            ..Default::default()
         });
         0
     })
@@ -81,6 +87,10 @@ pub extern "C" fn sg_cancel(id: u32) -> i32 {
 #[no_mangle]
 pub extern "C" fn sg_rect(id: u32, x: f64, y: f64, w: f64, h: f64, color: u32) -> i32 {
     edit(id, false, |p, _| {
+        if p.depth != 0 {
+            p.add([20, units(x)?, units(y)?, extent(w)?, extent(h)?, 0, 0, 0])?;
+            return p.add([17, 0, 0, 0, 0, color, 0, 0]);
+        }
         p.add([1, units(x)?, units(y)?, extent(w)?, extent(h)?, color, 0, 0])
     })
 }
@@ -181,6 +191,9 @@ pub extern "C" fn sg_stroke(id: u32, width: f64, color: u32) -> i32 {
 #[no_mangle]
 pub extern "C" fn sg_label(id: u32, x: f64, y: f64, font: u32, size: f64, color: u32) -> i32 {
     edit(id, false, |p, ctx| {
+        if p.depth != 0 {
+            return Err(Error::Invalid);
+        }
         let (x, y, size) = (units(x)? as i32, units(y)? as i32, extent(size)?);
         let mut text = stavro_drawing::text::Layout::default();
         let s = std::str::from_utf8(&ctx.input).map_err(|_| Error::Invalid)?;
@@ -215,7 +228,7 @@ pub extern "C" fn sg_finish(id: u32, format: u32) -> i32 {
             ctx.regional = 0;
         }
         let Some(p) = ctx.pass.take() else { return -2 };
-        if p.path || !matches!(format, 0..=2 | 96 | 97) {
+        if p.path || p.depth != 0 || p.child.is_some() || !matches!(format, 0..=2 | 96 | 97) {
             return -2;
         }
         render_ops(ctx, &p.ops, p.width, p.height, format)

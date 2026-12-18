@@ -33,7 +33,7 @@ uint32_t sg_length(SGContext id);
 #ifdef __cplusplus
 extern "C" {
 #endif
-typedef enum SGFormat { SG_RGBA=0, SG_PDF=1, SG_PNG=2 } SGFormat;
+typedef enum SGFormat { SG_RGBA=0, SG_PDF=1, SG_PNG=2, SG_REGIONAL=96, SG_REGIONAL_2X=97 } SGFormat;
 typedef struct SGBrush { uint32_t rgba; } SGBrush;
 typedef struct SGStyle { uint32_t font; double size; SGBrush brush; } SGStyle;
 int32_t sg_begin(SGContext,uint32_t width,uint32_t height);
@@ -48,6 +48,32 @@ int32_t sg_rounded_rect(SGContext,double x,double y,double w,double h,double rad
 int32_t sg_arc(SGContext,double cx,double cy,double rx,double ry,double start,double sweep);
 int32_t sg_stroke(SGContext,double width,uint32_t rgba);
 int32_t sg_label(SGContext,double x,double baseline,uint32_t font,double size,uint32_t rgba);
+int32_t sg_push_transform(SGContext,double x,double y,double scale,double degrees);
+int32_t sg_pop_transform(SGContext);
+int32_t sg_clip_rect(SGContext,double x,double y,double w,double h);
+int32_t sg_save_path(SGContext,uint32_t key);
+int32_t sg_use_path(SGContext,uint32_t key);
+int32_t sg_linear_fill(SGContext,double x,double y,double x2,double y2,uint32_t start,uint32_t end);
+int32_t sg_pen(SGContext,double width,uint32_t color,uint32_t cap,uint32_t join,double dash,double gap);
+int32_t sg_begin_layer(SGContext,uint32_t slot,uint32_t w,uint32_t h,uint32_t transparent);
+int32_t sg_end_layer(SGContext);
+int32_t sg_image_rgba(SGContext,uint32_t slot,uint32_t w,uint32_t h);
+int32_t sg_release_layer(SGContext,uint32_t slot);
+int32_t sg_draw_layer(SGContext,uint32_t slot,double x,double y,uint32_t w,uint32_t h,uint32_t alpha,uint32_t radius);
+int32_t sg_crop_layer(SGContext,uint32_t slot,uint32_t left,uint32_t top,uint32_t sw,uint32_t sh,double x,double y,uint32_t w,uint32_t h,uint32_t alpha,uint32_t radius);
+int32_t sg_shadow(SGContext,uint32_t spread,double x,double y,uint32_t w,uint32_t h,uint32_t alpha,uint32_t radius);
+int32_t sg_triangle(SGContext,uint32_t slot,double ax,double ay,double au,double av,uint32_t al,uint32_t aa,double bx,double by,double bu,double bv,uint32_t bl,uint32_t ba,double cx,double cy,double cu,double cv,uint32_t cl,uint32_t ca);
+int32_t sg_ink(SGContext,double x,double y,double x2,double y2,double diameter,uint32_t color);
+int32_t sg_ink_to(SGContext,double x,double y,double diameter);
+int32_t sg_append_run(SGContext,uint32_t font,double size,uint32_t color);
+int32_t sg_draw_layout(SGContext,double x,double baseline,double leading);
+int32_t sg_wrap(SGContext,double width);
+int32_t sg_hit_text(SGContext,uint32_t line,double x,uint32_t side);
+int32_t sg_set_clip(SGContext,double x,double y,double w,double h);
+int32_t sg_bitmap(SGContext,int32_t x,int32_t y,uint32_t w,uint32_t h,uint32_t columns,uint32_t rows);
+int32_t sg_draw_glyph(SGContext,uint32_t index,double x,double baseline);
+double sg_glyph_x(SGContext,uint32_t index);
+double sg_glyph_y(SGContext,uint32_t index);
 int32_t sg_finish(SGContext,uint32_t format);
 
 static inline int32_t sg_upload(SGContext id,const void *data,size_t count){

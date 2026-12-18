@@ -261,3 +261,50 @@ p.fill(accent,stavro::FillRule::EvenOdd);
 ```
 
 The default fill uses nonzero winding. Swift accepts .evenOdd and TypeScript accepts "evenOdd" as the second argument. C uses sg_rounded_rect, sg_arc (0,360 for ellipse), sg_close_path and sg_fill(context,rgba,rule), where 0 selects winding and 1 selects even-odd. Use matching headers and binaries. Earlier ABI 1 binaries lack these new symbols.
+
+## M10.97.02–07 · High-level consumer guide, package 0.1.0-dev.1.115
+
+Use matching compiled binaries and bindings. ABI 1 remains additive. The native C entry points are declared in stavro.h. For typed calls use C++17 stavro.hpp, Swift Stavro.swift with StavroC, or the web module with stavro.d.ts. Create a C++ Scene from a live Context, use GraphicsContext directly in Swift, or create a JavaScript Scene(sdk,id). Multiple facades for a context share its state. Keep it alive on its owning thread. Use one Painter per pass. The host supplies frame times, input, the destination and scheduling.
+
+### .02 Vector state
+
+```cpp
+p.pushTransform(12,10,1,0); // translation, uniform scale, clockwise degrees
+p.clipRect(0,0,64,32);
+p.roundedRect(0,0,80,30,4);
+p.savePath(1);
+p.linearFill(0,0,64,0,0x007770ff,0x99bbffff);
+p.usePath(1);
+p.pen(2,0x224466ff,stavro::LineCap::Round,stavro::LineJoin::Bevel,5,2);
+p.popTransform();
+```
+
+Each push saves the current vector state. Balance up to 31 pushes and clip before rotating. Use setClip outside a transform to replace the pass clip for all drawing, intersected with the immutable regional limit. Vector scopes accept paths and rect. Pop before drawing text, ink, textures or opening a layer. Keys 1–16 save current local path geometry until finish or cancel. Reuse under any transform in that pass. Gradient endpoints must differ and colors must have equal alpha. Dash and gap are both positive or both zero. Every path requires a consuming paint. Failures during final validation consume the pass. Correct the input and start a fresh pass.
+
+### .03 Images, surfaces and retention
+
+Use imageRgba(slot,w,h,bytes) for tightly packed straight RGBA or beginLayer(slot,w,h,transparent), ordinary drawing, endLayer(). Offscreen passes cannot nest or change resources. Slots 1–16 persist on successful renders. drawLayer(slot,x,y,w,h,alpha,radius) supports fractional origins. cropLayer adds left, top, source width and height after slot. shadow(spread,x,y,w,h,alpha,radius) paints a soft black shadow. releaseLayer(slot) drops a slot. For print use bitmap(x,y,w,h,columns,rows,bytes) with opaque RGBA. Layer commands and meshes require raster output. Inline uploads allow 65528 pixels subject to the total 8192-command limit, including one record per eight pixels. C uploads bytes with sg_upload before sg_image_rgba, sg_bitmap or sg_append_run.
+
+After a host destination is attached and a full RGBA pass has finished, Scene budgetLayer, putLayer, updateLayer, blitLayer and forgetLayer manage the separate retained destination cache. Use clear on the first blit and present from the host. Keep native destination creation and device recovery outside Painter.
+
+### .04 Application-authored meshes
+
+```cpp
+p.triangle(1,{10,10,0,0},{90,10+lift,80,0},{10,40,0,30});
+```
+
+Each Vertex carries destination x,y, source u,v in pixels, light and opacity (0–255, neutral 255). Submit triangles in order. Use identical coordinates on shared edges. Each triangle uses four command records. Use a 3-vertex call repeatedly for an arbitrary mesh. The application computes lift, handles gestures and chooses a surface. The SDK validates and samples it. No application callback, executable shader, backend object or internal pointer enters the engine.
+
+### .05 Ink and text
+
+ink(x,y,x2,y2,diameter,rgba) starts a stroke. Follow immediately with inkTo(x,y,diameter) per additional segment to share coverage. For paragraphs call resetLayout(), appendRun(font,size,rgba,text) per style and wrap(width) to get the visual cell count. Query cellStart/End, cellLine, cellLeft64 and cellAdvance64 (divide lengths by 64), cellRTL, cellCluster and cellFont. hitText(line,x,preferRight) and caret(boundary,preceding) use the stop semantics above. Draw with drawLayout(x,baseline,lineSpacing), or use glyphCount, glyphX/Y (point offsets), glyphLine, glyphCluster and drawGlyph(index,x,baseline) for custom positioning. advance64 accepts font, scalar and size in 64ths. One paragraph per context. Copy application edits and selection separately.
+
+### .06 Host-driven updates
+
+Use resetTrack(track,ms,value), moveBy or redirect(track,ms,value,duration,curve), sample(track,ms), reverse, stop, activeMoves and takeCompletions. Curves are Linear, Smooth and EaseOut. Use setViewport, panBy, zoomAt, viewX/Y, viewScale and documentX/Y for camera motion. Methods use the units and limits in the corresponding ABI sections.
+
+Use defineView(node,parent,x,y,width,height,scale), hitView, press, captured, releasePointer, cancelPointer, focus, localX/Y, worldX/Y, worldScale and clipLeft/Top/Right/Bottom for a nested tree. Moving a view queues old and new bounds. Use invalidateRect for local content, effectOutset for spill, hideView/removeView for visibility and damageRect for external changes. For partial rendering finish a complete scene with SG_REGIONAL or SG_REGIONAL_2X (Swift .regional or .regional2x, web "regional" or "regional2x"). Read damageArea, damageCount and damageLeft/Top/Right/Bottom after success. Acknowledge rebuilt content separately. Full output is still copied by finish. Do not assume partial presentation or GPU acceleration.
+
+### .07 Coverage and limits
+
+The Lab package examples exercise the public surface independently. Existing Lab internals remain regression references. This is a capability audit, not a full application rewrite. See the Lab coverage ledger for the tested subset and M11 reproduction work.

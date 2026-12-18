@@ -1,3 +1,7 @@
+# M10.97.02–07 · Combined candidate
+
+Run all four SDK jobs before updating the Lab pin. Keep M11 queued and all manual verification open.
+
 # M10.97.01 · Painter contours passed automation, manual verification open
 
 [Preview 157](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m109701-preview-157) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50331604622) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50333367312)
