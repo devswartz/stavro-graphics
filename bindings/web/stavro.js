@@ -163,14 +163,16 @@ async function instantiateCompositor(canvas,factory){
 }
 
 // A dedicated host canvas. Rust owns the eviction policy. Detach deleted textures from the read FBO.
-function retainedSurface(canvas,guard,bytes){
+function retainedSurface(canvas,guard,bytes,quad=false){
   const textures=new Map();
-  let g,framebuffer,width,height;
+  let g,framebuffer,width,height,program,rect;
   const ready=()=>g&&!g.isContextLost()&&g.drawingBufferWidth===width&&
     g.drawingBufferHeight===height&&g.getError()===g.NO_ERROR;
   function close(){
     if(g){
-      g.deleteFramebuffer(framebuffer);
+      if(program)g.deleteProgram(program);
+      program=rect=null;
+      if(framebuffer)g.deleteFramebuffer(framebuffer);
       for(const texture of textures.values())g.deleteTexture(texture);
       textures.clear();
       framebuffer=g=null;
@@ -182,14 +184,49 @@ function retainedSurface(canvas,guard,bytes){
       g=canvas.getContext("webgl2",{antialias:false,preserveDrawingBuffer:true});
       if(!g)return 0;
       width=w;height=h;
+      if(quad){
+        // Sample a source texture into the canvas. Never bind a read FBO on
+        // the fallback path, even when the browser has just changed devices.
+        program=g.createProgram();
+        const compile=(type,source)=>{
+          const shader=g.createShader(type);
+          g.shaderSource(shader,source);
+          g.compileShader(shader);
+          g.attachShader(program,shader);
+          g.deleteShader(shader);
+        };
+        compile(g.VERTEX_SHADER,`#version 300 es
+          uniform vec4 rect;
+          out vec2 uv;
+          void main(){
+            uv=vec2(float(gl_VertexID & 1),float(gl_VertexID >> 1));
+            vec2 p=rect.xy+uv*rect.zw;
+            gl_Position=vec4(p.x*2.0-1.0,1.0-p.y*2.0,0.0,1.0);
+          }`);
+        compile(g.FRAGMENT_SHADER,`#version 300 es
+          precision highp float;
+          in vec2 uv;
+          uniform sampler2D page;
+          out vec4 color;
+          void main(){color=texture(page,uv);}`);
+        g.linkProgram(program);
+        if(!g.getProgramParameter(program,g.LINK_STATUS))return 0;
+        g.useProgram(program);
+        rect=g.getUniformLocation(program,"rect");
+        g.viewport(0,0,w,h);
+        g.disable(g.DITHER);
+        return +ready();
+      }
       framebuffer=g.createFramebuffer();
       if(framebuffer&&ready())return 1;
       close();return 0;
     }),
     surface_remove:guard(key=>{
       if(!ready()||!textures.has(key))return 0;
-      g.bindFramebuffer(g.READ_FRAMEBUFFER,framebuffer);
-      g.framebufferTexture2D(g.READ_FRAMEBUFFER,g.COLOR_ATTACHMENT0,g.TEXTURE_2D,null,0);
+      if(!quad){
+        g.bindFramebuffer(g.READ_FRAMEBUFFER,framebuffer);
+        g.framebufferTexture2D(g.READ_FRAMEBUFFER,g.COLOR_ATTACHMENT0,g.TEXTURE_2D,null,0);
+      }
       g.deleteTexture(textures.get(key));
       textures.delete(key);
       return +ready();
@@ -203,12 +240,26 @@ function retainedSurface(canvas,guard,bytes){
       g.bindTexture(g.TEXTURE_2D,texture);
       g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MIN_FILTER,g.LINEAR);
       g.texImage2D(g.TEXTURE_2D,0,g.RGBA8,w,h,0,g.RGBA,g.UNSIGNED_BYTE,bytes(p,w*h*4));
+      if(quad){
+        g.texParameteri(g.TEXTURE_2D,g.TEXTURE_WRAP_S,g.CLAMP_TO_EDGE);
+        g.texParameteri(g.TEXTURE_2D,g.TEXTURE_WRAP_T,g.CLAMP_TO_EDGE);
+        return +ready();
+      }
       g.bindFramebuffer(g.READ_FRAMEBUFFER,framebuffer);
       g.framebufferTexture2D(g.READ_FRAMEBUFFER,g.COLOR_ATTACHMENT0,g.TEXTURE_2D,texture,0);
       return +(g.checkFramebufferStatus(g.READ_FRAMEBUFFER)===g.FRAMEBUFFER_COMPLETE&&ready());
     }),
     surface_draw:guard((key,sw,sh,x,y,w,h,clear)=>{
       if(!ready())return 0;
+      if(quad){
+        g.bindFramebuffer(g.FRAMEBUFFER,null);
+        if(clear){g.clearColor(1,1,1,1);g.clear(g.COLOR_BUFFER_BIT)}
+        g.bindTexture(g.TEXTURE_2D,textures.get(key));
+        g.uniform4f(rect,x/width,y/height,w/width,h/height);
+        g.drawArrays(g.TRIANGLE_STRIP,0,4);
+        g.flush();
+        return +ready();
+      }
       g.bindFramebuffer(g.DRAW_FRAMEBUFFER,null);
       if(clear){g.clearColor(1,1,1,1);g.clear(g.COLOR_BUFFER_BIT)}
       g.bindFramebuffer(g.READ_FRAMEBUFFER,framebuffer);
@@ -263,7 +314,7 @@ export async function loadPresentation(canvases,preference="auto"){
   }
   canvases.webgl2.addEventListener("webglcontextlost",glLost);
   function factory(_,guard,bytes){
-    const drivers=[gpu?.driver(guard,bytes),retainedSurface(canvases.webgl2,guard,bytes),rasterSurface(canvases.cpu,guard,bytes)];
+    const drivers=[gpu?.driver(guard,bytes),retainedSurface(canvases.webgl2,guard,bytes,true),rasterSurface(canvases.cpu,guard,bytes)];
     let active=-1;
     close=()=>{
       if(active>=0)drivers[active].surface_close();
