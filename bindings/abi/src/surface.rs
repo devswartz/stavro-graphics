@@ -289,7 +289,7 @@ mod backend {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[test]
 fn retained_frame() {
-    use super::super::*;
+    use super::*;
     let id = sg_create(1);
     assert_eq!(sg_surface_target(id, 3, 0, 4), -2);
     assert_eq!(sg_surface_target(id, 3, 4, 4), 0);
