@@ -111,4 +111,4 @@ M8 typography → M9 printing → [M9.5 public API refinement](../docs/DIRECTIVE
 - [x] M10.01 Define workload, pre-test budgets, references and pass criteria.
 - [x] M10.02 Implement the interactive 100-page workload and resource recovery.
 - [x] M10.03 Compare repeated trials and M0–M9.5 regressions on four hosted targets.
-- [ ] M10.04 Confirm hardware budgets, physical measurements and acceptance.
+- [ ] M10.04 Investigate reported Windows lag, confirm hardware budgets and verify physical performance before acceptance.

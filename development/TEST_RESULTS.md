@@ -143,3 +143,5 @@ Scott approved M9 (preview 80) and M9.5 (preview 86) on Windows, macOS, Linux an
 [Private preview 93](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m10-preview-93) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10/REPORT.md) · [Protocol](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10/PROTOCOL.md) · [Manual checks](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10/MANUAL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10/USAGE.md)
 
 Verified all four application archives and the Book capture against the release SHA-256 digests. See the protocol and report for all three traversals and two host densities.
+
+Scott previewed M10 on all four platforms and reported lag specifically on Windows. M10.04 remains open. [Windows investigation](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10/WINDOWS.md) Preview 93 passed the hosted gates. The 2× Book probe only times an unzoomed page turn. It does not establish smooth zoomed scrolling or Curl.

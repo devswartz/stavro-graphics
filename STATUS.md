@@ -4,6 +4,6 @@
 
 [Private preview 93](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m10-preview-93) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10/REPORT.md) · [Protocol](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10/PROTOCOL.md) · [Manual checks](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10/MANUAL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10/USAGE.md)
 
-M0–M9.5 approved. M10.01–03 passed hosted checks. Physical performance and iPad/Pencil results are unreported. M11 stays queued. Next run `git status -sb && git log -1 --oneline` on m0/architecture in both repositories. Check the private origins and pin, confirm reference devices and budgets with Scott, then record measurements and review.
+M0–M9.5 approved. M10.01–03 passed hosted checks. Scott previewed M10 on all four platforms and reported lag specifically on Windows. M10.04 remains open. [Windows investigation](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10/WINDOWS.md) Physical timing and iPad/Pencil measurements remain unreported. M11 stays queued. Next run `git status -sb && git log -1 --oneline` on m0/architecture in both repositories. Check the private origins and pin, isolate the affected Windows interaction and display scale, then compare frame gaps, draw and presentation times before retesting on the affected machine.
 
 [Previous checkpoints](development/CURRENT_TASK.md)

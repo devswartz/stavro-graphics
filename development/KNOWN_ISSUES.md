@@ -54,3 +54,5 @@ M9.5.04 closed by approval. Painter supports solid brushes, single stroked paths
 ## M10 · Performance and resources
 
 M10.04 remains open. Hosted software rendering, explicit surface eviction and viewport resizing do not establish physical input-to-display latency, GPU device recovery or native window resize performance. Use the hardware checklist.
+
+Scott previewed M10 on all four platforms and reported lag specifically on Windows. M10.04 remains open. [Windows investigation](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10/WINDOWS.md) Preview 93 passed the hosted gates. The 2× Book probe only times an unzoomed page turn. It does not establish smooth zoomed scrolling or Curl.
