@@ -8,6 +8,7 @@ use std::{
 };
 mod painter;
 mod renderer;
+mod surface;
 pub use painter::*;
 const ABI: u32 = 1;
 static NEXT: AtomicU32 = AtomicU32::new(1);
@@ -23,6 +24,8 @@ struct Context {
     renderer: renderer::Renderer,
     input: Vec<u8>,
     output: Vec<u8>,
+    rgba: Option<(u32, u32)>,
+    target: Option<surface::Target>,
 }
 thread_local! {static LIVE:RefCell<HashMap<u32,Context>>=RefCell::new(HashMap::new());}
 fn with<T>(id: u32, invalid: T, f: impl FnOnce(&mut Context) -> T) -> T {
@@ -88,6 +91,7 @@ pub extern "C" fn sg_advance(id: u32, font: u32, ch: u32, size: u32) -> i32 {
 #[no_mangle]
 pub extern "C" fn sg_render(id: u32, width: u32, height: u32, format: u32) -> i32 {
     with(id, -1, |ctx| {
+        ctx.rgba = None;
         ctx.output.clear();
         if format > 2 || ctx.input.len() % 32 != 0 || ctx.input.len() > 8192 * 32 {
             return -2;
@@ -131,6 +135,7 @@ fn render_ops(ctx: &mut Context, ops: &[Command], width: u32, height: u32, forma
             } else {
                 data
             };
+            ctx.rgba = (format == 0).then_some((width, height));
             ctx.layers = staged;
             0
         }

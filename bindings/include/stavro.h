@@ -80,3 +80,20 @@ const char *sg_adapter(SGContext id);
 }
 #endif
 #endif
+
+#ifndef STAVRO_SURFACE_H
+#define STAVRO_SURFACE_H
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* Dedicated current RGBA8 GL framebuffer zero (2), raster diagnostic (3), detach (0). */
+int32_t sg_surface_target(SGContext id,uint32_t mode,uint32_t width,uint32_t height);
+int32_t sg_surface_store(SGContext id);
+int32_t sg_surface_draw(SGContext id,int32_t x,int32_t y,uint32_t width,uint32_t height);
+int32_t sg_surface_capture(SGContext id);
+/* mode, stores, draws, captures, replacements, source bytes stored */
+uint32_t sg_surface_stat(SGContext id,uint32_t key);
+#ifdef __cplusplus
+}
+#endif
+#endif

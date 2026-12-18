@@ -57,7 +57,7 @@ export class Painter {
 }
 
 // Optional WebGL2 compositor. Plain loadGraphics retains an import-free module.
-export async function loadAccelerated(){
+export async function loadAccelerated(canvas){
   let api,gl,program,frame,src,dst,buffer,width,height,kind=0,name="",refs=0;
   const bytes=(p,n)=>new Uint8Array(api.memory.buffer,p,n);
   function init(){
@@ -113,6 +113,7 @@ export async function loadAccelerated(){
   }
   const guard=f=>(...args)=>{try{return f(...args)}catch{return 0}};
   const compositor={
+    ...retainedSurface(canvas,guard,bytes),
     open:guard(p=>{
       if(!refs && (!gl||gl.isContextLost()||!program) && !init()){program=null;return 0}
       if(gl.isContextLost())return 0;
@@ -155,4 +156,58 @@ export async function loadAccelerated(){
     if(api.sg_abi()===1)return api;
   }catch{}
   return loadGraphics();
+}
+
+// A dedicated host canvas. Retain one source attachment between blits.
+function retainedSurface(canvas,guard,bytes){
+  let g,texture,framebuffer,width,height;
+  const ready=()=>g&&!g.isContextLost()&&g.drawingBufferWidth===width&&
+    g.drawingBufferHeight===height&&g.getError()===g.NO_ERROR;
+  function close(){
+    if(g){
+      g.deleteFramebuffer(framebuffer);
+      g.deleteTexture(texture);
+      framebuffer=texture=g=null;
+    }
+  }
+  return {
+    surface_open:guard((w,h)=>{
+      if(g||!canvas||canvas.width!==w||canvas.height!==h)return 0;
+      g=canvas.getContext("webgl2",{antialias:false,preserveDrawingBuffer:true});
+      if(!g)return 0;
+      width=w;height=h;
+      texture=g.createTexture();
+      framebuffer=g.createFramebuffer();
+      if(texture&&framebuffer&&ready())return 1;
+      close();return 0;
+    }),
+    surface_store:guard((w,h,p)=>{
+      if(!ready())return 0;
+      g.bindTexture(g.TEXTURE_2D,texture);
+      g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MIN_FILTER,g.LINEAR);
+      g.texImage2D(g.TEXTURE_2D,0,g.RGBA8,w,h,0,g.RGBA,g.UNSIGNED_BYTE,bytes(p,w*h*4));
+      g.bindFramebuffer(g.READ_FRAMEBUFFER,framebuffer);
+      g.framebufferTexture2D(g.READ_FRAMEBUFFER,g.COLOR_ATTACHMENT0,g.TEXTURE_2D,texture,0);
+      return +(g.checkFramebufferStatus(g.READ_FRAMEBUFFER)===g.FRAMEBUFFER_COMPLETE&&ready());
+    }),
+    surface_draw:guard((sw,sh,x,y,w,h)=>{
+      if(!ready())return 0;
+      g.bindFramebuffer(g.DRAW_FRAMEBUFFER,null);
+      g.clearColor(1,1,1,1);
+      g.clear(g.COLOR_BUFFER_BIT);
+      g.bindFramebuffer(g.READ_FRAMEBUFFER,framebuffer);
+      g.blitFramebuffer(0,0,sw,sh,x,height-y,x+w,height-y-h,g.COLOR_BUFFER_BIT,g.LINEAR);
+      g.flush();
+      return +ready();
+    }),
+    surface_capture:guard(p=>{
+      if(!ready())return 0;
+      g.bindFramebuffer(g.READ_FRAMEBUFFER,null);
+      const row=width*4,out=bytes(p,row*height),tmp=new Uint8Array(out.length);
+      g.readPixels(0,0,width,height,g.RGBA,g.UNSIGNED_BYTE,tmp);
+      for(let i=0;i<height;i++)out.set(tmp.subarray(i*row,(i+1)*row),(height-i-1)*row);
+      return +ready();
+    }),
+    surface_close:guard(close)
+  };
 }

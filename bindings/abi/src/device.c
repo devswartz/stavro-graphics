@@ -74,3 +74,13 @@ Device* stavro_device(void){
     if(!init(d)){stavro_free(d);return NULL;}return d;
 }
 const unsigned char* stavro_name(void){return glGetString(GL_RENDERER);}
+
+void *stavro_current(void){
+#if defined(_WIN32)
+    return wglGetCurrentContext();
+#elif defined(__APPLE__)
+    return CGLGetCurrentContext();
+#else
+    return glXGetCurrentContext();
+#endif
+}

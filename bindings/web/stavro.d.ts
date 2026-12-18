@@ -40,3 +40,11 @@ export interface Graphics {
   sg_adapter(id:number):number;
 }
 export function loadAccelerated():Promise<Graphics>;
+export function loadAccelerated(canvas:HTMLCanvasElement):Promise<Graphics>;
+export interface Graphics {
+  sg_surface_target(id:number,mode:number,width:number,height:number):number;
+  sg_surface_store(id:number):number;
+  sg_surface_draw(id:number,x:number,y:number,width:number,height:number):number;
+  sg_surface_capture(id:number):number;
+  sg_surface_stat(id:number,key:number):number;
+}

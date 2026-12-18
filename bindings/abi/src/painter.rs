@@ -150,6 +150,7 @@ pub extern "C" fn sg_label(id: u32, x: f64, y: f64, font: u32, size: f64, color:
 #[no_mangle]
 pub extern "C" fn sg_finish(id: u32, format: u32) -> i32 {
     with(id, -1, |ctx| {
+        ctx.rgba = None;
         ctx.output.clear();
         let Some(p) = ctx.pass.take() else { return -2 };
         if p.path || format > 2 {
