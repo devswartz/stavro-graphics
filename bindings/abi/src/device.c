@@ -74,3 +74,20 @@ Device* stavro_device(void){
     if(!init(d)){stavro_free(d);return NULL;}return d;
 }
 const unsigned char* stavro_name(void){return glGetString(GL_RENDERER);}
+
+// Use the same provider that created the current context. A Skia build with
+// portable GL support need not include its own GLX entry-point resolver.
+#ifdef __APPLE__
+#include <dlfcn.h>
+#endif
+const void *stavro_proc(const char *name){
+#if defined(_WIN32)
+    PROC proc=wglGetProcAddress(name);
+    if(proc && (ULONG_PTR)proc>3 && (ULONG_PTR)proc!=(ULONG_PTR)-1)return (const void*)proc;
+    return (const void*)GetProcAddress(GetModuleHandleW(L"opengl32.dll"),name);
+#elif defined(__APPLE__)
+    return dlsym(RTLD_DEFAULT,name);
+#else
+    return (const void*)glXGetProcAddressARB((const GLubyte*)name);
+#endif
+}

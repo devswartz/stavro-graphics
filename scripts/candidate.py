@@ -59,6 +59,9 @@ def build(name,version,rev):
             shutil.copy2(base/'stavro.dll.lib',dest/'stavro.lib')
         if name=='linux':
             shutil.copy2(base/'libstavro.so',dest)
+            run('sudo','apt-get','install','-y','xvfb','xauth','libgl1-mesa-dri','mesa-utils')
+            run('xvfb-run','-a','glxinfo','-B')
+            run('xvfb-run','-a',sys.executable,'scripts/check_gl.py',dest/'libstavro.so')
             (dest/'dependencies.txt').write_bytes(subprocess.check_output(['ldd',dest/'libstavro.so']))
         if name=='macos':
             (include/'module.modulemap').write_text('module StavroC { header "stavro.h" export * }\n')
