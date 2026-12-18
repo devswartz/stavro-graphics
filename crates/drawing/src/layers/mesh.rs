@@ -56,6 +56,14 @@ pub(super) fn triangle(
     let edges = [(b, c), (c, a), (a, b)];
     let step = edges.map(|(p, q)| 64 * (p[1] - q[1]));
     let inv = 1. / area as f64;
+    let shadow = img.opaque && [a, b, c].iter().all(|p| p[4] == 0 && p[5] == a[5]);
+    let (tx, ty) = (a[2] - a[0], a[3] - a[1]);
+    let translated = img.opaque
+        && tx % 64 == 0
+        && ty % 64 == 0
+        && [a, b, c]
+            .iter()
+            .all(|p| p[4] == 255 && p[5] == 255 && p[2] - p[0] == tx && p[3] - p[1] == ty);
     for y in top..end {
         let mut start = l.max(0);
         let mut stop = r.min(*width as i64);
@@ -78,6 +86,21 @@ pub(super) fn triangle(
             continue;
         }
         *budget = budget.checked_sub((stop - start) as usize).ok_or(Invalid)?;
+        // Preserve the same half-open coverage and charge the full mesh budget.
+        let offset = 4 * (y as usize * *width + start as usize);
+        let len = 4 * (stop - start) as usize;
+        if shadow {
+            super::darken(&mut rgba[offset..offset + len], a[5] as u32);
+            continue;
+        }
+        if translated {
+            let (u, v) = (start + tx / 64, y + ty / 64);
+            if u >= 0 && u + stop - start <= img.w as i64 && v >= 0 && v < img.h as i64 {
+                let from = 4 * (v as usize * img.w + u as usize);
+                rgba[offset..offset + len].copy_from_slice(&img.pixels[from..from + len]);
+                continue;
+            }
+        }
         for x in start..stop {
             let [i, j, k] = std::array::from_fn(|n| base[n] + x * step[n]);
             let value = |n: usize| ((a[n] * i + b[n] * j + c[n] * k) as f64 * inv + 0.5) as u32;
@@ -98,7 +121,11 @@ pub(super) fn triangle(
             };
             let alpha = value(5);
             let light = value(4);
-            let remain = 255 - (sample(3) * alpha + 127) / 255;
+            let remain = if img.opaque {
+                255 - alpha
+            } else {
+                255 - (sample(3) * alpha + 127) / 255
+            };
             let dest = 4 * (y as usize * *width + x as usize);
             for (n, ch) in rgba[dest..dest + 4].iter_mut().enumerate() {
                 let src = if n == 3 {

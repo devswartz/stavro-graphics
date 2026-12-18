@@ -239,6 +239,46 @@ impl Painter<'_> {
                 }
                 return Ok(());
             }
+
+            // Integer-aligned rectangles have full coverage at every included
+            // pixel center. Reuse the horizontal filter across clipped rows.
+            if img.opaque && alpha == 255 && radius == 0 && x.fract() == 0. && y.fract() == 0. {
+                let first = x.max((l - 0.5).ceil()) as usize;
+                let end = ((x + w).min((right - 0.5).ceil()) as usize).min(*width);
+                let top = y.max((t - 0.5).ceil()) as usize;
+                let limit = ((y + h).min((bottom - 0.5).ceil()) as usize).min(*height);
+                if first >= end || top >= limit {
+                    return Ok(());
+                }
+                let taps = |i: usize, origin: f64, size: f64, offset: u32, len: u32| {
+                    let p = ((i as f64 + 0.5 - origin) * len as f64 / size - 0.5)
+                        .clamp(0., (len - 1) as f64)
+                        + offset as f64;
+                    let a = p as usize;
+                    (a, (a + 1).min((offset + len - 1) as usize), p - a as f64)
+                };
+                let columns: Vec<_> = (first..end).map(|i| taps(i, x, w, sx, sw)).collect();
+                let row = |j: usize| &img.pixels[j * img.w * 4..(j + 1) * img.w * 4];
+                for j in top..limit {
+                    let (b, d, g) = taps(j, y, h, sy, sh);
+                    let (upper, lower) = (row(b), row(d));
+                    let out = &mut rgba[4 * (j * *width + first)..4 * (j * *width + end)];
+                    for (pixel, &(a, c, f)) in out.chunks_exact_mut(4).zip(&columns) {
+                        let filter = |n: usize| {
+                            let mix =
+                                |r: &[u8]| r[4 * a + n] as f64 * (1. - f) + r[4 * c + n] as f64 * f;
+                            mix(upper) * (1. - g) + mix(lower) * g
+                        };
+                        // Keep even the tiny floating-point alpha residue at half ties.
+                        let remain = 1. - filter(3) / 255.;
+                        for n in 0..3 {
+                            pixel[n] = byte(filter(n) + pixel[n] as f64 * remain)
+                        }
+                        pixel[3] = 255;
+                    }
+                }
+                return Ok(());
+            }
         }
         let blur = if shadow { id as f64 } else { 0. };
         let radius = radius as f64;
@@ -259,6 +299,11 @@ impl Painter<'_> {
                 }
                 let dx = (u - w * 0.5).abs() - w * 0.5 + radius;
                 let dy = (v - h * 0.5).abs() - h * 0.5 + radius;
+                // Full black shadow coverage needs only integer source-over.
+                if shadow && dx.max(dy) <= -blur.max(0.5) {
+                    darken(&mut rgba[4 * (j * *width + i)..][..4], alpha);
+                    continue;
+                }
                 let dist =
                     dx.max(dy).min(0.) + (dx.max(0.).powi(2) + dy.max(0.).powi(2)).sqrt() - radius;
                 let mask = if blur > 0. {
@@ -288,10 +333,82 @@ impl Painter<'_> {
                 let remain = 1. - k * sample[3] / 255.;
                 for n in 0..4 {
                     let dst = &mut rgba[4 * (j * *width + i) + n];
-                    *dst = (sample[n] * k + *dst as f64 * remain).round() as u8;
+                    *dst = byte(sample[n] * k + *dst as f64 * remain);
                 }
             }
         }
         Ok(())
+    }
+}
+
+// Saturating round-to-nearest for nonnegative channels. Guard the one
+// predecessor of 0.5 that would round up when adding 0.5 in binary64.
+fn byte(value: f64) -> u8 {
+    if value < 0.5 {
+        0
+    } else {
+        (value + 0.5) as u8
+    }
+}
+
+fn darken(span: &mut [u8], alpha: u32) {
+    for px in span.chunks_exact_mut(4) {
+        for ch in px.iter_mut() {
+            *ch = ((*ch as u32 * (255 - alpha) + 127) / 255) as u8
+        }
+        px[3] += alpha as u8;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn optimized_spans_match_general_sampler() {
+        let draw = |ops: &[Command], opaque: bool| {
+            let mut layers = Layers::default();
+            layers.slots[0] = Some(Rc::new(Image {
+                w: 16,
+                h: 12,
+                opaque,
+                pixels: (0u32..192)
+                    .flat_map(|i| [i as u8, (i * 73) as u8, (i * 47) as u8, 255])
+                    .collect(),
+            }));
+            layers
+                .render(ops, &Fonts::default(), 24, 20, false)
+                .unwrap()
+        };
+        let compare = |ops: &[Command]| assert_eq!(draw(ops, true), draw(ops, false));
+        for (w, h) in [(20, 15), (7, 9), (23, 17), (1, 1)] {
+            compare(&[[33, 1, 0, 0, w, h, 255, 0]]);
+            compare(&[
+                [2, 96, 70, 520, 604, 0, 0, 0],
+                [32, 1, 2, 12, 8, 0, 0, 0],
+                [33, 1, (-3i32) as u32, 1, w, h, 255, 0],
+            ]);
+        }
+        for (light, alpha) in [(0, 52), (255, 255), (180, 42)] {
+            compare(&[
+                [38, 1, 1, 0, 0, 0, 0, 0],
+                [64, 64, 0, 0, light, alpha, 0, 0],
+                [64, 832, 0, 768, light, alpha, 0, 0],
+                [1088, 64, 1024, 0, light, alpha, 0, 0],
+            ]);
+        }
+    }
+    #[test]
+    fn shadow_rounding() {
+        for a in 0..=255u32 {
+            for c in 0..=255u8 {
+                let mut px = [c; 4];
+                darken(&mut px, a);
+                let k = a as f64 / 255.;
+                let dst = c as f64 * (1. - k * 255. / 255.);
+                assert_eq!(px[0], dst.round() as u8);
+                assert_eq!(px[3], (k * 255. + dst).round() as u8);
+                assert_eq!(byte(dst), dst.round() as u8);
+            }
+        }
     }
 }
