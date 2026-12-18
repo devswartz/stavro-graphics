@@ -113,3 +113,16 @@ int32_t sg_surface_blit(SGContext id,uint32_t key,int32_t x,int32_t y,uint32_t w
 }
 #endif
 #endif
+
+#ifndef STAVRO_RASTER_PRESENT_H
+#define STAVRO_RASTER_PRESENT_H
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* Native only. Borrow tightly packed RGBA8 from a drawn mode-3 target until
+   the next context operation. Null for GL or no completed raster frame. */
+const uint8_t *sg_surface_pixels(SGContext id);
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -169,6 +169,20 @@ pub extern "C" fn sg_surface_blit(
         0
     })
 }
+// Borrow the SDK-owned raster allocation. Never map or read back GL targets.
+#[cfg(not(target_arch = "wasm32"))]
+#[no_mangle]
+pub extern "C" fn sg_surface_pixels(id: u32) -> *const u8 {
+    with(id, std::ptr::null(), |c| {
+        let Some(t) = &mut c.target else {
+            return std::ptr::null();
+        };
+        if !t.drawn || c.pass.is_some() || t.stats[0] != 3 {
+            return std::ptr::null();
+        }
+        t.device.pixels(t.size.0)
+    })
+}
 #[no_mangle]
 pub extern "C" fn sg_surface_capture(id: u32) -> i32 {
     with(id, -1, |c| {
@@ -330,6 +344,15 @@ mod backend {
             }
             self.ready()
         }
+        pub fn pixels(&mut self, width: u32) -> *const u8 {
+            if self.gpu.is_some() {
+                return std::ptr::null();
+            }
+            self.dest
+                .peek_pixels()
+                .filter(|p| p.row_bytes() == width as usize * 4)
+                .map_or(std::ptr::null(), |p| p.addr().cast::<u8>())
+        }
         pub fn capture(&mut self, size: Size, out: &mut [u8]) -> bool {
             self.ready()
                 && self
@@ -420,6 +443,7 @@ fn retained_frame() {
     let id = sg_create(1);
     assert_eq!(sg_surface_target(id, 3, 0, 4), -2);
     assert_eq!(sg_surface_target(id, 3, 4, 4), 0);
+    assert!(sg_surface_pixels(id).is_null());
     assert_eq!(sg_surface_draw(id, 0, 0, 4, 4), -2);
     assert_eq!(sg_begin(id, 2, 2), 0);
     assert_eq!(sg_rect(id, 0., 0., 2., 2., 0xff0000ff), 0);
@@ -430,14 +454,20 @@ fn retained_frame() {
     assert_eq!(sg_surface_stat(id, 4), 1);
     assert_eq!(sg_surface_draw(id, i32::MIN, 0, 4, 4), -2);
     assert_eq!(sg_surface_draw(id, 1, 1, 3, 3), 0);
+    let ptr = sg_surface_pixels(id);
+    assert!(!ptr.is_null());
+    // The pointer remains valid on this thread until the next context call.
+    let owned = unsafe { std::slice::from_raw_parts(ptr, 64) }.to_vec();
     assert_eq!(sg_surface_stat(id, 3), 0);
     assert_eq!(sg_surface_capture(id), 0);
     with(id, (), |c| {
+        assert_eq!(owned, c.output);
         assert_eq!(&c.output[..4], &[255; 4]);
         assert_eq!(&c.output[60..], &[255, 0, 0, 255]);
     });
     assert_eq!(sg_surface_store(id), -2);
     assert_eq!(sg_surface_target(id, 0, 0, 0), 0);
+    assert!(sg_surface_pixels(id).is_null());
     assert_eq!(sg_surface_stat(id, 0), 0);
     assert_eq!(sg_destroy(id), 0);
 }
