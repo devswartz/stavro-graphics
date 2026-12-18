@@ -1,4 +1,8 @@
-# M10.5 · Physical comparison pending
+# M10.6 · Direct surface contract in progress
+
+Scott approved M10.6–M10.9 in the [backlog](../development/BACKLOG.md). Only M10.6 is active. The first check requires a public target and diagnostics from the installed SDK. Scott observed CPU rendering on macOS with preview 106. Device acceptance remains pending. Keep M11 queued.
+
+## Prior checkpoint
 
 [Private M10.5 preview 106](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m105-preview-106) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50214202277) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50214691803) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.5/REPORT.md) · [Device checks](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.5/PROTOCOL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.5/USAGE.md)
 

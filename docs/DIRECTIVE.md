@@ -259,6 +259,17 @@ Use the offscreen content from M5. A textured mesh is one possible implementatio
 
 **Pass when** each target meets the agreed frame-time, input-latency, and memory budgets on named reference hardware. Set budgets before testing using earlier measurements. Report typical and slow frames, peak memory, cache behavior, and idle activity. Repeat the workload to detect growing resource use. Verify recovery preserves the document and annotations.
 
+## GPU rendering milestones before M11
+
+Scott authorized the plan and M10.6 implementation. M10.04 and M10.5 device acceptance remain open. Scott observed CPU rendering on macOS in preview 106. Retain a single SDK contract, deterministic CPU fallback, host-owned scheduling and presentation, and all four Actions targets at every step. No external project dependencies or shared checkouts.
+
+- [ ] **M10.6 · Resident surfaces and direct presentation**. Add an opt-in SDK target for drawing to a host-owned destination. Keep layer textures resident across frames. Verify reuse, eviction, invalidation, resize, device loss, CPU recovery and visual error. Count transfers and separate test captures from live frames. Compare real hosts at both densities. No implicit full-frame GPU readback on direct frames.
+- [ ] **M10.7 · Native GPU backends**. Implement Direct3D 12 on Windows, Metal on macOS and Vulkan on Linux behind the SDK boundary. Exercise explicit backend selection, adapter identification, presentation, device loss, cleanup and fallback without exposing implementation types to portable consumers.
+- [ ] **M10.8 · Browser rendering**. Add WebGPU with WebGL2 and CPU fallback. Test capability negotiation, device loss, resizing, resource limits and visual parity. Repeat desktop checks.
+- [ ] **M10.9 · Physical acceptance**. Benchmark the same scenes, viewport sizes, densities and inputs on named reference devices with agreed budgets. Record adapter, renderer, cold and steady frame times, percentiles, input latency, memory, transfers, idle and visual sign-off. Software drivers never substitute for hardware acceptance.
+
+M11 stays queued for native integration and cumulative acceptance after these checks.
+
 ## M11 — Native application integration
 
 **Demonstrate** the drawing area embedded in a native application on each desktop and in a web page. Use platform controls for navigation, pen settings, and zoom. Exercise keyboard focus, accessibility, display changes, resizing, and repeated creation and disposal of drawing areas.

@@ -76,3 +76,7 @@ The SDK owns clipped layer filtering, shadow compositing and mesh sampling. The 
 ## M10.5 · Hybrid rendering
 
 The SDK owns Skia through skia-safe 0.87 for desktop and an optional WebGL2 compositor for browsers. The Lab has no graphics source dependency. Its shared core retains the seven native or six browser imports. Only the host reads the three new public queries and supplies bounded text and numbers to the meter. Input, scheduling, idle sleep and presentation stay in the host. The portable drawing crate forbids unsafe code. The binding owns private driver state and restores the caller's current desktop GL context after use.
+
+## M10.6 · Destination ownership
+
+Use an opt-in surface target on the owner thread. Hosts supply and present the destination. SDK bindings own texture residency and graphics interop. Preserve ABI 1, standalone CPU behavior, export and the existing import limits of the shared application core. Compare direct and CPU paths using the same installed SDK and document missing driver coverage.
