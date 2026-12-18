@@ -88,3 +88,7 @@ Keep ABI 1 additive. Expose only integer handles, dimensions and counters, with 
 ## M10.6.02 · Bounded layered surfaces
 
 Use up to eight opaque images per target and a configurable logical source budget capped at 64 MiB. Key zero preserves single-frame calls. Successful stores and draws refresh recency. Invalid oversized updates preserve existing entries. Only the SDK manages image objects and eviction. The host chooses keys, order and presentation using public calls. A changed layer can be replaced independently while the host redraws the composition from resident sources.
+
+## M10.6.03 · Host-owned destination and clock
+
+Keep the interactive tour in a separate instance of the packaged host so it cannot change an open document. The host controls GL binding, swaps and CPU presentation. The SDK owns all compositing resources. Borrow native raster pixels only until the next context call and never expose a GPU pointer. Preserve the core import set and forbid diagnostic capture in the desktop executables.

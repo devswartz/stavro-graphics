@@ -72,3 +72,7 @@ Single opaque frame only. GL availability does not imply hardware. Normal intera
 ## M10.6.02
 
 Multiple opaque images now work. This supersedes the single-image limit in M10.6.01. Logical bytes exclude device allocation overhead and temporary buffers. Desktop integration and physical device comparisons are pending. Keep M10.6 open.
+
+## M10.6.03
+
+The moving Book views use two pre-rendered images. Live editing and ordinary Book rendering still use the prior path. Logical stores and explicit captures exclude driver work and OS presentation copies. Hardware, latency, high-DPI behavior and real driver resets remain unverified.

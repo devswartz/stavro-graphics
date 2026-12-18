@@ -1,6 +1,10 @@
 # Stavro Graphics
 
-[M10.6.02 preview 118](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m106-preview-118) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50227938264) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50228851508) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.6.02/REPORT.md) · [Protocol](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.6.02/PROTOCOL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.6.02/USAGE.md)
+[M10.6.03 preview 123](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m106-preview-123) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50231160865) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50231622050) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.6.03/REPORT.md) · [Protocol](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.6.03/PROTOCOL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.6.03/USAGE.md)
+
+Press V in the desktop Lab to start the Book comparison. Space pauses, G switches mode preference and Escape closes the window. On web choose **Inspect retained frame** and **Play**.
+
+[Previous M10.6.02 preview 118](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m106-preview-118) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50227938264) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50228851508) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.6.02/REPORT.md) · [Protocol](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.6.02/PROTOCOL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.6.02/USAGE.md)
 
 Select **Inspect retained frame** on web. Zoom and change **Corner marker** to exercise keyed layers. Desktop interaction is unchanged.
 
