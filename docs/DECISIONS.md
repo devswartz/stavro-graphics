@@ -68,3 +68,7 @@ Scott approved M9 (preview 80) and M9.5 (preview 86) on Windows, macOS, Linux an
 ## M10 · Performance and resources
 
 Scott authorized M10 via Actions. Keep the approved SDK package and seven native core imports. Retain the document in the Lab and a single visible page surface in the SDK. Hosts decide when to paint. Establish hosted thresholds before runs. Confirm physical budgets separately.
+
+## M10.04 · Windows follow-up
+
+The SDK owns clipped layer filtering, shadow compositing and mesh sampling. The x64 Windows host owns BGRA conversion and GDI presentation. Keep input, frame scheduling and sleep in the host. No changes to the SDK public surface, cache policy or DPI. Preserve the preview 93 Curl replay and preview 91 Book digest, check the Windows conversion against RGBA and time both backing densities.

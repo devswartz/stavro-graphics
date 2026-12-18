@@ -56,3 +56,7 @@ M9.5.04 closed by approval. Painter supports solid brushes, single stroked paths
 M10.04 remains open. Hosted software rendering, explicit surface eviction and viewport resizing do not establish physical input-to-display latency, GPU device recovery or native window resize performance. Use the hardware checklist.
 
 Scott previewed M10 on all four platforms and reported lag specifically on Windows. M10.04 remains open. [Windows investigation](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10/WINDOWS.md) Preview 93 passed the hosted gates. The 2× Book probe only times an unzoomed page turn. It does not establish smooth zoomed scrolling or Curl.
+
+## M10.04 · Windows follow-up
+
+M0–M9.5 approved. Scott reported Windows lag in preview 93. M10.04 remains open for the physical retest on the affected PC and confirmation of platform performance. No iPad or Pencil results supplied. Keep M11 queued. Next compare preview 99 with 93 at the same Windows display settings. Check Book Tour, zoomed scrolling, ink and Curl separately. Record the action, scale, refresh, input and F overlay if any lag remains.

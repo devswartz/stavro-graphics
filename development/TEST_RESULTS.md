@@ -145,3 +145,11 @@ Scott approved M9 (preview 80) and M9.5 (preview 86) on Windows, macOS, Linux an
 Verified all four application archives and the Book capture against the release SHA-256 digests. See the protocol and report for all three traversals and two host densities.
 
 Scott previewed M10 on all four platforms and reported lag specifically on Windows. M10.04 remains open. [Windows investigation](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10/WINDOWS.md) Preview 93 passed the hosted gates. The 2× Book probe only times an unzoomed page turn. It does not establish smooth zoomed scrolling or Curl.
+
+## M10.04 · Windows follow-up
+
+[SDK run 50209692979](https://github.com/scott1717/stavro-graphics/actions/runs/50209692979) passed all five jobs at `1af69384198abaae3a342ebf4ba40d74f68ac8e6` (private 0.1.0-dev.1.101, ABI 1). [Lab run 50210035282](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50210035282) passed all eleven jobs at `c4f31f1a70f1981e672f6cda1c13c74e6b24ccd8`. Windows, macOS, Linux and WebAssembly used the same pinned SDK. Verified the four application archive digests against [preview 99](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m10-preview-99).
+
+[Windows comparison](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10/WINDOWS.md) · [Manual checks](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10/MANUAL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10/USAGE.md)
+
+M0–M9.5 approved. Scott reported Windows lag in preview 93. M10.04 remains open for the physical retest on the affected PC and confirmation of platform performance. No iPad or Pencil results supplied. Keep M11 queued. Next compare preview 99 with 93 at the same Windows display settings. Check Book Tour, zoomed scrolling, ink and Curl separately. Record the action, scale, refresh, input and F overlay if any lag remains.
