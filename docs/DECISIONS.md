@@ -84,3 +84,7 @@ Use an opt-in surface target on the owner thread. Hosts supply and present the d
 ## M10.6.01 · Explicit destination
 
 Keep ABI 1 additive. Expose only integer handles, dimensions and counters, with an optional host canvas at browser loader construction. Keep texture storage, Skia, WebGL2 and capture inside the SDK. Host owns the dedicated current context, window, input, scheduling and swap. Keep diagnostics explicit and the current renderer independent. Count logical stores separately from driver traffic. Do not infer acceleration from a passing pixel test.
+
+## M10.6.02 · Bounded layered surfaces
+
+Use up to eight opaque images per target and a configurable logical source budget capped at 64 MiB. Key zero preserves single-frame calls. Successful stores and draws refresh recency. Invalid oversized updates preserve existing entries. Only the SDK manages image objects and eviction. The host chooses keys, order and presentation using public calls. A changed layer can be replaced independently while the host redraws the composition from resident sources.

@@ -68,3 +68,7 @@ Scott reported some improvement on Windows with M10 preview 99. M0–M9.5 approv
 ## M10.6.01
 
 Single opaque frame only. GL availability does not imply hardware. Normal interactive desktop rendering and M10.5 hybrid transfers remain unchanged. The snapshot uses a dedicated context. Detach before changing the native drawable. No real device timing or visual approval for this checkpoint.
+
+## M10.6.02
+
+Multiple opaque images now work. This supersedes the single-image limit in M10.6.01. Logical bytes exclude device allocation overhead and temporary buffers. Desktop integration and physical device comparisons are pending. Keep M10.6 open.

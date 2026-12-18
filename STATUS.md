@@ -1,4 +1,14 @@
-# M10.6 · Retained frame checkpoint
+# M10.6.02 · Retained layers verified in Actions
+
+[M10.6.02 preview 118](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m106-preview-118) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50227938264) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50228851508) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.6.02/REPORT.md) · [Protocol](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.6.02/PROTOCOL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.6.02/USAGE.md)
+
+SDK 0.1.0-dev.1.108, ABI 1, `512770680ee4468d419f4890b2735236c3bed53d`. Lab `9f9754aa181cb0c56a509dc7a7617b2410614623`. Five SDK jobs and eleven consumer jobs passed. Verified the four private application archive digests.
+
+The browser viewer offers an optional corner marker. Layer replacement, eviction and selective removal passed at both densities. The desktop tests use GL on Linux and raster on Windows and macOS. Browser tests use WebGL2. No physical GPU or speedup claims.
+
+Next is M10.6.03 for interactive desktop destinations, dynamic frames and transfer measurements. Leave scheduling and swap in the host. Keep the SDK and Lab separate. M10.04 and M10.5.04 are open. M10.7–M10.9 planned, M11 queued. Scott reported macOS CPU on preview 106. Resume with both remotes, working trees, pins, runs and any device feedback.
+
+## Prior checkpoint · M10.6.01
 
 [M10.6 preview 111](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m106-preview-111) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50226311303) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50226788659) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.6/REPORT.md) · [Checks](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.6/PROTOCOL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.6/USAGE.md)
 
@@ -6,7 +16,7 @@ SDK 0.1.0-dev.1.107, ABI 1, `30d019e4bf7f091e951be6c6e560cd80a25b7ac9`. Lab `6db
 
 Use **Inspect retained frame** in the web Lab to zoom a snapshot. This tests one opaque source. Normal Lab rendering is unchanged. Linux and web used GL diagnostics. Windows and macOS used the raster control. No physical acceleration or speedup established.
 
-Next continue M10.6 with resident layers, bounded eviction and invalidation, scaled pixel checks and interactive desktop destinations. Keep timing, window ownership and presentation in the host. M10.7–M10.9 remain planned. M11 queued. M0–M9.5 approved. M10.04 and M10.5.04 remain open. Scott observed CPU on macOS in preview 106. Resume by checking both working trees, private remotes, pins, runs and device feedback.
+At this checkpoint the plan was to continue M10.6 with resident layers, bounded eviction and invalidation, scaled pixel checks and interactive desktop destinations. Keep timing, window ownership and presentation in the host. M10.7–M10.9 remain planned. M11 queued. M0–M9.5 approved. M10.04 and M10.5.04 remain open. Scott observed CPU on macOS in preview 106. Resume by checking both working trees, private remotes, pins, runs and device feedback.
 
 ## Prior checkpoint
 

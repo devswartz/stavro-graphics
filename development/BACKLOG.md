@@ -127,7 +127,7 @@ Scott authorized the plan and M10.6 implementation. M10.04 and M10.5 device acce
 
 - [ ] **M10.6 · Resident surfaces and direct presentation**. Add an opt-in SDK target for drawing to a host-owned destination. Keep layer textures resident across frames. Verify reuse, eviction, invalidation, resize, device loss, CPU recovery and visual error. Count transfers and separate test captures from live frames. Compare real hosts at both densities. No implicit full-frame GPU readback on direct frames.
   - [x] M10.6.01 Public target, one retained opaque frame, draw and capture diagnostics, consumer verification at two densities and opt-in browser viewer.
-  - [ ] M10.6.02 Reuse multiple layers with bounded memory, eviction and targeted invalidation. Test scaling, clipping and partial changes.
+  - [x] M10.6.02 Reuse multiple layers with bounded memory, eviction and targeted invalidation. Test scaling, clipping and partial changes.
   - [ ] M10.6.03 Integrate interactive desktop destinations and dynamic frames. Measure transfer counts, CPU fallback, resize and loss under host scheduling.
   - [ ] M10.6.04 Verify real hosts at both densities and record device evidence.
 - [ ] **M10.7 · Native GPU backends**. Implement Direct3D 12 on Windows, Metal on macOS and Vulkan on Linux behind the SDK boundary. Exercise explicit backend selection, adapter identification, presentation, device loss, cleanup and fallback without exposing implementation types to portable consumers.
