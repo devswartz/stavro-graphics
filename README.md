@@ -1,6 +1,10 @@
 # Stavro Graphics
 
-[Latest M10.5 preview 106](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m105-preview-106) · [Performance and testing](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.5/REPORT.md)
+[M10.6 preview 111](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m106-preview-111) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50226311303) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50226788659) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.6/REPORT.md) · [Checks](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.6/PROTOCOL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.6/USAGE.md)
+
+Choose **Inspect retained frame** in the web preview to zoom a snapshot. M10.6 is in progress.
+
+[Previous M10.5 preview 106](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m105-preview-106) · [Performance and testing](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.5/REPORT.md)
 
 Press F for frame timing and renderer status. G switches between automatic and forced CPU. Compare a zoomed Book page and Curl during a drag. Physical approval is pending.
 

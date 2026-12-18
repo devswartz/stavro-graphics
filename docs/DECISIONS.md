@@ -80,3 +80,7 @@ The SDK owns Skia through skia-safe 0.87 for desktop and an optional WebGL2 comp
 ## M10.6 · Destination ownership
 
 Use an opt-in surface target on the owner thread. Hosts supply and present the destination. SDK bindings own texture residency and graphics interop. Preserve ABI 1, standalone CPU behavior, export and the existing import limits of the shared application core. Compare direct and CPU paths using the same installed SDK and document missing driver coverage.
+
+## M10.6.01 · Explicit destination
+
+Keep ABI 1 additive. Expose only integer handles, dimensions and counters, with an optional host canvas at browser loader construction. Keep texture storage, Skia, WebGL2 and capture inside the SDK. Host owns the dedicated current context, window, input, scheduling and swap. Keep diagnostics explicit and the current renderer independent. Count logical stores separately from driver traffic. Do not infer acceleration from a passing pixel test.
