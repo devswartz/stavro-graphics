@@ -270,6 +270,13 @@ Scott approved builds through M10.7, authorized M10.8 and added M10.95 to the pl
 
 - [ ] **M10.95 · Full GPU integration**. After M10.9 and before M11, use the physical baselines to evaluate and integrate automatic acceleration for everyday drawing, ink, text, animation, zoom and page transitions. Keep CPU fallback and visual parity. Preserve the public API, SDK ownership of graphics resources and host control of scheduling and presentation. Repeat all four platform checks, compare input latency, memory and transfers, and obtain device sign-off before changing defaults.
 
+- [ ] **M10.96.01 · Regional invalidation and retained composition**. One combined task before M11. Scott authorized the hosted work with prior device reviews still open.
+  - [x] A–B. Accumulate damage and track old and new View coverage, visibility, focus, size, local edits and subtree removal.
+  - [x] C–F. Regional CPU repaint, partial texture updates, cached View composition, transformations, merging and fallback.
+  - [x] G. Live diagnostics and optional update outlines.
+  - [x] H automated. Four-platform comparison, idle, transfer accounting and regression tests, preview 154.
+  - [ ] H manual. Verify physical device performance, artifacts, clipping, transparency, recovery, scaling and input before acceptance.
+
 M11 stays queued for native integration and cumulative acceptance after these checks.
 
 ## M11 — Native application integration

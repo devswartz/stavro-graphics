@@ -1,4 +1,14 @@
-# M10.95.03 · Hosted profile complete, device comparison pending
+# M10.96.01 · Regional rendering, physical verification open
+
+[M10.96.01 preview 154](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m109601-preview-154) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50323982519) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50325514366) · [Controls](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.96.01/REGIONS.md) · [Results](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.96.01/REPORT.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.96.01/USAGE.md)
+
+SDK 0.1.0-dev.1.113, ABI 1, `19b896e8ee5dadf1a2b033df5b7f323a7e7f7a5a`. Lab `4804c37e6cba33e862cd7d36661774f02e235110`. All five SDK and eleven Lab jobs passed on the final candidates. All four private application digests verified.
+
+Use F8 on desktop or Open live editor on web. Select Views, drag the note and draw in Sketch. F shows statistics, F9 outlines texture updates, G switches presentation to CPU. See the [SDK regional contract](https://github.com/scott1717/stavro-graphics/blob/m0/architecture/docs/API.md). The public API gained additive operations. Scheduling and presentation remain host-owned.
+
+Keep M10.8.05, M10.9.04–05, physical M10.95.03, M10.95.04 and M10.96.01 manual verification open. Verify on named devices, including the Windows PC with lag, before adopting defaults. Recheck private origins, both working trees, pins and runs on resume. M11 stays queued.
+
+## M10.95.03 · Hosted profile complete, device comparison pending
 
 [M10.95.03 preview 151](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m1095-preview-151) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50320560166) · [Method](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.95/PROFILE.md) · [Results](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.95/PROFILE_RESULTS.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.95/PROFILE_USAGE.md)
 

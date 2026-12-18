@@ -156,6 +156,13 @@ Scott approved all outstanding builds through M10.7 on 2026-12-18, including [pr
     - [ ] Compare named physical devices and approved budgets before adopting further GPU work.
   - [ ] M10.95.04 Record device parity, recovery and approval before changing defaults.
 
+- [ ] **M10.96.01 · Regional invalidation and retained composition**. One combined task before M11. Scott authorized the hosted work with prior device reviews still open.
+  - [x] A–B. Accumulate damage and track old and new View coverage, visibility, focus, size, local edits and subtree removal.
+  - [x] C–F. Regional CPU repaint, partial texture updates, cached View composition, transformations, merging and fallback.
+  - [x] G. Live diagnostics and optional update outlines.
+  - [x] H automated. Four-platform comparison, idle, transfer accounting and regression tests, preview 154.
+  - [ ] H manual. Verify physical device performance, artifacts, clipping, transparency, recovery, scaling and input before acceptance.
+
 M11 stays queued for native integration and cumulative acceptance after these checks.
 
 ### M10.9 · Evidence carried forward

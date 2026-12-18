@@ -123,3 +123,10 @@ The host selects a destination, schedules draws and requests presentation. Only 
 [M10.95.03 preview 151](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m1095-preview-151) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50320560166) · [Method](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.95/PROFILE.md) · [Results](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.95/PROFILE_RESULTS.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.95/PROFILE_USAGE.md)
 
 Prioritize a physical Windows comparison of back-to-back submissions and paced presentation. Evaluate SDK-side partial updates for localized ink and text first. Zoom changed most tiles, so measure retained transforms separately. Keep the reference path and opt-in behavior until hardware evidence justifies a change.
+
+
+## M10.96.01 · Preview 154
+
+[M10.96.01 preview 154](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m109601-preview-154) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50323982519) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50325514366) · [Controls](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.96.01/REGIONS.md) · [Results](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.96.01/REPORT.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.96.01/USAGE.md)
+
+Keep damage, cached layers, region merging and device writes in the SDK. Preserve host control of input, scheduling and presentation. Only the presentation host gains the public sg_surface_update import. Keep diagnostic readback out of application code.

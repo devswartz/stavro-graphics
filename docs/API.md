@@ -220,3 +220,28 @@ Call await loadPresentation({webgpu,webgl2,cpu}) with three distinct, dedicated 
 Use sg_surface_target(id,2,width,height) to attach one target per instance. Read presentation.backend and presentation.adapter after attachment. Mode 2 here denotes a browser destination. Mount presentation.canvas from the host. Store opaque sources and issue a clear draw followed by any overlays in one animation callback. For WebGPU, start each frame with a clear because the browser rotates presentation textures. Diagnostic sg_surface_capture must run in the same task as the draw. It incurs a synchronous copy. Normal presentation never requests one.
 
 On resize detach with mode 0, reattach and restore sources. After device loss, onloss signals the host to do the same. Also handle a synchronous -5 by rebuilding. Failed devices are skipped for the rest of this session. The host owns callbacks, scheduling, source replay and DOM placement. Destroy SDK contexts before calling presentation.dispose(). Keep loadGraphics and loadAccelerated for existing import-free and WebGL2 consumers.
+
+## M10.96.01 · Regional rendering, ABI 1
+
+Use the packaged header with SDK 0.1.0-dev.1.113 or later. No callbacks or host pointers are required. Existing full render paths keep their formats. The optional C++ ViewDamage helper accepts a Context and a defined node ID. In C, Swift and JS use sg_node with the operations below. Call invalidate() for all content, or invalidate(x,y,width,height) for a local rectangle.
+
+| Operation | Meaning |
+|---|---|
+| 1 | Define or update. Queue both old and new clipped bounds. Moving changes composition while preserving the content dirty flag. Resize also marks content dirty. |
+| 19, 20, 21 | Invalidate whole content, query dirty, acknowledge a successful content rebuild. Acknowledgement does not erase pending screen damage. |
+| 22 | Invalidate local x, y, w, h. Positive extents. Transforms to world space, intersects ancestor clips and marks the content dirty. |
+| 23, 24 | Set hidden from arg 1 or 0, or remove the subtree with arg 0. Hiding or removing cancels focus and capture in that subtree. |
+| 25, 26 | Force full repaint or set an effect outset with arg 0–4096 local units. Allow for shadows and strokes. Effect-bearing nodes use their expanded bounds on local edits. |
+| 27, 28 | Read pixel area and count from the last successful regional pass. |
+| 29–32 | Read pixel left, top, right or bottom of rectangle arg. Right and bottom are exclusive. Invalid index returns NaN. |
+| 33, 34 | Invalidate a world rectangle independent of any node, or check for pending damage. |
+
+Use format 96 at 1× or 97 at 2× in sg_render or sg_finish. Submit a complete scene in backing pixels, including background and intersecting content in stacking order. Use node geometry and clips, omit hidden or removed content, and invalidate any independent changes such as a status strip. Damage describes where to recompose, not which commands to issue. Invalidate before rendering. Retain the same context and surface dimensions. First frame, density or size changes, intervening nonregional output and failed raster passes require full restoration. An idle pass reuses the previous image. The host should skip the pass altogether when nothing changes.
+
+The SDK clears each damaged region and replays the scene within an immutable outer clip. Child textures use their own local coordinates. Unchanged cached layers can be translated or uniformly scaled without rebuilding content. Use the previous layer resolution until a sharper result is required. A dirty child may still require rebuilding its own layer. Preserve the layer budget and provide effect padding within the ancestor clip. Overlaps merge, nearby rectangles merge when added area is at most 25%, and more than 16 final regions, 60% coverage or pending-list overflow trigger full repaint.
+
+### Retained texture updates
+
+Use sg_surface_update(id,key,highlight) in place of sg_surface_put for the changing opaque image, then blit and present normally. Use highlight 0 normally or 1 for a pink outline on the presentation copy. Outlines are restored on the next update. A destination keeps one extra comparison image outside the texture budget, bounded to 64 MiB. Switching keys, losing the target, eviction or size changes require an initial full store. Otherwise the SDK compares rows and 32-pixel runs, merges damage, and skips identical uploads. Desktop native and browser paths can patch a texture. Older desktop raster and GL targets store a whole changed layer. Return codes match put. On device failure reattach or present the completed CPU image. This API never owns a display loop.
+
+Read sg_surface_stat after an update. Key 11 gives bytes written, 12 rectangle count, 13 cumulative identical skips and 14 cumulative bytes avoided against full stores. Counters saturate at uint32 maximum. Key 5 counts logical source bytes submitted. These do not measure physical driver traffic. Swapping still requires a complete destination composite. The host controls timing, attach, detach and presentation.
