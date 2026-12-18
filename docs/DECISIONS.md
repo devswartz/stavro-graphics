@@ -96,3 +96,9 @@ Keep the interactive tour in a separate instance of the packaged host so it cann
 ## M10.7 · Native presentation
 
 Use pinned wgpu inside the SDK for explicit Direct3D 12, Metal and Vulkan. Keep Skia GL and raster available. Only the platform-specific UI adapter supplies a dedicated live window through stavro_native.h. It must detach before destroying that object. Native window references are trusted host input and must never come from documents. The binary owns all graphics objects and the host initiates each presentation. Keep texture and swap chain types out of the public ABI. Leave source preparation, demo imports, ordinary editing and WebAssembly unchanged. Account for software adapters and CPU fallback separately.
+
+## M10.8 · Browser presentation and roadmap
+
+Use one ABI 1 instance and retain the Wasm layer limits. Keep browser graphics resources, shader code and backend selection in the packaged SDK. The host supplies separate canvases, mounts the selected destination and controls animation, source replay and teardown. Run dedicated WebGPU checks alongside legacy WebGL2 coverage. Software results do not establish hardware acceleration.
+
+Scott added M10.95 after M10.9 and before M11 to extend acceleration to ordinary drawing, animation, ink, text, zoom and page transitions. Compare against the physical baselines and preserve the public API and CPU fallback.

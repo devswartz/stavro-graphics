@@ -82,3 +82,7 @@ The moving Book views use two pre-rendered images. Live editing and ordinary Boo
 ## M10.7
 
 The hosted applications presented through Direct3D 12 on Microsoft Basic Render Driver, Metal on Apple Paravirtual device and Vulkan on llvmpipe. Vulkan matched CPU pixels at both densities. All three recovered to CPU after destination invalidation. WebGL2 passed. No physical GPU speedup established. Simulated detach exercises reconstruction. Actual driver resets and physical performance remain unmeasured. The comparison window animates pre-rendered Book views only. Linux needs X11 or XWayland.
+
+## M10.8
+
+Chromium automation does not establish performance or visual quality on physical devices. Check Safari, mobile browsers, real adapters and both display densities separately. Browser timings cover submission and exclude completion and display latency. The retained viewer is opt-in. M10.95 follows physical benchmarking.

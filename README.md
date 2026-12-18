@@ -1,6 +1,10 @@
 # Stavro Graphics
 
-[M10.7 preview 128](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m107-preview-128) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50233909242) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50235269285) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.7/REPORT.md) · [Protocol](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.7/PROTOCOL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.7/USAGE.md)
+[M10.8 preview 138](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m108-preview-138) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50285455172) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50286976185) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.8/REPORT.md) · [Protocol](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.8/PROTOCOL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.8/USAGE.md)
+
+Open the web Lab, choose Book, then **Inspect retained frame** and **Play**. The title shows the selected browser path. For comparison use ?renderer=webgl2 or ?renderer=cpu. Physical approval is pending.
+
+[Previous M10.7 preview 128](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m107-preview-128) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50233909242) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50235269285) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.7/REPORT.md) · [Protocol](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.7/PROTOCOL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.7/USAGE.md)
 
 Press V in the desktop Lab to compare retained Book views. The platform request uses Direct3D 12, Metal or Vulkan. G cycles CPU, GL and platform preference. Check the title for the selected adapter. Space pauses and Escape closes. The web path remains WebGL2 or CPU.
 

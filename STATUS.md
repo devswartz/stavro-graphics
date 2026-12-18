@@ -1,4 +1,14 @@
-# Builds approved through M10.7
+# M10.8 · Browser presentation
+
+[M10.8 preview 138](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m108-preview-138) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50285455172) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50286976185) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.8/REPORT.md) · [Protocol](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.8/PROTOCOL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.8/USAGE.md)
+
+SDK 0.1.0-dev.1.112, ABI 1, `f724cfeab3024aab6d67718bc24b3b68fdba4129`. Lab `1b5ffe7a24b8abe41bc716e036a064c9d86931c0`. Five SDK and eleven Lab jobs passed. Verified the four application digests against the private preview.
+
+In the browser select Book, Inspect retained frame and Play. Read the backend and adapter in the dialog. Compare ?renderer=webgl2 and ?renderer=cpu. Ordinary editing stays on its earlier path. M10.8.05 awaits physical review. Builds through M10.7 remain approved.
+
+M10.9 measures physical performance. M10.95 applies the results to full GPU integration before M11. Keep the compiled SDK boundary, host scheduling and four-target regressions. Check working trees, origins, pins, Actions and device feedback on resume.
+
+## Builds approved through M10.7
 
 Scott approved all outstanding builds through M10.7 on 2026-12-18, including [preview 128](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m107-preview-128). He visually confirmed GPU involvement in some drawing. This closes build acceptance for M10.04, M10.5.04, M10.6.04 and M10.7.04. No specific adapter, platform, display density or measured speedup was reported. Preserve the outstanding device checks and performance budgets for M10.9.
 
@@ -9,8 +19,6 @@ SDK 0.1.0-dev.1.110, ABI 1, `bed4941f55b0f148d49c7ec8ae72c2b933aa81cb`. Lab `170
 The hosted applications presented through Direct3D 12 on Microsoft Basic Render Driver, Metal on Apple Paravirtual device and Vulkan on llvmpipe. Vulkan matched CPU pixels at both densities. All three recovered to CPU after destination invalidation. WebGL2 passed. No physical GPU speedup established.
 
 Press V in the desktop Lab. G cycles CPU, GL and platform preference. Check the title for the actual adapter. The core still uses its original seven entry points. The ordinary editing path is unchanged.
-
-M10.8 is active. Verify the browser contract before adding WebGPU. M10.95 full GPU integration follows M10.9 and precedes M11. Keep four-platform CI and compiled SDK boundaries. M11 remains queued.
 
 ## Prior checkpoint · M10.6.03
 

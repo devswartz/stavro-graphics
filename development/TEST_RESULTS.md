@@ -189,3 +189,9 @@ SDK 0.1.0-dev.1.106, ABI 1, `19dddde230e2defde7661926d6357b95cc57bdaf`. Lab `5e2
 Scott approved all outstanding builds through M10.7 on 2026-12-18, including [preview 128](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m107-preview-128). He visually confirmed GPU involvement in some drawing. This closes build acceptance for M10.04, M10.5.04, M10.6.04 and M10.7.04. No specific adapter, platform, display density or measured speedup was reported. Preserve the outstanding device checks and performance budgets for M10.9.
 
 The approval applies to the existing builds. No new automated run or benchmark was performed for this entry.
+
+## M10.8.01–04
+
+[M10.8 preview 138](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m108-preview-138) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50285455172) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50286976185) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.8/REPORT.md) · [Protocol](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.8/PROTOCOL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.8/USAGE.md)
+
+[Expected failure](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50282849883) rejected the M10.7 package at loadPresentation. [Initial run](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50284178694) lost the expected WebGL2 context during recovery. [Instrumented rerun](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50284823793) exposed a blit feedback loop and early CPU fallback. The revised SDK draws a sampled quad on the recovery path. The final run exercised browser selection, startup fallback, device and context loss, clipped zoom, pixel parity, transfer counters and pause. All four consumer targets passed. See the linked report for conditions.
