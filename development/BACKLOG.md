@@ -112,30 +112,34 @@ M8 typography → M9 printing → [M9.5 public API refinement](../docs/DIRECTIVE
 - [x] M10.02 Implement the interactive 100-page workload and resource recovery.
 - [x] M10.03 Compare repeated trials and M0–M9.5 regressions on four hosted targets.
 - [x] M10.04a Optimize Windows rendering and verify regression checks on all four targets in [preview 99](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m10-preview-99).
-- [ ] M10.04 Retest on the affected Windows PC and confirm physical budgets and platform acceptance before M11.
+- [x] M10.04 Windows performance build approved by Scott on 2026-12-18. See M10.9 for measurements.
 
 ## M10.5 · Hardware acceleration
 
 - [x] M10.5.01 Demonstrate the missing public contract and publish compatible ABI 1 additions.
 - [x] M10.5.02 Add SDK-owned desktop Skia and browser WebGL2 compositing with software fallback.
 - [x] M10.5.03 Surface active renderer and adapter in the performance overlay and run four-platform comparisons.
-- [ ] M10.5.04 Verify acceleration, visual quality, idle behavior, fallback and latency on named physical devices. Keep M11 queued.
+- [x] M10.5.04 Hybrid renderer build approved by Scott on 2026-12-18. See M10.9 for measurements.
 
 ## GPU rendering milestones before M11
 
-Scott authorized the plan and M10.6 implementation. M10.04 and M10.5 device acceptance remain open. Scott observed CPU rendering on macOS in preview 106. Retain a single SDK contract, deterministic CPU fallback, host-owned scheduling and presentation, and all four Actions targets at every step. No external project dependencies or shared checkouts.
+Scott approved all outstanding builds through M10.7 on 2026-12-18, including [preview 128](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m107-preview-128). He visually confirmed GPU involvement in some drawing.
 
-- [ ] **M10.6 · Resident surfaces and direct presentation**. Add an opt-in SDK target for drawing to a host-owned destination. Keep layer textures resident across frames. Verify reuse, eviction, invalidation, resize, device loss, CPU recovery and visual error. Count transfers and separate test captures from live frames. Compare real hosts at both densities. No implicit full-frame GPU readback on direct frames.
+- [x] **M10.6 · Resident surfaces and direct presentation**. Add an opt-in SDK target for drawing to a host-owned destination. Keep layer textures resident across frames. Verify reuse, eviction, invalidation, resize, device loss, CPU recovery and visual error. Count transfers and separate test captures from live frames. Compare real hosts at both densities. No implicit full-frame GPU readback on direct frames.
   - [x] M10.6.01 Public target, one retained opaque frame, draw and capture diagnostics, consumer verification at two densities and opt-in browser viewer.
   - [x] M10.6.02 Reuse multiple layers with bounded memory, eviction and targeted invalidation. Test scaling, clipping and partial changes.
   - [x] M10.6.03 Integrate interactive desktop destinations and dynamic frames. Measure transfer counts, CPU fallback, resize and loss under host scheduling.
-  - [ ] M10.6.04 Verify real hosts at both densities and record device evidence.
-- [ ] **M10.7 · Native GPU backends**. Implement Direct3D 12 on Windows, Metal on macOS and Vulkan on Linux behind the SDK boundary. Exercise explicit backend selection, adapter identification, presentation, device loss, cleanup and fallback without exposing implementation types to portable consumers.
+  - [x] M10.6.04 Retained presentation build approved by Scott on 2026-12-18. See M10.9 for measurements.
+- [x] **M10.7 · Native GPU backends**. Implement Direct3D 12 on Windows, Metal on macOS and Vulkan on Linux behind the SDK boundary. Exercise explicit backend selection, adapter identification, presentation, device loss, cleanup and fallback without exposing implementation types to portable consumers.
   - [x] M10.7.01 Keep native handles in a separate SDK header and enforce the compiled consumer boundary.
   - [x] M10.7.02 Implement Direct3D 12, Metal and Vulkan selection, adapter reporting and retained presentation.
   - [x] M10.7.03 Run the Actions matrix, resize, injected destination loss, CPU recovery and Vulkan diagnostic comparison.
-  - [ ] M10.7.04 Obtain physical native backend results and visual approval. M10.6.04 remains open.
+  - [x] M10.7.04 Native backend build approved by Scott on 2026-12-18. See M10.9 for measurements.
 - [ ] **M10.8 · Browser rendering**. Add WebGPU with WebGL2 and CPU fallback. Test capability negotiation, device loss, resizing, resource limits and visual parity. Repeat desktop checks.
 - [ ] **M10.9 · Physical acceptance**. Benchmark the same scenes, viewport sizes, densities and inputs on named reference devices with agreed budgets. Record adapter, renderer, cold and steady frame times, percentiles, input latency, memory, transfers, idle and visual sign-off. Software drivers never substitute for hardware acceptance.
 
 M11 stays queued for native integration and cumulative acceptance after these checks.
+
+### M10.9 · Evidence carried forward
+
+- [ ] Retest the affected Windows PC against the M10 budgets. Record named devices and adapters, both display densities, backend selection, visual quality, idle behavior, latency, fallback and actual device recovery. Keep unreported earlier hardware checks separate from build approval.

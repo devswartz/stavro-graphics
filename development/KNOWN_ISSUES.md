@@ -1,5 +1,7 @@
 # Outstanding verification
 
+Scott approved all outstanding builds through M10.7 on 2026-12-18, including [preview 128](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m107-preview-128). He visually confirmed GPU involvement in some drawing. This closes build acceptance for M10.04, M10.5.04, M10.6.04 and M10.7.04. No specific adapter, platform, display density or measured speedup was reported. Preserve the outstanding device checks and performance budgets for M10.9. Earlier entries reflect the status at their checkpoints.
+
 - The local Git client lacks an HTTPS login. Use the authenticated connector for object transfer and check exact tree and commit IDs. No credential belongs in this checkout.
 - Workflow writes succeeded. Private package read has been granted to Lab Actions. A clean four-platform consumer run passed. The personal connector sees both repositories. A clean downstream job must have no SDK credentials or source cache.
 - GitHub Free was observed. No server-side private branch protection is configured. The account Actions budget is set. Stop enforcement remains unverified. Leave billing untouched. Report any controls that cannot be enforced.
@@ -79,4 +81,4 @@ The moving Book views use two pre-rendered images. Live editing and ordinary Boo
 
 ## M10.7
 
-The hosted applications presented through Direct3D 12 on Microsoft Basic Render Driver, Metal on Apple Paravirtual device and Vulkan on llvmpipe. Vulkan matched CPU pixels at both densities. All three recovered to CPU after destination invalidation. WebGL2 passed. No physical GPU speedup established. Simulated detach exercises reconstruction. Actual driver resets, physical performance and native device approval are outstanding. The comparison window animates pre-rendered Book views only. Linux needs X11 or XWayland.
+The hosted applications presented through Direct3D 12 on Microsoft Basic Render Driver, Metal on Apple Paravirtual device and Vulkan on llvmpipe. Vulkan matched CPU pixels at both densities. All three recovered to CPU after destination invalidation. WebGL2 passed. No physical GPU speedup established. Simulated detach exercises reconstruction. Actual driver resets and physical performance remain unmeasured. The comparison window animates pre-rendered Book views only. Linux needs X11 or XWayland.

@@ -183,3 +183,9 @@ SDK 0.1.0-dev.1.106, ABI 1, `19dddde230e2defde7661926d6357b95cc57bdaf`. Lab `5e2
 [M10.7 preview 128](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m107-preview-128) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50233909242) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50235269285) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.7/REPORT.md) · [Protocol](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.7/PROTOCOL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.7/USAGE.md)
 
 [Expected failure](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50233526786) rejected the previous package.  The hosted applications presented through Direct3D 12 on Microsoft Basic Render Driver, Metal on Apple Paravirtual device and Vulkan on llvmpipe. Vulkan matched CPU pixels at both densities. All three recovered to CPU after destination invalidation. WebGL2 passed. No physical GPU speedup established.
+
+## 2026-12-18 · Build acceptance through M10.7
+
+Scott approved all outstanding builds through M10.7 on 2026-12-18, including [preview 128](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m107-preview-128). He visually confirmed GPU involvement in some drawing. This closes build acceptance for M10.04, M10.5.04, M10.6.04 and M10.7.04. No specific adapter, platform, display density or measured speedup was reported. Preserve the outstanding device checks and performance budgets for M10.9.
+
+The approval applies to the existing builds. No new automated run or benchmark was performed for this entry.

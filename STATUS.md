@@ -1,4 +1,6 @@
-# M10.7 · Native backend checkpoint
+# Builds approved through M10.7
+
+Scott approved all outstanding builds through M10.7 on 2026-12-18, including [preview 128](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m107-preview-128). He visually confirmed GPU involvement in some drawing. This closes build acceptance for M10.04, M10.5.04, M10.6.04 and M10.7.04. No specific adapter, platform, display density or measured speedup was reported. Preserve the outstanding device checks and performance budgets for M10.9.
 
 [M10.7 preview 128](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m107-preview-128) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50233909242) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50235269285) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.7/REPORT.md) · [Protocol](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.7/PROTOCOL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.7/USAGE.md)
 
@@ -8,7 +10,7 @@ The hosted applications presented through Direct3D 12 on Microsoft Basic Render 
 
 Press V in the desktop Lab. G cycles CPU, GL and platform preference. Check the title for the actual adapter. The core still uses its original seven entry points. The ordinary editing path is unchanged.
 
-Scott left M10.6.04 open and authorized M10.7. M10.04 and M10.5.04 also remain open. Next verify native devices, both densities, fallback and pacing. M10.8 WebGPU, M10.9 physical benchmarks and M11 remain queued. Resume by checking both working trees, private origins, pins, Actions and device feedback.
+Next planned milestone is M10.8, WebGPU with WebGL2 and CPU fallback. Await authorization before starting. Keep four-platform CI and compiled SDK boundaries. M11 remains queued.
 
 ## Prior checkpoint · M10.6.03
 
