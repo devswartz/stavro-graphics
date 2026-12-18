@@ -1,4 +1,14 @@
-# M10.01 · Performance and resource management
+# M10.04 · Physical performance review
+
+[SDK run 50138742869](https://github.com/scott1717/stavro-graphics/actions/runs/50138742869) produced the approved 0.1.0-dev.1.95 package on `0e76d7f28d5fc0404fa5da88c3c4190fe9b811c5` (ABI 1). [Lab run 50203512938](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50203512938) passed all eleven jobs on `899f7a797a3d6e5da78e3893c2d8a97817803d41`. Windows, macOS, Linux and WebAssembly used that same SDK pin.
+
+[Private preview 93](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m10-preview-93) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10/REPORT.md) · [Protocol](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10/PROTOCOL.md) · [Manual checks](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10/MANUAL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10/USAGE.md)
+
+M0–M9.5 approved. M10.01–03 passed hosted checks. Physical performance and iPad/Pencil results are unreported. M11 stays queued. Next run `git status -sb && git log -1 --oneline` on m0/architecture in both repositories. Check the private origins and pin, confirm reference devices and budgets with Scott, then record measurements and review.
+
+Starting points were 9f07728 SDK and 984f3d7 Lab. See the Lab folio module, host tools, replay and evidence/M10. Working directory at checkpoint was `/Users/scottschampers/Documents/Codex/2026-12-16/i-am/work/stavro-graphics`.
+
+## Previous checkpoint
 
 [SDK run 50138742869](https://github.com/scott1717/stavro-graphics/actions/runs/50138742869) passed five jobs on `0e76d7f28d5fc0404fa5da88c3c4190fe9b811c5` (0.1.0-dev.1.95, ABI 1). [Lab run 50139952660](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50139952660) passed eleven jobs on `3ad9343d1e4b1b3833101ff39daf3e8e9e6b7b3c`. Windows, macOS, Linux and WebAssembly used the same private SDK pin.
 
@@ -6,7 +16,7 @@
 
 Scott approved M9 (preview 80) and M9.5 (preview 86) on Windows, macOS, Linux and WebAssembly. M9.04 and M9.5.04 are closed. No separate printer measurements or iPad and Pencil observations were supplied with this approval.
 
-Scott authorized M10. Run the four-target Clean consumer workflow using the approved M9.5 package and the [predeclared protocol](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10/PROTOCOL.md). Physical verification remains separate. M11 queued.
+Scott authorized M10. The plan was to run the four-target Clean consumer workflow using the approved M9.5 package and the [predeclared protocol](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10/PROTOCOL.md). Physical verification remains separate. M11 queued.
 
 ## Previous M9 checkpoint
 

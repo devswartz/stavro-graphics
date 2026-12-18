@@ -97,7 +97,7 @@ Scott approved M0–M5 previews. Unreported hardware-specific checks above remai
 
 ## Remaining milestones
 
-M8 typography → M9 printing → [M9.5 public API refinement](../docs/DIRECTIVE.md#m95--public-api-refinement-and-compatibility) → M10 performance → M11 native integration. M9 and M9.5 approved on all four platforms. M10 authorized. M11 queued.
+M8 typography → M9 printing → [M9.5 public API refinement](../docs/DIRECTIVE.md#m95--public-api-refinement-and-compatibility) → M10 performance → M11 native integration. M9 and M9.5 approved on all four platforms. M10.04 pending. M11 queued.
 
 ### M9.5 · Public API refinement and compatibility
 
@@ -109,6 +109,6 @@ M8 typography → M9 printing → [M9.5 public API refinement](../docs/DIRECTIVE
 ### M10 · Performance and resource management
 
 - [x] M10.01 Define workload, pre-test budgets, references and pass criteria.
-- [ ] M10.02 Implement the interactive 100-page workload and resource recovery.
-- [ ] M10.03 Compare repeated trials and M0–M9.5 regressions on four hosted targets.
+- [x] M10.02 Implement the interactive 100-page workload and resource recovery.
+- [x] M10.03 Compare repeated trials and M0–M9.5 regressions on four hosted targets.
 - [ ] M10.04 Confirm hardware budgets, physical measurements and acceptance.

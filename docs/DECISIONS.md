@@ -64,3 +64,7 @@ Scott explicitly authorized M9.5 while M9.04 stays open. Preserve ABI 1 and add 
 ## M9 and M9.5 acceptance
 
 Scott approved M9 (preview 80) and M9.5 (preview 86) on Windows, macOS, Linux and WebAssembly. M9.04 and M9.5.04 are closed. The accepted M9.5 public API is the baseline for M10 and M11. M10 remains queued.
+
+## M10 · Performance and resources
+
+Scott authorized M10 via Actions. Keep the approved SDK package and seven native core imports. Retain the document in the Lab and a single visible page surface in the SDK. Hosts decide when to paint. Establish hosted thresholds before runs. Confirm physical budgets separately.

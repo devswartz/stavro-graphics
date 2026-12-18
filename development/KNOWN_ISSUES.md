@@ -50,3 +50,7 @@ M9.04 closed by approval. No separate printer measurements or iPad and Pencil ob
 ## M9.5 · Public API
 
 M9.5.04 closed by approval. Painter supports solid brushes, single stroked paths and individually shaped text runs. For complex paragraphs or advanced effects use the existing ABI.
+
+## M10 · Performance and resources
+
+M10.04 remains open. Hosted software rendering, explicit surface eviction and viewport resizing do not establish physical input-to-display latency, GPU device recovery or native window resize performance. Use the hardware checklist.
