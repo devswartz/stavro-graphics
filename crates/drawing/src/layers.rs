@@ -43,6 +43,59 @@ pub struct Layers {
     slots: [Option<Rc<Image>>; 16],
 }
 impl Layers {
+    // Each disjoint pass starts from the same immutable layer handles.
+    // Commit only after every region succeeds, including clip resets.
+    pub fn repaint(
+        &mut self,
+        ops: &[Command],
+        fonts: &Fonts,
+        width: usize,
+        height: usize,
+        pixels: Vec<u8>,
+        regions: &[super::damage::Region],
+    ) -> Result<Vec<u8>> {
+        if ops.is_empty()
+            || ops.len() > 8192
+            || width > 4096
+            || height > 4096
+            || pixels.len() != 4 * width * height
+        {
+            return Err(Invalid);
+        }
+        let mut surface = Surface::Pixels {
+            width,
+            height,
+            rgba: pixels,
+        };
+        let mut completed = None;
+        for &[l, t, r, b] in regions {
+            if r > width as u32 || b > height as u32 || l >= r || t >= b {
+                return Err(Invalid);
+            }
+            if let Surface::Pixels { rgba, .. } = &mut surface {
+                for y in t as usize..b as usize {
+                    rgba[4 * (y * width + l as usize)..4 * (y * width + r as usize)].fill(255)
+                }
+            }
+            let limit = [l as f32, t as f32, r as f32, b as f32];
+            let mut staged = self.clone();
+            ops.draw(&mut Painter {
+                surface: &mut surface,
+                fonts,
+                clip: limit,
+                limit,
+                layers: &mut staged,
+                child: false,
+                mesh_budget: &mut 32_000_000,
+                backend: &mut (),
+            })?;
+            completed = Some(staged);
+        }
+        if let Some(layers) = completed {
+            *self = layers
+        }
+        Ok(surface.finish())
+    }
     pub fn render(
         &mut self,
         view: &[Command],
@@ -71,6 +124,7 @@ impl Layers {
         view.draw(&mut Painter {
             surface: &mut surface,
             fonts,
+            limit: [-1e9, -1e9, 1e9, 1e9],
             clip: [0., 0., width as f32, height as f32],
             layers: &mut staged,
             child: false,
@@ -154,6 +208,7 @@ impl Painter<'_> {
                     ops.draw(&mut Painter {
                         surface: &mut surface,
                         fonts: self.fonts,
+                        limit: [-1e9, -1e9, 1e9, 1e9],
                         clip: [0., 0., w as f32, h as f32],
                         layers: self.layers,
                         child: true,

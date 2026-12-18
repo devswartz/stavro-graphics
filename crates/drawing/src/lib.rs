@@ -6,6 +6,7 @@ use ttf_parser::{Face, OutlineBuilder};
 
 pub mod animation;
 mod bitmap;
+pub mod damage;
 mod layers;
 pub mod nodes;
 pub mod text;
@@ -88,6 +89,7 @@ pub struct Painter<'a> {
     surface: &'a mut Surface,
     fonts: &'a Fonts,
     clip: Rect,
+    limit: Rect,
     layers: &'a mut Layers,
     child: bool,
     mesh_budget: &'a mut usize,
@@ -125,7 +127,8 @@ impl View for [Command] {
                     if op == 1 {
                         p.fill(r, color, None)
                     } else {
-                        p.clip = r;
+                        let [a, b, c, d] = p.limit;
+                        p.clip = [r[0].max(a), r[1].max(b), r[2].min(c), r[3].min(d)];
                     }
                 }
                 4 => {
@@ -337,6 +340,12 @@ impl Painter<'_> {
         let [x, y, right, bottom] = r;
         let [l, t, h, v] = self.clip;
         let [red, green, blue, a] = color.to_be_bytes();
+        if self.limit[0] >= 0.
+            && matches!(self.surface, Surface::Pixels { .. })
+            && (right.ceil() <= l || bottom.ceil() <= t || x.floor() >= h || y.floor() >= v)
+        {
+            return;
+        }
         match self.surface {
             Surface::Letter(s) => {
                 let _ = writeln!(

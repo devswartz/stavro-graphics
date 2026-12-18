@@ -1,12 +1,15 @@
 //! Bounded retained opaque layers per context. No implicit readback or swap.
 use super::with;
+#[path = "update.rs"]
+pub(crate) mod update;
 type Size = (u32, u32);
 pub(crate) struct Target {
     device: backend::Device,
     size: Size,
     layers: Vec<(u32, Size)>,
     drawn: bool,
-    stats: [u32; 11],
+    stats: [u32; 15],
+    mirror: Option<update::Mirror>,
 }
 const LIMIT: u32 = 64 * 1024 * 1024;
 const CAP: usize = 8;
@@ -17,7 +20,8 @@ impl Target {
             size: (w, h),
             layers: Vec::new(),
             drawn: false,
-            stats: [mode, 0, 0, 0, 0, 0, 0, 0, 0, 0, LIMIT],
+            stats: [mode, 0, 0, 0, 0, 0, 0, 0, 0, 0, LIMIT, 0, 0, 0, 0],
+            mirror: None,
         }
     }
 
@@ -27,6 +31,9 @@ impl Target {
     }
     fn remove(&mut self, index: usize, counter: usize) -> bool {
         let (key, (w, h)) = self.layers.remove(index);
+        if self.mirror.as_ref().is_some_and(|m| m.key == key) {
+            self.mirror = None
+        }
         self.stats[6] -= w * h * 4;
         self.stats[7] -= 1;
         self.stats[counter] = self.stats[counter].saturating_add(1);
@@ -228,6 +235,15 @@ mod backend {
         Native(Box<native::Gpu>),
     }
     impl Device {
+        pub fn can_patch(&self) -> bool {
+            matches!(self, Self::Native(_))
+        }
+        pub fn patch(&mut self, key: u32, r: [u32; 4], data: &[u8]) -> bool {
+            match self {
+                Self::Native(g) => native::guard(|| g.patch(key, r, data)),
+                _ => false,
+            }
+        }
         pub fn open(mode: u32, size: Size) -> Option<Self> {
             legacy::Device::open(mode, size).map(Self::Legacy)
         }
@@ -429,6 +445,7 @@ mod backend {
     #[cfg(feature = "browser")]
     #[link(wasm_import_module = "compositor")]
     extern "C" {
+        fn surface_patch(key: u32, x: u32, y: u32, w: u32, h: u32, p: *const u8) -> i32;
         fn surface_open(w: u32, h: u32) -> i32;
         fn surface_remove(key: u32) -> i32;
         fn surface_store(key: u32, w: u32, h: u32, p: *const u8) -> i32;
@@ -454,6 +471,15 @@ mod backend {
     }
     #[allow(unused_variables)]
     impl Device {
+        pub fn can_patch(&self) -> bool {
+            true
+        }
+        pub fn patch(&mut self, key: u32, [x, y, r, b]: [u32; 4], data: &[u8]) -> bool {
+            #[cfg(feature = "browser")]
+            return unsafe { surface_patch(key, x, y, r - x, b - y, data.as_ptr()) == 1 };
+            #[cfg(not(feature = "browser"))]
+            false
+        }
         pub fn open(mode: u32, s: Size) -> Option<Self> {
             #[cfg(feature = "browser")]
             if mode == 2 && unsafe { surface_open(s.0, s.1) } == 1 {

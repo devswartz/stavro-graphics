@@ -126,3 +126,18 @@ const uint8_t *sg_surface_pixels(SGContext id);
 }
 #endif
 #endif
+
+#ifndef STAVRO_REGIONS_H
+#define STAVRO_REGIONS_H
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* sg_node 19 invalidates content, 22 a local rectangle, 23 hides (arg 1)
+   or shows, 24 removes a subtree, 25 forces full damage, 26 sets effect
+   outset. Query 27 pixels, 28 count, 29..32 bounds by arg, 34 pending.
+   sg_finish/sg_render 96 or 97 replays the scene at 1x or 2x. */
+int32_t sg_surface_update(SGContext id,uint32_t key,uint32_t highlight);
+#ifdef __cplusplus
+}
+#endif
+#endif

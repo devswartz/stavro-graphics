@@ -231,6 +231,12 @@ function retainedSurface(canvas,guard,bytes,quad=false){
       textures.delete(key);
       return +ready();
     }),
+    surface_patch:guard((key,x,y,w,h,p)=>{
+      if(!ready()||!textures.has(key))return 0;
+      g.bindTexture(g.TEXTURE_2D,textures.get(key));
+      g.texSubImage2D(g.TEXTURE_2D,0,x,y,w,h,g.RGBA,g.UNSIGNED_BYTE,bytes(p,w*h*4));
+      return +ready();
+    }),
     surface_store:guard((key,w,h,p)=>{
       if(!ready()||textures.has(key))return 0;
       const texture=g.createTexture();
@@ -335,7 +341,7 @@ export async function loadPresentation(canvases,preference="auto"){
       }),
       surface_close:close
     };
-    for(const op of ["surface_store","surface_draw","surface_remove","surface_capture"]){
+    for(const op of ["surface_patch","surface_store","surface_draw","surface_remove","surface_capture"]){
       imports[op]=guard((...args)=>{
         if(active<start||disposed)return 0;
         const ok=drivers[active][op](...args);
@@ -371,6 +377,12 @@ function rasterSurface(canvas,guard,bytes){
       w=width;h=height;
       ctx=canvas.getContext("2d",{alpha:false,willReadFrequently:true});
       return +!!ready();
+    }),
+    surface_patch:guard((key,x,y,w,h,p)=>{
+      if(!ready()||!layers.has(key))return 0;
+      const patch=new ImageData(new Uint8ClampedArray(bytes(p,w*h*4)),w,h);
+      layers.get(key).getContext("2d").putImageData(patch,x,y);
+      return 1;
     }),
     surface_store:guard((key,sw,sh,p)=>{
       if(!ready())return 0;
@@ -438,6 +450,11 @@ async function prepareWebGPU(canvas,fail){
             if(lost||Math.max(w,h)>limit)return 0;
             context.configure({device,format,alphaMode:"opaque"});
             width=w;height=h;open=true;
+            return 1;
+          }),
+          surface_patch:guard((key,x,y,w,h,p)=>{
+            if(!ready()||!layers.has(key))return 0;
+            device.queue.writeTexture({texture:layers.get(key).texture,origin:[x,y]},bytes(p,w*h*4),{bytesPerRow:w*4},[w,h]);
             return 1;
           }),
           surface_store:guard((key,w,h,p)=>{

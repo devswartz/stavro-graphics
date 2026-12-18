@@ -122,7 +122,7 @@ pub extern "C" fn sg_native_kind(id: u32) -> u32 {
 pub struct Gpu {
     // Release any unpresented frame before the swap chain.
     frame: Option<w::SurfaceTexture>,
-    layers: HashMap<u32, w::BindGroup>,
+    layers: HashMap<u32, (w::Texture, w::BindGroup)>,
     surface: w::Surface<'static>,
     device: w::Device,
     queue: w::Queue,
@@ -245,6 +245,31 @@ impl Gpu {
     pub fn remove(&mut self, key: u32) -> bool {
         self.ok() && self.layers.remove(&key).is_some()
     }
+    pub fn patch(&mut self, key: u32, [x, y, r, b]: [u32; 4], data: &[u8]) -> bool {
+        if !self.ok() {
+            return false;
+        }
+        let Some((texture, _)) = self.layers.get(&key) else {
+            return false;
+        };
+        let mut dest = texture.as_image_copy();
+        dest.origin = w::Origin3d { x, y, z: 0 };
+        self.queue.write_texture(
+            dest,
+            data,
+            w::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some((r - x) * 4),
+                rows_per_image: None,
+            },
+            w::Extent3d {
+                width: r - x,
+                height: b - y,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.ok()
+    }
     pub fn store(&mut self, key: u32, (width, height): Size, data: &[u8]) -> bool {
         if !self.ok() {
             return false;
@@ -293,14 +318,14 @@ impl Gpu {
                 },
             ],
         });
-        self.layers.insert(key, group);
+        self.layers.insert(key, (texture, group));
         self.ok()
     }
     pub fn draw(&mut self, key: u32, [x, y, wid, hei]: [f32; 4], clear: bool) -> bool {
         if !self.ok() {
             return false;
         }
-        let Some(group) = self.layers.get(&key) else {
+        let Some((_, group)) = self.layers.get(&key) else {
             return false;
         };
         if self.frame.is_none() {

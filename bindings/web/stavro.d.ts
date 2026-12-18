@@ -65,3 +65,7 @@ export interface Presentation {
   dispose(): void;
 }
 export function loadPresentation(canvases:Record<BrowserPath,HTMLCanvasElement>,preference?:"auto"|BrowserPath):Promise<Presentation>;
+
+export interface Graphics {
+  sg_surface_update(id:number,key:number,highlight:number):number;
+}

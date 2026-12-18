@@ -24,6 +24,7 @@ struct Context {
     renderer: renderer::Renderer,
     input: Vec<u8>,
     output: Vec<u8>,
+    regional: u32,
     rgba: Option<(u32, u32)>,
     target: Option<surface::Target>,
 }
@@ -91,9 +92,15 @@ pub extern "C" fn sg_advance(id: u32, font: u32, ch: u32, size: u32) -> i32 {
 #[no_mangle]
 pub extern "C" fn sg_render(id: u32, width: u32, height: u32, format: u32) -> i32 {
     with(id, -1, |ctx| {
-        ctx.rgba = None;
-        ctx.output.clear();
-        if format > 2 || ctx.input.len() % 32 != 0 || ctx.input.len() > 8192 * 32 {
+        if !matches!(format, 96 | 97) {
+            ctx.regional = 0;
+            ctx.rgba = None;
+            ctx.output.clear();
+        }
+        if !matches!(format, 0..=2 | 96 | 97)
+            || ctx.input.len() % 32 != 0
+            || ctx.input.len() > 8192 * 32
+        {
             return -2;
         }
         let ops: Vec<Command> = ctx
@@ -110,6 +117,37 @@ pub extern "C" fn sg_render(id: u32, width: u32, height: u32, format: u32) -> i3
     })
 }
 fn render_ops(ctx: &mut Context, ops: &[Command], width: u32, height: u32, format: u32) -> i32 {
+    if matches!(format, 96 | 97) {
+        let force = ctx.regional != format || ctx.rgba != Some((width, height));
+        ctx.regional = 0;
+        ctx.rgba = None;
+        ctx.renderer.active = 0;
+        if !(1..=4096).contains(&width) || !(1..=4096).contains(&height) || ctx.pass.is_some() {
+            ctx.output.clear();
+            return -2;
+        }
+        let regions = ctx.nodes.regions(width, height, format - 95, force);
+        let mut pixels = std::mem::take(&mut ctx.output);
+        pixels.resize((width * height * 4) as usize, 255);
+        match ctx.layers.repaint(
+            ops,
+            &ctx.fonts,
+            width as usize,
+            height as usize,
+            pixels,
+            &regions,
+        ) {
+            Ok(bytes) => {
+                ctx.output = bytes;
+                ctx.rgba = Some((width, height));
+                ctx.regional = format;
+                ctx.nodes.committed(regions);
+                return 0;
+            }
+            Err(_) => return -2,
+        }
+    }
+    ctx.regional = 0;
     // Keep slot updates transactional if encoding fails.
     let mut staged = ctx.layers.clone();
     ctx.renderer.active = 0;
@@ -400,3 +438,6 @@ fn typed_pass_lifetime() {
     assert_eq!(sg_destroy(id), 0);
     assert_eq!(sg_begin(id, 16, 16), -1);
 }
+
+#[cfg(test)]
+mod regions_test;

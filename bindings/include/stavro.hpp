@@ -46,3 +46,20 @@ public:
     }
 };
 }
+
+namespace stavro {
+class ViewDamage final {
+    SGContext context;
+    uint32_t node;
+    void apply(uint32_t op,uint32_t arg=0,double x=0,double y=0,double w=0,double h=0)const{
+        if(sg_node(context,op,node,arg,x,y,w,h,1)!=1)throw std::runtime_error("Invalid View damage request");
+    }
+public:
+    ViewDamage(const Context& owner,uint32_t id):context(owner.handle()),node(id){}
+    void invalidate()const{apply(19);}
+    void invalidate(double x,double y,double w,double h)const{apply(22,0,x,y,w,h);}
+    void hidden(bool value)const{apply(23,value);}
+    void remove()const{apply(24);}
+    void effectOutset(uint32_t points)const{apply(26,points);}
+};
+}
