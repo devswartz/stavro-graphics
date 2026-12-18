@@ -258,16 +258,23 @@ impl Painter<'_> {
                     (a, (a + 1).min((offset + len - 1) as usize), p - a as f64)
                 };
                 let columns: Vec<_> = (first..end).map(|i| taps(i, x, w, sx, sw)).collect();
-                let row = |j: usize| &img.pixels[j * img.w * 4..(j + 1) * img.w * 4];
+                let pixels = img.pixels.as_chunks::<4>().0;
+                let row = |j: usize| &pixels[j * img.w..(j + 1) * img.w];
                 for j in top..limit {
                     let (b, d, g) = taps(j, y, h, sy, sh);
                     let (upper, lower) = (row(b), row(d));
                     let out = &mut rgba[4 * (j * *width + first)..4 * (j * *width + end)];
                     for (pixel, &(a, c, f)) in out.chunks_exact_mut(4).zip(&columns) {
+                        // A constant neighborhood is invariant under bilinear sampling.
+                        let (tl, tr, bl, br) = (upper[a], upper[c], lower[a], lower[c]);
+                        if tl == tr && tl == bl && tl == br {
+                            pixel.copy_from_slice(&tl);
+                            continue;
+                        }
                         let filter = |n: usize| {
                             let mix =
-                                |r: &[u8]| r[4 * a + n] as f64 * (1. - f) + r[4 * c + n] as f64 * f;
-                            mix(upper) * (1. - g) + mix(lower) * g
+                                |left: u8, right: u8| left as f64 * (1. - f) + right as f64 * f;
+                            mix(tl[n], tr[n]) * (1. - g) + mix(bl[n], br[n]) * g
                         };
                         // Keep even the tiny floating-point alpha residue at half ties.
                         let remain = 1. - filter(3) / 255.;
@@ -286,24 +293,32 @@ impl Painter<'_> {
             ..((y + h + blur).min(bottom).ceil() as usize).min(*height)
         {
             let v = j as f64 + 0.5 - y;
-            for i in (x - blur).max(l).floor() as usize
-                ..((x + w + blur).min(right).ceil() as usize).min(*width)
-            {
+            if j as f64 + 0.5 < t || j as f64 + 0.5 >= bottom {
+                continue;
+            }
+            let dy = (v - h * 0.5).abs() - h * 0.5 + radius;
+            let start = (x - blur).floor().max((l - 0.5).ceil()) as usize;
+            let stop = (((x + w + blur).ceil().min((right - 0.5).ceil())) as usize).min(*width);
+            if start >= stop {
+                continue;
+            }
+            // Batch only the fully covered interior. Keep the distance filter
+            // for every pixel in the penumbra and around rounded corners.
+            let inset = radius + blur.max(0.5);
+            let left = start.max((x + inset - 0.5).ceil() as usize);
+            let right = stop.min((x + w - inset + 0.5).floor() as usize);
+            let (a, b) = if shadow && dy <= -blur.max(0.5) && left < right {
+                darken(
+                    &mut rgba[4 * (j * *width + left)..4 * (j * *width + right)],
+                    alpha,
+                );
+                (left, right)
+            } else {
+                (stop, stop)
+            };
+            for i in (start..a).chain(b..stop) {
                 let u = i as f64 + 0.5 - x;
-                if i as f64 + 0.5 < l
-                    || i as f64 + 0.5 >= right
-                    || j as f64 + 0.5 < t
-                    || j as f64 + 0.5 >= bottom
-                {
-                    continue;
-                }
                 let dx = (u - w * 0.5).abs() - w * 0.5 + radius;
-                let dy = (v - h * 0.5).abs() - h * 0.5 + radius;
-                // Full black shadow coverage needs only integer source-over.
-                if shadow && dx.max(dy) <= -blur.max(0.5) {
-                    darken(&mut rgba[4 * (j * *width + i)..][..4], alpha);
-                    continue;
-                }
                 let dist =
                     dx.max(dy).min(0.) + (dx.max(0.).powi(2) + dy.max(0.).powi(2)).sqrt() - radius;
                 let mask = if blur > 0. {
@@ -388,6 +403,13 @@ mod tests {
                 [33, 1, (-3i32) as u32, 1, w, h, 255, 0],
             ]);
         }
+        // Non-translated triangle reaching the clamped texture boundaries.
+        compare(&[
+            [38, 1, 1, 0, 0, 0, 0, 0],
+            [0, 0, 1024, 768, 255, 255, 0, 0],
+            [19, 1190, 1024, 0, 255, 255, 0, 0],
+            [1450, 8, 0, 768, 255, 255, 0, 0],
+        ]);
         for (light, alpha) in [(0, 52), (255, 255), (180, 42)] {
             compare(&[
                 [38, 1, 1, 0, 0, 0, 0, 0],

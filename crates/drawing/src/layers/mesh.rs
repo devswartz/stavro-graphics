@@ -55,6 +55,7 @@ pub(super) fn triangle(
         .min((a[1].max(b[1]).max(c[1]) + 31).div_euclid(64));
     let edges = [(b, c), (c, a), (a, b)];
     let step = edges.map(|(p, q)| 64 * (p[1] - q[1]));
+    let pixels = img.pixels.as_chunks::<4>().0;
     let inv = 1. / area as f64;
     let shadow = img.opaque && [a, b, c].iter().all(|p| p[4] == 0 && p[5] == a[5]);
     let (tx, ty) = (a[2] - a[0], a[3] - a[1]);
@@ -108,25 +109,41 @@ pub(super) fn triangle(
             let v = value(3).saturating_sub(32).min((img.h as u32 - 1) * 64);
             let (fx, fy) = (u % 64, v % 64);
             let (col, row) = ((u / 64) as usize, (v / 64) as usize);
-            let off = 4 * (row * img.w + col);
-            let dx = if col + 1 < img.w { 4 } else { 0 };
-            let dy = if row + 1 < img.h { img.w * 4 } else { 0 };
-            let sample = |n: usize| {
-                let at = |d: usize| img.pixels[off + n + d] as u32;
-                if fx == 0 && fy == 0 {
-                    return at(0);
-                }
-                let mix = |d| at(d) * (64 - fx) + at(d + dx) * fx;
-                (mix(0) * (64 - fy) + mix(dy) * fy + 2048) >> 12
-            };
             let alpha = value(5);
             let light = value(4);
+            let dest = 4 * (y as usize * *width + x as usize);
+            let index = row * img.w + col;
+            // Clamping above forces a zero fraction at the last texel.
+            let next = index + usize::from(fy != 0) * img.w;
+            let step = usize::from(fx != 0);
+            let (tl, tr, bl, br) = (
+                pixels[index],
+                pixels[index + step],
+                pixels[next],
+                pixels[next + step],
+            );
+            let flat = tl == tr && tl == bl && tl == br;
+            let sample = |n: usize| {
+                if flat {
+                    return tl[n] as u32;
+                }
+                let mix = |a: u8, b: u8| a as u32 * (64 - fx) + b as u32 * fx;
+                (mix(tl[n], tr[n]) * (64 - fy) + mix(bl[n], br[n]) * fy + 2048) >> 12
+            };
+            if img.opaque && alpha == 255 && light == 255 {
+                let out = &mut rgba[dest..dest + 4];
+                if flat {
+                    out.copy_from_slice(&tl)
+                } else {
+                    out.copy_from_slice(&[sample(0) as u8, sample(1) as u8, sample(2) as u8, 255])
+                }
+                continue;
+            }
             let remain = if img.opaque {
                 255 - alpha
             } else {
                 255 - (sample(3) * alpha + 127) / 255
             };
-            let dest = 4 * (y as usize * *width + x as usize);
             for (n, ch) in rgba[dest..dest + 4].iter_mut().enumerate() {
                 let src = if n == 3 {
                     255 - remain
