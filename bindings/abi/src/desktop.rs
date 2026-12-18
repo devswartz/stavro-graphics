@@ -11,7 +11,6 @@ use std::{
 };
 type Handle = *mut c_void;
 extern "C" {
-    fn stavro_proc(symbol: *const std::ffi::c_char) -> *const c_void;
     fn stavro_device() -> Handle;
     fn stavro_free(h: Handle);
     fn stavro_enter(h: Handle) -> i32;
@@ -111,15 +110,7 @@ impl Device {
         ]
         .iter()
         .any(|x| lower.contains(x));
-        // Names are borrowed C strings during synchronous Skia initialization.
-        // The OS loader owns GL entry points for the lifetime of the context.
-        let interface = gpu::gl::Interface::new_load_with_cstr(|symbol| unsafe {
-            stavro_proc(symbol.as_ptr())
-        })?;
-        if !interface.validate() {
-            return None;
-        }
-        let mut g = gpu::direct_contexts::make_gl(interface, None)?;
+        let mut g = gpu::direct_contexts::make_gl(gpu::gl::Interface::new_native()?, None)?;
         g.set_resource_cache_limit(32 * 1024 * 1024);
         d.gpu = Some(g);
         Some((d, name, if known && !virtualized { 1 } else { 2 }))

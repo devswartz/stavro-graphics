@@ -14,8 +14,11 @@ png = "=0.17.16"
 [features]
 browser = []
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+[target.'cfg(any(target_os = "windows",target_os = "macos"))'.dependencies]
 skia-safe = { version = "=0.87.0", features = ["gl","no-compile"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+skia-safe = { version = "=0.87.0", features = ["gl","x11","no-compile"] }
 
 [build-dependencies]
 cc = "=1.2.41"
