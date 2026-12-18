@@ -10,7 +10,7 @@ The hosted applications presented through Direct3D 12 on Microsoft Basic Render 
 
 Press V in the desktop Lab. G cycles CPU, GL and platform preference. Check the title for the actual adapter. The core still uses its original seven entry points. The ordinary editing path is unchanged.
 
-Next planned milestone is M10.8, WebGPU with WebGL2 and CPU fallback. Await authorization before starting. Keep four-platform CI and compiled SDK boundaries. M11 remains queued.
+M10.8 is active. Verify the browser contract before adding WebGPU. M10.95 full GPU integration follows M10.9 and precedes M11. Keep four-platform CI and compiled SDK boundaries. M11 remains queued.
 
 ## Prior checkpoint · M10.6.03
 

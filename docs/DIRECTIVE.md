@@ -261,12 +261,14 @@ Use the offscreen content from M5. A textured mesh is one possible implementatio
 
 ## GPU rendering milestones before M11
 
-Scott authorized the plan and M10.6 implementation. M10.04 and M10.5 device acceptance remain open. Scott observed CPU rendering on macOS in preview 106. Retain a single SDK contract, deterministic CPU fallback, host-owned scheduling and presentation, and all four Actions targets at every step. No external project dependencies or shared checkouts.
+Scott approved builds through M10.7, authorized M10.8 and added M10.95 to the plan. Retain a single SDK contract, deterministic CPU fallback, host-owned scheduling and presentation, and all four Actions targets at every step. No external project dependencies or shared checkouts.
 
 - [ ] **M10.6 · Resident surfaces and direct presentation**. Add an opt-in SDK target for drawing to a host-owned destination. Keep layer textures resident across frames. Verify reuse, eviction, invalidation, resize, device loss, CPU recovery and visual error. Count transfers and separate test captures from live frames. Compare real hosts at both densities. No implicit full-frame GPU readback on direct frames.
 - [ ] **M10.7 · Native GPU backends**. Implement Direct3D 12 on Windows, Metal on macOS and Vulkan on Linux behind the SDK boundary. Exercise explicit backend selection, adapter identification, presentation, device loss, cleanup and fallback without exposing implementation types to portable consumers.
 - [ ] **M10.8 · Browser rendering**. Add WebGPU with WebGL2 and CPU fallback. Test capability negotiation, device loss, resizing, resource limits and visual parity. Repeat desktop checks.
 - [ ] **M10.9 · Physical acceptance**. Benchmark the same scenes, viewport sizes, densities and inputs on named reference devices with agreed budgets. Record adapter, renderer, cold and steady frame times, percentiles, input latency, memory, transfers, idle and visual sign-off. Software drivers never substitute for hardware acceptance.
+
+- [ ] **M10.95 · Full GPU integration**. After M10.9 and before M11, use the physical baselines to evaluate and integrate automatic acceleration for everyday drawing, ink, text, animation, zoom and page transitions. Keep CPU fallback and visual parity. Preserve the public API, SDK ownership of graphics resources and host control of scheduling and presentation. Repeat all four platform checks, compare input latency, memory and transfers, and obtain device sign-off before changing defaults.
 
 M11 stays queued for native integration and cumulative acceptance after these checks.
 

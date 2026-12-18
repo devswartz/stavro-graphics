@@ -136,7 +136,14 @@ Scott approved all outstanding builds through M10.7 on 2026-12-18, including [pr
   - [x] M10.7.03 Run the Actions matrix, resize, injected destination loss, CPU recovery and Vulkan diagnostic comparison.
   - [x] M10.7.04 Native backend build approved by Scott on 2026-12-18. See M10.9 for measurements.
 - [ ] **M10.8 · Browser rendering**. Add WebGPU with WebGL2 and CPU fallback. Test capability negotiation, device loss, resizing, resource limits and visual parity. Repeat desktop checks.
+  - [ ] M10.8.01 Require the public browser presentation contract from a pinned package.
+  - [ ] M10.8.02 Add SDK-owned WebGPU textures and direct canvas presentation.
+  - [ ] M10.8.03 Negotiate WebGPU, WebGL2 and CPU fallback. Exercise loss and resize.
+  - [ ] M10.8.04 Check pixels, transfers, idle behavior and performance across the four-target matrix.
+  - [ ] M10.8.05 Review on physical browsers and record approval.
 - [ ] **M10.9 · Physical acceptance**. Benchmark the same scenes, viewport sizes, densities and inputs on named reference devices with agreed budgets. Record adapter, renderer, cold and steady frame times, percentiles, input latency, memory, transfers, idle and visual sign-off. Software drivers never substitute for hardware acceptance.
+
+- [ ] **M10.95 · Full GPU integration**. After M10.9 and before M11, use the physical baselines to evaluate and integrate automatic acceleration for everyday drawing, ink, text, animation, zoom and page transitions. Keep CPU fallback and visual parity. Preserve the public API, SDK ownership of graphics resources and host control of scheduling and presentation. Repeat all four platform checks, compare input latency, memory and transfers, and obtain device sign-off before changing defaults.
 
 M11 stays queued for native integration and cumulative acceptance after these checks.
 
