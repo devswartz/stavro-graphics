@@ -31,6 +31,7 @@ pub(super) fn triangle(
     img: &Image,
     [a, mut b, mut c]: [Vertex; 3],
     budget: &mut usize,
+    raster: bool,
 ) -> Result<()> {
     let Surface::Pixels {
         width,
@@ -87,6 +88,9 @@ pub(super) fn triangle(
             continue;
         }
         *budget = budget.checked_sub((stop - start) as usize).ok_or(Invalid)?;
+        if !raster {
+            continue;
+        }
         // Preserve the same half-open coverage and charge the full mesh budget.
         let offset = 4 * (y as usize * *width + start as usize);
         let len = 4 * (stop - start) as usize;

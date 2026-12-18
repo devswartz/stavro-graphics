@@ -1,8 +1,38 @@
 mod mesh;
 use super::{Command, Error::Invalid, Fonts, Painter, Result, Surface, View};
 use std::rc::Rc;
+type Image = Texture;
+impl Texture {
+    pub fn pixels(&self) -> &[u8] {
+        &self.pixels
+    }
+    pub fn size(&self) -> (usize, usize) {
+        (self.w, self.h)
+    }
+}
+pub struct Batch {
+    pub texture: Rc<Texture>,
+    // Validated x,y,u,v in pixel units followed by light and opacity in 0..255.
+    pub vertices: Vec<[f32; 6]>,
+}
+pub trait Composite {
+    fn enabled(&self) -> bool {
+        false
+    }
+    // Return a replacement only on success. Input, clip and textures are borrowed.
+    fn compose(
+        &mut self,
+        _size: (usize, usize),
+        _rgba: &[u8],
+        _clip: [f32; 4],
+        _batches: &[Batch],
+    ) -> Option<Vec<u8>> {
+        None
+    }
+}
+impl Composite for () {}
 
-struct Image {
+pub struct Texture {
     w: usize,
     h: usize,
     pixels: Vec<u8>,
@@ -21,6 +51,17 @@ impl Layers {
         height: usize,
         vector: bool,
     ) -> Result<Vec<u8>> {
+        self.render_with(view, fonts, width, height, vector, &mut ())
+    }
+    pub fn render_with(
+        &mut self,
+        view: &[Command],
+        fonts: &Fonts,
+        width: usize,
+        height: usize,
+        vector: bool,
+        backend: &mut dyn Composite,
+    ) -> Result<Vec<u8>> {
         if view.is_empty() || view.len() > 8192 {
             return Err(Invalid);
         }
@@ -34,6 +75,7 @@ impl Layers {
             layers: &mut staged,
             child: false,
             mesh_budget: &mut 32_000_000,
+            backend,
         })?;
         *self = staged;
         Ok(surface.finish())
@@ -49,7 +91,7 @@ impl Painter<'_> {
     pub(super) fn layer<'a>(
         &mut self,
         cmd: Command,
-        commands: &mut impl Iterator<Item = &'a Command>,
+        commands: &mut std::iter::Peekable<impl Iterator<Item = &'a Command>>,
     ) -> Result<()> {
         if !matches!(self.surface, Surface::Pixels { .. }) {
             return Err(Invalid);
@@ -116,10 +158,11 @@ impl Painter<'_> {
                         layers: self.layers,
                         child: true,
                         mesh_budget: self.mesh_budget,
+                        backend: &mut (),
                     })?;
                     surface.finish()
                 };
-                self.layers.slots[id] = Some(Rc::new(Image {
+                self.layers.slots[id] = Some(Rc::new(Texture {
                     w,
                     h,
                     opaque: pixels.chunks_exact(4).all(|p| p[3] == 255),
@@ -135,16 +178,76 @@ impl Painter<'_> {
                 self.composite(*commands.next().ok_or(Invalid)?, Some([x, y, w, h]))
             }
             [38, slot, count, 0, 0, 0, 0, 0] if (1..=2730).contains(&count) => {
-                let img = self.layers.slots[index(slot)?].as_ref().ok_or(Invalid)?;
-                let mut next = || mesh::vertex(img, *commands.next().ok_or(Invalid)?);
-                for _ in 0..count {
-                    mesh::triangle(
-                        self.surface,
-                        self.clip,
-                        img,
-                        [next()?, next()?, next()?],
-                        self.mesh_budget,
-                    )?;
+                let mut batches = Vec::new();
+                let (mut slot, mut count) = (slot, count);
+                let accelerate = self.backend.enabled();
+                loop {
+                    let img = self.layers.slots[index(slot)?].as_ref().ok_or(Invalid)?;
+                    let mut next = || mesh::vertex(img, *commands.next().ok_or(Invalid)?);
+                    let mut vertices = Vec::new();
+                    for _ in 0..count {
+                        let tri = [next()?, next()?, next()?];
+                        // Check exact covered-pixel cost even if a backend draws the batch.
+                        mesh::triangle(
+                            self.surface,
+                            self.clip,
+                            img,
+                            tri,
+                            self.mesh_budget,
+                            !accelerate,
+                        )?;
+                        if accelerate {
+                            vertices.extend(tri.map(|v| {
+                                std::array::from_fn(|k| v[k] as f32 / if k < 4 { 64. } else { 1. })
+                            }));
+                        }
+                    }
+                    if !accelerate {
+                        return Ok(());
+                    }
+                    batches.push(Batch {
+                        texture: img.clone(),
+                        vertices,
+                    });
+                    if let Some(&&[38, s, n @ 1..=2730, 0, 0, 0, 0, 0]) = commands.peek() {
+                        commands.next();
+                        slot = s;
+                        count = n;
+                    } else {
+                        break;
+                    }
+                }
+                if let Surface::Pixels {
+                    width,
+                    height,
+                    rgba,
+                } = self.surface
+                {
+                    if let Some(out) = self
+                        .backend
+                        .compose((*width, *height), rgba, self.clip, &batches)
+                        .filter(|v| v.len() == rgba.len())
+                    {
+                        *rgba = out;
+                        return Ok(());
+                    }
+                }
+                // No partial output on device loss. Replay validated fixed-point data.
+                let mut checked = usize::MAX;
+                for batch in batches {
+                    for v in batch.vertices.chunks_exact(3) {
+                        let tri = std::array::from_fn(|i| {
+                            std::array::from_fn(|k| (v[i][k] * if k < 4 { 64. } else { 1. }) as i64)
+                        });
+                        mesh::triangle(
+                            self.surface,
+                            self.clip,
+                            &batch.texture,
+                            tri,
+                            &mut checked,
+                            true,
+                        )?;
+                    }
                 }
                 Ok(())
             }
@@ -202,6 +305,42 @@ impl Painter<'_> {
             h as f64,
         );
         let [l, t, right, bottom] = self.clip.map(f64::from);
+        if let Some(img) = src {
+            if self.backend.enabled()
+                && crop.is_none()
+                && img.opaque
+                && alpha == 255
+                && radius == 0
+                && (w != sw as f64 || h != sh as f64)
+                && x.fract() == 0.
+                && y.fract() == 0.
+            {
+                let vertices = [(0., 0.), (1., 0.), (0., 1.), (0., 1.), (1., 0.), (1., 1.)]
+                    .map(|(a, b)| {
+                        [
+                            (x + w * a) as f32,
+                            (y + h * b) as f32,
+                            sw as f32 * a as f32,
+                            sh as f32 * b as f32,
+                            255.,
+                            255.,
+                        ]
+                    })
+                    .to_vec();
+                let batch = Batch {
+                    texture: img.clone(),
+                    vertices,
+                };
+                if let Some(out) = self
+                    .backend
+                    .compose((*width, *height), rgba, self.clip, &[batch])
+                    .filter(|v| v.len() == rgba.len())
+                {
+                    *rgba = out;
+                    return Ok(());
+                }
+            }
+        }
         // One-to-one opaque translations can copy entire scanlines. Interpolate
         // only horizontal neighbors for fractional motion, including both edges.
         if let Some(img) = src {
@@ -382,7 +521,7 @@ mod tests {
     fn optimized_spans_match_general_sampler() {
         let draw = |ops: &[Command], opaque: bool| {
             let mut layers = Layers::default();
-            layers.slots[0] = Some(Rc::new(Image {
+            layers.slots[0] = Some(Rc::new(Texture {
                 w: 16,
                 h: 12,
                 opaque,

@@ -9,7 +9,7 @@ mod bitmap;
 mod layers;
 pub mod nodes;
 pub mod text;
-pub use layers::Layers;
+pub use layers::{Batch, Composite, Layers, Texture};
 mod pdf;
 mod vector;
 pub mod viewport;
@@ -91,6 +91,7 @@ pub struct Painter<'a> {
     layers: &'a mut Layers,
     child: bool,
     mesh_budget: &'a mut usize,
+    backend: &'a mut dyn Composite,
 }
 pub trait View {
     fn draw(&self, p: &mut Painter<'_>) -> Result<()>;

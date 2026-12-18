@@ -18,6 +18,9 @@ def build(name,version,rev):
         content=(Path('bindings')/path).read_bytes().replace(b'\r\n',b'\n')
         if hashlib.sha256(content[:size]).hexdigest()!=digest:
             raise ValueError('M9 public surface changed '+path)
+    if name in ('web','linux'):
+        run('sudo','apt-get','update','-qq')
+        run('sudo','apt-get','install','-y','libgl1-mesa-dev','libx11-dev','libfontconfig1-dev')
     target=TARGETS[name]
     if name!='web' and ('host: '+target) not in subprocess.check_output(['rustc','-vV'],text=True):
         raise ValueError('Wrong native architecture')
@@ -45,6 +48,8 @@ def build(name,version,rev):
     if name=='web':
         shutil.copytree('bindings/web',dest,dirs_exist_ok=True)
         shutil.copy2(base/'stavro.wasm',dest)
+        run('cargo','build','-p','stavro','--locked','--release','--target',target,'--features','browser')
+        shutil.copy2(base/'stavro.wasm',dest/'compositor.wasm')
     else:
         include=dest/'include'
         shutil.copytree('bindings/include',include)
@@ -96,7 +101,7 @@ def publish(version,rev):
             report.write(f"- [{n}]({m['url']}) · `{m['sha256']}`\n")
     # Reject reruns with a reused version. Never overwrite an earlier release.
     run('gh','release','create',tag,'--repo',REPO,'--target',rev,'--prerelease','--title',
-        'Stavro Graphics '+version,'--notes','Private M10 performance candidate. Acceptance pending.\n\n'+json.dumps(pin,indent=2),*files)
+        'Stavro Graphics '+version,'--notes','Private M10.5 hybrid candidate. Acceptance pending.\n\n'+json.dumps(pin,indent=2),*files)
     # Only the published SDK binaries and public headers travel through the npm registry.
     config=Path(os.environ['RUNNER_TEMP'])/'stavro.npmrc'
     config.write_text('//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}\n')

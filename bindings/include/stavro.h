@@ -65,3 +65,18 @@ static inline int32_t sg_draw_text(SGContext id,double x,double baseline,SGStyle
 }
 #endif
 #endif
+
+#ifndef STAVRO_RENDERER_H
+#define STAVRO_RENDERER_H
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* Owner thread. Select CPU (0), automatic (1), allow virtual GL (2), or Skia raster (3).
+   Result 0 CPU, 1 likely hardware, 2 unverified/software GL, 3 Skia CPU. */
+int32_t sg_renderer(SGContext id, uint32_t mode);
+int32_t sg_acceleration(SGContext id);
+const char *sg_adapter(SGContext id);
+#ifdef __cplusplus
+}
+#endif
+#endif

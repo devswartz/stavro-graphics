@@ -10,3 +10,12 @@ crate-type = ["cdylib"]
 [dependencies]
 stavro-drawing = { path = "../../crates/drawing" }
 png = "=0.17.16"
+
+[features]
+browser = []
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+skia-safe = { version = "=0.87.0", features = ["gl","no-compile"] }
+
+[build-dependencies]
+cc = "=1.2.41"

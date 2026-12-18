@@ -55,3 +55,104 @@ export class Painter {
     this.#id=0;
   }
 }
+
+// Optional WebGL2 compositor. Plain loadGraphics retains an import-free module.
+export async function loadAccelerated(){
+  let api,gl,program,frame,src,dst,buffer,width,height,kind=0,name="",refs=0;
+  const bytes=(p,n)=>new Uint8Array(api.memory.buffer,p,n);
+  function init(){
+    gl=document.createElement("canvas").getContext("webgl2",{antialias:false});
+    if(!gl)return false;
+    const ext=gl.getExtension("WEBGL_debug_renderer_info");
+    name=String(gl.getParameter(ext?ext.UNMASKED_RENDERER_WEBGL:gl.RENDERER));
+    kind=/nvidia|geforce|radeon|amd |intel|apple m|apple gpu|adreno|mali/i.test(name)&&
+      !/software|llvmpipe|softpipe|swiftshader|basic render|virtual|svga|warp|virgl/i.test(name)?1:2;
+    program=gl.createProgram();
+    function shader(type,source){
+      const s=gl.createShader(type);
+      gl.shaderSource(s,source);
+      gl.compileShader(s);
+      if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error("shader");
+      gl.attachShader(program,s);
+      gl.deleteShader(s);
+    }
+    // Row zero is stored at GL y=0 for both textures and readback.
+    shader(gl.VERTEX_SHADER,`#version 300 es
+    layout(location=0) in vec2 pos;
+    layout(location=1) in vec2 tex;
+    layout(location=2) in vec2 shade;
+    uniform vec2 size,sourceSize;
+    out vec2 uv,la;
+    void main(){ gl_Position=vec4(2.0*pos/size-1.0,0.,1.); uv=tex/sourceSize; la=shade/255.; }`);
+    shader(gl.FRAGMENT_SHADER,`#version 300 es
+    precision highp float;
+    uniform sampler2D page;
+    in vec2 uv,la;
+    out vec4 color;
+    void main(){color=texture(page,uv)*vec4(vec3(la.x),1.)*la.y;}`);
+    gl.linkProgram(program);
+    if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error("program");
+    gl.useProgram(program);
+    buffer=gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
+    for(let i=0;i<3;i++){
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i,2,gl.FLOAT,false,24,i*8);
+    }
+    frame=gl.createFramebuffer();src=gl.createTexture();dst=gl.createTexture();
+    gl.bindFramebuffer(gl.FRAMEBUFFER,frame);
+    gl.enable(gl.SCISSOR_TEST);gl.enable(gl.BLEND);gl.disable(gl.DITHER);
+    gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+    return !gl.getError();
+  }
+  function upload(texture,w,h,p){
+    gl.bindTexture(gl.TEXTURE_2D,texture);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+    for(const axis of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,axis,gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,bytes(p,w*h*4));
+  }
+  const guard=f=>(...args)=>{try{return f(...args)}catch{return 0}};
+  const compositor={
+    open:guard(p=>{
+      if(!refs && (!gl||gl.isContextLost()||!program) && !init()){program=null;return 0}
+      if(gl.isContextLost())return 0;
+      bytes(p,160).set(new TextEncoder().encode(name.replace(/[^ -~]/g,"?")).slice(0,159));
+      refs++;return kind;
+    }),
+    close(){
+      if(--refs===0){
+        gl.deleteFramebuffer(frame);gl.deleteTexture(src);gl.deleteTexture(dst);
+        gl.deleteProgram(program);gl.deleteBuffer(buffer);
+        program=null;gl.getExtension("WEBGL_lose_context")?.loseContext();gl=null;
+      }
+    },
+    begin:guard((w,h,p,c)=>{
+      width=w;height=h;
+      upload(dst,w,h,p);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,dst,0);
+      gl.viewport(0,0,w,h);
+      const [l,t,r,b]=Array.from(new Float32Array(api.memory.buffer,c,4),v=>Math.ceil(v-.5));
+      gl.scissor(l,t,r-l,b-t);
+      gl.uniform2f(gl.getUniformLocation(program,"size"),w,h);
+      return +(gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE&&!gl.getError());
+    }),
+    triangles:guard((w,h,p,v,n)=>{
+      upload(src,w,h,p);
+      gl.uniform2f(gl.getUniformLocation(program,"sourceSize"),w,h);
+      gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(api.memory.buffer,v,n*6),gl.STREAM_DRAW);
+      gl.drawArrays(gl.TRIANGLES,0,n);
+      return +(!gl.isContextLost()&&!gl.getError());
+    }),
+    finish:guard(p=>{
+      gl.readPixels(0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,bytes(p,width*height*4));
+      return +(!gl.isContextLost()&&!gl.getError());
+    })
+  };
+  try{
+    const response=await fetch(new URL("./compositor.wasm",import.meta.url));
+    const {instance}=await WebAssembly.instantiate(await response.arrayBuffer(),{compositor});
+    api=instance.exports;
+    if(api.sg_abi()===1)return api;
+  }catch{}
+  return loadGraphics();
+}

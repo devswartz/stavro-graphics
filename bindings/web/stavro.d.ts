@@ -33,3 +33,10 @@ export class Painter {
   cancel():void;
 }
 export function registerFont(sdk:Graphics,id:number,bytes:Uint8Array):number;
+
+export interface Graphics {
+  sg_renderer(id:number,mode:number):number;
+  sg_acceleration(id:number):number;
+  sg_adapter(id:number):number;
+}
+export function loadAccelerated():Promise<Graphics>;

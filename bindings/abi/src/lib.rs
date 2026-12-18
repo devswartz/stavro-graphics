@@ -7,6 +7,7 @@ use std::{
     sync::atomic::{AtomicU32, Ordering},
 };
 mod painter;
+mod renderer;
 pub use painter::*;
 const ABI: u32 = 1;
 static NEXT: AtomicU32 = AtomicU32::new(1);
@@ -19,6 +20,7 @@ struct Context {
     viewport: stavro_drawing::viewport::Viewport,
     fonts: Fonts,
     layers: Layers,
+    renderer: renderer::Renderer,
     input: Vec<u8>,
     output: Vec<u8>,
 }
@@ -106,12 +108,19 @@ pub extern "C" fn sg_render(id: u32, width: u32, height: u32, format: u32) -> i3
 fn render_ops(ctx: &mut Context, ops: &[Command], width: u32, height: u32, format: u32) -> i32 {
     // Keep slot updates transactional if encoding fails.
     let mut staged = ctx.layers.clone();
-    match staged.render(
+    ctx.renderer.active = 0;
+    let backend: &mut dyn stavro_drawing::Composite = if format == 0 {
+        &mut ctx.renderer
+    } else {
+        &mut ()
+    };
+    match staged.render_with(
         ops,
         &ctx.fonts,
         width as usize,
         height as usize,
         format == 1,
+        backend,
     ) {
         Ok(data) => {
             ctx.output = if format == 2 {
