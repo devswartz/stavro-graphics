@@ -58,6 +58,9 @@ export class Painter {
 
 // Optional WebGL2 compositor. Plain loadGraphics retains an import-free module.
 export async function loadAccelerated(canvas){
+  return instantiateCompositor(canvas,retainedSurface);
+}
+async function instantiateCompositor(canvas,factory){
   let api,gl,program,frame,src,dst,buffer,width,height,kind=0,name="",refs=0;
   const bytes=(p,n)=>new Uint8Array(api.memory.buffer,p,n);
   function init(){
@@ -113,7 +116,7 @@ export async function loadAccelerated(canvas){
   }
   const guard=f=>(...args)=>{try{return f(...args)}catch{return 0}};
   const compositor={
-    ...retainedSurface(canvas,guard,bytes),
+    ...factory(canvas,guard,bytes),
     open:guard(p=>{
       if(!refs && (!gl||gl.isContextLost()||!program) && !init()){program=null;return 0}
       if(gl.isContextLost())return 0;
@@ -154,7 +157,8 @@ export async function loadAccelerated(canvas){
     const {instance}=await WebAssembly.instantiate(await response.arrayBuffer(),{compositor});
     api=instance.exports;
     if(api.sg_abi()===1)return api;
-  }catch{}
+  }catch(error){if(factory!==retainedSurface)throw error}
+  if(factory!==retainedSurface)throw Error("Invalid SDK ABI");
   return loadGraphics();
 }
 
@@ -223,4 +227,209 @@ function retainedSurface(canvas,guard,bytes){
     }),
     surface_close:guard(close)
   };
+}
+
+// Browser presentation uses the existing Wasm cache and draw validation.
+// Each context type needs a dedicated canvas. The host mounts the active one.
+export async function loadPresentation(canvases,preference="auto"){
+  const order=["webgpu","webgl2","cpu"];
+  if(!["auto",...order].includes(preference)||new Set(order.map(k=>canvases[k])).size!==3||
+      !order.every(k=>canvases[k] instanceof HTMLCanvasElement))throw new TypeError("Three distinct host canvases required");
+  let start=preference==="auto"?0:order.indexOf(preference);
+  let current=null,gpu=null,disposed=false,close=()=>{};
+  const state={
+    get canvas(){return current?canvases[current]:null},
+    get backend(){return current||"none"},
+    get adapter(){return current==="webgpu"?gpu.name:current==="webgl2"?"WebGL2":current==="cpu"?"Canvas 2D":"none"},
+    onloss:null,
+    dispose(){
+      disposed=true;
+      close();
+      gpu?.destroy();
+      canvases.webgl2.removeEventListener("webglcontextlost",glLost);
+    }
+  };
+  function fail(index){
+    if(disposed||index<start)return;
+    start=index+1;
+    if(current===order[index])queueMicrotask(()=>{
+      if(!disposed&&current===order[index])state.onloss?.();
+    });
+  }
+  function glLost(){fail(1)}
+  if(start===0){
+    try{gpu=await prepareWebGPU(canvases.webgpu,()=>fail(0))}
+    catch{start=1}
+  }
+  canvases.webgl2.addEventListener("webglcontextlost",glLost);
+  function factory(_,guard,bytes){
+    const drivers=[gpu?.driver(guard,bytes),retainedSurface(canvases.webgl2,guard,bytes),rasterSurface(canvases.cpu,guard,bytes)];
+    let active=-1;
+    close=()=>{
+      if(active>=0)drivers[active].surface_close();
+      active=-1;current=null;
+    };
+    const imports={
+      surface_open:guard((w,h)=>{
+        if(disposed||active>=0)return 0;
+        for(let i=start;i<drivers.length;i++){
+          const canvas=canvases[order[i]];
+          canvas.width=w;canvas.height=h;
+          if(drivers[i]?.surface_open(w,h)){
+            active=i;current=order[i];return 1;
+          }
+          drivers[i]?.surface_close();
+        }
+        return 0;
+      }),
+      surface_close:close
+    };
+    for(const op of ["surface_store","surface_draw","surface_remove","surface_capture"]){
+      imports[op]=guard((...args)=>{
+        if(active<start||disposed)return 0;
+        const ok=drivers[active][op](...args);
+        if(!ok&&op!=="surface_capture")fail(active);
+        return ok;
+      });
+    }
+    return imports;
+  }
+  try{
+    state.sdk=await instantiateCompositor(null,factory);
+    if(!state.sdk.sg_surface_target)throw Error("Missing browser compositor");
+    return state;
+  }catch(error){state.dispose();throw error}
+}
+
+// Synchronous diagnostics are explicit and only valid in the drawing task.
+function snapshot(canvas,bytes,p){
+  const dst=document.createElement("canvas");
+  dst.width=canvas.width;dst.height=canvas.height;
+  const ctx=dst.getContext("2d",{willReadFrequently:true});
+  ctx.drawImage(canvas,0,0);
+  const rgba=ctx.getImageData(0,0,dst.width,dst.height).data;
+  bytes(p,rgba.length).set(rgba);
+  return 1;
+}
+function rasterSurface(canvas,guard,bytes){
+  let ctx,w,h;
+  const layers=new Map();
+  const ready=()=>ctx&&canvas.width===w&&canvas.height===h&&!ctx.isContextLost?.();
+  return {
+    surface_open:guard((width,height)=>{
+      w=width;h=height;
+      ctx=canvas.getContext("2d",{alpha:false,willReadFrequently:true});
+      return +!!ready();
+    }),
+    surface_store:guard((key,sw,sh,p)=>{
+      if(!ready())return 0;
+      const layer=document.createElement("canvas");
+      layer.width=sw;layer.height=sh;
+      const image=new ImageData(new Uint8ClampedArray(bytes(p,sw*sh*4)),sw,sh);
+      layer.getContext("2d",{willReadFrequently:true}).putImageData(image,0,0);
+      layers.set(key,layer);
+      return 1;
+    }),
+    surface_remove:guard(key=>+layers.delete(key)),
+    surface_draw:guard((key,sw,sh,x,y,dw,dh,clear)=>{
+      if(!ready())return 0;
+      if(clear){ctx.fillStyle="white";ctx.fillRect(0,0,w,h)}
+      ctx.drawImage(layers.get(key),x,y,dw,dh);
+      return 1;
+    }),
+    surface_capture:guard(p=>ready()?snapshot(canvas,bytes,p):0),
+    surface_close(){layers.clear();ctx=null}
+  };
+}
+
+async function prepareWebGPU(canvas,fail){
+  const adapter=await navigator.gpu?.requestAdapter();
+  const context=adapter&&canvas.getContext("webgpu");
+  if(!context)throw Error("WebGPU unavailable");
+  const device=await adapter.requestDevice();
+  let lost=false;
+  function invalidate(){lost=true;fail()}
+  device.lost.then(invalidate);
+  device.addEventListener("uncapturederror",invalidate);
+  try{
+    const format=navigator.gpu.getPreferredCanvasFormat();
+    const module=device.createShaderModule({code:`
+      @group(0) @binding(0) var page:texture_2d<f32>;
+      @group(0) @binding(1) var linearSampler:sampler;
+      @group(0) @binding(2) var<uniform> rect:vec4f;
+      struct Vertex { @builtin(position) position:vec4f, @location(0) uv:vec2f }
+      @vertex fn vertex(@builtin(vertex_index) i:u32) -> Vertex {
+        let uv=vec2f(f32(i&1u),f32(i>>1u));
+        let p=rect.xy+uv*rect.zw;
+        return Vertex(vec4f(p.x*2-1,1-p.y*2,0,1),uv);
+      }
+      @fragment fn fragment(v:Vertex)->@location(0) vec4f {
+        return textureSample(page,linearSampler,v.uv);
+      }`});
+    const pipeline=await device.createRenderPipelineAsync({
+      layout:"auto",vertex:{module,entryPoint:"vertex"},
+      fragment:{module,entryPoint:"fragment",targets:[{format}]},
+      primitive:{topology:"triangle-strip"}
+    });
+    const sampler=device.createSampler({minFilter:"linear",magFilter:"linear"});
+    const rect=device.createBuffer({size:16,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+    const limit=device.limits.maxTextureDimension2D;
+    const info=adapter.info;
+    return {
+      name:info?.description||[info?.vendor,info?.architecture].filter(Boolean).join(" ")||"WebGPU adapter",
+      destroy(){device.destroy()},
+      driver(guard,bytes){
+        let width,height,open=false;
+        const layers=new Map();
+        const ready=()=>open&&!lost&&canvas.width===width&&canvas.height===height;
+        return {
+          surface_open:guard((w,h)=>{
+            if(lost||Math.max(w,h)>limit)return 0;
+            context.configure({device,format,alphaMode:"opaque"});
+            width=w;height=h;open=true;
+            return 1;
+          }),
+          surface_store:guard((key,w,h,p)=>{
+            if(!ready()||Math.max(w,h)>limit)return 0;
+            const texture=device.createTexture({size:[w,h],format:"rgba8unorm",
+              usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
+            try{
+              device.queue.writeTexture({texture},bytes(p,w*h*4),{bytesPerRow:w*4},[w,h]);
+              const group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[
+                {binding:0,resource:texture.createView()},{binding:1,resource:sampler},
+                {binding:2,resource:{buffer:rect}}]});
+              layers.set(key,{texture,group});
+              return 1;
+            }catch(error){texture.destroy();throw error}
+          }),
+          surface_remove:guard(key=>{
+            if(!ready())return 0;
+            layers.get(key).texture.destroy();
+            return +layers.delete(key);
+          }),
+          surface_draw:guard((key,sw,sh,x,y,w,h,clear)=>{
+            if(!ready())return 0;
+            device.queue.writeBuffer(rect,0,new Float32Array([x/width,y/height,w/width,h/height]));
+            const encoder=device.createCommandEncoder();
+            const pass=encoder.beginRenderPass({colorAttachments:[{
+              view:context.getCurrentTexture().createView(),loadOp:clear?"clear":"load",
+              clearValue:[1,1,1,1],storeOp:"store"}]});
+            pass.setPipeline(pipeline);
+            pass.setBindGroup(0,layers.get(key).group);
+            pass.draw(4);
+            pass.end();
+            device.queue.submit([encoder.finish()]);
+            return 1;
+          }),
+          surface_capture:guard(p=>ready()?snapshot(canvas,bytes,p):0),
+          surface_close:guard(()=>{
+            for(const layer of layers.values())layer.texture.destroy();
+            layers.clear();
+            if(open)context.unconfigure();
+            open=false;
+          })
+        };
+      }
+    };
+  }catch(error){device.destroy();throw error}
 }

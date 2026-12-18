@@ -54,3 +54,14 @@ export interface Graphics {
   sg_surface_forget(id:number,key:number):number;
   sg_surface_blit(id:number,key:number,x:number,y:number,width:number,height:number,clear:number):number;
 }
+
+export type BrowserPath = "webgpu" | "webgl2" | "cpu";
+export interface Presentation {
+  readonly sdk: Graphics;
+  readonly canvas: HTMLCanvasElement | null;
+  readonly backend: BrowserPath | "none";
+  readonly adapter: string;
+  onloss: (()=>void) | null;
+  dispose(): void;
+}
+export function loadPresentation(canvases:Record<BrowserPath,HTMLCanvasElement>,preference?:"auto"|BrowserPath):Promise<Presentation>;
