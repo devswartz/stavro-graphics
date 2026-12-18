@@ -1,4 +1,16 @@
-# M10.6.03 · Interactive destinations verified in Actions
+# M10.7 · Native backend checkpoint
+
+[M10.7 preview 128](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m107-preview-128) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50233909242) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50235269285) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.7/REPORT.md) · [Protocol](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.7/PROTOCOL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.7/USAGE.md)
+
+SDK 0.1.0-dev.1.110, ABI 1, `bed4941f55b0f148d49c7ec8ae72c2b933aa81cb`. Lab `17057768f07afa8a80115560616e13e92259d1a2`. All five SDK and eleven consumer jobs passed. Verified four application digests against the private preview.
+
+The hosted applications presented through Direct3D 12 on Microsoft Basic Render Driver, Metal on Apple Paravirtual device and Vulkan on llvmpipe. Vulkan matched CPU pixels at both densities. All three recovered to CPU after destination invalidation. WebGL2 passed. No physical GPU speedup established.
+
+Press V in the desktop Lab. G cycles CPU, GL and platform preference. Check the title for the actual adapter. The core still uses its original seven entry points. The ordinary editing path is unchanged.
+
+Scott left M10.6.04 open and authorized M10.7. M10.04 and M10.5.04 also remain open. Next verify native devices, both densities, fallback and pacing. M10.8 WebGPU, M10.9 physical benchmarks and M11 remain queued. Resume by checking both working trees, private origins, pins, Actions and device feedback.
+
+## Prior checkpoint · M10.6.03
 
 [M10.6.03 preview 123](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m106-preview-123) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50231160865) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50231622050) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.6.03/REPORT.md) · [Protocol](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.6.03/PROTOCOL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.6.03/USAGE.md)
 
@@ -6,7 +18,7 @@ SDK 0.1.0-dev.1.109, ABI 1, `96648f08ea66287a777deec01a0fdc19643b663a`. Lab `ab8
 
 Press V in the desktop Lab to open an animated Book comparison window. Space pauses, G changes GL preference and Escape closes. On web choose Inspect retained frame and Play. These are opt-in demonstrations. Ordinary Lab rendering is unchanged. No hardware acceleration or speedup claims.
 
-Next is M10.6.04 for physical verification at both densities. Leave scheduling and swap in the host. Keep the SDK and Lab separate. M10.04 and M10.5.04 are open. M10.7–M10.9 planned, M11 queued. Scott reported macOS CPU on preview 106. Resume with both remotes, working trees, pins, runs and any device feedback.
+The next task at this checkpoint was M10.6.04 for physical verification at both densities. Leave scheduling and swap in the host. Keep the SDK and Lab separate. M10.04 and M10.5.04 are open. M10.7–M10.9 planned, M11 queued. Scott reported macOS CPU on preview 106. Resume with both remotes, working trees, pins, runs and any device feedback.
 
 ## Prior checkpoint · M10.6.02
 

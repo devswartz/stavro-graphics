@@ -76,3 +76,7 @@ Multiple opaque images now work. This supersedes the single-image limit in M10.6
 ## M10.6.03
 
 The moving Book views use two pre-rendered images. Live editing and ordinary Book rendering still use the prior path. Logical stores and explicit captures exclude driver work and OS presentation copies. Hardware, latency, high-DPI behavior and real driver resets remain unverified.
+
+## M10.7
+
+The hosted applications presented through Direct3D 12 on Microsoft Basic Render Driver, Metal on Apple Paravirtual device and Vulkan on llvmpipe. Vulkan matched CPU pixels at both densities. All three recovered to CPU after destination invalidation. WebGL2 passed. No physical GPU speedup established. Simulated detach exercises reconstruction. Actual driver resets, physical performance and native device approval are outstanding. The comparison window animates pre-rendered Book views only. Linux needs X11 or XWayland.

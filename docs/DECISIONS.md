@@ -92,3 +92,7 @@ Use up to eight opaque images per target and a configurable logical source budge
 ## M10.6.03 · Host-owned destination and clock
 
 Keep the interactive tour in a separate instance of the packaged host so it cannot change an open document. The host controls GL binding, swaps and CPU presentation. The SDK owns all compositing resources. Borrow native raster pixels only until the next context call and never expose a GPU pointer. Preserve the core import set and forbid diagnostic capture in the desktop executables.
+
+## M10.7 · Native presentation
+
+Use pinned wgpu inside the SDK for explicit Direct3D 12, Metal and Vulkan. Keep Skia GL and raster available. Only the platform-specific UI adapter supplies a dedicated live window through stavro_native.h. It must detach before destroying that object. Native window references are trusted host input and must never come from documents. The binary owns all graphics objects and the host initiates each presentation. Keep texture and swap chain types out of the public ABI. Leave source preparation, demo imports, ordinary editing and WebAssembly unchanged. Account for software adapters and CPU fallback separately.

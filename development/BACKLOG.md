@@ -131,6 +131,10 @@ Scott authorized the plan and M10.6 implementation. M10.04 and M10.5 device acce
   - [x] M10.6.03 Integrate interactive desktop destinations and dynamic frames. Measure transfer counts, CPU fallback, resize and loss under host scheduling.
   - [ ] M10.6.04 Verify real hosts at both densities and record device evidence.
 - [ ] **M10.7 · Native GPU backends**. Implement Direct3D 12 on Windows, Metal on macOS and Vulkan on Linux behind the SDK boundary. Exercise explicit backend selection, adapter identification, presentation, device loss, cleanup and fallback without exposing implementation types to portable consumers.
+  - [x] M10.7.01 Keep native handles in a separate SDK header and enforce the compiled consumer boundary.
+  - [x] M10.7.02 Implement Direct3D 12, Metal and Vulkan selection, adapter reporting and retained presentation.
+  - [x] M10.7.03 Run the Actions matrix, resize, injected destination loss, CPU recovery and Vulkan diagnostic comparison.
+  - [ ] M10.7.04 Obtain physical native backend results and visual approval. M10.6.04 remains open.
 - [ ] **M10.8 · Browser rendering**. Add WebGPU with WebGL2 and CPU fallback. Test capability negotiation, device loss, resizing, resource limits and visual parity. Repeat desktop checks.
 - [ ] **M10.9 · Physical acceptance**. Benchmark the same scenes, viewport sizes, densities and inputs on named reference devices with agreed budgets. Record adapter, renderer, cold and steady frame times, percentiles, input latency, memory, transfers, idle and visual sign-off. Software drivers never substitute for hardware acceptance.
 
