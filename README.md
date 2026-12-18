@@ -1,5 +1,9 @@
 # Stavro Graphics
 
+[Latest M10.5 preview 106](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m105-preview-106) · [Performance and testing](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.5/REPORT.md)
+
+Press F for frame timing and renderer status. G switches between automatic and forced CPU. Compare a zoomed Book page and Curl during a drag. Physical approval is pending.
+
 The SDK owns portable drawing, resource lifetimes and graphics adapters. Keep the portable crate safe. Keep all native interop in an audited boundary. The host supplies a destination. A View borrows a Painter for one pass and releases it before presentation.
 
 Private development for Scott Schampers. Scott approved M0 through M9.5 on all four platforms. [M9.5 preview 86](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m95-preview-86) passed automated tests with SDK 0.1.0-dev.1.95. [API](https://github.com/scott1717/stavro-graphics/blob/0e76d7f28d5fc0404fa5da88c3c4190fe9b811c5/docs/API.md) · [Examples](https://github.com/scott1717/stavro-graphics-lab/tree/3ad9343d1e4b1b3833101ff39daf3e8e9e6b7b3c/shared/host/examples) [M10 preview 99](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m10-preview-99) passed the four hosted checks. [Physical review](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10/MANUAL.md) is pending.

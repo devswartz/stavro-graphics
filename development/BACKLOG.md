@@ -113,3 +113,10 @@ M8 typography → M9 printing → [M9.5 public API refinement](../docs/DIRECTIVE
 - [x] M10.03 Compare repeated trials and M0–M9.5 regressions on four hosted targets.
 - [x] M10.04a Optimize Windows rendering and verify regression checks on all four targets in [preview 99](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m10-preview-99).
 - [ ] M10.04 Retest on the affected Windows PC and confirm physical budgets and platform acceptance before M11.
+
+## M10.5 · Hardware acceleration
+
+- [x] M10.5.01 Demonstrate the missing public contract and publish compatible ABI 1 additions.
+- [x] M10.5.02 Add SDK-owned desktop Skia and browser WebGL2 compositing with software fallback.
+- [x] M10.5.03 Surface active renderer and adapter in the performance overlay and run four-platform comparisons.
+- [ ] M10.5.04 Verify acceleration, visual quality, idle behavior, fallback and latency on named physical devices. Keep M11 queued.

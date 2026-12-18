@@ -1,4 +1,14 @@
-# M10.04 · Windows retest pending
+# M10.5 · Physical comparison pending
+
+[Private M10.5 preview 106](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m105-preview-106) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50214202277) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50214691803) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.5/REPORT.md) · [Device checks](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.5/PROTOCOL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.5/USAGE.md)
+
+SDK 0.1.0-dev.1.106, ABI 1, `19dddde230e2defde7661926d6357b95cc57bdaf`. Lab `5e22cb7e1e132ecbc65f57a5907a7c6d2ad7996e`. All five SDK jobs and all eleven consumer jobs passed. Verified the four packaged application digests against the release. The SDK defaults to CPU. Interactive Lab launches request automatic selection. F shows timing, mode and adapter. G switches between CPU and automatic. H cycles the meter target.
+
+Scott reported some improvement on Windows with M10 preview 99. M0–M9.5 approved. M10.04 and M10.5 physical checks remain open. Compare automatic with CPU during zoomed Book interactions and while dragging Curl on real hardware. Record OS, scale, input, adapter, timing, visual differences and any remaining stalls. iPad Safari and Pencil remain unverified. Keep M11 queued.
+
+Resume on m0/architecture. Run `git status -sb && git log -1 --oneline` in both checkouts, verify private origins, SDK pin, Actions results and any device feedback.
+
+## Previous checkpoint · M10
 
 [SDK run 50209692979](https://github.com/scott1717/stavro-graphics/actions/runs/50209692979) passed all five jobs at `1af69384198abaae3a342ebf4ba40d74f68ac8e6` (private 0.1.0-dev.1.101, ABI 1). [Lab run 50210035282](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50210035282) passed all eleven jobs at `c4f31f1a70f1981e672f6cda1c13c74e6b24ccd8`. Windows, macOS, Linux and WebAssembly used the same pinned SDK. Verified the four application archive digests against [preview 99](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m10-preview-99).
 

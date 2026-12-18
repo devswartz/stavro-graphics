@@ -60,3 +60,7 @@ Scott previewed M10 on all four platforms and reported lag specifically on Windo
 ## M10.04 · Windows follow-up
 
 M0–M9.5 approved. Scott reported Windows lag in preview 93. M10.04 remains open for the physical retest on the affected PC and confirmation of platform performance. No iPad or Pencil results supplied. Keep M11 queued. Next compare preview 99 with 93 at the same Windows display settings. Check Book Tour, zoomed scrolling, ink and Curl separately. Record the action, scale, refresh, input and F overlay if any lag remains.
+
+## M10.5 · Hybrid rendering
+
+Scott reported some improvement on Windows with M10 preview 99. M0–M9.5 approved. M10.04 and M10.5 physical checks remain open. Compare automatic with CPU during zoomed Book interactions and while dragging Curl on real hardware. Record OS, scale, input, adapter, timing, visual differences and any remaining stalls. iPad Safari and Pencil remain unverified. Keep M11 queued. A frame uses synchronous readback for hybrid batches. Driver name classification is conservative. Check sustained timing and GPU memory on physical systems before assuming an improvement.

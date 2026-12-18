@@ -72,3 +72,7 @@ Scott authorized M10 via Actions. Keep the approved SDK package and seven native
 ## M10.04 · Windows follow-up
 
 The SDK owns clipped layer filtering, shadow compositing and mesh sampling. The x64 Windows host owns BGRA conversion and GDI presentation. Keep input, frame scheduling and sleep in the host. No changes to the SDK public surface, cache policy or DPI. Preserve the preview 93 Curl replay and preview 91 Book digest, check the Windows conversion against RGBA and time both backing densities.
+
+## M10.5 · Hybrid rendering
+
+The SDK owns Skia through skia-safe 0.87 for desktop and an optional WebGL2 compositor for browsers. The Lab has no graphics source dependency. Its shared core retains the seven native or six browser imports. Only the host reads the three new public queries and supplies bounded text and numbers to the meter. Input, scheduling, idle sleep and presentation stay in the host. The portable drawing crate forbids unsafe code. The binding owns private driver state and restores the caller's current desktop GL context after use.
