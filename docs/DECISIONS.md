@@ -102,3 +102,10 @@ Use pinned wgpu inside the SDK for explicit Direct3D 12, Metal and Vulkan. Keep 
 Use one ABI 1 instance and retain the Wasm layer limits. Keep browser graphics resources, shader code and backend selection in the packaged SDK. The host supplies separate canvases, mounts the selected destination and controls animation, source replay and teardown. Run dedicated WebGPU checks alongside legacy WebGL2 coverage. Software results do not establish hardware acceleration.
 
 Scott added M10.95 after M10.9 and before M11 to extend acceleration to ordinary drawing, animation, ink, text, zoom and page transitions. Compare against the physical baselines and preserve the public API and CPU fallback.
+
+
+## M10.9 · Preview 143
+
+[M10.9 preview 143](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m109-preview-143) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50314209585) · [Protocol](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.9/PROTOCOL.md) · [Results](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.9/REPORT.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.9/USAGE.md)
+
+Keep measurement in the hosts. Use public calls for retained composition and preserve SDK ownership of resources. Measure regular host input and idle separately. Extend dependency checks to C++ headers and Objective-C++.

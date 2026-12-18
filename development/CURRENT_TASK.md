@@ -1,4 +1,12 @@
-# M10.8 · Browser presentation
+# M10.9 · Hosted benchmark complete, physical review open
+
+[M10.9 preview 143](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m109-preview-143) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50314209585) · [Protocol](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.9/PROTOCOL.md) · [Results](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.9/REPORT.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.9/USAGE.md)
+
+All eleven Lab jobs passed on `00334893c3f4f0f603cd9098847a8e1ee8c7b735`. Verified all four application digests. Reused the pinned binary interface from SDK 0.1.0-dev.1.112, ABI 1, `f724cfeab3024aab6d67718bc24b3b68fdba4129`. No SDK code or pin changes.
+
+Run desktop with --benchmark from a fresh writable directory or select Run Book benchmark on web. Collect the JSON for each named reference device, including the Windows PC with lag. Confirm physical budgets, visual results, idle, latency, memory and real recovery. Keep M10.8.05 open independently. Builds through M10.7 are approved. M10.95 and M11 remain queued. Recheck both private origins, working trees, pins and Actions on resume.
+
+## M10.8 · Browser presentation
 
 [M10.8 preview 138](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m108-preview-138) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50285455172) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50286976185) · [Report](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.8/REPORT.md) · [Protocol](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.8/PROTOCOL.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.8/USAGE.md)
 

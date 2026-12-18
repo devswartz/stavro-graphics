@@ -142,6 +142,11 @@ Scott approved all outstanding builds through M10.7 on 2026-12-18, including [pr
   - [x] M10.8.04 Check pixels, transfers, idle behavior and performance across the four-target matrix.
   - [ ] M10.8.05 Review on physical browsers and record approval.
 - [ ] **M10.9 · Physical acceptance**. Benchmark the same scenes, viewport sizes, densities and inputs on named reference devices with agreed budgets. Record adapter, renderer, cold and steady frame times, percentiles, input latency, memory, transfers, idle and visual sign-off. Software drivers never substitute for hardware acceptance.
+  - [x] M10.9.01 Define the paired retained Book workload and measurement boundaries.
+  - [x] M10.9.02 Run the extracted apps at both densities on all four hosted targets.
+  - [x] M10.9.03 Verify traces, renderer, transfer counts, existing gates and preview digests.
+  - [ ] M10.9.04 Agree budgets and collect named device results, including the affected Windows PC.
+  - [ ] M10.9.05 Document physical recovery, visual review and acceptance per target.
 
 - [ ] **M10.95 · Full GPU integration**. After M10.9 and before M11, use the physical baselines to evaluate and integrate automatic acceleration for everyday drawing, ink, text, animation, zoom and page transitions. Keep CPU fallback and visual parity. Preserve the public API, SDK ownership of graphics resources and host control of scheduling and presentation. Repeat all four platform checks, compare input latency, memory and transfers, and obtain device sign-off before changing defaults.
 

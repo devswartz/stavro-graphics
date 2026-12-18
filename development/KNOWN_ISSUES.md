@@ -86,3 +86,10 @@ The hosted applications presented through Direct3D 12 on Microsoft Basic Render 
 ## M10.8
 
 Chromium automation does not establish performance or visual quality on physical devices. Check Safari, mobile browsers, real adapters and both display densities separately. Browser timings cover submission and exclude completion and display latency. The retained viewer is opt-in. M10.95 follows physical benchmarking.
+
+
+## M10.9 · Preview 143
+
+[M10.9 preview 143](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m109-preview-143) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50314209585) · [Protocol](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.9/PROTOCOL.md) · [Results](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.9/REPORT.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.9/USAGE.md)
+
+M10.8.05 and M10.9 physical review remain open. Submission times exclude scanout. See the protocol for carried checks.
