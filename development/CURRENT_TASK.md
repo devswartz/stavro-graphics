@@ -1,3 +1,7 @@
+# M10.97.01 · Painter contours in progress
+
+See [M10.97 plan](https://github.com/scott1717/stavro-graphics/blob/m0/architecture/development/BACKLOG.md). Verify all four SDK packages before switching the Lab pin. Keep manual checks open and M11 queued.
+
 # M10.96.01 · Regional rendering, physical verification open
 
 [M10.96.01 preview 154](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m109601-preview-154) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50323982519) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50325514366) · [Controls](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.96.01/REGIONS.md) · [Results](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.96.01/REPORT.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.96.01/USAGE.md)

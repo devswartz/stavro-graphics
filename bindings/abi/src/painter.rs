@@ -29,14 +29,18 @@ impl Pass {
         Ok(())
     }
 }
-fn edit(id: u32, path: bool, f: impl FnOnce(&mut Pass, &Context) -> Result<(), Error>) -> i32 {
+fn edit_path(
+    id: u32,
+    path: Option<bool>,
+    f: impl FnOnce(&mut Pass, &Context) -> Result<(), Error>,
+) -> i32 {
     with(id, -1, |ctx| {
         let Some(mut pass) = ctx.pass.take() else {
             return -2;
         };
         let old = pass.ops.len();
         let prior = pass.path;
-        let status = if pass.path != path {
+        let status = if path.is_some_and(|expected| pass.path != expected) {
             Err(Error::Invalid)
         } else {
             f(&mut pass, ctx)
@@ -80,12 +84,67 @@ pub extern "C" fn sg_rect(id: u32, x: f64, y: f64, w: f64, h: f64, color: u32) -
         p.add([1, units(x)?, units(y)?, extent(w)?, extent(h)?, color, 0, 0])
     })
 }
+
+fn edit(id: u32, path: bool, f: impl FnOnce(&mut Pass, &Context) -> Result<(), Error>) -> i32 {
+    edit_path(id, Some(path), f)
+}
+fn contour(id: u32, build: impl FnOnce() -> Result<Command, Error>) -> i32 {
+    edit_path(id, None, |p, _| {
+        let cmd = build()?;
+        if !p.path {
+            p.add([10, 0, 0, 65536, 0, 0, 0, 0])?;
+        }
+        p.add(cmd)?;
+        p.path = true;
+        Ok(())
+    })
+}
 #[no_mangle]
 pub extern "C" fn sg_move_to(id: u32, x: f64, y: f64) -> i32 {
-    edit(id, false, |p, _| {
-        p.add([10, 0, 0, 65536, 0, 0, 0, 0])?;
-        p.add([13, units(x)?, units(y)?, 0, 0, 0, 0, 0])?;
-        p.path = true;
+    contour(id, || Ok([13, units(x)?, units(y)?, 0, 0, 0, 0, 0]))
+}
+#[no_mangle]
+pub extern "C" fn sg_rounded_rect(id: u32, x: f64, y: f64, w: f64, h: f64, r: f64) -> i32 {
+    contour(id, || {
+        let (width, height, radius) = (extent(w)?, extent(h)?, units(r)?);
+        if r < 0. || radius > width.min(height) / 2 {
+            return Err(Error::Invalid);
+        }
+        Ok([20, units(x)?, units(y)?, width, height, radius, 0, 0])
+    })
+}
+#[no_mangle]
+pub extern "C" fn sg_arc(id: u32, x: f64, y: f64, rx: f64, ry: f64, start: f64, sweep: f64) -> i32 {
+    contour(id, || {
+        let angle = units(sweep)?;
+        if angle == 0 || sweep.abs() > 360. {
+            return Err(Error::Invalid);
+        }
+        Ok([
+            19,
+            units(x)?,
+            units(y)?,
+            extent(rx)?,
+            extent(ry)?,
+            units(start)?,
+            angle,
+            0,
+        ])
+    })
+}
+#[no_mangle]
+pub extern "C" fn sg_close_path(id: u32) -> i32 {
+    edit(id, true, |p, _| p.add([16, 0, 0, 0, 0, 0, 0, 0]))
+}
+#[no_mangle]
+pub extern "C" fn sg_fill(id: u32, color: u32, rule: u32) -> i32 {
+    edit(id, true, |p, _| {
+        if rule > 1 {
+            return Err(Error::Invalid);
+        }
+        p.add([17, rule, 0, 0, 0, color, 0, 0])?;
+        p.add([11, 0, 0, 0, 0, 0, 0, 0])?;
+        p.path = false;
         Ok(())
     })
 }
@@ -175,5 +234,27 @@ fn rejected_edits_are_atomic() {
     assert_eq!(sg_begin(id, 1, 1), 0);
     assert_eq!(sg_cancel(id), 0);
     assert_eq!(sg_cancel(id), -2);
+    assert_eq!(super::sg_destroy(id), 0);
+}
+
+#[test]
+fn compound_paths_recover_and_finish() {
+    let id = super::sg_create(1);
+    assert_eq!(sg_begin(id, 32, 32), 0);
+    assert_eq!(sg_close_path(id), -2);
+    assert_eq!(sg_fill(id, 255, 0), -2);
+    assert_eq!(sg_rounded_rect(id, 1., 1., 30., 30., 16.), -2);
+    assert_eq!(sg_rounded_rect(id, 1., 1., 30., 30., 4.), 0);
+    for sweep in [0., 361., f64::NAN] {
+        assert_eq!(sg_arc(id, 16., 16., 5., 5., 0., sweep), -2);
+    }
+    assert_eq!(sg_arc(id, 16., 16., 5., 5., 0., 360.), 0);
+    assert_eq!(sg_fill(id, 255, 2), -2);
+    assert_eq!(sg_fill(id, 255, 1), 0);
+    assert_eq!(sg_close_path(id), -2);
+    assert_eq!(sg_finish(id, 0), 0);
+    assert_eq!(sg_begin(id, 32, 32), 0);
+    assert_eq!(sg_arc(id, 16., 16., 5., 5., 0., -90.), 0);
+    assert_eq!(sg_finish(id, 0), -2);
     assert_eq!(super::sg_destroy(id), 0);
 }

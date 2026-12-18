@@ -18,6 +18,7 @@ public:
 namespace stavro {
 using Brush = SGBrush;
 using TextStyle = SGStyle;
+enum class FillRule : uint32_t { Winding, EvenOdd };
 class Painter final {
     SGContext id;
     static void check(int32_t code) {
@@ -35,6 +36,11 @@ public:
     void moveTo(double x,double y){check(sg_move_to(id,x,y));}
     void lineTo(double x,double y){check(sg_line_to(id,x,y));}
     void cubicTo(double a,double b,double c,double d,double x,double y){check(sg_cubic_to(id,a,b,c,d,x,y));}
+    void closePath(){check(sg_close_path(id));}
+    void fill(Brush b,FillRule rule=FillRule::Winding){check(sg_fill(id,b.rgba,static_cast<uint32_t>(rule)));}
+    void roundedRect(double x,double y,double w,double h,double radius){check(sg_rounded_rect(id,x,y,w,h,radius));}
+    void arc(double cx,double cy,double rx,double ry,double start,double sweep){check(sg_arc(id,cx,cy,rx,ry,start,sweep));}
+    void ellipse(double cx,double cy,double rx,double ry){arc(cx,cy,rx,ry,0,360);}
     void stroke(double width,Brush b){check(sg_stroke(id,width,b.rgba));}
     void text(double x,double y,TextStyle style,const char* utf8){check(sg_draw_text(id,x,y,style,utf8));}
     std::vector<uint8_t> finish(SGFormat format){

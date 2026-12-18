@@ -27,6 +27,11 @@ export class Painter {
   moveTo(x:number,y:number):void;
   lineTo(x:number,y:number):void;
   cubicTo(ax:number,ay:number,bx:number,by:number,x:number,y:number):void;
+  closePath():void;
+  fill(brush:Brush,rule?:"winding"|"evenOdd"):void;
+  roundedRect(x:number,y:number,w:number,h:number,radius:number):void;
+  arc(cx:number,cy:number,rx:number,ry:number,start:number,sweep:number):void;
+  ellipse(cx:number,cy:number,rx:number,ry:number):void;
   stroke(width:number,brush:Brush):void;
   text(x:number,baseline:number,style:TextStyle,value:string):void;
   finish(format:SurfaceFormat):Uint8Array;

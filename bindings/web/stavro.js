@@ -37,6 +37,14 @@ export class Painter {
   moveTo(x,y){check(this.#sdk.sg_move_to(this.#id,x,y))}
   lineTo(x,y){check(this.#sdk.sg_line_to(this.#id,x,y))}
   cubicTo(a,b,c,d,x,y){check(this.#sdk.sg_cubic_to(this.#id,a,b,c,d,x,y))}
+  closePath(){check(this.#sdk.sg_close_path(this.#id))}
+  fill(b,rule="winding"){
+    if(rule!=="winding" && rule!=="evenOdd")throw new RangeError("Invalid fill rule");
+    check(this.#sdk.sg_fill(this.#id,uint(b.rgba),rule==="evenOdd"?1:0))
+  }
+  roundedRect(x,y,w,h,radius){check(this.#sdk.sg_rounded_rect(this.#id,x,y,w,h,radius))}
+  arc(cx,cy,rx,ry,start,sweep){check(this.#sdk.sg_arc(this.#id,cx,cy,rx,ry,start,sweep))}
+  ellipse(cx,cy,rx,ry){this.arc(cx,cy,rx,ry,0,360)}
   stroke(width,b){check(this.#sdk.sg_stroke(this.#id,width,uint(b.rgba)))}
   text(x,y,style,value){
     upload(this.#sdk,this.#id,new TextEncoder().encode(value));

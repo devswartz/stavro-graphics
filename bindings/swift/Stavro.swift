@@ -42,6 +42,7 @@ public struct DrawingError: Error { public let code: Int32 }
 private func checked(_ code: Int32) throws {
     if code != 0 { throw DrawingError(code: code) }
 }
+public enum FillRule: UInt32 { case winding, evenOdd }
 public final class Painter {
     private let context: GraphicsContext
     private var id: SGContext = 0
@@ -59,6 +60,15 @@ public final class Painter {
     public func cubicTo(_ a: Double,_ b: Double,_ c: Double,_ d: Double,_ x: Double,_ y: Double) throws {
         try checked(sg_cubic_to(id,a,b,c,d,x,y))
     }
+    public func closePath() throws { try checked(sg_close_path(id)) }
+    public func fill(_ brush: Brush,_ rule: FillRule = .winding) throws { try checked(sg_fill(id,brush.rgba,rule.rawValue)) }
+    public func roundedRect(_ x: Double,_ y: Double,_ w: Double,_ h: Double,_ radius: Double) throws {
+        try checked(sg_rounded_rect(id,x,y,w,h,radius))
+    }
+    public func arc(_ cx: Double,_ cy: Double,_ rx: Double,_ ry: Double,_ start: Double,_ sweep: Double) throws {
+        try checked(sg_arc(id,cx,cy,rx,ry,start,sweep))
+    }
+    public func ellipse(_ cx: Double,_ cy: Double,_ rx: Double,_ ry: Double) throws { try arc(cx,cy,rx,ry,0,360) }
     public func stroke(_ width: Double,_ brush: Brush) throws { try checked(sg_stroke(id,width,brush.rgba)) }
     public func text(_ x: Double,_ y: Double,_ style: TextStyle,_ value: String) throws {
         let data = Array(value.utf8)

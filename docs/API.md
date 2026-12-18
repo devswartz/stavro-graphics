@@ -245,3 +245,19 @@ The SDK clears each damaged region and replays the scene within an immutable out
 Use sg_surface_update(id,key,highlight) in place of sg_surface_put for the changing opaque image, then blit and present normally. Use highlight 0 normally or 1 for a pink outline on the presentation copy. Outlines are restored on the next update. A destination keeps one extra comparison image outside the texture budget, bounded to 64 MiB. Switching keys, losing the target, eviction or size changes require an initial full store. Otherwise the SDK compares rows and 32-pixel runs, merges damage, and skips identical uploads. Desktop native and browser paths can patch a texture. Older desktop raster and GL targets store a whole changed layer. Return codes match put. On device failure reattach or present the completed CPU image. This API never owns a display loop.
 
 Read sg_surface_stat after an update. Key 11 gives bytes written, 12 rectangle count, 13 cumulative identical skips and 14 cumulative bytes avoided against full stores. Counters saturate at uint32 maximum. Key 5 counts logical source bytes submitted. These do not measure physical driver traffic. Swapping still requires a complete destination composite. The host controls timing, attach, detach and presentation.
+
+## M10.97.01 · Painter contours, ABI 1, package 0.1.0-dev.1.114
+
+Start or append a contour with moveTo, roundedRect(x,y,width,height,radius), ellipse(cx,cy,rx,ry) or arc(cx,cy,rx,ry,start,sweep). These accumulate geometry. Use closePath() to return to the current contour origin. Either stroke or fill consumes the whole path. Finish or draw unrelated content only after consuming it. Existing rect paints immediately.
+
+Use positive dimensions and radii for ellipses. A rounded rectangle accepts a radius from zero through half the shorter side. Angles are clockwise degrees at 1/64 precision, starting at the right. A signed nonzero sweep up to one turn is supported. A full turn closes automatically. Invalid edits return an error without discarding earlier geometry.
+
+C++ example for a cutout, with an active Painter p and Brush accent
+
+```cpp
+p.roundedRect(10,10,100,60,8);
+p.ellipse(40,40,12,12);
+p.fill(accent,stavro::FillRule::EvenOdd);
+```
+
+The default fill uses nonzero winding. Swift accepts .evenOdd and TypeScript accepts "evenOdd" as the second argument. C uses sg_rounded_rect, sg_arc (0,360 for ellipse), sg_close_path and sg_fill(context,rgba,rule), where 0 selects winding and 1 selects even-odd. Use matching headers and binaries. Earlier ABI 1 binaries lack these new symbols.

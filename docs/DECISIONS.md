@@ -130,3 +130,7 @@ Prioritize a physical Windows comparison of back-to-back submissions and paced p
 [M10.96.01 preview 154](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m109601-preview-154) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50323982519) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50325514366) · [Controls](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.96.01/REGIONS.md) · [Results](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.96.01/REPORT.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.96.01/USAGE.md)
 
 Keep damage, cached layers, region merging and device writes in the SDK. Preserve host control of input, scheduling and presentation. Only the presentation host gains the public sg_surface_update import. Keep diagnostic readback out of application code.
+
+### M10.97 · Painter before M11
+
+Expose general graphics operations through typed bindings and companion objects. Keep effects, content, input, timing and scheduling in applications. No injected callbacks, backend handles or private headers in Painter. Verify new examples against the pinned binary package without raw command submission. M11 planning and implementation remain deferred.
