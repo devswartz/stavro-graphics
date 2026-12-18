@@ -172,11 +172,12 @@ M11 stays queued for native integration and cumulative acceptance after these ch
 ### M10.97 · High-level Painter completeness and extensibility
 
 - [x] .01 Automated checks passed in preview 157. Compound contours, close, winding and even-odd fills, rounded rectangles, arcs and ellipses. Compare packaged C, C++, Swift and TypeScript raster and PDF consumers.
-- [ ] .02 Scoped transforms and clipping, reusable paths, gradient brushes and styled pens.
-- [ ] .03 Images, offscreen surfaces, crop, opacity, masks, shadows and retained resources.
-- [ ] .04 Typed textured meshes. Prove independent deformation using application geometry and a compiled package.
-- [ ] .05 Continuous ink, text layout and hit testing.
-- [ ] .06 Typed animation, viewport, nested views, damage and partial updates with host scheduling.
-- [ ] .07 Audit Lab effects for high-level coverage, documentation, clean consumer parity and manual verification.
+- [x] .02 Automated in preview 160. Scoped transforms and clipping, reusable paths, gradient brushes and styled pens.
+- [x] .03 Automated in preview 160. Images, offscreen surfaces, crop, opacity, masks, shadows and retained resources.
+- [x] .04 Automated in preview 160. Typed textured meshes. Prove independent deformation using application geometry and a compiled package.
+- [x] .05 Automated in preview 160. Continuous ink, text layout and hit testing.
+- [x] .06 Automated in preview 160. Typed animation, viewport, nested views, damage and partial updates with host scheduling.
+- [x] .07 Coverage audit, documentation and clean consumer parity passed automation in preview 160.
+- [ ] .07 Manual verification of the combined release. All earlier open checks remain pending.
 
 Run both private four-platform Actions matrices for each candidate. Keep ABI compatibility, resource validation, owner-thread access and strict import checks. Keep all outstanding physical checks open. M11 remains queued. Its independent developer must be able to reproduce every Lab visual effect using documented public interfaces, compiled SDK packages and independently authored application code alone.

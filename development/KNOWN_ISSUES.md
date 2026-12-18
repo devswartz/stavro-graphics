@@ -118,3 +118,7 @@ Physical acceptance open. Regional CPU composition is currently enabled for live
 ## M10.97.01 · Manual review pending
 
 Compare Stavro-Example.png and Stavro-Example.pdf in preview 157. Inspect the rounded badge, circular hole, lower arc and white triangle at high zoom. Toggle selection in the standalone interactive example to check both colors. Earlier M10.8.05, M10.9.04–05, physical M10.95.03, M10.95.04 and M10.96.01 checks remain open.
+
+## M10.97.02–07 · Manual review open
+
+In preview 160 use Open the Painter API example on web, then click the striped panel. Check seam continuity, clipping, the gradient, ink and the stationary end frame. Compare with Stavro-Fold.png at mid-motion. Native examples exercise sample times headlessly. No new main Lab tab. Hosted results do not confirm physical GPU performance. M10.8.05, M10.9.04–05, physical M10.95.03, M10.95.04, M10.96.01 and M10.97.01 remain open.

@@ -1,6 +1,10 @@
-# M10.97.02–07 · Combined candidate
+# M10.97.02–07 · Combined automation passed, manual review open
 
-Run all four SDK jobs before updating the Lab pin. Keep M11 queued and all manual verification open.
+[Preview 160](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m1097-preview-160) · [SDK run](https://github.com/scott1717/stavro-graphics/actions/runs/50336395144) · [Lab run](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50338389729) · [Coverage and examples](https://github.com/scott1717/stavro-graphics-lab/tree/38ab0b2424a8606c55d8ebda36028689d73f282b/shared/host/examples)
+
+SDK 0.1.0-dev.1.115, ABI 1, `3d0e12dcab802ab0970104215cff461a0d7416fe`. Lab `38ab0b2424a8606c55d8ebda36028689d73f282b`. All five SDK and eleven Lab jobs passed on Windows, macOS, Linux and Chromium/Wasm.
+
+Keep manual acceptance and all prior device checks open. Scott will discuss M11 separately. No promotion.
 
 # M10.97.01 · Painter contours passed automation, manual verification open
 

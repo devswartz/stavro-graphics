@@ -231,3 +231,11 @@ The complete Views comparison matched every pixel across 15 poses at both densit
 SDK 0.1.0-dev.1.114, ABI 1, `0b93b085926c28256de7f259aea66edd0e57366a`. Lab `36a18c5148614c963d2cdeb8219a792870b01a21`. All five SDK jobs and eleven Lab jobs passed.
 
 On 2026-12-18 Windows and Linux ran C and C++, macOS also ran Swift and Chromium/Wasm ran TypeScript. Identical before and after RGBA hashes across implementations for each state. Matching vector PDF SHA-256 79bdf8233eb48dd506e217b830aae49e585178f54531b5b986c60c6c857581d4. Pixel probes, PDF comparison, boundary audit and native symbol checks passed. Verified release digests for all four apps, example PNG and source ZIP against Actions artifacts and the PDF against the comparison report. No device approval inferred.
+
+## M10.97.02–07 · Combined automation passed, manual review open
+
+[Preview 160](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m1097-preview-160) · [SDK run](https://github.com/scott1717/stavro-graphics/actions/runs/50336395144) · [Lab run](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50338389729) · [Coverage and examples](https://github.com/scott1717/stavro-graphics-lab/tree/38ab0b2424a8606c55d8ebda36028689d73f282b/shared/host/examples)
+
+SDK 0.1.0-dev.1.115, ABI 1, `3d0e12dcab802ab0970104215cff461a0d7416fe`. Lab `38ab0b2424a8606c55d8ebda36028689d73f282b`. All five SDK and eleven Lab jobs passed on Windows, macOS, Linux and Chromium/Wasm.
+
+The packaged C++ (three native hosts), Swift (macOS) and TypeScript (web) fold frame matched SHA-256 e62084c968d74eb2cb57dd6479acc0e3d3df2594752dc74448bf9d87b73e632d. The test exercises two distinct animation samples, a cached layer, paths and clips, images, ink, text and a moved child with partial vs full output equality and smaller damage. Browser interaction exercised a scheduled fold. Existing before/after and PDF hashes matched preview 157. Rejection tests, package checks and native import checks passed. Verified four application release digests, fold and sheet PNGs and examples ZIP against private Actions artifacts, plus the PDF digest against the comparison report. The original Lab core remains a low-level regression consumer.

@@ -134,3 +134,7 @@ Keep damage, cached layers, region merging and device writes in the SDK. Preserv
 ### M10.97 · Painter before M11
 
 Expose general graphics operations through typed bindings and companion objects. Keep effects, content, input, timing and scheduling in applications. No injected callbacks, backend handles or private headers in Painter. Verify new examples against the pinned binary package without raw command submission. M11 planning and implementation remain deferred.
+
+### M10.97.02–07 · One candidate
+
+Keep separate coverage entries and ship one private preview. Painter validates bounded drawing operations in the compiled engine. Scene in C++ and web and GraphicsContext in Swift expose named controls over shared context state. The application owns geometry, event scheduling and presentation. The fold is an independent consumer demonstration. Reproducing every individual Lab scene with only high-level APIs remains an M11 requirement.
