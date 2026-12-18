@@ -60,3 +60,7 @@ Scott approved M8 on all targets and authorized M9 via Actions. Keep rendering, 
 ## M9.5 · Public API
 
 Scott explicitly authorized M9.5 while M9.04 stays open. Preserve ABI 1 and add typed passes alongside existing commands. SDK owns encoding and shaping. Hosts own input, scheduling, presentation and output files. M10 waits for review.
+
+## M9 and M9.5 acceptance
+
+Scott approved M9 (preview 80) and M9.5 (preview 86) on Windows, macOS, Linux and WebAssembly. M9.04 and M9.5.04 are closed. The accepted M9.5 public API is the baseline for M10 and M11. M10 remains queued.
