@@ -149,6 +149,10 @@ Scott approved all outstanding builds through M10.7 on 2026-12-18, including [pr
   - [ ] M10.9.05 Document physical recovery, visual review and acceptance per target.
 
 - [ ] **M10.95 · Full GPU integration**. After M10.9 and before M11, use the physical baselines to evaluate and integrate automatic acceleration for everyday drawing, ink, text, animation, zoom and page transitions. Keep CPU fallback and visual parity. Preserve the public API, SDK ownership of graphics resources and host control of scheduling and presentation. Repeat all four platform checks, compare input latency, memory and transfers, and obtain device sign-off before changing defaults.
+  - [x] M10.95.01 Connect the interactive editor to SDK presentation with opt-in controls and CPU fallback.
+  - [x] M10.95.02 Exercise normal drawing, ink, motion, zoom, text and page turns. Compare sources, web pixels, transfers, memory, latency and idle at two densities on all targets.
+  - [ ] M10.95.03 Evaluate remaining CPU raster work and full-frame uploads against the physical baselines before adopting additional GPU operations.
+  - [ ] M10.95.04 Record device parity, recovery and approval before changing defaults.
 
 M11 stays queued for native integration and cumulative acceptance after these checks.
 

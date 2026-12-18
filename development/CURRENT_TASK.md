@@ -1,4 +1,12 @@
-# M10.9 · Hosted benchmark complete, physical review open
+# M10.95 · Live editor preview, defaults unchanged
+
+[M10.95 preview 148](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m1095-preview-148) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50317173157) · [Protocol](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.95/PROTOCOL.md) · [Results](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.95/REPORT.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.95/USAGE.md)
+
+All eleven Lab jobs passed on `6b4093a087cf38d7710ff7a41e06afa1a5c9ea43`. Verified all four application digests. Reused the pinned binary interface from SDK 0.1.0-dev.1.112, ABI 1, `f724cfeab3024aab6d67718bc24b3b68fdba4129`. No SDK code or pin changes.
+
+Press F8 on desktop or choose Open live editor on web. G switches to CPU. Check the title or browser link for presentation and use F for drawing statistics. Source rasterization is still hybrid. Keep M10.8.05, M10.9.04 and M10.9.05 open. Verify both private heads, Actions and the SDK pin on resume. M11 stays queued.
+
+## M10.9 · Hosted benchmark complete, physical review open
 
 [M10.9 preview 143](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m109-preview-143) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50314209585) · [Protocol](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.9/PROTOCOL.md) · [Results](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.9/REPORT.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.9/USAGE.md)
 
