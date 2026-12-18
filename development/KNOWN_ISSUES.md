@@ -114,3 +114,7 @@ Full-frame stores remain active in the opt-in path. Tile estimates exclude proce
 [M10.96.01 preview 154](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m109601-preview-154) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50323982519) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50325514366) · [Controls](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.96.01/REGIONS.md) · [Results](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.96.01/REPORT.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.96.01/USAGE.md)
 
 Physical acceptance open. Regional CPU composition is currently enabled for live Views. Full CPU sources remain in other scenes. A full presentation blit may still be needed. Compare memory and pacing on physical devices.
+
+## M10.97.01 · Manual review pending
+
+Compare Stavro-Example.png and Stavro-Example.pdf in preview 157. Inspect the rounded badge, circular hole, lower arc and white triangle at high zoom. Toggle selection in the standalone interactive example to check both colors. Earlier M10.8.05, M10.9.04–05, physical M10.95.03, M10.95.04 and M10.96.01 checks remain open.

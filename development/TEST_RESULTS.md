@@ -223,3 +223,11 @@ Run 151 passed all eleven jobs. At 2× the changed tiles accounted for 1.09% of 
 [M10.96.01 preview 154](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m109601-preview-154) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50323982519) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50325514366) · [Controls](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.96.01/REGIONS.md) · [Results](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.96.01/REPORT.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.96.01/USAGE.md)
 
 The complete Views comparison matched every pixel across 15 poses at both densities on four targets. Placing the note used two rectangles, 10,816 of 210,600 pixels at 1× and 43,264 of 842,400 at 2×. Its cached content was rasterized once. Idle recomposition touched zero pixels. Whole-group movement triggered full fallback. The mixed live replays avoided 60.9–67.8% of logical full-image bytes. Latency was mixed, including 30.057 ms live versus 7.49 ms standard for one 2× Book turn on virtual Metal. Retest on hardware before drawing conclusions or changing defaults.
+
+## M10.97.01 · Painter contours passed automation, manual verification open
+
+[Preview 157](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m109701-preview-157) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50331604622) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50333367312)
+
+SDK 0.1.0-dev.1.114, ABI 1, `0b93b085926c28256de7f259aea66edd0e57366a`. Lab `36a18c5148614c963d2cdeb8219a792870b01a21`. All five SDK jobs and eleven Lab jobs passed.
+
+On 2026-12-18 Windows and Linux ran C and C++, macOS also ran Swift and Chromium/Wasm ran TypeScript. Identical before and after RGBA hashes across implementations for each state. Matching vector PDF SHA-256 79bdf8233eb48dd506e217b830aae49e585178f54531b5b986c60c6c857581d4. Pixel probes, PDF comparison, boundary audit and native symbol checks passed. Verified release digests for all four apps, example PNG and source ZIP against Actions artifacts and the PDF against the comparison report. No device approval inferred.

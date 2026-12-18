@@ -1,6 +1,10 @@
-# M10.97.01 · Painter contours in progress
+# M10.97.01 · Painter contours passed automation, manual verification open
 
-See [M10.97 plan](https://github.com/scott1717/stavro-graphics/blob/m0/architecture/development/BACKLOG.md). Verify all four SDK packages before switching the Lab pin. Keep manual checks open and M11 queued.
+[Preview 157](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m109701-preview-157) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50331604622) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50333367312)
+
+SDK 0.1.0-dev.1.114, ABI 1, `0b93b085926c28256de7f259aea66edd0e57366a`. Lab `36a18c5148614c963d2cdeb8219a792870b01a21`. All five SDK jobs and eleven Lab jobs passed.
+
+Next is M10.97.02, scoped transforms and clipping, reusable paths, gradient brushes and pen styles. See development/BACKLOG.md. Preserve all earlier manual checks. Keep M11 queued.
 
 # M10.96.01 · Regional rendering, physical verification open
 

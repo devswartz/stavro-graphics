@@ -171,7 +171,7 @@ M11 stays queued for native integration and cumulative acceptance after these ch
 
 ### M10.97 · High-level Painter completeness and extensibility
 
-- [ ] .01 Compound contours, close, winding and even-odd fills, rounded rectangles, arcs and ellipses. Compare packaged C, C++, Swift and TypeScript raster and PDF consumers.
+- [x] .01 Automated checks passed in preview 157. Compound contours, close, winding and even-odd fills, rounded rectangles, arcs and ellipses. Compare packaged C, C++, Swift and TypeScript raster and PDF consumers.
 - [ ] .02 Scoped transforms and clipping, reusable paths, gradient brushes and styled pens.
 - [ ] .03 Images, offscreen surfaces, crop, opacity, masks, shadows and retained resources.
 - [ ] .04 Typed textured meshes. Prove independent deformation using application geometry and a compiled package.
