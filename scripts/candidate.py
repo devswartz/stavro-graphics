@@ -44,6 +44,18 @@ def build(name,version,rev):
     dest=Path('build')/name
     dest.mkdir(parents=True)
     shutil.copytree('licenses',dest/'licenses')
+    if name!='web':
+        # Include dependency notices without transporting SDK sources.
+        meta=json.loads(subprocess.check_output(['cargo','metadata','--locked','--format-version','1','--filter-platform',target]))
+        notes=dest/'licenses'/'cargo'
+        notes.mkdir()
+        for dep in meta['packages']:
+            if not dep['source']:continue
+            folder=Path(dep['manifest_path']).parent
+            label=dep['name']+'-'+dep['version']
+            for f in folder.iterdir():
+                if f.is_file() and f.name.upper().startswith(('LICENSE','NOTICE','COPYING')):
+                    shutil.copyfile(f,notes/(label+'-'+f.name+'.txt'))
     shutil.copy2('docs/API.md',dest)
     if name=='web':
         shutil.copytree('bindings/web',dest,dirs_exist_ok=True)
@@ -108,7 +120,7 @@ def publish(version,rev):
             report.write(f"- [{n}]({m['url']}) · `{m['sha256']}`\n")
     # Reject reruns with a reused version. Never overwrite an earlier release.
     run('gh','release','create',tag,'--repo',REPO,'--target',rev,'--prerelease','--title',
-        'Stavro Graphics '+version,'--notes','Private M10.6.03 native presentation checkpoint. Acceptance pending.\n\n'+json.dumps(pin,indent=2),*files)
+        'Stavro Graphics '+version,'--notes','Private M10.7 native GPU checkpoint. Acceptance pending.\n\n'+json.dumps(pin,indent=2),*files)
     # Only the published SDK binaries and public headers travel through the npm registry.
     config=Path(os.environ['RUNNER_TEMP'])/'stavro.npmrc'
     config.write_text('//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}\n')

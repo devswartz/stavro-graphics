@@ -22,3 +22,8 @@ skia-safe = { version = "=0.87.0", features = ["gl","x11","no-compile"] }
 
 [build-dependencies]
 cc = "=1.2.41"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wgpu = { version = "=24.0.5", default-features = false, features = ["wgsl", "dx12", "metal"] }
+pollster = "=0.4.0"
+raw-window-handle = "=0.6.2"

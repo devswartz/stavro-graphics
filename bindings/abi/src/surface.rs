@@ -11,6 +11,16 @@ pub(crate) struct Target {
 const LIMIT: u32 = 64 * 1024 * 1024;
 const CAP: usize = 8;
 impl Target {
+    fn new(device: backend::Device, mode: u32, w: u32, h: u32) -> Self {
+        Self {
+            device,
+            size: (w, h),
+            layers: Vec::new(),
+            drawn: false,
+            stats: [mode, 0, 0, 0, 0, 0, 0, 0, 0, 0, LIMIT],
+        }
+    }
+
     // Oldest first. A short ordered list makes eviction deterministic even on Wasm.
     fn index(&self, key: u32) -> Option<usize> {
         self.layers.iter().position(|e| e.0 == key)
@@ -85,13 +95,7 @@ pub extern "C" fn sg_surface_target(id: u32, mode: u32, w: u32, h: u32) -> i32 {
         let Some(device) = backend::Device::open(mode, (w, h)) else {
             return -5;
         };
-        c.target = Some(Target {
-            device,
-            size: (w, h),
-            layers: Vec::new(),
-            drawn: false,
-            stats: [mode, 0, 0, 0, 0, 0, 0, 0, 0, 0, LIMIT],
-        });
+        c.target = Some(Target::new(device, mode, w, h));
         0
     })
 }
@@ -214,7 +218,64 @@ pub extern "C" fn sg_surface_stat(id: u32, key: u32) -> u32 {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[path = "native.rs"]
+mod native;
+#[cfg(not(target_arch = "wasm32"))]
 mod backend {
+    use super::{legacy, native, Size};
+    pub enum Device {
+        Legacy(legacy::Device),
+        Native(Box<native::Gpu>),
+    }
+    impl Device {
+        pub fn open(mode: u32, size: Size) -> Option<Self> {
+            legacy::Device::open(mode, size).map(Self::Legacy)
+        }
+        pub fn remove(&mut self, key: u32) -> bool {
+            match self {
+                Self::Legacy(d) => d.remove(key),
+                Self::Native(d) => d.remove(key),
+            }
+        }
+        pub fn pixels(&mut self, w: u32) -> *const u8 {
+            match self {
+                Self::Legacy(d) => d.pixels(w),
+                Self::Native(_) => std::ptr::null(),
+            }
+        }
+        pub fn store(&mut self, key: u32, size: Size, data: &[u8]) -> bool {
+            match self {
+                Self::Legacy(d) => d.store(key, size, data),
+                Self::Native(d) => native::guard(|| d.store(key, size, data)),
+            }
+        }
+        pub fn draw(
+            &mut self,
+            key: u32,
+            size: Size,
+            x: i32,
+            y: i32,
+            w: u32,
+            h: u32,
+            clear: u32,
+        ) -> bool {
+            match self {
+                Self::Legacy(d) => d.draw(key, size, x, y, w, h, clear),
+                Self::Native(d) => native::guard(|| {
+                    d.draw(key, [x as f32, y as f32, w as f32, h as f32], clear == 1)
+                }),
+            }
+        }
+        pub fn capture(&mut self, size: Size, out: &mut [u8]) -> bool {
+            match self {
+                Self::Legacy(d) => d.capture(size, out),
+                Self::Native(d) => native::guard(|| d.capture(out)),
+            }
+        }
+    }
+}
+#[cfg(not(target_arch = "wasm32"))]
+mod legacy {
     use super::Size;
     use skia_safe::{
         gpu, images, surfaces, AlphaType, Color, ColorType, Data, FilterMode, Image, ImageInfo,
