@@ -152,6 +152,8 @@ Scott approved all outstanding builds through M10.7 on 2026-12-18, including [pr
   - [x] M10.95.01 Connect the interactive editor to SDK presentation with opt-in controls and CPU fallback.
   - [x] M10.95.02 Exercise normal drawing, ink, motion, zoom, text and page turns. Compare sources, web pixels, transfers, memory, latency and idle at two densities on all targets.
   - [ ] M10.95.03 Evaluate remaining CPU raster work and full-frame uploads against the physical baselines before adopting additional GPU operations.
+    - [x] Hosted stage timings, changed-region estimates, offline reader and four-platform checks on preview 151.
+    - [ ] Compare named physical devices and approved budgets before adopting further GPU work.
   - [ ] M10.95.04 Record device parity, recovery and approval before changing defaults.
 
 M11 stays queued for native integration and cumulative acceptance after these checks.

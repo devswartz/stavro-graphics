@@ -116,3 +116,10 @@ Keep measurement in the hosts. Use public calls for retained composition and pre
 [M10.95 preview 148](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m1095-preview-148) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50317173157) · [Protocol](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.95/PROTOCOL.md) · [Results](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.95/REPORT.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.95/USAGE.md)
 
 The host selects a destination, schedules draws and requests presentation. Only the SDK owns GPU resources. The Lab rejects direct native device creation and keeps the default editor unchanged while previous device checks are pending.
+
+
+## M10.95.03 · Preview 151
+
+[M10.95.03 preview 151](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m1095-preview-151) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50320560166) · [Method](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.95/PROFILE.md) · [Results](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.95/PROFILE_RESULTS.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.95/PROFILE_USAGE.md)
+
+Prioritize a physical Windows comparison of back-to-back submissions and paced presentation. Evaluate SDK-side partial updates for localized ink and text first. Zoom changed most tiles, so measure retained transforms separately. Keep the reference path and opt-in behavior until hardware evidence justifies a change.

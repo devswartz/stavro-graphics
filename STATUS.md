@@ -1,4 +1,14 @@
-# M10.95 · Live editor preview, defaults unchanged
+# M10.95.03 · Hosted profile complete, device comparison pending
+
+[M10.95.03 preview 151](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m1095-preview-151) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50320560166) · [Method](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.95/PROFILE.md) · [Results](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.95/PROFILE_RESULTS.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.95/PROFILE_USAGE.md)
+
+Lab `51395ebf33e9e7fb9848f27cb83b03635a55ca32` passed all eleven jobs. All four private application digests verified. SDK 0.1.0-dev.1.112 ABI 1 remains pinned at `f724cfeab3024aab6d67718bc24b3b68fdba4129`. The SDK interface, host scheduling and default editor are unchanged.
+
+Prioritize a physical Windows comparison of back-to-back submissions and paced presentation. Evaluate SDK-side partial updates for localized ink and text first. Zoom changed most tiles, so measure retained transforms separately. Keep the reference path and opt-in behavior until hardware evidence justifies a change.
+
+Run --benchmark or select Run Book benchmark. Collect three independent results per named reference device. Include the affected Windows PC and agree budgets before physical comparison. M10.8.05, M10.9.04–05, the physical part of M10.95.03 and M10.95.04 remain open. Keep M11 queued. Verify both checkouts and Actions before resuming.
+
+## M10.95 · Live editor preview, defaults unchanged
 
 [M10.95 preview 148](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m1095-preview-148) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50317173157) · [Protocol](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.95/PROTOCOL.md) · [Results](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.95/REPORT.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.95/USAGE.md)
 
