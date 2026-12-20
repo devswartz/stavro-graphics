@@ -229,8 +229,11 @@ pub extern "C" fn sg_surface_stat(id: u32, key: u32) -> u32 {
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
 mod backend {
-    use super::{legacy, native, Size};
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    use super::legacy;
+    use super::{native, Size};
     pub enum Device {
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
         Legacy(legacy::Device),
         Native(Box<native::Gpu>),
     }
@@ -245,22 +248,33 @@ mod backend {
             }
         }
         pub fn open(mode: u32, size: Size) -> Option<Self> {
-            legacy::Device::open(mode, size).map(Self::Legacy)
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            {
+                let _ = (mode, size);
+                None
+            }
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
+            {
+                legacy::Device::open(mode, size).map(Self::Legacy)
+            }
         }
         pub fn remove(&mut self, key: u32) -> bool {
             match self {
+                #[cfg(not(any(target_os = "ios", target_os = "android")))]
                 Self::Legacy(d) => d.remove(key),
                 Self::Native(d) => d.remove(key),
             }
         }
         pub fn pixels(&mut self, w: u32) -> *const u8 {
             match self {
+                #[cfg(not(any(target_os = "ios", target_os = "android")))]
                 Self::Legacy(d) => d.pixels(w),
                 Self::Native(_) => std::ptr::null(),
             }
         }
         pub fn store(&mut self, key: u32, size: Size, data: &[u8]) -> bool {
             match self {
+                #[cfg(not(any(target_os = "ios", target_os = "android")))]
                 Self::Legacy(d) => d.store(key, size, data),
                 Self::Native(d) => native::guard(|| d.store(key, size, data)),
             }
@@ -276,6 +290,7 @@ mod backend {
             clear: u32,
         ) -> bool {
             match self {
+                #[cfg(not(any(target_os = "ios", target_os = "android")))]
                 Self::Legacy(d) => d.draw(key, size, x, y, w, h, clear),
                 Self::Native(d) => native::guard(|| {
                     d.draw(key, [x as f32, y as f32, w as f32, h as f32], clear == 1)
@@ -284,6 +299,7 @@ mod backend {
         }
         pub fn capture(&mut self, size: Size, out: &mut [u8]) -> bool {
             match self {
+                #[cfg(not(any(target_os = "ios", target_os = "android")))]
                 Self::Legacy(d) => d.capture(size, out),
                 Self::Native(d) => native::guard(|| d.capture(out)),
             }
@@ -291,6 +307,7 @@ mod backend {
     }
 }
 #[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod legacy {
     use super::Size;
     use skia_safe::{

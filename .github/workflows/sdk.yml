@@ -10,7 +10,7 @@ on:
     inputs:
       target:
         type: choice
-        options: [all, windows, macos, linux, web]
+        options: [all, windows, macos, linux, web, ios, android]
         default: all
 permissions:
   contents: read
@@ -23,8 +23,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(inputs.target && inputs.target != 'all' && format('["{0}"]', inputs.target) || '["windows","macos","linux","web"]') }}
-    runs-on: ${{ matrix.target == 'windows' && 'windows-2025' || matrix.target == 'macos' && 'macos-15' || 'ubuntu-24.04' }}
+        target: ${{ fromJSON(inputs.target && inputs.target != 'all' && format('["{0}"]', inputs.target) || '["windows","macos","linux","web","ios","android"]') }}
+    runs-on: ${{ matrix.target == 'windows' && 'windows-2025' || (matrix.target == 'macos' || matrix.target == 'ios') && 'macos-15' || 'ubuntu-24.04' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

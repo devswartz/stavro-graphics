@@ -2,13 +2,17 @@
 use super::with;
 use stavro_drawing::{Batch, Composite};
 use std::ffi::CString;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 #[path = "desktop.rs"]
 mod platform;
 #[cfg(all(target_arch = "wasm32", feature = "browser"))]
 #[path = "browser.rs"]
 mod platform;
-#[cfg(all(target_arch = "wasm32", not(feature = "browser")))]
+#[cfg(any(
+    target_os = "android",
+    target_os = "ios",
+    all(target_arch = "wasm32", not(feature = "browser"))
+))]
 mod platform {
     use super::*;
     pub struct Device;

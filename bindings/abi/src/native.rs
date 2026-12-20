@@ -20,6 +20,11 @@ const API: (u32, w::Backends) = (5, w::Backends::METAL);
 #[cfg(target_os = "linux")]
 const API: (u32, w::Backends) = (6, w::Backends::VULKAN);
 
+#[cfg(target_os = "ios")]
+const API: (u32, w::Backends) = (7, w::Backends::METAL);
+#[cfg(target_os = "android")]
+const API: (u32, w::Backends) = (8, w::Backends::VULKAN);
+
 pub fn guard<T: Default>(f: impl FnOnce() -> T) -> T {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or_default()
 }
@@ -45,6 +50,16 @@ fn handles(display: usize, window: usize) -> Option<w::SurfaceTargetUnsafe> {
     let (d, h) = (
         raw::XlibDisplayHandle::new(Some(std::ptr::NonNull::new(display as *mut _)?), 0).into(),
         raw::XlibWindowHandle::new(window as _).into(),
+    );
+    #[cfg(target_os = "ios")]
+    let (d, h) = (
+        raw::UiKitDisplayHandle::new().into(),
+        raw::UiKitWindowHandle::new(std::ptr::NonNull::new(window as *mut _)?).into(),
+    );
+    #[cfg(target_os = "android")]
+    let (d, h) = (
+        raw::AndroidDisplayHandle::new().into(),
+        raw::AndroidNdkWindowHandle::new(std::ptr::NonNull::new(window as *mut _)?).into(),
     );
     Some(w::SurfaceTargetUnsafe::RawHandle {
         raw_display_handle: d,

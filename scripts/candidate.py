@@ -4,7 +4,7 @@ from pathlib import Path
 
 REPO = 'scott1717/stavro-graphics'
 PACKAGE = '@scott1717/stavro-graphics-sdk'
-TARGETS = {'windows':'x86_64-pc-windows-msvc', 'linux':'x86_64-unknown-linux-gnu',
+TARGETS = {'ios':'ios','android':'android','windows':'x86_64-pc-windows-msvc', 'linux':'x86_64-unknown-linux-gnu',
            'macos':'aarch64-apple-darwin', 'web':'wasm32-unknown-unknown'}
 OUT=Path('dist')
 def run(*args):
@@ -12,6 +12,9 @@ def run(*args):
 def sha(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
 def build(name,version,rev):
+    if name in ('ios','android'):
+        from mobile import mobile
+        return mobile(name,version,rev)
     # M9 binding files from 68e6fd96 are append-only in this compatible release.
     prior={'include/stavro.h': (1163, '67767c6c34599ae1ec39a69b833f0bd393634557c6334a07a66a5c28484b69a2'), 'include/stavro.hpp': (380, 'fbc6e047ff049c5c3ff497ea4d5bd20cfdfee7b11f3788f2b80201d5016d15e4'), 'swift/Stavro.swift': (1133, '06017456bfe4854d8ef33ac05277da5750bce276460f1414a3ae2342a2c41587'), 'web/stavro.d.ts': (956, '7c49b92480061ee92ffc9692e6f307d46dd67f34253ab590ad437b78743e11e8'), 'web/stavro.js': (381, 'c18acc9aae229a0bcd097539c04baf59e79692aefb099b87d3ace92be42b9155')}
     for path,(size,digest) in prior.items():
@@ -120,7 +123,7 @@ def publish(version,rev):
             report.write(f"- [{n}]({m['url']}) · `{m['sha256']}`\n")
     # Reject reruns with a reused version. Never overwrite an earlier release.
     run('gh','release','create',tag,'--repo',REPO,'--target',rev,'--prerelease','--title',
-        'Stavro Graphics '+version,'--notes','Private M10.97.02–07 Painter and scene APIs checkpoint. Acceptance pending.\n\n'+json.dumps(pin,indent=2),*files)
+        'Stavro Graphics '+version,'--notes','Private M11.4 and M11.45 mobile destinations checkpoint. Acceptance pending.\n\n'+json.dumps(pin,indent=2),*files)
     # Only the published SDK binaries and public headers travel through the npm registry.
     config=Path(os.environ['RUNNER_TEMP'])/'stavro.npmrc'
     config.write_text('//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}\n')
