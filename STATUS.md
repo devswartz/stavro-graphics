@@ -1,3 +1,17 @@
+# M11.5 · Engineering preview 24
+
+[Graphics](https://github.com/scott1717/stavro-graphics/actions/runs/50693519668) · [Lab](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50695367898) · [Rally](https://github.com/scott1717/stavro-rally-core/actions/runs/50694425951) · [Verse](https://github.com/scott1717/stavro-verse-core/actions/runs/50694431255) · [Host](https://github.com/scott1717/stavro-native/actions/runs/50694604674) · [Downloads](https://github.com/scott1717/stavro-native/releases/tag/m11-5-24)
+
+Graphics 0.1.0-dev.1.117, Rally 0.1.0-dev.6 and Verse 0.1.0-dev.9 are pinned by checksum. Host 5592ece79f8dba2793b12de2bf7672af321f73c8 uses only separately compiled packages. The SDK owns rendering and the host owns scheduling, one surface and presentation. Application state and layout remain in their respective cores.
+
+All six targets passed automated checks. [Profiling report](https://github.com/scott1717/stavro-native/blob/main/M11.5.md) · All 20 host release digests matched the Actions artifacts. The five native targets drew 12 sampled Verse meshes each with 11 frames free of new texture uploads. The Mac passed 117 regional versus full comparisons. Lab Vulkan checks covered transformed triangles, clipping, alpha, budget fallback and warm reuse at two sizes. The initial SDK run exposed a skipped validation on an empty damage list. The initial Lab Android job used inconsistent device homes. Both were corrected before the passing runs.
+
+Retained host times improved on Linux, the iPad simulator and the Android emulator. The Mac and Windows CI runs were slower. Windows, Linux and Android used software adapters. Metal timestamps were unavailable. Browser raster, text, paths and ordinary regional work remain on CPU. Mobile Lab checks are headless. Check actual device timing, page seams, diagonal curls in both directions, CPU fallback and lifecycle recovery manually.
+
+Manual acceptance and all prior open checks remain outstanding. No promotion.
+
+## Previous checkpoint
+
 # M11.3.03–M11.45 · Engineering preview 23
 
 [Lifecycle checks](https://github.com/scott1717/stavro-native/actions/runs/50688501161) · [SDK](https://github.com/scott1717/stavro-graphics/actions/runs/50688432284) · [Lab](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50689446196) · [Rally](https://github.com/scott1717/stavro-rally-core/actions/runs/50689416423) · [Verse](https://github.com/scott1717/stavro-verse-core/actions/runs/50689417900) · [StavroNative](https://github.com/scott1717/stavro-native/actions/runs/50691885575) · [Downloads](https://github.com/scott1717/stavro-native/releases/tag/m11-45-23)

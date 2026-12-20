@@ -1,3 +1,7 @@
+## M11.5 follow-up
+
+Collect physical-device comparisons before M11.6 promotion. Review the web raster path, changing text and ink workloads, layer budgets and visible seams during zoom.
+
 ## M11.3.03–M11.45
 
 Automated checkpoint recorded. Keep M11.5 and M11.6 queued. Follow the [host roadmap](https://github.com/scott1717/stavro-native/blob/main/ROADMAP.md).

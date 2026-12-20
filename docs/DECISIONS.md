@@ -1,3 +1,7 @@
+## M11.5 retained composition
+
+The Presenter can opt in to a final clipped mesh through the public native header. A successful draw leaves one frame pending. Unsupported work uses the regional renderer. Retain opaque textures within the destination budget and compare against CPU output in CI. Keep the Lab mobile benchmark headless. The application host owns the visible mobile UI. Do not promote direct glyph or path drawing until measurements show a benefit.
+
 ## M11 mobile packaging
 
 The SDK and both application providers build independent mobile binaries. The Lab validates the complete SDK manifest and exercises only its four existing targets. Only the native host adapter borrows a platform surface. Mobile runtime coverage belongs to StavroNative.
