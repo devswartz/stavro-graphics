@@ -308,3 +308,12 @@ Use defineView(node,parent,x,y,width,height,scale), hitView, press, captured, re
 ### .07 Coverage and limits
 
 The Lab package examples exercise the public surface independently. Existing Lab internals remain regression references. This is a capability audit, not a full application rewrite. See the Lab coverage ledger for the tested subset and M11 reproduction work.
+
+## M11.4 and M11.45 · Apple mobile and Android destinations
+
+Use ABI 1 from the pinned package. The portable Painter still accepts logical drawing commands without native handles. Only a trusted host adapter includes stavro_native.h. Keep one context on the UI thread and keep the native object alive for the entire attachment.
+
+- Mode 7 takes display zero and a borrowed UIView pointer for Metal. The iOS XCFramework contains arm64 device and arm64 simulator frameworks. Embed and sign the matching framework with the application.
+- Mode 8 takes display zero and a borrowed ANativeWindow pointer for Vulkan. Obtain an NDK reference from the Surface and release it after detaching. The AAR carries arm64-v8a and x86_64 shared libraries.
+- Pass backing pixel dimensions. Call sg_surface_target with mode zero before releasing the surface or replacing the context. On failure, use the CPU output from the public regional pass. The desktop-only Skia GL adapter is excluded on both mobile targets.
+- Render, submit and schedule on the host. A successful native presentation does not establish hardware acceleration of rasterization. Keep physical GPU and performance checks open.

@@ -1,3 +1,7 @@
+## Mobile acceptance remains open
+
+All 20 release file digests matched CI. The iPad simulator reported Metal and the Android emulator reported Vulkan through SwiftShader. Both captures show Verse page 2 with extra space around the centered 16:9 surface. Android retained page 2 after backgrounding, rotation and Activity recreation. Verify split screen, pressure, stylus and touch input, device loss and real hardware performance manually. The iOS device build needs Apple signing and provisioning. Android uses a temporary debug key.
+
 # Outstanding verification
 
 Scott approved all outstanding builds through M10.7 on 2026-12-18, including [preview 128](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m107-preview-128). He visually confirmed GPU involvement in some drawing. This closes build acceptance for M10.04, M10.5.04, M10.6.04 and M10.7.04. No specific adapter, platform, display density or measured speedup was reported. Preserve the outstanding device checks and performance budgets for M10.9. Earlier entries reflect the status at their checkpoints.

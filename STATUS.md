@@ -1,3 +1,17 @@
+# M11.3.03–M11.45 · Engineering preview 23
+
+[Lifecycle checks](https://github.com/scott1717/stavro-native/actions/runs/50688501161) · [SDK](https://github.com/scott1717/stavro-graphics/actions/runs/50688432284) · [Lab](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50689446196) · [Rally](https://github.com/scott1717/stavro-rally-core/actions/runs/50689416423) · [Verse](https://github.com/scott1717/stavro-verse-core/actions/runs/50689417900) · [StavroNative](https://github.com/scott1717/stavro-native/actions/runs/50691885575) · [Downloads](https://github.com/scott1717/stavro-native/releases/tag/m11-45-23)
+
+Graphics 0.1.0-dev.1.116, Rally 0.1.0-dev.5 and Verse 0.1.0-dev.8 passed six package targets. The existing four-target Lab consumed the expanded SDK pin. Host 62675d5a98130d93f68d638bd762c9bbed6a2216 passed Windows, macOS, Linux, WebAssembly, iOS and Android. The mobile jobs exercised the compiled packages in an iPad simulator and Android emulator. Manual verification and earlier acceptance items stay open. No promotion.
+
+The host owns input, timing, one visible destination and lifecycle. The SDK owns graphics resources. The two closed cores own app state. CPU regional painting remains in use. Native presentation can fall back to CPU. Do not infer GPU performance from simulated devices.
+
+All 20 release file digests matched CI. The iPad simulator reported Metal and the Android emulator reported Vulkan through SwiftShader. Both captures show Verse page 2 with extra space around the centered 16:9 surface. Android retained page 2 after backgrounding, rotation and Activity recreation. Verify split screen, pressure, stylus and touch input, device loss and real hardware performance manually. The iOS device build needs Apple signing and provisioning. Android uses a temporary debug key.
+
+M11.5 retained rendering and GPU optimization remains queued. Keep physical testing separate from automated evidence.
+
+## Previous checkpoint
+
 # M10.97.02–07 · Combined automation passed, manual review open
 
 [Preview 160](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m1097-preview-160) · [SDK run](https://github.com/scott1717/stavro-graphics/actions/runs/50336395144) · [Lab run](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50338389729) · [Coverage and examples](https://github.com/scott1717/stavro-graphics-lab/tree/38ab0b2424a8606c55d8ebda36028689d73f282b/shared/host/examples)

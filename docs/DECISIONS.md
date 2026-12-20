@@ -1,3 +1,7 @@
+## M11 mobile packaging
+
+The SDK and both application providers build independent mobile binaries. The Lab validates the complete SDK manifest and exercises only its four existing targets. Only the native host adapter borrows a platform surface. Mobile runtime coverage belongs to StavroNative.
+
 # Decisions
 
 1. Use GitHub-hosted Actions for every build and automated runtime test. Run Windows x64, macOS arm64, Linux x64 and Chromium with Wasm concurrently. Turn matrix fail-fast off. Group coherent candidates to avoid duplicate runs. Never promote on a missing or cancelled result.
