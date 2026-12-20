@@ -239,6 +239,11 @@ pub extern "C" fn sg_finish(id: u32, format: u32) -> i32 {
                     return 1;
                 }
             }
+            // A retained caller may submit a new mesh without regional damage.
+            // Never skip validation or reuse a stale image in that case.
+            if p.clip_start.is_some() && ctx.nodes.regions(p.width, p.height, 1, false).is_empty() {
+                ctx.regional = 0;
+            }
             return render_ops(ctx, &p.ops, p.width, p.height, 96);
         }
         render_ops(ctx, &p.ops, p.width, p.height, format)
