@@ -19,3 +19,16 @@ struct Vertex {
     let rgb=select(pow((c+0.055)/1.055,vec3<f32>(2.4)),c/12.92,c<=vec3<f32>(0.04045));
     return vec4<f32>(rgb,1.0);
 }
+
+struct MeshVertex {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) shade: vec2<f32>,
+};
+@vertex fn project(@location(0) p:vec2<f32>, @location(1) uv:vec2<f32>, @location(2) shade:vec2<f32>) -> MeshVertex {
+    return MeshVertex(vec4<f32>(p,0.0,1.0),uv,shade);
+}
+@fragment fn shade_mesh(v:MeshVertex) -> @location(0) vec4<f32> {
+    let color=textureSample(page,linear_sampler,v.uv).rgb;
+    return vec4<f32>(color*v.shade.x,1.0)*v.shade.y;
+}

@@ -43,6 +43,57 @@ pub struct Layers {
     slots: [Option<Rc<Image>>; 16],
 }
 impl Layers {
+    /// Validate a final mesh pass with the portable coverage rules, without shading.
+    pub fn mesh_tail(
+        &self,
+        ops: &[Command],
+        width: usize,
+        height: usize,
+        clip: [f32; 4],
+    ) -> Result<Vec<Batch>> {
+        if ops.is_empty() || ops.len() > 8192 || width > 4096 || height > 4096 {
+            return Err(Invalid);
+        }
+        let mut batches: Vec<Batch> = Vec::new();
+        let mut surface = Surface::Pixels {
+            width,
+            height,
+            rgba: Vec::new(),
+        };
+        let mut budget = 32_000_000;
+        for chunk in ops.chunks(4) {
+            let [[38, slot, 1, 0, 0, 0, 0, 0], a, b, c] = chunk else {
+                return Err(Invalid);
+            };
+            let img = self.slots[index(*slot)?].as_ref().ok_or(Invalid)?;
+            if !img.opaque {
+                return Err(Invalid);
+            }
+            let tri = [
+                mesh::vertex(img, *a)?,
+                mesh::vertex(img, *b)?,
+                mesh::vertex(img, *c)?,
+            ];
+            mesh::triangle(&mut surface, clip, img, tri, &mut budget, false)?;
+            if !batches.last().is_some_and(|b| Rc::ptr_eq(&b.texture, img)) {
+                batches.push(Batch {
+                    texture: img.clone(),
+                    vertices: vec![],
+                })
+            }
+            for v in tri {
+                batches
+                    .last_mut()
+                    .unwrap()
+                    .vertices
+                    .push(std::array::from_fn(|k| {
+                        v[k] as f32 / if k < 4 { 64. } else { 1. }
+                    }));
+            }
+        }
+        Ok(batches)
+    }
+
     // Each disjoint pass starts from the same immutable layer handles.
     // Commit only after every region succeeds, including clip resets.
     pub fn repaint(

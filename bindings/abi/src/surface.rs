@@ -8,7 +8,9 @@ pub(crate) struct Target {
     size: Size,
     layers: Vec<(u32, Size)>,
     drawn: bool,
-    stats: [u32; 15],
+    stats: [u32; 22],
+    scene: Option<Vec<super::Command>>,
+    sources: Vec<std::rc::Weak<stavro_drawing::Texture>>,
     mirror: Option<update::Mirror>,
 }
 const LIMIT: u32 = 64 * 1024 * 1024;
@@ -20,7 +22,11 @@ impl Target {
             size: (w, h),
             layers: Vec::new(),
             drawn: false,
-            stats: [mode, 0, 0, 0, 0, 0, 0, 0, 0, 0, LIMIT, 0, 0, 0, 0],
+            stats: [
+                mode, 0, 0, 0, 0, 0, 0, 0, 0, 0, LIMIT, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            ],
+            scene: None,
+            sources: vec![],
             mirror: None,
         }
     }
@@ -30,6 +36,7 @@ impl Target {
         self.layers.iter().position(|e| e.0 == key)
     }
     fn remove(&mut self, index: usize, counter: usize) -> bool {
+        self.scene = None;
         let (key, (w, h)) = self.layers.remove(index);
         if self.mirror.as_ref().is_some_and(|m| m.key == key) {
             self.mirror = None
@@ -169,6 +176,7 @@ pub extern "C" fn sg_surface_blit(
         {
             return -2;
         }
+        t.invalidate_scene();
         let entry = t.layers.remove(index);
         t.layers.push(entry);
         if !t.device.draw(key, entry.1, x, y, w, h, clear) {
@@ -611,3 +619,15 @@ fn layer_limits() {
     with(id, (), |c| assert_eq!(c.output, [255, 0, 0, 255].repeat(4)));
     assert_eq!(sg_destroy(id), 0);
 }
+
+impl Target {
+    pub(super) fn invalidate_scene(&mut self) {
+        self.scene = None;
+        self.stats[15..].fill(0);
+    }
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "retained.rs"]
+mod retained;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use retained::retained;

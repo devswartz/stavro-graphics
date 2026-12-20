@@ -12,6 +12,8 @@ use std::{
     },
 };
 use wgpu as w;
+#[path = "mesh_gpu.rs"]
+mod mesh_gpu;
 
 #[cfg(target_os = "windows")]
 const API: (u32, w::Backends) = (4, w::Backends::DX12);
@@ -143,6 +145,8 @@ pub struct Gpu {
     queue: w::Queue,
     config: w::SurfaceConfiguration,
     pipeline: w::RenderPipeline,
+    pub(crate) gpu_ns: Arc<std::sync::atomic::AtomicU32>,
+    mesh_pipeline: Option<w::RenderPipeline>,
     rect: w::Buffer,
     sampler: w::Sampler,
     failed: Arc<AtomicBool>,
@@ -185,6 +189,7 @@ impl Gpu {
             config.usage |= w::TextureUsages::COPY_SRC;
         }
         let mut desc = w::DeviceDescriptor::default();
+        desc.required_features = adapter.features() & w::Features::TIMESTAMP_QUERY;
         desc.required_limits = w::Limits::downlevel_defaults().using_resolution(adapter.limits());
         let (device, queue) = pollster::block_on(adapter.request_device(&desc, None)).ok()?;
         let failed = Arc::new(AtomicBool::new(false));
@@ -247,6 +252,8 @@ impl Gpu {
             queue,
             config,
             pipeline,
+            mesh_pipeline: None,
+            gpu_ns: Arc::new(std::sync::atomic::AtomicU32::new(0)),
             rect,
             sampler,
             failed,

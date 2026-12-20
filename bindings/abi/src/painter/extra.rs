@@ -413,7 +413,9 @@ mod tests {
 #[no_mangle]
 pub extern "C" fn sg_set_clip(id: u32, x: f64, y: f64, w: f64, h: f64) -> i32 {
     ambient(id, |p, _| {
-        p.add([2, units(x)?, units(y)?, extent(w)?, extent(h)?, 0, 0, 0])
+        p.add([2, units(x)?, units(y)?, extent(w)?, extent(h)?, 0, 0, 0])?;
+        p.clip_start = p.child.is_none().then_some(p.ops.len() - 1);
+        Ok(())
     })
 }
 #[no_mangle]

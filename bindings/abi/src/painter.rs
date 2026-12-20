@@ -12,6 +12,7 @@ pub(super) struct Pass {
     child: Option<usize>,
     paths: [Option<std::ops::Range<usize>>; 16],
     ink_end: usize,
+    clip_start: Option<usize>,
 }
 fn units(v: f64) -> Result<u32, Error> {
     if !(-8192.0..=8192.0).contains(&v) {
@@ -222,14 +223,23 @@ pub extern "C" fn sg_label(id: u32, x: f64, y: f64, font: u32, size: f64, color:
 #[no_mangle]
 pub extern "C" fn sg_finish(id: u32, format: u32) -> i32 {
     with(id, -1, |ctx| {
-        if !matches!(format, 96 | 97) {
+        if !matches!(format, 96..=98) {
             ctx.rgba = None;
             ctx.output.clear();
             ctx.regional = 0;
         }
         let Some(p) = ctx.pass.take() else { return -2 };
-        if p.path || p.depth != 0 || p.child.is_some() || !matches!(format, 0..=2 | 96 | 97) {
+        if p.path || p.depth != 0 || p.child.is_some() || !matches!(format, 0..=2 | 96..=98) {
             return -2;
+        }
+        if format == 98 {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(i) = p.clip_start {
+                if super::surface::retained(ctx, &p.ops, i, (p.width, p.height)) {
+                    return 1;
+                }
+            }
+            return render_ops(ctx, &p.ops, p.width, p.height, 96);
         }
         render_ops(ctx, &p.ops, p.width, p.height, format)
     })
@@ -269,5 +279,33 @@ fn compound_paths_recover_and_finish() {
     assert_eq!(sg_begin(id, 32, 32), 0);
     assert_eq!(sg_arc(id, 16., 16., 5., 5., 0., -90.), 0);
     assert_eq!(sg_finish(id, 0), -2);
+    assert_eq!(super::sg_destroy(id), 0);
+}
+
+#[test]
+fn retained_without_target_replays_and_rejects_invalid_uv() {
+    let id = super::sg_create(1);
+    for uv in [2., 3.] {
+        assert_eq!(sg_begin(id, 8, 8), 0);
+        assert_eq!(sg_begin_layer(id, 1, 2, 2, 0), 0);
+        assert_eq!(sg_rect(id, 0., 0., 2., 2., 0xff0000ff), 0);
+        assert_eq!(sg_end_layer(id), 0);
+        assert_eq!(sg_set_clip(id, 0., 0., 8., 4.), 0);
+        assert_eq!(
+            sg_triangle(
+                id, 1, 0., 0., 0., 0., 255, 255, 8., 0., uv, 0., 255, 255, 0., 8., 0., 2., 255, 255
+            ),
+            0
+        );
+        if uv == 2. {
+            assert_eq!(sg_finish(id, 98), 0);
+            with(id, (), |c| {
+                assert_eq!(&c.output[..4], &[255, 0, 0, 255]);
+                assert_eq!(c.output[8 * 5 * 4 + 1], 255)
+            });
+        } else {
+            assert_eq!(sg_finish(id, 98), -2);
+        }
+    }
     assert_eq!(super::sg_destroy(id), 0);
 }

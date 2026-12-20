@@ -117,6 +117,9 @@ pub extern "C" fn sg_render(id: u32, width: u32, height: u32, format: u32) -> i3
     })
 }
 fn render_ops(ctx: &mut Context, ops: &[Command], width: u32, height: u32, format: u32) -> i32 {
+    if let Some(t) = ctx.target.as_mut() {
+        t.invalidate_scene()
+    }
     if matches!(format, 96 | 97) {
         let force = ctx.regional != format || ctx.rgba != Some((width, height));
         ctx.regional = 0;
