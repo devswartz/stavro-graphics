@@ -1,10 +1,16 @@
+## M11.55.W01–W04 · Windows approved
+
+Scott approved Windows diagnostics and analysis. The Intel UHD Graphics trace captured 604 frames without dropped records. All 64 pan frames with repaint used full-surface CPU rasterization, averaging 48.95 ms total. The GPU mesh path ran on 154 turn frames. Performance optimization and other platform acceptance remain open.
+
+Hold the parent merge while considering a shared, statically linked diagnostic recorder. No change to Rally or commercial distribution.
+
 ## M11.55.W02–W03 · Windows diagnostics
 
 [Graphics](https://github.com/scott1717/stavro-graphics/actions/runs/50705173056) · [Verse](https://github.com/scott1717/stavro-verse-core/actions/runs/50705237625) · [Native](https://github.com/scott1717/stavro-native/actions/runs/50706417666) · [Private Windows ZIP](https://github.com/scott1717/stavro-native/actions/runs/50706417666/artifacts/17397838718)
 
 Windows x64 only. The optimized diagnostic libraries retained 72 Graphics and 13 Verse production exports and each added one versioned reader. The default commercial configurations exclude recording and diagnostic imports. The host validated both variants against the original production packages, correlated 29 frames and tested start, stop, clearing, filtering, export, regional painting and retained drawing. The downloaded ZIP matched sha256:e0e09b42c27b0acc3609f94508b6d3fd9cc5af58ff86e194ab2eb13d9d8ce7aa. Rally is byte-identical to Preview 24.
 
-The earlier W01 user trace established DX12 mesh submission and presentation on Intel UHD Graphics. W03 used a software adapter in Actions. Manual W03 hardware verification remains open. Record Verse panning and both turn directions before optimizing. This is a diagnostic branch with no commercial promotion. Prior open items remain open.
+The earlier W01 user trace established DX12 mesh submission and presentation on Intel UHD Graphics. W03 used a software adapter in Actions. Scott approved W01 through W04 on Windows after reviewing the diagnostic builds and trace. This is a diagnostic branch with no commercial promotion. Prior open items remain open.
 
 ## M11.55.W01 · Windows DX12 probe
 

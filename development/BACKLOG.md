@@ -1,6 +1,12 @@
+## M11.55.W01–W04 · Windows approved
+
+Scott approved Windows diagnostics and analysis. The Intel UHD Graphics trace captured 604 frames without dropped records. All 64 pan frames with repaint used full-surface CPU rasterization, averaging 48.95 ms total. The GPU mesh path ran on 154 turn frames. Performance optimization and other platform acceptance remain open.
+
+Hold the parent merge while considering a shared, statically linked diagnostic recorder. No change to Rally or commercial distribution.
+
 ## M11.55.W02–W03 · Windows diagnostics
 
-W04 compare regional raster time, tile reuse and transfer cost on physical Windows hardware before changes.
+W04 complete. Keep GPU panning optimization separate from diagnostic infrastructure.
 
 ## M11.55.W01 · Windows DX12 probe
 
