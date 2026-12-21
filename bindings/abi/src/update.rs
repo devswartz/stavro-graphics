@@ -134,7 +134,7 @@ pub extern "C" fn sg_surface_update(id: u32, key: u32, highlight: u32) -> i32 {
         } else {
             t.stats[13] = t.stats[13].saturating_add(1)
         }
-        #[cfg(all(feature = "gpu-overlay", target_os = "macos"))]
+        #[cfg(all(feature = "gpu-overlay", not(target_arch = "wasm32")))]
         if let backend::Device::Native(g) = &mut t.device {
             g.overlay.uploads(&regions);
         }

@@ -2,7 +2,7 @@
 import io, sys, tarfile, zipfile
 from pathlib import Path
 
-markers=['_diagnostics_v1','StavroDiagnostics-v1','creating DX12 instance','latest_mesh_ns=',
+markers=['sg_overlay_v1','StavroOverlay-v1','overlay_vertex','overlayCommand:','_diagnostics_v1','StavroDiagnostics-v1','creating DX12 instance','latest_mesh_ns=',
          'retained rejected reason=','tile_hits=','Start recording','evicted_packets=','Recording started']
 seen=[]
 def inspect(name,data):

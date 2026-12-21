@@ -165,7 +165,7 @@ fn render_ops(ctx: &mut Context, ops: &[Command], width: u32, height: u32, forma
                     regions.len(),
                     force
                 );
-                #[cfg(all(feature = "gpu-overlay", target_os = "macos"))]
+                #[cfg(all(feature = "gpu-overlay", not(target_arch = "wasm32")))]
                 if let Some(t) = ctx.target.as_mut() {
                     t.cpu_regions(&regions);
                 }

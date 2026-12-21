@@ -169,7 +169,7 @@ pub(crate) fn retained(c: &mut Context, ops: &[Command], i: usize, size: Size) -
     {
         t.stats[20] = prep;
     }
-    #[cfg(all(feature = "gpu-overlay", target_os = "macos"))]
+    #[cfg(all(feature = "gpu-overlay", not(target_arch = "wasm32")))]
     {
         g.overlay.mesh(clip, &jobs, &keys, warm, hit, [0, 0, w, h]);
         if !native::guard(|| g.outlines()) {

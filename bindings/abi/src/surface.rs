@@ -191,7 +191,7 @@ pub extern "C" fn sg_surface_blit(
             c.target = None;
             return -5;
         }
-        #[cfg(all(feature = "gpu-overlay", target_os = "macos"))]
+        #[cfg(all(feature = "gpu-overlay", not(target_arch = "wasm32")))]
         if let backend::Device::Native(g) = &mut t.device {
             if !native::guard(|| g.outlines()) {
                 c.target = None;
@@ -636,7 +636,7 @@ fn layer_limits() {
 }
 
 impl Target {
-    #[cfg(all(feature = "gpu-overlay", target_os = "macos"))]
+    #[cfg(all(feature = "gpu-overlay", not(target_arch = "wasm32")))]
     pub(super) fn cpu_regions(&mut self, regions: &[stavro_drawing::damage::Region]) {
         if let backend::Device::Native(g) = &mut self.device {
             g.overlay.cpu(regions);

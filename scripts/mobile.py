@@ -13,7 +13,7 @@ def mobile(target,version,rev):
     headers=out/'include'
     headers.mkdir()
     if sdk:
-        for h in ['stavro.h','stavro_native.h']:shutil.copy2(Path('bindings/include',h),headers)
+        for h in ['stavro.h','stavro_native.h','stavro_effects.h']:shutil.copy2(Path('bindings/include',h),headers)
         shutil.copytree('licenses',out/'licenses')
     else:shutil.copy2(lib+'.h',headers)
     apple=target=='ios'
