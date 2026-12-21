@@ -169,6 +169,14 @@ pub(crate) fn retained(c: &mut Context, ops: &[Command], i: usize, size: Size) -
     {
         t.stats[20] = prep;
     }
+    #[cfg(all(feature = "gpu-overlay", target_os = "macos"))]
+    {
+        g.overlay.mesh(clip, &jobs, &keys, warm, hit, [0, 0, w, h]);
+        if !native::guard(|| g.outlines()) {
+            c.target = None;
+            return false;
+        }
+    }
     t.stats[2] = t.stats[2].saturating_add(1);
     diagnostic!("path=retained vertices={} hits={} resident_bytes={} upload_bytes={} base_us={} enqueue_us={} submit_us={} validate_us={} latest_mesh_ns={} (0=unavailable)",t.stats[16],t.stats[15],t.stats[6],t.stats[11],t.stats[17],t.stats[18],t.stats[19],t.stats[20],t.stats[21]);
     t.drawn = true;

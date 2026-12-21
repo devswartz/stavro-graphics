@@ -13,6 +13,7 @@ png = "=0.17.16"
 
 [features]
 diagnostics = []
+gpu-overlay = []
 dx12-trace = []
 browser = []
 

@@ -27,6 +27,9 @@ macro_rules! trace {
 }
 #[path = "mesh_gpu.rs"]
 mod mesh_gpu;
+#[cfg(all(feature = "gpu-overlay", target_os = "macos"))]
+#[path = "overlay.rs"]
+mod overlay;
 
 #[cfg(target_os = "windows")]
 const API: (u32, w::Backends) = (4, w::Backends::DX12);
@@ -163,6 +166,8 @@ pub struct Gpu {
     pipeline: w::RenderPipeline,
     #[cfg(feature = "diagnostics")]
     pub(crate) gpu_ns: Arc<std::sync::atomic::AtomicU32>,
+    #[cfg(all(feature = "gpu-overlay", target_os = "macos"))]
+    pub(crate) overlay: overlay::Overlay,
     mesh_pipeline: Option<w::RenderPipeline>,
     rect: w::Buffer,
     sampler: w::Sampler,
@@ -329,6 +334,8 @@ impl Gpu {
             queue,
             config,
             pipeline,
+            #[cfg(all(feature = "gpu-overlay", target_os = "macos"))]
+            overlay: Default::default(),
             mesh_pipeline: None,
             #[cfg(feature = "diagnostics")]
             gpu_ns: Arc::new(std::sync::atomic::AtomicU32::new(0)),

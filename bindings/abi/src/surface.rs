@@ -191,6 +191,13 @@ pub extern "C" fn sg_surface_blit(
             c.target = None;
             return -5;
         }
+        #[cfg(all(feature = "gpu-overlay", target_os = "macos"))]
+        if let backend::Device::Native(g) = &mut t.device {
+            if !native::guard(|| g.outlines()) {
+                c.target = None;
+                return -5;
+            }
+        }
         t.stats[2] = t.stats[2].saturating_add(1);
         t.drawn = true;
         0
@@ -629,6 +636,12 @@ fn layer_limits() {
 }
 
 impl Target {
+    #[cfg(all(feature = "gpu-overlay", target_os = "macos"))]
+    pub(super) fn cpu_regions(&mut self, regions: &[stavro_drawing::damage::Region]) {
+        if let backend::Device::Native(g) = &mut self.device {
+            g.overlay.cpu(regions);
+        }
+    }
     pub(super) fn invalidate_scene(&mut self) {
         self.scene = None;
         self.stats[15..].fill(0);

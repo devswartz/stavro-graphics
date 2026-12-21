@@ -1,0 +1,63 @@
+name: M11.63 macOS GPU overlay
+on:
+  push:
+    branches: [validation/m11-63-macos]
+    paths-ignore: ['**.md']
+permissions:
+  contents: read
+env:
+  SG_REVISION: ${{ github.sha }}
+  RUSTUP_TOOLCHAIN: 1.89.0
+jobs:
+  build:
+    if: github.event.repository.private && github.repository == 'scott1717/stavro-graphics' && (github.event_name != 'pull_request' || github.head_ref != 'm0/architecture')
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.89.0 --profile minimal --component rustfmt
+      - run: python3 scripts/candidate.py macos
+      - run: python3 scripts/overlay_package.py macos
+      - name: Public SDK animation contract
+        run: |
+          unzip -q dist/macos.zip -d preview
+          clang++ -std=c++17 scripts/effects.cpp -Ipreview/include -Lpreview -lstavro -Wl,-rpath,"$PWD/preview" -o effects
+          ./effects
+      - name: Verify commercial payloads
+        run: python3 scripts/commercial.py macos
+      - name: Build isolated diagnostic SDK and test the public interface
+        run: |
+          cargo test --locked -p stavro --features gpu-overlay overlay::
+          cargo build --locked --release -p stavro --target aarch64-apple-darwin --features gpu-overlay
+          python3 scripts/overlay_package.py package
+          clang++ -std=c++17 scripts/overlay_test.cpp -Ipreview/include -Iscripts -Loverlay -lstavro -Wl,-rpath,"$PWD/overlay" -o verify_overlay
+          ./verify_overlay
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sdk-macos
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 7
+  candidate:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/validation/m11-63-macos' && github.actor == 'scott1717' && github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: sdk-*
+          merge-multiple: true
+          path: dist
+      - run: python3 scripts/overlay_package.py publish
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
