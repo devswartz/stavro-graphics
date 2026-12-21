@@ -1,3 +1,7 @@
+## M11.55.W01 · Windows DX12 probe
+
+Physical hardware verification is open. Extract the ZIP, run StavroDX12.exe and review Log.txt. The probe records public return values and available wgpu diagnostics. Raw driver HRESULTs may be unavailable. Check the selected adapter before interpreting a successful draw. Existing acceptance items remain open.
+
 ## M11.5 manual checks open
 
 Retained host times improved on Linux, the iPad simulator and the Android emulator. The Mac and Windows CI runs were slower. Windows, Linux and Android used software adapters. Metal timestamps were unavailable. Browser raster, text, paths and ordinary regional work remain on CPU. Mobile Lab checks are headless. Check actual device timing, page seams, diagonal curls in both directions, CPU fallback and lifecycle recovery manually.

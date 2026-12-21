@@ -1,3 +1,7 @@
+## M11.55.W01 · Windows DX12 probe
+
+The private diagnostic branch builds only on Windows. The optional dx12-trace feature writes to standard error. The standalone consumer owns the log, window, calls to present and teardown. It links only the public SDK import library. The diagnostic does not change ABI 1, adapter preferences, normal build defaults or application packages.
+
 ## M11.5 retained composition
 
 The Presenter can opt in to a final clipped mesh through the public native header. A successful draw leaves one frame pending. Unsupported work uses the regional renderer. Retain opaque textures within the destination budget and compare against CPU output in CI. Keep the Lab mobile benchmark headless. The application host owns the visible mobile UI. Do not promote direct glyph or path drawing until measurements show a benefit.

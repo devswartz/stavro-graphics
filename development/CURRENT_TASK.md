@@ -1,3 +1,9 @@
+## M11.55.W01 · Windows DX12 probe
+
+[Windows Actions run](https://github.com/scott1717/stavro-graphics/actions/runs/50699066129) · [Private ZIP](https://github.com/scott1717/stavro-graphics/actions/runs/50699066129/artifacts/17396140689) · Build 2750fe4cbf46d03aec07beb03f05e54a82d14ad5. Windows x64 only. Both SDK and isolated consumer jobs passed. The Microsoft Basic Render Driver (software) initialized DX12, submitted six mesh vertices, passed two interior and one background pixel checks and presented. ZIP SHA-256 406a549a50e3000011bfdd6a01fb0fc44087e07f79b6c88351a36efdc26bdf6b verified. No SDK publication or milestone promotion.
+
+Physical hardware verification is open. Extract the ZIP, run StavroDX12.exe and review Log.txt. The probe records public return values and available wgpu diagnostics. Raw driver HRESULTs may be unavailable. Check the selected adapter before interpreting a successful draw. Existing acceptance items remain open.
+
 # M11.5 · Engineering preview 24
 
 [Graphics](https://github.com/scott1717/stavro-graphics/actions/runs/50693519668) · [Lab](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50695367898) · [Rally](https://github.com/scott1717/stavro-rally-core/actions/runs/50694425951) · [Verse](https://github.com/scott1717/stavro-verse-core/actions/runs/50694431255) · [Host](https://github.com/scott1717/stavro-native/actions/runs/50694604674) · [Downloads](https://github.com/scott1717/stavro-native/releases/tag/m11-5-24)

@@ -1,3 +1,7 @@
+## M11.55.W01 · Windows DX12 probe
+
+Physical hardware verification is open. Extract the ZIP, run StavroDX12.exe and review Log.txt. The probe records public return values and available wgpu diagnostics. Raw driver HRESULTs may be unavailable. Check the selected adapter before interpreting a successful draw. Existing acceptance items remain open.
+
 ## M11.5 follow-up
 
 Collect physical-device comparisons before M11.6 promotion. Review the web raster path, changing text and ink workloads, layer budgets and visible seams during zoom.
