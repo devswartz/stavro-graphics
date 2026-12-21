@@ -12,6 +12,18 @@ use std::{
     },
 };
 use wgpu as w;
+
+// Trace only in the dedicated Windows probe. The host redirects stderr.
+// Ignore diagnostic I/O errors so tracing cannot unwind across the ABI.
+macro_rules! trace {
+    ($($arg:tt)*) => {{
+        #[cfg(all(target_os="windows",feature="dx12-trace"))]
+        {
+            use std::io::Write;
+            let _=writeln!(std::io::stderr(), "[SDK] {}", format_args!($($arg)*));
+        }
+    }};
+}
 #[path = "mesh_gpu.rs"]
 mod mesh_gpu;
 
@@ -28,7 +40,10 @@ const API: (u32, w::Backends) = (7, w::Backends::METAL);
 const API: (u32, w::Backends) = (8, w::Backends::VULKAN);
 
 pub fn guard<T: Default>(f: impl FnOnce() -> T) -> T {
-    catch_unwind(AssertUnwindSafe(f)).unwrap_or_default()
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| {
+        trace!("panic caught at native boundary");
+        T::default()
+    })
 }
 fn handles(display: usize, window: usize) -> Option<w::SurfaceTargetUnsafe> {
     if window == 0 {
@@ -155,19 +170,43 @@ pub struct Gpu {
 }
 impl Gpu {
     fn open(raw: w::SurfaceTargetUnsafe, width: u32, height: u32) -> Option<Self> {
+        trace!("creating DX12 instance for {width}x{height}");
         let instance = w::Instance::new(&w::InstanceDescriptor {
             backends: API.1,
             ..Default::default()
         });
+        trace!("instance created. Enumerating DX12 adapters");
+        #[cfg(all(target_os = "windows", feature = "dx12-trace"))]
+        for (index, candidate) in instance.enumerate_adapters(API.1).iter().enumerate() {
+            trace!("adapter {index}: {:?}", candidate.get_info());
+        }
+        trace!("creating window surface");
         // SAFETY: sg_native_target's caller owns the exclusive destination through detach.
-        let surface = unsafe { instance.create_surface_unsafe(raw) }.ok()?;
+        let surface = unsafe { instance.create_surface_unsafe(raw) }
+            .inspect_err(|_e| trace!("surface creation failed: {_e:?}"))
+            .ok()?;
+        trace!(
+            "surface created. Requesting compatible high-performance adapter, force_fallback=false"
+        );
         let adapter = pollster::block_on(instance.request_adapter(&w::RequestAdapterOptions {
             compatible_surface: Some(&surface),
             power_preference: w::PowerPreference::HighPerformance,
             force_fallback_adapter: false,
-        }))?;
+        }))
+        .or_else(|| {
+            trace!("no compatible adapter returned");
+            None
+        })?;
         let info = adapter.get_info();
-        let name = CString::new(info.name).ok()?;
+        trace!(
+            "selected {:?}, max_texture_dimension_2d={}, timestamp_query={}",
+            info,
+            adapter.limits().max_texture_dimension_2d,
+            adapter.features().contains(w::Features::TIMESTAMP_QUERY)
+        );
+        let name = CString::new(info.name)
+            .inspect_err(|_e| trace!("adapter name error: {_e:?}"))
+            .ok()?;
         let kind = match info.device_type {
             w::DeviceType::DiscreteGpu => 1,
             w::DeviceType::IntegratedGpu => 2,
@@ -176,7 +215,18 @@ impl Gpu {
             _ => 5,
         };
         let caps = surface.get_capabilities(&adapter);
-        let mut config = surface.get_default_config(&adapter, width, height)?;
+        trace!(
+            "formats={:?} present_modes={:?} usages={:?}",
+            caps.formats,
+            caps.present_modes,
+            caps.usages
+        );
+        let mut config = surface
+            .get_default_config(&adapter, width, height)
+            .or_else(|| {
+                trace!("no default surface configuration");
+                None
+            })?;
         config.format = [
             w::TextureFormat::Bgra8Unorm,
             w::TextureFormat::Rgba8Unorm,
@@ -184,14 +234,22 @@ impl Gpu {
             w::TextureFormat::Rgba8UnormSrgb,
         ]
         .into_iter()
-        .find(|f| caps.formats.contains(f))?;
+        .find(|f| caps.formats.contains(f))
+        .or_else(|| {
+            trace!("no compatible RGBA/BGRA format");
+            None
+        })?;
         if caps.usages.contains(w::TextureUsages::COPY_SRC) {
             config.usage |= w::TextureUsages::COPY_SRC;
         }
         let mut desc = w::DeviceDescriptor::default();
         desc.required_features = adapter.features() & w::Features::TIMESTAMP_QUERY;
         desc.required_limits = w::Limits::downlevel_defaults().using_resolution(adapter.limits());
-        let (device, queue) = pollster::block_on(adapter.request_device(&desc, None)).ok()?;
+        trace!("requesting device, features={:?}", desc.required_features);
+        let (device, queue) = pollster::block_on(adapter.request_device(&desc, None))
+            .inspect_err(|_e| trace!("device request failed: {_e:?}"))
+            .ok()?;
+        trace!("device and queue created");
         let failed = Arc::new(AtomicBool::new(false));
         let err = failed.clone();
         device.on_uncaptured_error(Box::new(move |e| {
@@ -199,9 +257,15 @@ impl Gpu {
             err.store(true, Ordering::Release)
         }));
         let lost = failed.clone();
-        device.set_device_lost_callback(move |_, _| lost.store(true, Ordering::Release));
+        device.set_device_lost_callback(move |_reason, _message| {
+            trace!("device callback: {_reason:?} {_message}");
+            lost.store(true, Ordering::Release)
+        });
+        trace!("configuring surface: {config:?}");
         surface.configure(&device, &config);
+        trace!("configure returned. Creating presentation shader");
         let shader = device.create_shader_module(w::include_wgsl!("native.wgsl"));
+        trace!("shader creation returned. Creating presentation pipeline");
         let pipeline = device.create_render_pipeline(&w::RenderPipelineDescriptor {
             label: None,
             layout: None,
@@ -230,6 +294,7 @@ impl Gpu {
             multiview: None,
             cache: None,
         });
+        trace!("pipeline creation returned. Creating sampler and uniform buffer");
         let sampler = device.create_sampler(&w::SamplerDescriptor {
             min_filter: w::FilterMode::Linear,
             mag_filter: w::FilterMode::Linear,
@@ -242,8 +307,13 @@ impl Gpu {
             mapped_at_creation: false,
         });
         if failed.load(Ordering::Acquire) {
+            trace!("initialization failed after device callback");
             return None;
         }
+        trace!(
+            "initialization complete. mesh format eligible={}",
+            !config.format.is_srgb()
+        );
         Some(Self {
             frame: None,
             layers: HashMap::new(),
@@ -351,7 +421,11 @@ impl Gpu {
             return false;
         };
         if self.frame.is_none() {
-            self.frame = self.surface.get_current_texture().ok()
+            self.frame = self
+                .surface
+                .get_current_texture()
+                .inspect_err(|_e| trace!("acquire failed: {_e:?}"))
+                .ok()
         }
         let Some(frame) = &self.frame else {
             return false;
@@ -400,7 +474,9 @@ impl Gpu {
         if !self.ok() {
             return false;
         }
+        trace!("present requested");
         frame.present();
+        trace!("present returned");
         self.device.poll(w::Maintain::Poll);
         self.ok()
     }

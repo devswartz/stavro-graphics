@@ -5,9 +5,11 @@ impl Gpu {
         !self.config.format.is_srgb() && self.ok()
     }
     fn mesh_pipeline(&self) -> w::RenderPipeline {
+        trace!("creating retained shader");
         let shader = self
             .device
             .create_shader_module(w::include_wgsl!("native.wgsl"));
+        trace!("creating retained pipeline");
         self.device
             .create_render_pipeline(&w::RenderPipelineDescriptor {
                 label: Some("Stavro retained mesh"),
@@ -154,7 +156,9 @@ impl Gpu {
             encoder.copy_buffer_to_buffer(&resolve, 0, &read, 0, 16);
             Arc::new(read)
         });
+        trace!("submitting retained triangles");
         self.queue.submit([encoder.finish()]);
+        trace!("mesh submission returned");
         if let Some(read) = timing {
             let data = read.clone();
             let ns = self.gpu_ns.clone();

@@ -1,0 +1,77 @@
+name: Windows DX12 initialization probe
+on:
+  push:
+    branches: [diagnostics/m11-55-w01]
+    paths: ['bindings/**', 'scripts/candidate.py', 'diagnostics/windows/**', '.github/workflows/dx12-probe.yml']
+permissions:
+  contents: read
+jobs:
+  sdk:
+    if: github.repository == 'scott1717/stavro-graphics' && github.event.repository.private
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      SG_REVISION: ${{ github.sha }}
+      RUSTUP_TOOLCHAIN: 1.89.0
+      SG_W01: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.89.0 --profile minimal --component rustfmt
+      - run: python3 scripts/candidate.py windows
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-abi
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            build/windows/include/stavro.h
+            build/windows/include/stavro_native.h
+            build/windows/stavro.dll
+            build/windows/stavro.lib
+            build/windows/licenses/**
+  probe:
+    needs: sdk
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: diagnostics/windows
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-abi
+          path: sdk
+      - name: Compile public ABI consumer
+        shell: cmd
+        run: |
+          if exist bindings exit /b 1
+          if exist crates exit /b 1
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          call "%VSROOT%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 || exit /b 1
+          mkdir bundle
+          cl /nologo /EHsc /std:c++17 /MT /O2 /Isdk\include diagnostics\windows\probe.cpp /Fe:bundle\StavroDX12.exe /link /SUBSYSTEM:WINDOWS sdk\stavro.lib user32.lib || exit /b 1
+          copy sdk\stavro.dll bundle\
+          copy diagnostics\windows\README.txt bundle\
+          xcopy /E /I /Q sdk\licenses bundle\licenses
+      - name: Verify trace, both triangle interiors, background and presentation
+        shell: pwsh
+        run: |
+          $proc = Start-Process -FilePath .\bundle\StavroDX12.exe -ArgumentList '--check' -PassThru
+          if (!$proc.WaitForExit(60000)) { throw 'Probe timeout' }
+          $trace = Get-Content bundle/Log.txt -Raw
+          Write-Output $trace
+          if ($proc.ExitCode -ne 0) { throw 'Probe failed' }
+          foreach ($token in @($env:GITHUB_SHA,'[SDK] adapter 0:', '[SDK] selected', 'device and queue created', 'initialization complete', 'mesh submission returned', 'Pixel checks passed', 'sg_native_present = 0','sg_destroy = 0')) {
+            if (!$trace.Contains($token)) { throw "Missing evidence $token" }
+          }
+          Move-Item bundle/Log.txt runner-log.txt
+          Get-FileHash bundle/*.exe,bundle/*.dll | Format-List
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: StavroDX12-W01-Windows-x64
+          path: bundle/
+          if-no-files-found: error
+          retention-days: 30

@@ -39,10 +39,11 @@ def build(name,version,rev):
         if hashlib.sha256(data).hexdigest()!=digest:raise ValueError('text fixture identity')
         (fixtures/(key+'.ttf')).write_bytes(data)
     os.environ['SG_TEXT_FIXTURES']=str(fixtures)
-    run('cargo','test','--workspace','--locked')
+    flags=['--features','stavro/dx12-trace'] if name=='windows' and os.getenv('SG_W01')=='1' else []
+    run('cargo','test','--workspace','--locked',*flags)
     if name=='web':
         run('rustup','target','add',target)
-    run('cargo','build','-p','stavro','--locked','--release','--target',target)
+    run('cargo','build','-p','stavro','--locked','--release','--target',target,*flags)
     base=Path('target')/target/'release'
     dest=Path('build')/name
     dest.mkdir(parents=True)
