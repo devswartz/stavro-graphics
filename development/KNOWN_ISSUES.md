@@ -1,3 +1,7 @@
+## M11.64 · Six-platform Graphics validation
+
+WebAssembly excludes the native retained mesh implementation. Browser presentation can patch and draw rectangular layers. A retained browser batch implementation with texture reuse, device loss handling and pixel comparisons is separate work. Mobile overlays are outside this desktop diagnostic build. Geometry bounds can exceed changed pixels.
+
 ## M11.63 · Diagnostic limitations
 
 Only macOS is enabled. Mesh bounds describe changed triangles, not exact fragment coverage. Initial and reconfigured overlays may cover the full destination.

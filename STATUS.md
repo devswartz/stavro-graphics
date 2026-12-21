@@ -1,3 +1,9 @@
+## M11.64 · Six-platform Graphics validation
+
+[Actions 50825984836](https://github.com/scott1717/stavro-graphics/actions/runs/50825984836) passed at b52b136c3e5ecc884c5b541790757bbd2a88d1e7. The commercial SDK 0.1.0-m1164.50825984836 passed package exclusions on Windows, macOS, Linux, WebAssembly, iOS and Android. Desktop builds also passed the overlay geometry test. Private 0.1.0-m1164gpu.50825984836 contains only the three diagnostic desktop targets.
+
+Review branch validation/m11-64. M11.64.07 human verification and parent integration are pending. Keep release pins unchanged.
+
 ## M11.63 · macOS GPU diagnostics
 
 The separate Apple Silicon diagnostic app uses the public sg_overlay_v1 interface. In Developer choose Automatic renderer and Performance statistics. Leave Frame boundary off. Show damage toggles all three channels. Choose individual colors to isolate them. The legacy CPU outline remains available when the native destination is detached.

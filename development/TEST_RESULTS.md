@@ -1,3 +1,7 @@
+## M11.64 · Six-platform Graphics validation
+
+[Actions 50825984836](https://github.com/scott1717/stavro-graphics/actions/runs/50825984836) passed at b52b136c3e5ecc884c5b541790757bbd2a88d1e7. The commercial SDK 0.1.0-m1164.50825984836 passed package exclusions on Windows, macOS, Linux, WebAssembly, iOS and Android. Desktop builds also passed the overlay geometry test. Private 0.1.0-m1164gpu.50825984836 contains only the three diagnostic desktop targets.
+
 ## M11.63 · Apple Silicon
 
 [Graphics](https://github.com/scott1717/stavro-graphics/actions/runs/50821776404) passed commercial exclusion and diagnostic SDK checks. [StavroNative](https://github.com/scott1717/stavro-native/actions/runs/50822168275) verified the menu, seven Metal captures, 268 regional comparisons and both commercial and diagnostic app builds. All 62 overlay samples used retained Metal meshes. 60 needed no texture upload. The unchanged pose and disabled captures match byte for byte. Both application libraries match M11.62. [Diagnostic ZIP](https://github.com/scott1717/stavro-native/actions/runs/50822168275/artifacts/17447635598) · [Captures](https://github.com/scott1717/stavro-native/actions/runs/50822168275/artifacts/17446552420).

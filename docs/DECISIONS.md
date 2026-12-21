@@ -1,3 +1,7 @@
+## M11.64 · Six-platform Graphics validation
+
+The public effects sampler is packaged for all six targets. The optional final overlay pass is shared by Metal, DX12 and Vulkan. Only the diagnostic build exports sg_overlay_v1. The host selects channels and Graphics owns all device work. Default SDK builds compile out overlay state, shaders and exports. Commercial and diagnostic packages have separate versions and checksums.
+
 ## M11.63 · macOS GPU diagnostics
 
 The separate Apple Silicon diagnostic app uses the public sg_overlay_v1 interface. In Developer choose Automatic renderer and Performance statistics. Leave Frame boundary off. Show damage toggles all three channels. Choose individual colors to isolate them. The legacy CPU outline remains available when the native destination is detached.

@@ -1,3 +1,7 @@
+## M11.64 · Six-platform Graphics validation
+
+Review branch validation/m11-64. M11.64.07 human verification and parent integration are pending. Keep release pins unchanged.
+
 ## M11.63 · macOS diagnostics approved
 
 Scott approved M11.63 on macOS. Keep commercial pins unchanged.

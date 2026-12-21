@@ -1,3 +1,9 @@
+## M11.64 · Six-platform Graphics validation
+
+Review branch validation/m11-64. M11.64.07 human verification and parent integration are pending. Keep release pins unchanged.
+
+WebAssembly excludes the native retained mesh implementation. Browser presentation can patch and draw rectangular layers. A retained browser batch implementation with texture reuse, device loss handling and pixel comparisons is separate work. Mobile overlays are outside this desktop diagnostic build. Geometry bounds can exceed changed pixels.
+
 ## M11.63 · macOS approved
 
 Scott approved the macOS overlay. Other platforms remain pending.
