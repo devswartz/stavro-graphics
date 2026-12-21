@@ -99,17 +99,19 @@ impl Gpu {
             return false;
         };
         let view = frame.texture.create_view(&Default::default());
-        let query = self
-            .device
-            .features()
-            .contains(w::Features::TIMESTAMP_QUERY)
-            .then(|| {
-                self.device.create_query_set(&w::QuerySetDescriptor {
-                    label: None,
-                    ty: w::QueryType::Timestamp,
-                    count: 2,
-                })
-            });
+        #[cfg(feature = "diagnostics")]
+        let query = (crate::diagnostics::enabled()
+            && self
+                .device
+                .features()
+                .contains(w::Features::TIMESTAMP_QUERY))
+        .then(|| {
+            self.device.create_query_set(&w::QuerySetDescriptor {
+                label: None,
+                ty: w::QueryType::Timestamp,
+                count: 2,
+            })
+        });
         let mut encoder = self.device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
@@ -123,6 +125,9 @@ impl Gpu {
                     },
                 })],
                 depth_stencil_attachment: None,
+                #[cfg(not(feature = "diagnostics"))]
+                timestamp_writes: None,
+                #[cfg(feature = "diagnostics")]
                 timestamp_writes: query.as_ref().map(|q| w::RenderPassTimestampWrites {
                     query_set: q,
                     beginning_of_pass_write_index: Some(0),
@@ -141,6 +146,7 @@ impl Gpu {
                 first = end
             }
         }
+        #[cfg(feature = "diagnostics")]
         let timing = query.map(|q| {
             let buf = |usage| {
                 self.device.create_buffer(&w::BufferDescriptor {
@@ -159,6 +165,7 @@ impl Gpu {
         trace!("submitting retained triangles");
         self.queue.submit([encoder.finish()]);
         trace!("mesh submission returned");
+        #[cfg(feature = "diagnostics")]
         if let Some(read) = timing {
             let data = read.clone();
             let ns = self.gpu_ns.clone();

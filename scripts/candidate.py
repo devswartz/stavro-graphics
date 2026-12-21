@@ -70,6 +70,10 @@ def build(name,version,rev):
         include=dest/'include'
         shutil.copytree('bindings/include',include)
         if name=='windows':
+            if not flags:
+                binary=(base/'stavro.dll').read_bytes()
+                assert not any(token in binary for token in (b'sg_diagnostics_v1',b'latest_mesh_ns=',b'creating DX12 instance',b'retained rejected reason='))
+                assert not list(include.glob('*diagnostic*'))
             for f in ['stavro.dll','stavro.pdb']:
                 shutil.copy2(base/f,dest)
             shutil.copy2(base/'stavro.dll.lib',dest/'stavro.lib')

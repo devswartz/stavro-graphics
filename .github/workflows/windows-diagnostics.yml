@@ -1,0 +1,31 @@
+name: Windows diagnostic binary
+on:
+  push:
+    branches: [diagnostics/m11-55-w02-w03]
+    paths-ignore: ['**.md']
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.repository == 'scott1717/stavro-graphics' && github.event.repository.private && github.actor == 'scott1717'
+    runs-on: windows-2025
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: write
+    env:
+      SG_REVISION: ${{ github.sha }}
+      RUSTUP_TOOLCHAIN: 1.89.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.89.0 --profile minimal --component rustfmt
+      - name: Test and build commercial configuration
+        run: python scripts/candidate.py windows
+      - name: Verify commercial exclusion and diagnostic ABI
+        run: python scripts/diagnostic.py build
+      - name: Publish isolated private diagnostic revision
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
+        run: python scripts/diagnostic.py publish

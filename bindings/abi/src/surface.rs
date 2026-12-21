@@ -3,12 +3,17 @@ use super::with;
 #[path = "update.rs"]
 pub(crate) mod update;
 type Size = (u32, u32);
+const COUNT: usize = if cfg!(feature = "diagnostics") {
+    22
+} else {
+    17
+};
 pub(crate) struct Target {
     device: backend::Device,
     size: Size,
     layers: Vec<(u32, Size)>,
     drawn: bool,
-    stats: [u32; 22],
+    stats: [u32; COUNT],
     scene: Option<Vec<super::Command>>,
     sources: Vec<std::rc::Weak<stavro_drawing::Texture>>,
     mirror: Option<update::Mirror>,
@@ -22,9 +27,12 @@ impl Target {
             size: (w, h),
             layers: Vec::new(),
             drawn: false,
-            stats: [
-                mode, 0, 0, 0, 0, 0, 0, 0, 0, 0, LIMIT, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            ],
+            stats: {
+                let mut stats = [0; COUNT];
+                stats[0] = mode;
+                stats[10] = LIMIT;
+                stats
+            },
             scene: None,
             sources: vec![],
             mirror: None,

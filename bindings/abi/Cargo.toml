@@ -12,6 +12,7 @@ stavro-drawing = { path = "../../crates/drawing" }
 png = "=0.17.16"
 
 [features]
+diagnostics = []
 dx12-trace = []
 browser = []
 

@@ -17,6 +17,7 @@ use wgpu as w;
 // Ignore diagnostic I/O errors so tracing cannot unwind across the ABI.
 macro_rules! trace {
     ($($arg:tt)*) => {{
+        diagnostic!($($arg)*);
         #[cfg(all(target_os="windows",feature="dx12-trace"))]
         {
             use std::io::Write;
@@ -160,6 +161,7 @@ pub struct Gpu {
     queue: w::Queue,
     config: w::SurfaceConfiguration,
     pipeline: w::RenderPipeline,
+    #[cfg(feature = "diagnostics")]
     pub(crate) gpu_ns: Arc<std::sync::atomic::AtomicU32>,
     mesh_pipeline: Option<w::RenderPipeline>,
     rect: w::Buffer,
@@ -243,7 +245,10 @@ impl Gpu {
             config.usage |= w::TextureUsages::COPY_SRC;
         }
         let mut desc = w::DeviceDescriptor::default();
-        desc.required_features = adapter.features() & w::Features::TIMESTAMP_QUERY;
+        #[cfg(any(feature = "diagnostics", feature = "dx12-trace"))]
+        {
+            desc.required_features = adapter.features() & w::Features::TIMESTAMP_QUERY;
+        }
         desc.required_limits = w::Limits::downlevel_defaults().using_resolution(adapter.limits());
         trace!("requesting device, features={:?}", desc.required_features);
         let (device, queue) = pollster::block_on(adapter.request_device(&desc, None))
@@ -252,8 +257,10 @@ impl Gpu {
         trace!("device and queue created");
         let failed = Arc::new(AtomicBool::new(false));
         let err = failed.clone();
-        device.on_uncaptured_error(Box::new(move |e| {
-            eprintln!("Stavro native target: {e}");
+        device.on_uncaptured_error(Box::new(move |_e| {
+            #[cfg(feature = "dx12-trace")]
+            eprintln!("Stavro native target: {_e}");
+            diagnostic!("uncaptured device error: {_e}");
             err.store(true, Ordering::Release)
         }));
         let lost = failed.clone();
@@ -323,6 +330,7 @@ impl Gpu {
             config,
             pipeline,
             mesh_pipeline: None,
+            #[cfg(feature = "diagnostics")]
             gpu_ns: Arc::new(std::sync::atomic::AtomicU32::new(0)),
             rect,
             sampler,
