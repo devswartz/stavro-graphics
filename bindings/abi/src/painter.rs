@@ -232,7 +232,18 @@ pub extern "C" fn sg_finish(id: u32, format: u32) -> i32 {
         if p.path || p.depth != 0 || p.child.is_some() || !matches!(format, 0..=2 | 96..=98) {
             return -2;
         }
+        diagnostic!(
+            "finish format={} size={}x{} commands={} clip_marker={}",
+            format,
+            p.width,
+            p.height,
+            p.ops.len(),
+            p.clip_start.is_some()
+        );
         if format == 98 {
+            if p.clip_start.is_none() {
+                diagnostic!("retained skipped reason=no-final-mesh-clip");
+            }
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(i) = p.clip_start {
                 if super::surface::retained(ctx, &p.ops, i, (p.width, p.height)) {

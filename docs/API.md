@@ -1,3 +1,29 @@
+## M11.55.W04 · Windows verification approved and integrated
+
+Scott approved W04.06 on Windows. W04.07 passed all 18 platform jobs. The parent merge retains the tested implementation and excludes the temporary validation workflows and review pins. Rally and production dependencies are unchanged.
+
+## M11.55.W04.07 · Six-platform commercial validation passed
+
+[Graphics](https://github.com/scott1717/stavro-graphics/actions/runs/50714104942) · [Verse Core](https://github.com/scott1717/stavro-verse-core/actions/runs/50714983544) · [StavroNative](https://github.com/scott1717/stavro-native/actions/runs/50715170500)
+
+Windows, macOS, Linux, WebAssembly, iOS and Android passed in all three workflows. The review branch built the default configuration without fetching or linking the recorder. Scans checked packaged binaries for diagnostic readers, detailed trace strings and recording UI. The Windows-only diagnostic tool remains opt-in.
+
+The private w0407 packages are for integration only. Verse uses the checked Graphics revision. The host first restored the original pinned dependencies, then checked public headers and web bindings against the review binaries before testing them with unchanged Rally 0.1.0-dev.6. Production pins and release channels remain unchanged.
+
+Mobile checks used the iPad simulator and Android emulator. Physical device review and renderer optimization remain separate.
+
+## M11.55.W04.01–05 · Windows x64
+
+[Recorder](https://github.com/scott1717/stavro-diagnostics/actions/runs/50711201325) · [Graphics](https://github.com/scott1717/stavro-graphics/actions/runs/50711362599) · [Verse](https://github.com/scott1717/stavro-verse-core/actions/runs/50712131965) · [Host](https://github.com/scott1717/stavro-native/actions/runs/50712954368) · [Windows ZIP](https://github.com/scott1717/stavro-native/actions/runs/50712954368/artifacts/17400634022)
+
+Graphics and Verse link the same pinned development archive inside independent DLLs. Commercial configurations build without it and retain 72 and 13 production exports respectively. Only development variants add a v1 reader. The host owns recording controls and file output. The app slot optionally supplies a reader. New producers must require no changes to the recorder, generic collector or diagnostics menu.
+
+Windows Actions passed contract, commercial exclusion, synthetic app, switching and real recording checks. The host also passed with [prior v1 binaries](https://github.com/scott1717/stavro-native/actions/runs/50711588908). Verified ZIP sha256:dda1159b7352ebc4a585f9687805a1ecd3a8cceaa81670c7e3e984bb30de2024. Rally matched W03 byte for byte. No renderer optimization or commercial release.
+
+## M11.55.W02–W03 · Windows diagnostics
+
+Only the diagnostics feature exports the v1 pull interface in the separate diagnostic header. The Windows host defines STAVRO_DIAGNOSTICS for the recorder build. Both libraries start disabled and hold a 32 KiB queue on the owner thread. Op 0 returns version 1, op 1 toggles recording, op 2 assigns a frame, op 3 drains up to eight UTF-8 bytes packed little-endian with zero padding, op 4 clears and op 5 returns dropped lines. No user callbacks or foreign memory. Only the host saves files. Device callbacks on other threads may lack owner-thread trace context. A CPU path can still use DX12 presentation. Detailed Graphics timing fields 17–21 are unavailable and read zero in commercial builds. The asynchronous GPU sample can lag the current frame.
+
 # Painter quick start · 0.1.0-dev.1.95
 
 ABI 1 remains additive. M0–M9 callers can continue using their existing entry points and command batches. For new views, use a single Painter per pass. Require this package or a compatible successor before importing its new symbols. The C header, C++ header, Swift binding and JS module with TypeScript declarations ship beside the binary. The package checks the M9 declaration prefixes against commit 68e6fd96. Breaking signature, layout, ownership or semantic changes require a new ABI, side-by-side migration instructions and old-consumer tests before release.

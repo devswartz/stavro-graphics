@@ -39,10 +39,11 @@ def build(name,version,rev):
         if hashlib.sha256(data).hexdigest()!=digest:raise ValueError('text fixture identity')
         (fixtures/(key+'.ttf')).write_bytes(data)
     os.environ['SG_TEXT_FIXTURES']=str(fixtures)
-    run('cargo','test','--workspace','--locked')
+    flags=['--features','stavro/dx12-trace'] if name=='windows' and os.getenv('SG_W01')=='1' else []
+    run('cargo','test','--workspace','--locked',*flags)
     if name=='web':
         run('rustup','target','add',target)
-    run('cargo','build','-p','stavro','--locked','--release','--target',target)
+    run('cargo','build','-p','stavro','--locked','--release','--target',target,*flags)
     base=Path('target')/target/'release'
     dest=Path('build')/name
     dest.mkdir(parents=True)
@@ -69,6 +70,10 @@ def build(name,version,rev):
         include=dest/'include'
         shutil.copytree('bindings/include',include)
         if name=='windows':
+            if not flags:
+                binary=(base/'stavro.dll').read_bytes()
+                assert not any(token in binary for token in (b'sg_diagnostics_v1',b'latest_mesh_ns=',b'creating DX12 instance',b'retained rejected reason='))
+                assert not list(include.glob('*diagnostic*'))
             for f in ['stavro.dll','stavro.pdb']:
                 shutil.copy2(base/f,dest)
             shutil.copy2(base/'stavro.dll.lib',dest/'stavro.lib')

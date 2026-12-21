@@ -59,6 +59,8 @@ pub extern "C" fn sg_surface_update(id: u32, key: u32, highlight: u32) -> i32 {
         {
             return -2;
         }
+        #[cfg(feature = "diagnostics")]
+        let start = crate::diagnostics::enabled().then(std::time::Instant::now);
         let full = [0, 0, w, h];
         let prior = t
             .mirror
@@ -135,6 +137,13 @@ pub extern "C" fn sg_surface_update(id: u32, key: u32, highlight: u32) -> i32 {
         t.stats[11] = bytes;
         t.stats[12] = regions.len() as u32;
         t.stats[14] = t.stats[14].saturating_add(4 * w * h - bytes);
+        diagnostic!(
+            "texture_update_us={} upload_bytes={} regions={} resident_bytes={}",
+            start.map_or(0, |v| v.elapsed().as_micros()),
+            bytes,
+            regions.len(),
+            t.stats[6]
+        );
         t.mirror = Some(mirror);
         t.drawn = false;
         0

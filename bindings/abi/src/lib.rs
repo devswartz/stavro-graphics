@@ -1,5 +1,13 @@
 //! The SDK owns every allocation. No caller pointer is dereferenced here.
 use stavro_drawing::{Command, Error, Fonts, Layers};
+#[cfg(feature = "diagnostics")]
+mod diagnostics;
+macro_rules! diagnostic {
+    ($($arg:tt)*) => {{
+        #[cfg(feature="diagnostics")]
+        if crate::diagnostics::enabled(){crate::diagnostics::emit(format_args!($($arg)*));}
+    }};
+}
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -132,6 +140,8 @@ fn render_ops(ctx: &mut Context, ops: &[Command], width: u32, height: u32, forma
         let regions = ctx.nodes.regions(width, height, format - 95, force);
         let mut pixels = std::mem::take(&mut ctx.output);
         pixels.resize((width * height * 4) as usize, 255);
+        #[cfg(feature = "diagnostics")]
+        let began = crate::diagnostics::enabled().then(std::time::Instant::now);
         match ctx.layers.repaint(
             ops,
             &ctx.fonts,
@@ -144,6 +154,17 @@ fn render_ops(ctx: &mut Context, ops: &[Command], width: u32, height: u32, forma
                 ctx.output = bytes;
                 ctx.rgba = Some((width, height));
                 ctx.regional = format;
+                diagnostic!(
+                    "path=regional-cpu raster_us={} pixels={} regions={} forced={}",
+                    began.map_or(0, |v| v.elapsed().as_micros()),
+                    regions
+                        .iter()
+                        .copied()
+                        .map(stavro_drawing::damage::area)
+                        .sum::<u32>(),
+                    regions.len(),
+                    force
+                );
                 ctx.nodes.committed(regions);
                 return 0;
             }
