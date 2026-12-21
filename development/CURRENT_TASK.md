@@ -1,6 +1,6 @@
-## M11.63 · macOS diagnostic preview ready
+## M11.63 · macOS diagnostics approved
 
-Manual verification remains open. Keep commercial pins unchanged.
+Scott approved M11.63 on macOS. Keep commercial pins unchanged.
 
 ## M11.61 · Public animation spans
 

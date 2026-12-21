@@ -1,6 +1,6 @@
-## M11.63 · Pending review
+## M11.63 · macOS approved
 
-Check the diagnostic overlay on a physical Mac before scheduling more targets.
+Scott approved the macOS overlay. Other platforms remain pending.
 
 ## M11.61 · Private macOS preview
 
