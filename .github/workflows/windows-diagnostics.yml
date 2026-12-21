@@ -23,6 +23,10 @@ jobs:
       - run: rustup toolchain install 1.89.0 --profile minimal --component rustfmt
       - name: Test and build commercial configuration
         run: python scripts/candidate.py windows
+      - name: Restore pinned static development library
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
+        run: python scripts/restore_recorder.py
       - name: Verify commercial exclusion and diagnostic ABI
         run: python scripts/diagnostic.py build
       - name: Publish isolated private diagnostic revision

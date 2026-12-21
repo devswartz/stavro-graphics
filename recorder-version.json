@@ -1,0 +1,11 @@
+{
+  "package": "@scott1717/stavro-diagnostics",
+  "version": "0.1.0-diag.w04.50711201325.1",
+  "commit": "19bf85dc839c6b37ce7944638563c702f3950f03",
+  "targets": {
+    "windows": {
+      "target": "x86_64-pc-windows-msvc",
+      "sha256": "613bba6d7e443240a0dac080994052919df27274d08d14a03da4ae1287e5720f"
+    }
+  }
+}

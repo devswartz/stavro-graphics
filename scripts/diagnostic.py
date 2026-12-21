@@ -1,4 +1,4 @@
-"""W02. Only explicitly opted-in Windows diagnostic packages reach this channel."""
+"""W04. Only explicitly opted-in Windows diagnostic packages reach this channel."""
 from pathlib import Path
 import hashlib, json, os, re, shutil, subprocess as sp, sys, zipfile
 arch='x86_64-pc-windows-msvc'
@@ -6,7 +6,7 @@ lib='stavro'
 package='@scott1717/stavro-graphics-sdk'
 base='54450cb42164970d60bb79a973abf79721364958'
 rev=os.environ['GITHUB_SHA']
-version='0.1.0-diag.w03.'+os.environ['GITHUB_RUN_ID']+'.'+os.environ['GITHUB_RUN_ATTEMPT']
+version='0.1.0-diag.w04.'+os.environ['GITHUB_RUN_ID']+'.'+os.environ['GITHUB_RUN_ATTEMPT']
 dest=Path('diagnostic-package')
 archive=dest/'windows.zip'
 def run(*args,**kw):sp.run(args,check=True,**kw)
@@ -26,13 +26,19 @@ if sys.argv[1]=='build':
     assert 'sg_abi' in original and not any('diagnostic' in s for s in original)
     assert not any(token in release.read_bytes() for token in [b'_diagnostics_v1',b'frame={} Graphics',b'retained rejected reason=',b'creating DX12 instance',b'latest_mesh_ns='])
     env=os.environ.copy()
-    run('cargo','test','-p','stavro','--locked','--features','diagnostics','stream_contract')
-    run('cargo','build','-p',lib,'--locked','--offline','--release','--target',arch,'--features','diagnostics',env=env)
+    marker=b'StavroDiagnostics-v1 invalid source'
+    assert marker not in release.read_bytes()
+    external='--extern=stavro_diagnostics='+str(Path('libstavro_diagnostics.rlib').resolve(strict=True))
+    tests=env.copy()
+    tests['RUSTFLAGS']=(env.get('RUSTFLAGS','')+' '+external).strip()
+    run('cargo','test','-p','stavro','--locked','--features','diagnostics','stream_contract',env=tests)
+    run('cargo','rustc','--lib','-p',lib,'--locked','--offline','--release','--target',arch,'--features','diagnostics','--',external,env=env)
     path=Path('target',arch,'release')
     dll=path/(lib+'.dll')
+    assert marker in dll.read_bytes()
     assert exports(dll)==original|{'sg_diagnostics_v1'}
     assert b'retained rejected reason=' in dll.read_bytes()
-    meta=dict(target=arch,version=version,abi=1,commit=rev,base=base,diagnostics=1)
+    meta=dict(target=arch,version=version,abi=1,commit=rev,base=base,diagnostics=1,recorder=json.loads(Path("recorder-version.json").read_text())["commit"])
     with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as z:
         z.write(dll,dll.name)
         z.write(path/(lib+'.dll.lib'),lib+'.lib')
