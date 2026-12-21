@@ -1,3 +1,7 @@
+## M11.63 · macOS diagnostic preview ready
+
+Manual verification remains open. Keep commercial pins unchanged.
+
 ## M11.61 · Public animation spans
 
 Scott approved M11.60 on macOS. The macOS-only M11.61 SDK candidate is available for consumer review. Keep manual verification open and release dependencies unchanged.

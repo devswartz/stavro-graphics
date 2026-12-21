@@ -1,3 +1,7 @@
+## M11.63 · Apple Silicon
+
+[Graphics](https://github.com/scott1717/stavro-graphics/actions/runs/50821776404) passed commercial exclusion and diagnostic SDK checks. [StavroNative](https://github.com/scott1717/stavro-native/actions/runs/50822168275) verified the menu, seven Metal captures, 268 regional comparisons and both commercial and diagnostic app builds. All 62 overlay samples used retained Metal meshes. 60 needed no texture upload. The unchanged pose and disabled captures match byte for byte. Both application libraries match M11.62. [Diagnostic ZIP](https://github.com/scott1717/stavro-native/actions/runs/50822168275/artifacts/17447635598) · [Captures](https://github.com/scott1717/stavro-native/actions/runs/50822168275/artifacts/17446552420).
+
 ## M11.61 · macOS SDK review
 
 [Apple Silicon SDK checks](https://github.com/scott1717/stavro-graphics/actions/runs/50755245877) passed at a1d2795. The private 0.1.0-m1161.50755245877 package passed workspace tests, public C++ effect assertions and commercial payload checks. ABI 1 gains sg_effect_v1 and two optional headers. See [animation spans](../docs/EFFECTS.md).

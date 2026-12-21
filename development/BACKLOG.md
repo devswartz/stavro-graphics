@@ -1,3 +1,7 @@
+## M11.63 · Pending review
+
+Check the diagnostic overlay on a physical Mac before scheduling more targets.
+
 ## M11.61 · Private macOS preview
 
 Retain the public effect regression when broadening validation. Keep application content, alignment and sequencing policy in the application core. Validate remaining targets before promotion.

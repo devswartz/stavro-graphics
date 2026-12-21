@@ -1,3 +1,11 @@
+## M11.63 · macOS GPU diagnostics
+
+The separate Apple Silicon diagnostic app uses the public sg_overlay_v1 interface. In Developer choose Automatic renderer and Performance statistics. Leave Frame boundary off. Show damage toggles all three channels. Choose individual colors to isolate them. The legacy CPU outline remains available when the native destination is detached.
+
+Red shows CPU repaint regions or a rebuilt retained base. Orange shows the texture upload area or screen-space coverage of newly uploaded sources. Green outlines changed mesh triangles, including old and new positions, UVs and opacity. The overlay groups nearby bounds and pads small marks for visibility. It does not measure GPU fragments, elapsed GPU time or exact changed pixels. The first frame can show full bounds. A stationary mesh clears on the next frame. Changing channels resets comparison history.
+
+The SDK adds a final Metal pass without changing application commands, source textures or cache keys. The host owns menu controls. The gpu-overlay feature and STAVRO_GPU_OVERLAY host define are opt-in. No production pin change. Other targets and physical Mac verification remain open.
+
 ## M11.61 · Host clock and independent spans
 
 The compiled sampler shares the existing track easing functions. The optional C++ SDK header composes spans and returns positions, opacity and extents. Clients provide time, geometry and policy. Seeking across overlapping effects needs no thread, additional context, callback or recording facility.

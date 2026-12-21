@@ -1,3 +1,7 @@
+## M11.63 · Diagnostic limitations
+
+Only macOS is enabled. Mesh bounds describe changed triangles, not exact fragment coverage. Initial and reconfigured overlays may cover the full destination.
+
 ## M11.61 · Coverage
 
 Only the macOS arm64 candidate was built. C and C++ have new entry points. Other language bindings and targets remain unverified.
