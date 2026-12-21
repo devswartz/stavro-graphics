@@ -1,3 +1,7 @@
+## M11.61 · Private macOS preview
+
+Retain the public effect regression when broadening validation. Keep application content, alignment and sequencing policy in the application core. Validate remaining targets before promotion.
+
 ## M11.55.W04 · Windows verification approved and integrated
 
 Scott approved W04.06 on Windows. W04.07 passed all 18 platform jobs. The parent merge retains the tested implementation and excludes the temporary validation workflows and review pins. Rally and production dependencies are unchanged.

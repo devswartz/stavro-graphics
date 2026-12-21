@@ -1,3 +1,7 @@
+## M11.61 · macOS SDK review
+
+[Apple Silicon SDK checks](https://github.com/scott1717/stavro-graphics/actions/runs/50755245877) passed at a1d2795. The private 0.1.0-m1161.50755245877 package passed workspace tests, public C++ effect assertions and commercial payload checks. ABI 1 gains sg_effect_v1 and two optional headers. See [animation spans](docs/EFFECTS.md).
+
 ## M11.55.W04 · Windows verification approved and integrated
 
 Scott approved W04.06 on Windows. W04.07 passed all 18 platform jobs. The parent merge retains the tested implementation and excludes the temporary validation workflows and review pins. Rally and production dependencies are unchanged.

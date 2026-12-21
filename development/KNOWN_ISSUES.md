@@ -1,3 +1,7 @@
+## M11.61 · Coverage
+
+Only the macOS arm64 candidate was built. C and C++ have new entry points. Other language bindings and targets remain unverified.
+
 ## M11.55.W04 · Windows verification approved and integrated
 
 Scott approved W04.06 on Windows. W04.07 passed all 18 platform jobs. The parent merge retains the tested implementation and excludes the temporary validation workflows and review pins. Rally and production dependencies are unchanged.

@@ -1,3 +1,7 @@
+## M11.61 · Public animation spans
+
+Scott approved M11.60 on macOS. The macOS-only M11.61 SDK candidate is available for consumer review. Keep manual verification open and release dependencies unchanged.
+
 ## M11.55.W04 · Windows verification approved and integrated
 
 Scott approved W04.06 on Windows. W04.07 passed all 18 platform jobs. The parent merge retains the tested implementation and excludes the temporary validation workflows and review pins. Rally and production dependencies are unchanged.

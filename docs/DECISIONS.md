@@ -1,3 +1,7 @@
+## M11.61 · Host clock and independent spans
+
+The compiled sampler shares the existing track easing functions. The optional C++ SDK header composes spans and returns positions, opacity and extents. Clients provide time, geometry and policy. Seeking across overlapping effects needs no thread, additional context, callback or recording facility.
+
 ## M11.55.W04 · Windows verification approved and integrated
 
 Scott approved W04.06 on Windows. W04.07 passed all 18 platform jobs. The parent merge retains the tested implementation and excludes the temporary validation workflows and review pins. Rally and production dependencies are unchanged.
