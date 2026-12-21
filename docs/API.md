@@ -1,3 +1,7 @@
+## M11.55.W02–W03 · Windows diagnostics
+
+Only the diagnostics feature exports the v1 pull interface in the separate diagnostic header. The Windows host defines STAVRO_DIAGNOSTICS for the recorder build. Both libraries start disabled and hold a 32 KiB queue on the owner thread. Op 0 returns version 1, op 1 toggles recording, op 2 assigns a frame, op 3 drains up to eight UTF-8 bytes packed little-endian with zero padding, op 4 clears and op 5 returns dropped lines. No user callbacks or foreign memory. Only the host saves files. Device callbacks on other threads may lack owner-thread trace context. A CPU path can still use DX12 presentation. Detailed Graphics timing fields 17–21 are unavailable and read zero in commercial builds. The asynchronous GPU sample can lag the current frame.
+
 # Painter quick start · 0.1.0-dev.1.95
 
 ABI 1 remains additive. M0–M9 callers can continue using their existing entry points and command batches. For new views, use a single Painter per pass. Require this package or a compatible successor before importing its new symbols. The C header, C++ header, Swift binding and JS module with TypeScript declarations ship beside the binary. The package checks the M9 declaration prefixes against commit 68e6fd96. Breaking signature, layout, ownership or semantic changes require a new ABI, side-by-side migration instructions and old-consumer tests before release.

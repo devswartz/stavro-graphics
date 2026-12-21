@@ -1,3 +1,11 @@
+## M11.55.W02–W03 · Windows diagnostics
+
+[Graphics](https://github.com/scott1717/stavro-graphics/actions/runs/50705173056) · [Verse](https://github.com/scott1717/stavro-verse-core/actions/runs/50705237625) · [Native](https://github.com/scott1717/stavro-native/actions/runs/50706417666) · [Private Windows ZIP](https://github.com/scott1717/stavro-native/actions/runs/50706417666/artifacts/17397838718)
+
+Windows x64 only. The optimized diagnostic libraries retained 72 Graphics and 13 Verse production exports and each added one versioned reader. The default commercial configurations exclude recording and diagnostic imports. The host validated both variants against the original production packages, correlated 29 frames and tested start, stop, clearing, filtering, export, regional painting and retained drawing. The downloaded ZIP matched sha256:e0e09b42c27b0acc3609f94508b6d3fd9cc5af58ff86e194ab2eb13d9d8ce7aa. Rally is byte-identical to Preview 24.
+
+The earlier W01 user trace established DX12 mesh submission and presentation on Intel UHD Graphics. W03 used a software adapter in Actions. Manual W03 hardware verification remains open. Record Verse panning and both turn directions before optimizing. This is a diagnostic branch with no commercial promotion. Prior open items remain open.
+
 ## M11.55.W01 · Windows DX12 probe
 
 [Windows Actions run](https://github.com/scott1717/stavro-graphics/actions/runs/50699066129) · [Private ZIP](https://github.com/scott1717/stavro-graphics/actions/runs/50699066129/artifacts/17396140689) · Build 2750fe4cbf46d03aec07beb03f05e54a82d14ad5. Windows x64 only. Both SDK and isolated consumer jobs passed. The Microsoft Basic Render Driver (software) initialized DX12, submitted six mesh vertices, passed two interior and one background pixel checks and presented. ZIP SHA-256 406a549a50e3000011bfdd6a01fb0fc44087e07f79b6c88351a36efdc26bdf6b verified. No SDK publication or milestone promotion.

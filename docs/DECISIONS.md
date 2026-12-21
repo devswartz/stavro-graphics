@@ -1,3 +1,9 @@
+## M11.55.W02–W03 · Windows diagnostics
+
+## Commercial build invariant
+
+Commercial builds must compile out all diagnostic recording, detailed stage timers, timestamp queries, formatting, storage, callbacks and diagnostic exports. No runtime checks, extra dependencies, diagnostic headers or recording UI may remain. Retain the production ABI and ordinary operational counters. Use an explicit opt-in feature for optimized diagnostic variants, disabled at runtime by default. Check commercial binaries and packages in CI. Never promote a diagnostic artifact to a commercial channel. Only the host writes diagnostic files. Preserve private package boundaries and exclude document text and personal input from traces.
+
 ## M11.55.W01 · Windows DX12 probe
 
 The private diagnostic branch builds only on Windows. The optional dx12-trace feature writes to standard error. The standalone consumer owns the log, window, calls to present and teardown. It links only the public SDK import library. The diagnostic does not change ABI 1, adapter preferences, normal build defaults or application packages.

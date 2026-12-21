@@ -1,3 +1,7 @@
+## M11.55.W02–W03 · Windows diagnostics
+
+W04 compare regional raster time, tile reuse and transfer cost on physical Windows hardware before changes.
+
 ## M11.55.W01 · Windows DX12 probe
 
 Physical hardware verification is open. Extract the ZIP, run StavroDX12.exe and review Log.txt. The probe records public return values and available wgpu diagnostics. Raw driver HRESULTs may be unavailable. Check the selected adapter before interpreting a successful draw. Existing acceptance items remain open.
