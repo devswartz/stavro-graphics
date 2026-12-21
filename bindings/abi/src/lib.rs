@@ -465,3 +465,15 @@ fn typed_pass_lifetime() {
 
 #[cfg(test)]
 mod regions_test;
+
+#[no_mangle]
+pub extern "C" fn sg_effect_v1(
+    ms: f64,
+    start: f64,
+    duration: u32,
+    curve: u32,
+    from: f64,
+    to: f64,
+) -> f64 {
+    stavro_drawing::animation::effect(ms, start, duration, curve, from, to)
+}

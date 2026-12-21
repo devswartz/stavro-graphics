@@ -24,11 +24,7 @@ impl Track {
                 return false;
             }
             let t = elapsed as f64 / m.duration as f64;
-            let weight = match m.curve {
-                0 => t,
-                1 => t * t * (3. - 2. * t),
-                _ => 1. - (1. - t) * (1. - t) * (1. - t),
-            };
+            let weight = weight(t, m.curve);
             pending += weight * m.delta;
             true
         });
@@ -115,4 +111,27 @@ mod tests {
         assert_eq!(t.apply(7, 900, 0., 0, 0), 0.);
         assert_eq!(t.apply(8, 900, 0., 0, 0), 0.);
     }
+}
+
+fn weight(t: f64, curve: u32) -> f64 {
+    match curve {
+        0 => t,
+        1 => t * t * (3. - 2. * t),
+        _ => 1. - (1. - t) * (1. - t) * (1. - t),
+    }
+}
+
+/// Sample an independent span. Out-of-order seeks never mutate a track.
+pub fn effect(ms: f64, start: f64, duration: u32, curve: u32, from: f64, to: f64) -> f64 {
+    if ![ms, start, from, to].iter().all(|v| v.is_finite()) || curve > 2 || start < 0. {
+        return f64::NAN;
+    }
+    if ms < start {
+        return from;
+    }
+    if ms - start >= duration as f64 {
+        return to;
+    }
+    let w = weight((ms - start) / duration as f64, curve);
+    (1. - w) * from + w * to
 }
