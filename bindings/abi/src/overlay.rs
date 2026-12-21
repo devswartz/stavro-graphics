@@ -151,10 +151,25 @@ impl Gpu {
         let mut data = Vec::<u8>::new();
         for (kind, boxes) in self.overlay.boxes.iter().enumerate() {
             for &[l, t, r, b] in boxes {
-                let inset = (kind * 3) as f32;
-                let dx = inset.min(((r - l) as f32 - 2.).max(0.) / 2.);
-                let dy = inset.min(((b - t) as f32 - 2.).max(0.) / 2.);
-                let (x, y, u, v) = (l as f32 + dx, t as f32 + dy, r as f32 - dx, b as f32 - dy);
+                // Separate coincident borders only. A single tiny moving mark
+                // needs a little breathing room so its outline stays hollow.
+                let coincident = self.overlay.boxes[..kind]
+                    .iter()
+                    .filter(|earlier| earlier.contains(&[l, t, r, b]))
+                    .count();
+                let inset = if coincident > 0 && (r - l).min(b - t) > 20 {
+                    3. * coincident as f32
+                } else if kind == 2 {
+                    -3.
+                } else {
+                    0.
+                };
+                let (x, y, u, v) = (
+                    (l as f32 + inset).max(0.),
+                    (t as f32 + inset).max(0.),
+                    (r as f32 - inset).min(w),
+                    (b as f32 - inset).min(h),
+                );
                 for [left, top, right, bottom] in [
                     [x, y, u, (y + 2.).min(v)],
                     [x, (v - 2.).max(y), u, v],
