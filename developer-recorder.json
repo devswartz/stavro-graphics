@@ -1,0 +1,32 @@
+{
+  "package": "@scott1717/stavro-diagnostics",
+  "version": "0.1.0-developer.50965105941",
+  "commit": "ebc04d1341c98cc9a2e841f4b743e68e794973a4",
+  "abi": 1,
+  "targets": {
+    "windows": {
+      "target": "x86_64-pc-windows-msvc",
+      "sha256": "6f4f00e290fe6d6e46dd8ca8f033c5bf2301c6d16a657c08bfcb316daada389f"
+    },
+    "linux": {
+      "target": "x86_64-unknown-linux-gnu",
+      "sha256": "15bc24db7cc5f10f542571f95c3f62ef5dce76b96640d8d4c2bb6f04b2be81f4"
+    },
+    "macos": {
+      "target": "aarch64-apple-darwin",
+      "sha256": "647d9aedc90393731b62bbaf75f1341ecf4fc6c548f604c8b854718452ca9869"
+    },
+    "web": {
+      "target": "wasm32-unknown-unknown",
+      "sha256": "3921726c94b27a862e5f24fd8ba2576b852c2a610861ed76a338e41dfe01f330"
+    },
+    "ios": {
+      "target": "ios",
+      "sha256": "7c1debef49e8efe64e97509e011c76e3aaa0b49a5b5f91dac4dd62555132cafd"
+    },
+    "android": {
+      "target": "android",
+      "sha256": "b1527670d17f52f76f499fd2cee710abd7ab9fe3d254ff8038a776f1dd7307c3"
+    }
+  }
+}

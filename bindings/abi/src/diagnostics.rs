@@ -33,3 +33,11 @@ fn stream_contract() {
     assert_eq!(f(5, 0), 0);
     f(1, 0);
 }
+
+// Browser timing belongs to the host. The bare Wasm target has no OS clock.
+pub(crate) fn timer() -> Option<std::time::Instant> {
+    #[cfg(target_arch = "wasm32")]
+    return None;
+    #[cfg(not(target_arch = "wasm32"))]
+    enabled().then(std::time::Instant::now)
+}

@@ -141,7 +141,7 @@ fn render_ops(ctx: &mut Context, ops: &[Command], width: u32, height: u32, forma
         let mut pixels = std::mem::take(&mut ctx.output);
         pixels.resize((width * height * 4) as usize, 255);
         #[cfg(feature = "diagnostics")]
-        let began = crate::diagnostics::enabled().then(std::time::Instant::now);
+        let began = crate::diagnostics::timer();
         match ctx.layers.repaint(
             ops,
             &ctx.fonts,

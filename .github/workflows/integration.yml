@@ -1,0 +1,54 @@
+name: M11.65 private Developer libraries
+on:
+  push:
+    branches: [integration]
+    paths-ignore: ['**.md']
+permissions:
+  contents: read
+env:
+  SG_REVISION: ${{ github.sha }}
+  RUSTUP_TOOLCHAIN: 1.89.0
+jobs:
+  build:
+    if: github.repository == 'scott1717/stavro-graphics' && github.event.repository.private
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [windows,macos,linux,ios,android,web]
+    runs-on: ${{ matrix.target == 'windows' && 'windows-2025' || (matrix.target == 'macos' || matrix.target == 'ios') && 'macos-15' || 'ubuntu-24.04' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.89.0 --profile minimal --component rustfmt
+      - run: python3 developer.py ${{ matrix.target }} restore
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
+      - run: python3 developer.py ${{ matrix.target }} build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: private-${{ matrix.target }}
+          path: developer/*.zip
+          if-no-files-found: error
+  publish:
+    needs: build
+    if: github.actor == 'scott1717' && github.event.repository.private
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: private-*
+          merge-multiple: true
+          path: developer
+      - run: python3 developer.py publish
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}

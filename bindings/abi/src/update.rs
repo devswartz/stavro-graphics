@@ -60,7 +60,7 @@ pub extern "C" fn sg_surface_update(id: u32, key: u32, highlight: u32) -> i32 {
             return -2;
         }
         #[cfg(feature = "diagnostics")]
-        let start = crate::diagnostics::enabled().then(std::time::Instant::now);
+        let start = crate::diagnostics::timer();
         let full = [0, 0, w, h];
         let prior = t
             .mirror
