@@ -1,3 +1,7 @@
+## M11.65 · Unified Developer diagnostics on integration
+
+Verify the combined recording and GPU damage controls on physical devices. Retain the six-platform gates for future integration candidates.
+
 ## M11.64 · Six-platform Graphics validation
 
 Review branch validation/m11-64. M11.64.07 human verification and parent integration are pending. Keep release pins unchanged.

@@ -1,3 +1,7 @@
+## M11.65 · Unified Developer diagnostics on integration
+
+The [six-platform build](https://github.com/scott1717/stavro-graphics/actions/runs/50965871148) passed after installing the Linux GLX development headers. Graphics links a checksum-pinned private static recorder only in the Developer build. Desktop builds enable the GPU overlay alongside the recorder. Web uses host timing. Commercial pins remain unchanged.
+
 ## M11.64 · Six-platform Graphics validation
 
 [Actions 50825984836](https://github.com/scott1717/stavro-graphics/actions/runs/50825984836) passed at b52b136c3e5ecc884c5b541790757bbd2a88d1e7. The commercial SDK 0.1.0-m1164.50825984836 passed package exclusions on Windows, macOS, Linux, WebAssembly, iOS and Android. Desktop builds also passed the overlay geometry test. Private 0.1.0-m1164gpu.50825984836 contains only the three diagnostic desktop targets.

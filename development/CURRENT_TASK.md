@@ -1,3 +1,7 @@
+## M11.65 · Unified Developer diagnostics on integration
+
+Manual verification of the integration host remains open. Leave main unchanged.
+
 ## M11.64 · Six-platform Graphics validation
 
 Review branch validation/m11-64. M11.64.07 human verification and parent integration are pending. Keep release pins unchanged.

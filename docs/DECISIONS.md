@@ -1,3 +1,7 @@
+## M11.65 · Unified Developer diagnostics on integration
+
+Keep diagnostics and the overlay in the same desktop Developer artifact. Link the private recorder at compile time in each participating library. Only the host reads the public diagnostic streams, combines them and exports a file. Keep the recorder, its timers, buffers and exports out of commercial packages.
+
 ## M11.64 · Six-platform Graphics validation
 
 The public effects sampler is packaged for all six targets. The optional final overlay pass is shared by Metal, DX12 and Vulkan. Only the diagnostic build exports sg_overlay_v1. The host selects channels and Graphics owns all device work. Default SDK builds compile out overlay state, shaders and exports. Commercial and diagnostic packages have separate versions and checksums.
