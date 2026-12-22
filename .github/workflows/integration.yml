@@ -23,6 +23,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Install native GLX headers
+        if: matrix.target == 'linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y libgl1-mesa-dev libx11-dev libfontconfig1-dev
       - run: rustup toolchain install 1.89.0 --profile minimal --component rustfmt
       - run: python3 developer.py ${{ matrix.target }} restore
         env:
