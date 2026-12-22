@@ -1,3 +1,7 @@
+## M11.66
+
+Adopt [independent branch promotion](../BRANCHES.md) without changing runtime ownership or publishing new packages.
+
 ## M11.65 · Unified Developer diagnostics on integration
 
 Keep diagnostics and the overlay in the same desktop Developer artifact. Link the private recorder at compile time in each participating library. Only the host reads the public diagnostic streams, combines them and exports a file. Keep the recorder, its timers, buffers and exports out of commercial packages.

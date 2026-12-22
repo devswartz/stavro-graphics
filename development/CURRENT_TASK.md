@@ -1,3 +1,7 @@
+## M11.66
+
+The SDK validates the commercial public surface and scans packaged binaries on six platforms. The private Developer package stays pinned separately. The desktop overlay and producer diagnostics remain opt-in.
+
 ## M11.65 · Unified Developer diagnostics on integration
 
 Manual verification of the integration host remains open. Leave main unchanged.

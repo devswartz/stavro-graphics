@@ -4,10 +4,11 @@ import hashlib,json,os,subprocess,sys,zipfile
 
 root=Path('dist')
 repo=os.environ['GITHUB_REPOSITORY']
-assert os.environ['GITHUB_REF']=='refs/heads/validation/m11-64'
+validation=os.environ['GITHUB_REF']=='refs/heads/validation/m11-64'
+assert validation or (os.environ['GITHUB_REF']=='refs/heads/integration' and sys.argv[1] in ('windows','macos','linux','web','ios','android'))
 package={'scott1717/stavro-graphics':'@scott1717/stavro-graphics-sdk',
          'scott1717/stavro-verse-core':'@scott1717/stavro-verse-core'}[repo]
-version='0.1.0-m1164.'+os.environ['GITHUB_RUN_ID']
+version=('0.1.0-m1164.' if validation else '0.1.0-check.')+os.environ['GITHUB_RUN_ID']
 rev=os.environ['GITHUB_SHA']
 mode=sys.argv[1]
 gpu=mode in ('overlay','publish-overlay')

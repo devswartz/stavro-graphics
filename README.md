@@ -1,3 +1,9 @@
+## M11.66 · Independent repository promotion
+
+Scott approved the M11.65 StavroNative preview on all six platforms in [run 50966967731](https://github.com/scott1717/stavro-native/actions/runs/50966967731). The SDK validates the commercial public surface and scans packaged binaries on six platforms. The private Developer package stays pinned separately. The desktop overlay and producer diagnostics remain opt-in.
+
+See [branch policy](BRANCHES.md) and [current checks](https://github.com/scott1717/stavro-graphics/actions?query=branch%3Aintegration). Earlier entries below describe historical checkpoints.
+
 # Stavro Graphics
 
 [M10.96.01 preview 154](https://github.com/scott1717/stavro-graphics-lab/releases/tag/m109601-preview-154) · [SDK Actions](https://github.com/scott1717/stavro-graphics/actions/runs/50323982519) · [Lab Actions](https://github.com/scott1717/stavro-graphics-lab/actions/runs/50325514366) · [Controls](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.96.01/REGIONS.md) · [Results](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.96.01/REPORT.md) · [Usage](https://github.com/scott1717/stavro-graphics-lab/blob/m0/architecture/evidence/M10.96.01/USAGE.md)

@@ -1,3 +1,7 @@
+## M11.66
+
+GitHub cannot enforce private branch protection on the current plan. Use the documented promotion checks.
+
 ## M11.65 · Unified Developer diagnostics on integration
 
 Hosted runners do not establish hardware frame rates. The three-channel overlay is desktop-only. Browser and mobile hosts retain application damage outlines.

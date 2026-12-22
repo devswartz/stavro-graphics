@@ -13,3 +13,7 @@ Scott requires host-owned scheduling. The SDK must never start an application lo
 ## Commercial build invariant
 
 Commercial builds must compile out all diagnostic recording, detailed stage timers, timestamp queries, formatting, storage, callbacks and diagnostic exports. No runtime checks, extra dependencies, diagnostic headers or recording UI may remain. Retain the production ABI and ordinary operational counters. Use an explicit opt-in feature for optimized diagnostic variants, disabled at runtime by default. Check commercial binaries and packages in CI. Never promote a diagnostic artifact to a commercial channel. Only the host writes diagnostic files. Preserve private package boundaries and exclude document text and personal input from traces.
+
+## M11.66 and later
+
+Follow [the branch policy](BRANCHES.md) for all six platforms. Promote only the tested integration tree after applicable acceptance. Keep main stable and releases separate. Earlier milestone instructions are historical.

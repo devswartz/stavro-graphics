@@ -1,11 +1,8 @@
 name: SDK candidate
 on:
   push:
-    branches: [m0/architecture]
-    paths: ['crates/**', 'bindings/**', 'Cargo.*', 'scripts/**', '.github/workflows/sdk.yml']
-  pull_request:
-    branches: [main]
-    paths: ['crates/**', 'bindings/**', 'Cargo.*', 'scripts/**', '.github/workflows/sdk.yml']
+    branches: [integration]
+    paths-ignore: ['**.md']
   workflow_dispatch:
     inputs:
       target:
@@ -19,7 +16,7 @@ env:
   RUSTUP_TOOLCHAIN: 1.89.0
 jobs:
   build:
-    if: github.event.repository.private && github.repository == 'scott1717/stavro-graphics' && (github.event_name != 'pull_request' || github.head_ref != 'm0/architecture')
+    if: github.event.repository.private && github.repository == 'scott1717/stavro-graphics'
     strategy:
       fail-fast: false
       matrix:
@@ -32,31 +29,13 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install 1.89.0 --profile minimal --component rustfmt
       - run: python3 scripts/candidate.py ${{ matrix.target }}
+      - name: Remove debug symbols and verify commercial SDK
+        run: |
+          python3 scripts/review64.py ${{ matrix.target }}
+          python3 scripts/commercial.py ${{ matrix.target }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: sdk-${{ matrix.target }}
           path: dist/*.zip
           if-no-files-found: error
           retention-days: 7
-  candidate:
-    needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/m0/architecture' && github.actor == 'scott1717' && github.event.repository.private
-    runs-on: ubuntu-24.04
-    timeout-minutes: 8
-    permissions:
-      contents: write
-      packages: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          pattern: sdk-*
-          merge-multiple: true
-          path: dist
-      - run: python3 scripts/candidate.py publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-          NODE_AUTH_TOKEN: ${{ github.token }}

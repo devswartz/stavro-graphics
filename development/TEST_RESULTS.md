@@ -1,3 +1,9 @@
+## M11.66 · Independent repository promotion
+
+Scott approved the M11.65 StavroNative preview on all six platforms in [run 50966967731](https://github.com/scott1717/stavro-native/actions/runs/50966967731). The SDK validates the commercial public surface and scans packaged binaries on six platforms. The private Developer package stays pinned separately. The desktop overlay and producer diagnostics remain opt-in.
+
+See [branch policy](BRANCHES.md) and [current checks](https://github.com/scott1717/stavro-graphics/actions?query=branch%3Aintegration). Earlier entries below describe historical checkpoints.
+
 ## M11.65 · Unified Developer diagnostics on integration
 
 The [six-platform build](https://github.com/scott1717/stavro-graphics/actions/runs/50965871148) passed after installing the Linux GLX development headers. Graphics links a checksum-pinned private static recorder only in the Developer build. Desktop builds enable the GPU overlay alongside the recorder. Web uses host timing. Commercial pins remain unchanged.

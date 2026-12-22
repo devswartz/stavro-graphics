@@ -1,8 +1,14 @@
 name: M11.65 private Developer libraries
 on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        type: boolean
+        default: false
+        description: Publish the checked private Developer package from integration
   push:
     branches: [integration]
-    paths-ignore: ['**.md']
+    paths: ['src/**', 'bindings/**', 'crates/**', 'Cargo.*', 'developer.py', 'developer-recorder.json', 'diagnostics/**', 'm1164-sdk.json', 'scripts/stavro_overlay.h']
 permissions:
   contents: read
 env:
@@ -38,7 +44,7 @@ jobs:
           if-no-files-found: error
   publish:
     needs: build
-    if: github.actor == 'scott1717' && github.event.repository.private
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/integration' && inputs.publish && github.actor == 'scott1717' && github.event.repository.private
     runs-on: ubuntu-24.04
     permissions:
       contents: read

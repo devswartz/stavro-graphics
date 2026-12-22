@@ -1,3 +1,7 @@
+## M11.66
+
+Keep the six-target matrix and all independent physical checks in future work.
+
 ## M11.65 · Unified Developer diagnostics on integration
 
 Verify the combined recording and GPU damage controls on physical devices. Retain the six-platform gates for future integration candidates.

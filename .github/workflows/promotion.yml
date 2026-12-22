@@ -1,0 +1,44 @@
+name: Promotion audit
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  approved-build:
+    name: Verify six-platform integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Match the candidate tree to successful private integration tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import json,os,subprocess
+          from pathlib import Path
+          event=json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
+          repo=os.environ['GITHUB_REPOSITORY']
+          assert repo=='scott1717/stavro-graphics' and event['repository']['private']
+          def api(path):
+              return json.loads(subprocess.check_output(['gh','api','repos/'+repo+'/'+path]))
+          pr=event.get('pull_request')
+          if pr:
+              assert pr['head']['repo']['full_name']==repo and pr['head']['ref']=='integration'
+          head=pr['head']['sha'] if pr else os.environ['GITHUB_SHA']
+          tree=api('git/commits/'+os.environ['GITHUB_SHA'])['tree']['sha']
+          runs=api('actions/workflows/sdk.yml/runs?branch=integration&event=push&per_page=30')['workflow_runs']
+          for r in runs:
+              if r['head_sha']!=head and (pr or r['head_commit']['tree_id']!=tree):continue
+              assert r['conclusion']=='success' and api('git/commits/'+r['head_sha'])['tree']['sha']==tree
+              jobs=api('actions/runs/'+str(r['id'])+'/jobs?per_page=100')['jobs']
+              names=[j['name'].lower() for j in jobs if j['conclusion']=='success']
+              assert all(any(t in name for name in names) for t in ['windows','macos','linux','web','ios','android']),names
+              assert len(names)>=6,names
+              print('Verified',r['html_url'],tree,names)
+              break
+          else:
+              raise SystemExit('No matching six-platform integration run. Verify integration before promotion.')
