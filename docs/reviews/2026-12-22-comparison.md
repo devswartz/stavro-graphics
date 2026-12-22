@@ -1,48 +1,89 @@
-# Repository comparison (DRAFT: one half only)
+# Repository comparison: stavro-graphics and stavro-graphics-claude
 
-> **Status, 2026-12-22: incomplete.** Only `devswartz/stavro-graphics` at `0c09c73` has been reviewed. `scott1717/stavro-graphics-claude` returns 404 to the `devswartz` GitHub account, so it has not been read. This draft therefore makes **no comparison and no recommendation**. Sections B and C are waiting for access or a corrected repository name.
+**Reviewed on 2026-12-22:** `devswartz/stavro-graphics` at `0c09c73` ("devswartz") and `scott1717/stavro-graphics-claude` at `d376285` ("scott1717").
 
-Method: source read at `0c09c73`; CI results taken from GitHub run statuses and the repo's own acceptance docs. `cargo test -p stavro-graphics` was run locally (Linux): 68 passed, 0 failed. No other suite was rerun. LOC are raw line counts, including tests, comments and blanks.
+**Method:** both were read as source. `cargo test -p stavro-graphics` was run for devswartz (68 passed, 0 failed), and its three push workflows are green on `0c09c73`. Nothing in scott1717 was built or run. Its results come from its own documents, whose CI links point to repositories this reviewer cannot open (404). Line counts are raw. Test counts are `#[test]` attributes.
 
-## A. Compare and contrast (this repo's column)
+**Scope difference:** scott1717 is an SDK only; its demo ("Lab") and native host are separate repositories that were not available. devswartz holds library, demo and hosts together. Something missing from scott1717 below is missing from the SDK, and may exist in its hosts.
 
-| Criterion | devswartz/stavro-graphics | Other repo |
+## A. Compare and contrast
+
+| Criterion | devswartz | scott1717 |
 | --- | --- | --- |
-| API design | Small `View`: only `render` is required. `Painter` has 15 required methods, from `fill` to `draw_mesh`, so each addition breaks every backend. `Event` is `#[non_exhaustive]`. (`src/lib.rs`) | not reviewed |
-| Architecture | The portable core (`src/`, 7,311 lines) has one direct dependency and no OS or GPU types. The Skia backend is separate (`skia/`). However, `ffi`, `web` and `gtk` all depend on the **demo** crate, and the embeddable `DrawingArea` lives in `demo/src/area.rs`. | not reviewed |
-| Platforms, parity | Windows, Linux (winit and GTK 4), macOS (AppKit), web (WebGL 2 and CPU), plus iPad. Layout parity is tested in `demo/tests/parity.rs` and `web/parity/run.mjs`. | not reviewed |
-| Correctness, CI | 269 Rust `#[test]`s and 32 Swift tests, plus replay, regression, performance and accessibility suites. All three push workflows passed on `0c09c73`. | not reviewed |
-| Performance | Budgets were committed before measurement (`docs/M10-BUDGETS.md`, `docs/M11-BUDGETS.md`), and failures are kept on record. CI has no real GPU. | not reviewed |
-| Rendering | SkParagraph and HarfBuzz text, SMuFL Bravura, layout unchanged by pixel density, mostly vector PDF. PDF text extraction drops `fl` and `ff` ligatures; filtered layers are rasterized at 288 dpi. | not reviewed |
-| Input | Keyboard, wheel, pinch, pan, touch, pressure and tilt, predicted samples. **No IME composition**; no iPad software keyboard. | not reviewed |
-| Accessibility | Portable `AccessTree` (`src/access.rs`) mapped to UIA, AT-SPI, NSAccessibility, UIAccessibility and ARIA. Real screen-reader checks are pending; the Windows menus have UIA gaps. | not reviewed |
-| Safety | Core is `forbid(unsafe_code)`. Handwritten unsafe is confined to `edge/win-menu` and `skia/src/desktop_gl.rs`; UniFFI adds generated code. The workflows and `scripts/` contain no `cargo audit`, `cargo deny` or gitleaks step. | not reviewed |
-| Dependencies, licensing | 387 packages in `Cargo.lock` (all targets); Skia is pinned at 0.159.0. Font licences are included. There is no LICENSE file, and the README says "All rights reserved". | not reviewed |
-| Build, distribution | CI produces a Windows zip, Linux and macOS tar.gz, web zip and PDFs, with a manual TestFlight job. The macOS app and Windows exe are unsigned. | not reviewed |
-| Documentation | 3,989 lines directly under `docs/`, with candid known gaps. The README's status paragraph still describes M0 as "in acceptance" although M11 is done. | not reviewed |
-| Maintainability | Clear module split and warnings denied in Clippy, but `demo/src` is 33,539 lines, over four times the core. | not reviewed |
-| Release engineering | Version 0.1.0, `publish = false`; no git tags, GitHub releases or changelog. | not reviewed |
-| New targets | Backends implement `Painter`, `TextMeasure` and `Offscreen`, and a recorder supports headless tests. Reusable host glue would first have to come out of the demo. | not reviewed |
-| Adoption cost | High today: Skia binaries, no published crate, no licence grant, and embedding through demo-owned APIs. | not reviewed |
+| API design | Rust traits: `View` needs only `render`; `Painter` has 15 required methods, so each addition breaks every backend (`src/lib.rs`). | C ABI, version 1, with C, C++, Swift and TypeScript bindings. Underneath are packed `[u32; 8]` commands and numeric opcodes (`docs/API.md`). `Painter` is a concrete struct. |
+| Architecture | Portable core (7,311 lines, one direct dependency) with a separate Skia backend. But `ffi`, `web` and `gtk` depend on the **demo** crate. | Clean split: portable `crates/drawing` and one `bindings/abi` library. No demo code in the SDK. Hosts own the loop, input and presentation. |
+| Platforms, parity | Windows, Linux (winit, GTK 4), macOS, iPad, web. Parity tests: `demo/tests/parity.rs`, `web/parity/run.mjs`. | Windows, macOS, Linux, web, iOS and **Android** packages from one script. Mobile was checked in a simulator and an emulator. |
+| Correctness, CI | 269 Rust and 32 Swift tests, plus replay, regression, performance and accessibility suites. Results are visible. | 39 Rust tests, plus C++ and Python checks. Main build jobs run only in another repository, so they skip here; no runs are listed. |
+| Performance | Budgets fixed before measurement (`docs/M10-BUDGETS.md`, `docs/M11-BUDGETS.md`). Whole-view repaint. | Damage regions and retained textures. Its records say physical budgets are not agreed; a real Intel GPU trace averaged 48.95 ms on full-surface CPU pan repaints. |
+| GPU | Skia on OpenGL (Windows, Linux) and WebGL 2. Apple hosts are CPU-only. | wgpu on DX12, Metal and Vulkan, for composition and meshes. Text, paths and ordinary drawing remain on the CPU. |
+| Rendering, text | SkParagraph and HarfBuzz, multi-line, SMuFL. No hyphenation or Korean `keep-all`. | Rustybuzz with bidi and fallback. One paragraph, 4,096 characters, weight 400, wraps at spaces, no emoji sequences. |
+| PDF | Multi-page and mostly vector, with real text; `fl`/`ff` drop out of extraction. Filtered layers are 288 dpi images. | One US Letter page. Glyphs are outlines, so there is **no searchable text** (`crates/drawing/src/pdf.rs`). |
+| Input | Typed events: keys, wheel, pinch, pan, touch, pressure, tilt, prediction. **No IME.** | Host-owned. The SDK offers hit testing, focus, one captured pointer per tree and viewport maths. No IME or key events. |
+| Accessibility | `AccessTree` mapped to UIA, AT-SPI, NSAccessibility, UIAccessibility and ARIA. Screen-reader checks by hand are pending. | None found in the SDK. |
+| Safety | Core forbids unsafe. Handwritten unsafe is in two places: `edge/win-menu` and `skia/src/desktop_gl.rs`. | Core forbids unsafe. The ABI crate uses it in four Rust files, plus C (`device.c`). Inputs are bounded and bad batches roll back. |
+| Dependencies, licensing | 387 locked packages. **No licence file**; README says "All rights reserved". No audit step. | 185 locked packages, exact pins, bundled third-party notices. No project licence; its notice says private software. |
+| Build, distribution | CI builds apps, web zip and PDFs; TestFlight job. Apps for macOS and Windows are unsigned. Not usable as a package. | Per-platform SDK zips, XCFramework and AAR, with checksums, an identity file and a private npm package. |
+| Release engineering | 0.1.0, no tags, releases or changelog. | 29 `v0.1.0-dev.*` tags, version manifest, binding-compatibility check, promotion audit. The audit cannot block a direct push. |
+| Documentation | 3,989 lines in `docs/`, with candid gaps. README status is stale (M0). | A full API reference with units, ownership and errors. Status history is repeated across several files. |
+| Maintainability | Clear modules, but `demo/src` (33,539 lines) is over four times the core. | Small (7,055 Rust lines), but dense, with numeric opcodes and fixed limits (16 layers, 16 nodes, 8,192 commands). |
+| New targets | Implement `Painter`, `TextMeasure`, `Offscreen`. Host glue must first leave the demo. | Any language that calls C. A new GPU goes through wgpu. |
+| Adoption cost | **High:** Skia, no package, demo-owned embedding API. | **Lower to link**, higher to finish: each app builds its own input, accessibility and editing. Packages are private. |
 
-### Strengths
+### devswartz
 
-- **The portable boundary is real.** The core builds and tests with no window, GPU or Skia.
-- **Breadth is backed by evidence.** Each milestone has an acceptance file with run numbers, and misses are reported as failures.
-- **Native integration is deep**, covering menus, accessibility, focus, resource lifecycle and idle behaviour on each target.
+**Strengths**
+- Complete behaviour: input, accessibility, text, printing and native hosts, tested together.
+- The strongest evidence: about seven times the Rust tests, visible CI, and budgets that record misses as failures.
+- Typed, readable Rust API with little unsafe code.
 
-### Weaknesses
+**Weaknesses**
+- The reusable embedding layer is trapped in the demo (`demo/src/area.rs`). This is the main blocker to adoption.
+- Every host repaints the whole view, Apple has no GPU path, and real-GPU speed is unproven.
+- No IME, licence, package, release or dependency audit. No Android.
 
-- **The reusable layer is trapped in the demo.** An app cannot embed the area or use the Swift bindings without the demo's chart code. This is the main adoption blocker.
-- **Performance on real hardware is unproven.** Desktop budgets measure the CPU path and web GL runs on SwiftShader. The web GL median missed its 16 ms budget on some runner CPUs before the overdraw cuts (`docs/KNOWN-GAPS.md`).
-- **Text editing is incomplete:** no IME composition, hyphenation or Korean `keep-all` line breaking.
-- **Every host still repaints the whole view**, and Apple hosts have no GPU path.
-- **It is not packaged as a library:** no licence, releases, changelog or automated dependency audit.
+### scott1717
+
+**Strengths**
+- Already shaped as a product: a stable C ABI, four language bindings, six platform packages and checksums.
+- Damage tracking, retained layers and modern GPU presentation are designed in.
+- Small, bounded, and strict about who owns memory, scheduling and presentation.
+
+**Weaknesses**
+- No accessibility layer, and much narrower text and PDF support.
+- Few tests in the repository, and its CI evidence cannot be checked from here.
+- The opcode interface and fixed limits will be costly to grow. Most drawing is still on the CPU.
 
 ## B. Recommendation
 
-Not made. It needs both repositories.
+**Move forward with `devswartz/stavro-graphics`, and adopt scott1717's packaging and damage-tracking designs.**
+
+1. **Its gaps are cheaper to close.** It mainly needs extraction, packaging and faster repaint around behaviour that works. scott1717 would need accessibility, richer text, searchable multi-page PDF and a far larger test suite.
+2. **It is safer to change.** Its parity, replay, accessibility and performance checks can catch regressions during the refactor.
+3. **Its API suits long-term growth.** Typed traits are easier to extend and review than packed commands. A C ABI can be added on top.
+
+**What would change this:** if the immediate need is a small binary SDK for C, C++ or Android apps that already own their input and accessibility, scott1717 is ahead today. Confidence is high on features and tests, and moderate on performance, because neither project has agreed results on real GPUs.
+
+**Before reusing any scott1717 code,** get its owner's written permission; it carries no licence. The plan below needs only the ideas.
 
 ## C. Strengthening plan
 
-Not written, because it depends on B.
+### Guardrails for every phase
+
+- **Tests:** never fewer than 269 Rust and 32 Swift tests without a stated reason. `demo/tests/parity.rs`, `demo/tests/m0_ops.rs` and `web/parity/run.mjs` stay green.
+- **Suites:** `--regression-check`, `--integration-check`, `scripts/validate-pdf.py`, `scripts/validate-print.py`, `scripts/linux-a11y.py` and `scripts/windows-uia.ps1` stay green.
+- **Budgets:** no loosening of `docs/M10-BUDGETS.md` or `docs/M11-BUDGETS.md`. Frame median/p95/p99 in ms: desktop 25/50/100, web GL 16/50/100, web CPU 120/200/300, macOS app 33/66/120. Growth stays at or below 8 MB, with 0 idle frames.
+- **Boundaries:** the core keeps `forbid(unsafe_code)` and no OS or GPU types. New first-party unsafe needs approval.
+
+### Phases
+
+| Phase | Work | Done when |
+| --- | --- | --- |
+| **0. Foundations** | Choose a licence. Fix the README status. Add a changelog, a first tag, and dependency-audit and secret-scan steps. | A tagged release builds from CI and both scans run on each push. |
+| **1. Free the library** | Move `DrawingArea`, session and pointer routing from `demo` to a host-support crate that takes any `View`. Point `ffi`, `web` and `gtk` at it. | None of the three depends on `demo`, a second tiny app embeds the area, and guardrails show no change. |
+| **2. Package it** | Publish versioned crates, a Swift package and a web package, with checksums and an identity file. Add an API reference and compatibility check. Give new `Painter` methods defaults or capability queries. | A clean project on each target uses only the packages. An API break fails CI. |
+| **3. Repaint less** | Add dirty rectangles to `Reply`, then partial raster and present per host, with full repaint as fallback. | Partial and full frames match pixel for pixel in replay, a small edit repaints a small area, and budgets hold. |
+| **4. Real GPUs** | Add a Metal surface for Apple. Share the desktop GL context. Measure on named devices, including an Intel laptop and an iPad. | Published device results meet budgets, and CPU fallback and context-loss tests pass. |
+| **5. Finish text and access** | Add IME on every host, the iPad keyboard, PDF ligature text and Korean `keep-all`. Close the Windows accessibility gaps. | Composition replay tests pass, extracted PDF text matches the source, and screen-reader checks are recorded. |
+| **6. Widen reach** | Add a small C ABI over the typed API, then Android, if an app needs them. | A C sample and an Android sample pass the parity fixture. |
+
+**Order:** phases 0 and 1 come first, because everything else is easier once the library stands apart from the demo. Phases 3 and 5 can then run in parallel. Start phase 6 only for a named consumer.
