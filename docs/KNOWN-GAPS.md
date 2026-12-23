@@ -142,10 +142,16 @@ Logged, not fixed in M0.
   16 ms budget on an AMD EPYC 7763 (16.6 ms) and an Intel Xeon Platinum
   8573C (16.8 ms). Two overdraw cuts lowered it on each SKU measured again,
   for example the 8573C from 16.8 to 14.5 ms, the 7763 from 16.6 to 15.1 ms
-  and the Xeon 6975P-C from 12.6–12.9 to 10.9 ms. A slower SKU can still
-  miss. Such a miss stays a FAIL: the message names the CPU and core
-  count, and the summary prints it. The budget and the judged metric are
-  unchanged. See "Two flaky misses on 56b5e46" in
+  and the Xeon 6975P-C from 12.6–12.9 to 10.9 ms. The 8573C later
+  missed again (16.3 ms) and an Intel Xeon Platinum 8370C did too
+  (16.7 ms). A third cut, in the page turns, lowered the median from about
+  10.5 to 7.8 ms on the development machine: a turning sheet no longer has
+  the pages under it drawn, and the back of an upright fold is plain rects
+  instead of masked paths. `chart/tests/fill.rs` bounds the pixels a frame
+  fills, without a clock. The hosted SKUs are not measured again yet, and
+  a slower one can still miss. Such a miss stays a FAIL: the message names
+  the CPU and core count, and the summary prints it. The budget and the
+  judged metric are unchanged. See "Two flaky misses on 56b5e46" in
   [M10-ACCEPTANCE.md](M10-ACCEPTANCE.md).
 - **The M10 suite runs on a controlled clock (M10).** `--perf-check` feeds
   the view 60 Hz ticks and measures wall time around each frame and each

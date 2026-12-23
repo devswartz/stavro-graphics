@@ -527,23 +527,105 @@ impl View for PageView<'_> {
     }
 }
 
-/// Draw one ink stroke as [Ink] does (raw path).
+/// The whole pixels well inside `r` (page units, drawn under `t` at
+/// `device_scale`), in page units, or `None` if there are none. Four pixels
+/// more than the rounding are left out: a page image's last row and column
+/// are not opaque, and a squeezed page samples its mipmaps.
+fn inner_pixels(r: Rect, t: Transform, device_scale: f64) -> Option<Rect> {
+    let k = t.scale * device_scale;
+    let span = |at: f64, len: f64, offset: f64| {
+        let o = offset * device_scale;
+        let (a, b) = ((o + at * k).ceil() + 4., (o + (at + len) * k).floor() - 4.);
+        (b > a).then_some(((a - o) / k, (b - a) / k))
+    };
+    let (x, w) = span(r.0, r.2, t.offset.0)?;
+    let (y, h) = span(r.1, r.3, t.offset.1)?;
+    Some(Rect(x, y, w, h))
+}
+
+/// Run `draw`, whose content lies in `all`, clipped to the parts of `all`
+/// outside `hidden`, which something opaque covers later in the frame. A
+/// software GPU pays for every pixel filled, seen or not (M10).
+fn draw_outside(
+    p: &mut dyn Painter,
+    all: Rect,
+    hidden: Option<Rect>,
+    draw: &dyn Fn(&mut dyn Painter),
+) {
+    let Rect(x0, y0, w, h) = all;
+    let (x1, y1) = (x0 + w, y0 + h);
+    let cut = hidden.map(|Rect(x, y, w, h)| {
+        let (a, b) = (x.max(x0), (x + w).min(x1));
+        let (c, d) = (y.max(y0), (y + h).min(y1));
+        (a, b, c, d)
+    });
+    let Some((a, b, c, d)) = cut.filter(|(a, b, c, d)| a < b && c < d) else {
+        draw(p);
+        return;
+    };
+    for (l, t, r, b) in [
+        (x0, y0, a, y1),
+        (b, y0, x1, y1),
+        (a, y0, b, c),
+        (a, d, b, y1),
+    ] {
+        if l < r && t < b {
+            p.save();
+            p.clip(Rect(l, t, r - l, b - t));
+            draw(p);
+            p.restore();
+        }
+    }
+}
+
+/// `r` grown by `by` on every side.
+fn grown(r: Rect, by: f64) -> Rect {
+    Rect(r.0 - by, r.1 - by, r.2 + 2. * by, r.3 + 2. * by)
+}
+
 /// A curled page from its cached image `im`: the front mesh, the lifted
-/// back's soft shadow, paper and the back mesh. Returns the mesh draws.
-fn draw_sheet(p: &mut dyn Painter, im: &Image, c: &Curl, lift: f64) -> u64 {
-    let tex = im.size().0 / PAGE.0;
+/// back's soft shadow, paper and the back mesh. `inner` gives the whole
+/// pixels inside a rect ([inner_pixels]). Returns the mesh draws.
+fn draw_sheet(
+    p: &mut dyn Painter,
+    im: &Image,
+    sheet: &Sheet,
+    c: &Curl,
+    lift: f64,
+    inner: &dyn Fn(Rect) -> Option<Rect>,
+) -> u64 {
     let Sheet {
         front,
         back,
         back_outline,
-    } = curl::sheet(c, PAGE, tex);
+    } = sheet;
     let mut meshes = 0;
     if !front.is_empty() {
-        p.draw_mesh(im, &front, 1.);
+        p.draw_mesh(im, front, 1.);
         meshes += 1;
     }
     if back.is_empty() {
         return meshes;
+    }
+    // Along an upright fold (every key turn) the back is a rectangle. Its
+    // paper and shadow are then plain rects: as paths of many contours,
+    // Skia's GPU backend drew each frame's into a multisampled mask of its
+    // own and resolved it, the dearest part of a turn frame (M10). The
+    // stroke's inner half is under the paper, so a filled round rect shows
+    // the same rim, and neither shadow is drawn where the paper hides it.
+    if let Some(b) = back.bounds().filter(|_| upright(c)) {
+        if lift > 0. {
+            let a = 70. * lift;
+            let base = Rect(b.0, b.1 + 3. * lift, b.2, b.3);
+            let rim = Path::rounded_rect(grown(base, 5. * lift), 5. * lift);
+            draw_outside(p, grown(b, 10.), inner(b), &|p| {
+                p.fill(base, [0, 0, 0, (0.6 * a).round() as u8]);
+                p.fill_path(&rim, &[0, 0, 0, (0.3 * a).round() as u8].into());
+            });
+        }
+        p.fill(b, PAPER);
+        p.draw_mesh(im, back, BACK_SHOW);
+        return meshes + 1;
     }
     // The lifted back casts a soft shadow below it: the outline, offset
     // down, filled and then stroked wide at lower alpha for a soft rim.
@@ -556,17 +638,44 @@ fn draw_sheet(p: &mut dyn Painter, im: &Image, c: &Curl, lift: f64) -> u64 {
             offset: Point(0., 3. * lift),
             scale: 1.,
         });
-        p.fill_path(&back_outline, &[0, 0, 0, (0.6 * a).round() as u8].into());
+        p.fill_path(back_outline, &[0, 0, 0, (0.6 * a).round() as u8].into());
         p.stroke_path(
-            &back_outline,
+            back_outline,
             &Stroke::new(10. * lift).join(Join::Round),
             &[0, 0, 0, (0.3 * a).round() as u8].into(),
         );
         p.restore();
     }
-    p.fill_path(&back_outline, &PAPER.into());
-    p.draw_mesh(im, &back, BACK_SHOW);
+    p.fill_path(back_outline, &PAPER.into());
+    p.draw_mesh(im, back, BACK_SHOW);
     meshes + 1
+}
+
+/// The fold runs straight up the page: every piece of the sheet is a
+/// rectangle of the page's full height.
+fn upright(c: &Curl) -> bool {
+    c.normal.1 == 0.
+}
+
+/// The meshes of a page curled by `c`, for its cached image `im`.
+fn sheet_of(im: &Image, c: &Curl) -> Sheet {
+    curl::sheet(c, PAGE, im.size().0 / PAGE.0)
+}
+
+/// What an upright sheet covers, front and back together: they meet at the
+/// silhouette. `None` for a slanted fold, whose sheet is no rectangle.
+fn covered(sheet: &Sheet, c: &Curl) -> Option<Rect> {
+    if !upright(c) {
+        return None;
+    }
+    match (sheet.front.bounds(), sheet.back.bounds()) {
+        (Some(a), Some(b)) => {
+            let x = a.0.min(b.0);
+            let right = (a.0 + a.2).max(b.0 + b.2);
+            Some(Rect(x, a.1, right - x, a.3))
+        }
+        (a, b) => a.or(b),
+    }
 }
 
 /// The back of a page lying turned on the left: paper with the page's
@@ -579,6 +688,7 @@ fn draw_back(p: &mut dyn Painter, im: &Image) {
     p.restore();
 }
 
+/// Draw one ink stroke as [Ink] does (raw path).
 fn draw_stroke(p: &mut dyn Painter, s: &InkStroke) {
     let path = s.path(false);
     let uniform = s.kind == crate::ink::StrokeKind::Highlighter
@@ -1159,10 +1269,13 @@ impl DocView {
         for to in [
             Point(PAGE.0 * 0.3, PAGE.1 * 0.55),
             Point(-PAGE.0 * 0.4, PAGE.1 * 0.5),
+            // An upright fold, as the keys turn a page.
+            Point(-PAGE.0 * 0.4, grab.1),
         ] {
             if let Some(c) = curl_for(grab, to) {
                 self.draw_cast_shadow(p, &c, 0.5);
-                draw_sheet(p, im, &c, 0.5);
+                let inner = |r| self.inner_pixels(r);
+                draw_sheet(p, im, &sheet_of(im, &c), &c, 0.5, &inner);
             }
         }
         p.restore();
@@ -1641,13 +1754,16 @@ impl DocView {
             .filter(|c| c.version == self.versions[i] && (c.scale == want || !settled))
     }
 
-    /// One page at page origin, from its cache or directly.
-    fn draw_page(&self, p: &mut dyn Painter, i: usize) {
+    /// One page at page origin, from its cache (only outside `hidden`) or
+    /// directly.
+    fn draw_page(&self, p: &mut dyn Painter, i: usize, hidden: Option<Rect>) {
         let r = Rect(0., 0., PAGE.0, PAGE.1);
         let live = self.inking.is_some_and(|(_, k)| k == i);
         match self.cached(i) {
             Some(c) => {
-                p.draw_image(&c.image, c.image.bounds(), r, 1.);
+                draw_outside(p, grown(r, 8.), hidden, &|p| {
+                    p.draw_image(&c.image, c.image.bounds(), r, 1.);
+                });
                 if c.scale != self.wanted_scale(self.device_scale) {
                     self.stale_draws.set(self.stale_draws.get() + 1);
                 } else {
@@ -1688,7 +1804,7 @@ impl DocView {
                 offset: Point(0., y),
                 scale: 1.,
             });
-            self.draw_page(p, i);
+            self.draw_page(p, i, None);
             p.restore();
             painted += 1;
         }
@@ -1736,26 +1852,36 @@ impl DocView {
         if right.is_none() {
             p.fill(Rect(0., 0., PAGE.0, PAGE.1), SPREAD_BG);
         }
+        // The curled sheet, and the whole pixels it covers: the pages under
+        // it are not drawn there.
+        let curled = self.turn.as_ref().and_then(|t| {
+            let c = t.curl()?;
+            let sheet = self.cached(t.page).map(|i| sheet_of(&i.image, &c));
+            Some((c, t.lift(), sheet))
+        });
+        let hidden = curled
+            .as_ref()
+            .and_then(|(c, _, sheet)| covered(sheet.as_ref()?, c))
+            .and_then(|r| self.inner_pixels(r));
         let mut painted = 0;
         let mut list = self.painted.borrow_mut();
         list.clear();
         if let Some(l) = left {
-            self.draw_turned(p, l);
+            self.draw_turned(p, l, hidden);
             list.push(l);
             painted += 1;
         }
         if let Some(r) = right {
-            self.draw_page(p, r);
+            self.draw_page(p, r, hidden);
             list.push(r);
             painted += 1;
         }
         if let Some(t) = &self.turn {
-            if let Some(curl) = t.curl() {
-                let lift = t.lift();
-                self.draw_cast_shadow(p, &curl, lift);
-                self.draw_curled(p, t.page, &curl, lift);
+            if let Some((curl, lift, sheet)) = &curled {
+                self.draw_cast_shadow(p, curl, *lift);
+                self.draw_curled(p, t.page, curl, *lift, sheet.as_ref());
             } else {
-                self.draw_page(p, t.page);
+                self.draw_page(p, t.page, None);
             }
             list.push(t.page);
             painted += 1;
@@ -1766,20 +1892,33 @@ impl DocView {
         self.count_painted(painted);
     }
 
-    fn draw_turned(&self, p: &mut dyn Painter, page: usize) {
+    fn inner_pixels(&self, r: Rect) -> Option<Rect> {
+        inner_pixels(r, self.spread_transform(), self.device_scale)
+    }
+
+    fn draw_turned(&self, p: &mut dyn Painter, page: usize, hidden: Option<Rect>) {
         // A page lying turned shows its back: paper with the page showing
         // through, mirrored. One image draw, not a page-sized mesh.
         if let Some(cached) = self.cached(page) {
-            draw_back(p, &cached.image);
+            let all = grown(Rect(-PAGE.0, 0., PAGE.0, PAGE.1), 8.);
+            draw_outside(p, all, hidden, &|p| draw_back(p, &cached.image));
             self.cached_draws.set(self.cached_draws.get() + 1);
             return;
         }
         let c = Curl::solve(Point(PAGE.0, 0.), Point(-PAGE.0, 0.), 0.).expect("a fold");
-        self.draw_curled(p, page, &c, 0.);
+        self.draw_curled(p, page, &c, 0., None);
     }
 
-    fn draw_curled(&self, p: &mut dyn Painter, page: usize, c: &Curl, lift: f64) {
-        let Some(cached) = self.cached(page) else {
+    /// `sheet` is the page's meshes, `None` when it has no cached image.
+    fn draw_curled(
+        &self,
+        p: &mut dyn Painter,
+        page: usize,
+        c: &Curl,
+        lift: f64,
+        sheet: Option<&Sheet>,
+    ) {
+        let Some((cached, sheet)) = self.cached(page).zip(sheet) else {
             // No cache: drawn flat on the nearer side, visibly without a curl.
             let turned = c.s(Point(PAGE.0 / 2., PAGE.1 / 2.)) > 0.;
             p.save();
@@ -1796,7 +1935,8 @@ impl DocView {
             self.direct_draws.set(self.direct_draws.get() + 1);
             return;
         };
-        let meshes = draw_sheet(p, &cached.image, c, lift);
+        let inner = |r| self.inner_pixels(r);
+        let meshes = draw_sheet(p, &cached.image, sheet, c, lift, &inner);
         self.mesh_draws.set(self.mesh_draws.get() + meshes);
     }
 
