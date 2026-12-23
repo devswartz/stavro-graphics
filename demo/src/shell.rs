@@ -782,6 +782,7 @@ impl App {
         let Pane {
             target,
             area,
+            #[cfg(any(windows, target_os = "linux"))]
             strip,
             ..
         } = pane;
