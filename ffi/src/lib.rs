@@ -36,12 +36,12 @@
 #![deny(unsafe_code)]
 
 use stavro_graphics::{self as graphics, dispatch, Event, Point, PointerId};
-use stavro_graphics_demo::area::{AreaLayout, DrawingArea};
-use stavro_graphics_demo::chart::{self as chart, IPAD_PORTRAIT, MAC_WINDOW};
-use stavro_graphics_demo::export;
-use stavro_graphics_demo::ink::{self, Control};
-use stavro_graphics_demo::pointers::PointerRouter;
-use stavro_graphics_demo::replay;
+use stavro_graphics_chart::area::{AreaLayout, ChartArea};
+use stavro_graphics_chart::chart::{self as chart, IPAD_PORTRAIT, MAC_WINDOW};
+use stavro_graphics_chart::export;
+use stavro_graphics_chart::ink::{self, Control};
+use stavro_graphics_chart::replay;
+use stavro_graphics_host::PointerRouter;
 use stavro_graphics_skia::{fonts::bundled, FontBook, OffscreenPool, RasterSurface};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -424,15 +424,15 @@ fn region((x, y, width, height): (f64, f64, f64, f64)) -> Bounds {
 
 /// The state the worker thread owns. Everything Skia lives here.
 ///
-/// M11: the chart is the core's [DrawingArea] (the same control the GTK,
+/// M11: the chart is the shared [ChartArea] (the same control the GTK,
 /// Win32 and web hosts embed): input, keys, commands, focus, control state
 /// and the accessibility tree all go through it. The engine keeps its own
 /// window raster surface and offscreen pool (its frames are the M0 pixels on
 /// [BACKGROUND], and `offscreen_summary` reports that pool), and paints
-/// with the area's two-step [DrawingArea::refresh_caches] / [DrawingArea::render].
+/// with the area's two-step `refresh_caches` / `render`.
 struct Inner {
     book: FontBook,
-    area: DrawingArea,
+    area: ChartArea,
     view: (f64, f64),
     scale: f64,
     surface: Option<RasterSurface>,
@@ -495,7 +495,7 @@ impl Inner {
         })?;
         // M8: the area's text card measures with the same shaping it
         // renders with (the area sets that up from the book).
-        let area = DrawingArea::with_layout((width, height), scale, book.clone(), layout(page)?)
+        let area = ChartArea::with_layout((width, height), scale, book.clone(), layout(page)?)
             .map_err(|e| EngineError::Layout {
                 message: e.to_string(),
             })?;
@@ -1072,7 +1072,7 @@ impl ChartEngine {
     /// depth, caret and selection boxes in view points, and probe points
     /// (a click target and a drag across the right-to-left block).
     pub fn text_summary(&self) -> String {
-        self.call(|i| stavro_graphics_demo::text_check::summary(i.chart()).to_string())
+        self.call(|i| stavro_graphics_chart::text_check::summary(i.chart()).to_string())
             .unwrap_or_default()
     }
 
@@ -1176,7 +1176,7 @@ pub fn motion_check() -> Result<String, EngineError> {
     let book = bundled::book().map_err(|e| EngineError::Fonts {
         message: e.to_string(),
     })?;
-    stavro_graphics_demo::motion_check::run(&book)
+    stavro_graphics_chart::motion_check::run(&book)
         .map(|v| v.to_string())
         .map_err(|message| EngineError::Layout { message })
 }
@@ -1191,7 +1191,7 @@ pub fn viewport_check() -> Result<String, EngineError> {
     let book = bundled::book().map_err(|e| EngineError::Fonts {
         message: e.to_string(),
     })?;
-    stavro_graphics_demo::viewport_check::run(&book)
+    stavro_graphics_chart::viewport_check::run(&book)
         .map(|v| v.to_string())
         .map_err(|message| EngineError::Layout { message })
 }
@@ -1206,7 +1206,7 @@ pub fn paths_check() -> Result<String, EngineError> {
     let book = bundled::book().map_err(|e| EngineError::Fonts {
         message: e.to_string(),
     })?;
-    stavro_graphics_demo::paths_check::run(&book)
+    stavro_graphics_chart::paths_check::run(&book)
         .map(|v| v.to_string())
         .map_err(|message| EngineError::Layout { message })
 }
@@ -1222,7 +1222,7 @@ pub fn images_check() -> Result<String, EngineError> {
     let book = bundled::book().map_err(|e| EngineError::Fonts {
         message: e.to_string(),
     })?;
-    stavro_graphics_demo::images_check::run(&book)
+    stavro_graphics_chart::images_check::run(&book)
         .map(|v| v.to_string())
         .map_err(|message| EngineError::Layout { message })
 }
@@ -1239,7 +1239,7 @@ pub fn nested_check() -> Result<String, EngineError> {
     let book = bundled::book().map_err(|e| EngineError::Fonts {
         message: e.to_string(),
     })?;
-    stavro_graphics_demo::nested_check::run(&book)
+    stavro_graphics_chart::nested_check::run(&book)
         .map(|v| v.to_string())
         .map_err(|message| EngineError::Layout { message })
 }
@@ -1256,7 +1256,7 @@ pub fn curl_check() -> Result<String, EngineError> {
     let book = bundled::book().map_err(|e| EngineError::Fonts {
         message: e.to_string(),
     })?;
-    stavro_graphics_demo::curl_check::run(&book)
+    stavro_graphics_chart::curl_check::run(&book)
         .map(|v| v.to_string())
         .map_err(|message| EngineError::Layout { message })
 }
@@ -1274,7 +1274,7 @@ pub fn text_check() -> Result<String, EngineError> {
     let book = bundled::book().map_err(|e| EngineError::Fonts {
         message: e.to_string(),
     })?;
-    stavro_graphics_demo::text_check::run(&book)
+    stavro_graphics_chart::text_check::run(&book)
         .map(|v| v.to_string())
         .map_err(|message| EngineError::Layout { message })
 }
@@ -1286,12 +1286,12 @@ pub fn text_geometry() -> Result<String, EngineError> {
     let book = bundled::book().map_err(|e| EngineError::Fonts {
         message: e.to_string(),
     })?;
-    stavro_graphics_demo::text_check::geometry_text(&book)
+    stavro_graphics_chart::text_check::geometry_text(&book)
         .map_err(|message| EngineError::Layout { message })
 }
 
-fn paper(name: &str) -> Result<stavro_graphics_demo::page::Paper, EngineError> {
-    stavro_graphics_demo::page::Paper::parse(name).ok_or_else(|| EngineError::Export {
+fn paper(name: &str) -> Result<stavro_graphics_chart::page::Paper, EngineError> {
+    stavro_graphics_chart::page::Paper::parse(name).ok_or_else(|| EngineError::Export {
         message: format!("unknown paper {name:?} (letter or a4)"),
     })
 }
@@ -1312,7 +1312,7 @@ fn fonts() -> Result<stavro_graphics_skia::FontBook, EngineError> {
 /// report; it carries `"pass": true` when every check held.
 #[uniffi::export]
 pub fn print_check(dir: Option<String>) -> Result<String, EngineError> {
-    use stavro_graphics_demo::{export::write_file, print_check};
+    use stavro_graphics_chart::{export::write_file, print_check};
     let book = fonts()?;
     let fail = |message: String| EngineError::Export { message };
     let ex = print_check::exports(&book).map_err(fail)?;
@@ -1342,7 +1342,7 @@ pub fn print_check(dir: Option<String>) -> Result<String, EngineError> {
 /// geometry to compare). Hosts hand these bytes to their print system.
 #[uniffi::export]
 pub fn print_pdf(paper_name: String, overlay: bool) -> Result<Vec<u8>, EngineError> {
-    use stavro_graphics_demo::print_check;
+    use stavro_graphics_chart::print_check;
     let book = fonts()?;
     let fail = |message: String| EngineError::Export { message };
     let page = print_check::page(paper(&paper_name)?, &book).map_err(fail)?;
@@ -1358,7 +1358,7 @@ pub fn print_pdf(paper_name: String, overlay: bool) -> Result<Vec<u8>, EngineErr
 /// `pHYs` chunk so it opens at actual size.
 #[uniffi::export]
 pub fn print_png(paper_name: String, dpi: f64) -> Result<Vec<u8>, EngineError> {
-    use stavro_graphics_demo::print_check;
+    use stavro_graphics_chart::print_check;
     let book = fonts()?;
     let fail = |message: String| EngineError::Export { message };
     let page = print_check::page(paper(&paper_name)?, &book).map_err(fail)?;
@@ -1398,7 +1398,7 @@ pub fn perf_check(
     device_scale: f64,
     presenter: Box<dyn PerfPresenter>,
 ) -> Result<String, EngineError> {
-    use stavro_graphics_demo::perf_check::{self, CpuHost, Target};
+    use stavro_graphics_chart::perf_check::{self, CpuHost, Target};
     let book = fonts()?;
     let skip = perf_check::skip_present();
     let budgeted = perf_check::present_override().is_none();

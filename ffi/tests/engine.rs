@@ -29,7 +29,7 @@ fn state(e: &ChartEngine) -> EngineState {
 /// Centre of `word`'s first rect in view points at the initial transform
 /// (100%, page origin at (24, 24)), from the same layout the engine uses.
 fn word_point(e: &ChartEngine, word: &str) -> (f64, f64) {
-    use stavro_graphics_demo::chart::{ChartConfig, FixtureChart};
+    use stavro_graphics_chart::chart::{ChartConfig, FixtureChart};
     use stavro_graphics_skia::fonts::bundled;
     let s = state(e);
     let book = bundled::book().unwrap();

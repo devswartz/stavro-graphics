@@ -1,6 +1,6 @@
 //! M11: what a native application shell needs from an embedded chart area:
 //! the command catalog its menus, toolbars and key commands are built from
-//! ([stavro_graphics_demo::commands::CATALOG], ids exactly), the control
+//! ([stavro_graphics_chart::commands::CATALOG], ids exactly), the control
 //! state they show, keyboard focus and key routing, the accessibility tree
 //! ([stavro_graphics::access]) and process-wide live counts that prove a
 //! closed view released everything.
@@ -12,8 +12,8 @@
 use crate::{bounds, time, ChartEngine, EngineError, InkTool, Inner, Reply};
 use stavro_graphics::access as core_access;
 use stavro_graphics::Modifiers;
-use stavro_graphics_demo::area;
-use stavro_graphics_demo::commands::{self as cmds, Command, CATALOG};
+use stavro_graphics_chart::commands::{self as cmds, Command, CATALOG};
+use stavro_graphics_host::area;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
@@ -363,7 +363,7 @@ impl AccessTree {
 
 // ------------------------------------------------- the engine as an area
 //
-// The engine wraps a `stavro_graphics_demo::area::DrawingArea`: commands,
+// The engine wraps a `stavro_graphics_chart::area::ChartArea`: commands,
 // key routing, focus, control state and the tree are the area's own.
 
 impl Inner {
@@ -535,7 +535,7 @@ fn engine_ops(e: &ChartEngine) -> Result<Vec<String>, EngineError> {
 /// with the chart's own key, drawn on a recording surface.
 fn chart_ops(e: &ChartEngine, zoom125: bool, t: f64) -> Result<Vec<String>, EngineError> {
     use stavro_graphics::recording;
-    use stavro_graphics_demo::chart::{ChartConfig, FixtureChart};
+    use stavro_graphics_chart::chart::{ChartConfig, FixtureChart};
     e.call(move |i| {
         let fail = |message: String| EngineError::Render { message };
         let layout = i.area.layout();
@@ -783,7 +783,7 @@ pub fn integration_check() -> Result<String, EngineError> {
 /// and judge them with [memory_growth_check].
 #[uniffi::export]
 pub fn memory_sample() -> String {
-    use stavro_graphics_demo::perf_check;
+    use stavro_graphics_chart::perf_check;
     let vm = perf_check::vm_summary();
     let v = serde_json::json!({
         "process_mb": memory_stats::memory_stats().map(|m| m.physical_mem as f64 / 1_048_576.),
@@ -799,7 +799,7 @@ pub fn memory_sample() -> String {
 /// elsewhere resident memory. JSON with `"pass"`.
 #[uniffi::export]
 pub fn memory_growth_check(samples: Vec<String>) -> String {
-    use stavro_graphics_demo::perf_check::{self, CORE_ANIMATION_FLAT_MB, GROWTH_MB};
+    use stavro_graphics_chart::perf_check::{self, CORE_ANIMATION_FLAT_MB, GROWTH_MB};
     let plateau: Vec<serde_json::Value> = samples
         .iter()
         .map(|s| serde_json::from_str(s).unwrap_or(serde_json::Value::Null))
