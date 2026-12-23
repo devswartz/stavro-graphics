@@ -81,7 +81,9 @@ impl<'w> PdfPage<'_, 'w> {
     /// Borrow a painter. One logical unit is one point.
     pub fn painter<'a>(&'a mut self, fonts: &'a FontBook) -> SkiaPainter<'a> {
         let canvas = self.page.as_mut().expect("page is open").canvas();
-        SkiaPainter::new(canvas, fonts, &mut self.owner.errors, 1.).with_filter_masks()
+        SkiaPainter::new(canvas, fonts, &mut self.owner.errors, 1.)
+            .with_filter_masks()
+            .with_source_text()
     }
 }
 

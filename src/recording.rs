@@ -8,8 +8,8 @@ use crate::image::{pixel_size, Image, Layer, OffscreenError};
 use crate::Caret;
 use crate::{validate_spans, Cluster, Direction, Paragraph, ParagraphLine, TextSpan};
 use crate::{
-    Affine, FontId, Glyph, LaidOutLine, Mesh, Paint, Painter, Path, Point, Rect, Rgba, ShapedGlyph,
-    ShapedRun, Stroke, TextError, TextLayout, TextMeasure, TextStyle, Transform,
+    Affine, FontId, Glyph, GlyphText, LaidOutLine, Mesh, Paint, Painter, Path, Point, Rect, Rgba,
+    ShapedGlyph, ShapedRun, Stroke, TextError, TextLayout, TextMeasure, TextStyle, Transform,
 };
 
 /// One recorded painter call.
@@ -299,6 +299,8 @@ impl TextMeasure for MonospaceMeasure {
             });
         }
         let width = self.advance * glyphs.len() as f64;
+        let clusters: Vec<usize> = glyphs.iter().map(|g| g.cluster).collect();
+        let source = GlyphText::of(text, &glyphs, &clusters);
         let (ascent, descent) = (style.size * 0.8, style.size * 0.2);
         Ok(TextLayout {
             width,
@@ -313,6 +315,7 @@ impl TextMeasure for MonospaceMeasure {
                     font,
                     size: style.size,
                     glyphs,
+                    source,
                 }],
             }],
         })
@@ -373,11 +376,19 @@ impl TextMeasure for MonospaceMeasure {
             };
             let runs = &mut lines[li].runs;
             match runs.last_mut() {
-                Some(r) if r.font == font && r.size == span.style.size => r.glyphs.push(glyph),
+                Some(r) if r.font == font && r.size == span.style.size => {
+                    r.glyphs.push(glyph);
+                    r.source.push(ch.encode_utf8(&mut [0; 4]));
+                }
                 _ => runs.push(ShapedRun {
                     font,
                     size: span.style.size,
                     glyphs: vec![glyph],
+                    source: {
+                        let mut t = GlyphText::default();
+                        t.push(ch.encode_utf8(&mut [0; 4]));
+                        t
+                    },
                 }),
             }
             x += w;

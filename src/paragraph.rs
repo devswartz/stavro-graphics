@@ -46,7 +46,9 @@
 //! whichever of them the caret belongs to. So a caret maps to screen and
 //! back to the same screen position exactly.
 
-use crate::{FontId, Glyph, Painter, Point, Rect, Rgba, ShapedRun, TextError, TextStyle};
+use crate::{
+    Glyph, GlyphText, Painter, PlacedRun, Point, Rect, Rgba, ShapedRun, TextError, TextStyle,
+};
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -777,23 +779,34 @@ impl Paragraph {
     /// Glyph runs placed at `origin` (the paragraph's top-left), merged
     /// while face, size and colour stay the same, so a painter sees one
     /// call per change of style.
-    pub fn placed(&self, origin: Point) -> Vec<(FontId, f64, Rgba, Vec<Glyph>)> {
-        let mut out: Vec<(FontId, f64, Rgba, Vec<Glyph>)> = Vec::new();
+    pub fn placed(&self, origin: Point) -> Vec<(PlacedRun, Rgba)> {
+        let mut out: Vec<(PlacedRun, Rgba)> = Vec::new();
         for l in &self.lines {
             for run in &l.runs {
-                for g in &run.glyphs {
+                for (i, g) in run.glyphs.iter().enumerate() {
                     let color = self.color_at(g.cluster);
                     let glyph = Glyph {
                         id: g.id,
                         baseline: Point(origin.0 + g.x, origin.1 + l.baseline + g.y),
                     };
-                    match out.last_mut() {
-                        Some(last)
-                            if last.0 == run.font && last.1 == run.size && last.2 == color =>
-                        {
-                            last.3.push(glyph)
-                        }
-                        _ => out.push((run.font, run.size, color, vec![glyph])),
+                    let same = |(r, c): &(PlacedRun, Rgba)| {
+                        r.font == run.font && r.size == run.size && *c == color
+                    };
+                    if !out.last().is_some_and(same) {
+                        let (font, size) = (run.font, run.size);
+                        out.push((
+                            PlacedRun {
+                                font,
+                                size,
+                                glyphs: Vec::new(),
+                                source: GlyphText::default(),
+                            },
+                            color,
+                        ));
+                    }
+                    if let Some((last, _)) = out.last_mut() {
+                        last.glyphs.push(glyph);
+                        last.source.push(run.source.cluster(i));
                     }
                 }
             }
@@ -803,8 +816,8 @@ impl Paragraph {
 
     /// Draw the glyphs with their span colours, top-left at `origin`.
     pub fn draw(&self, painter: &mut dyn Painter, origin: Point) {
-        for (font, size, color, glyphs) in self.placed(origin) {
-            painter.glyphs(font, size, &glyphs, color);
+        for (run, color) in self.placed(origin) {
+            run.draw(painter, color);
         }
     }
 
@@ -830,6 +843,7 @@ impl Paragraph {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::FontId;
 
     const W: f64 = 10.;
 

@@ -50,7 +50,8 @@ pub use paragraph::{
     ParagraphLine, TextSpan,
 };
 pub use text::{
-    LaidOutLine, PlacedRun, ShapedGlyph, ShapedRun, TextError, TextLayout, TextMeasure, TextStyle,
+    GlyphText, LaidOutLine, PlacedRun, ShapedGlyph, ShapedRun, TextError, TextLayout, TextMeasure,
+    TextStyle,
 };
 pub use text_input::{TextEdit, TextTarget};
 
@@ -137,6 +138,18 @@ pub trait Painter {
     /// A backend reports an unknown font or an invalid glyph through its
     /// Surface rather than substituting another face.
     fn glyphs(&mut self, font: FontId, size: f64, glyphs: &[Glyph], color: Rgba);
+    /// [Painter::glyphs] with the text they spell. Only a Surface that keeps
+    /// text (PDF) uses it; elsewhere this is `glyphs`.
+    fn glyphs_with_text(
+        &mut self,
+        font: FontId,
+        size: f64,
+        glyphs: &[Glyph],
+        _text: &GlyphText,
+        color: Rgba,
+    ) {
+        self.glyphs(font, size, glyphs, color);
+    }
     /// A stroked polyline with round caps and round joins, drawn as one
     /// shape: a translucent color covers each pixel once. A single point
     /// draws a round dot of diameter `width`. An empty slice draws nothing.

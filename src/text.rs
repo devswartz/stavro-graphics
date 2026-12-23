@@ -107,6 +107,8 @@ pub struct ShapedRun {
     pub font: FontId,
     pub size: f64,
     pub glyphs: Vec<ShapedGlyph>,
+    /// What the glyphs spell; empty when the backend does not say.
+    pub source: GlyphText,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -119,17 +121,103 @@ pub struct ShapedGlyph {
     pub cluster: usize,
 }
 
+/// The source text of a glyph run, cluster by cluster in glyph (visual)
+/// order. A ligature is one glyph for several characters and a mark may be
+/// several glyphs for one, so glyph IDs alone do not say what a run spells;
+/// a PDF needs this for search, copy and screen readers. Because the order is
+/// the glyphs', the text of a right-to-left run is not in reading order:
+/// only each cluster's own text is.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GlyphText {
+    text: String,
+    /// Per glyph: where its cluster's text starts in `text`.
+    starts: Vec<u32>,
+}
+
+impl GlyphText {
+    /// The text of `glyphs`, a run shaped from `source`. `clusters` are the
+    /// byte offsets of every cluster of the whole layout, sorted: a cluster
+    /// ends where the next one starts, less any line break or trailing space
+    /// that made no glyph.
+    pub fn of(source: &str, glyphs: &[ShapedGlyph], clusters: &[usize]) -> Self {
+        let mut out = Self::default();
+        let mut last = None;
+        for g in glyphs {
+            let next = clusters.partition_point(|c| *c <= g.cluster);
+            let end = clusters.get(next).copied().unwrap_or(source.len());
+            let text = source.get(g.cluster..end).unwrap_or_default();
+            let first = text.chars().next().map_or(0, char::len_utf8);
+            let kept = first + text[first..].trim_end().len();
+            // Later glyphs of one cluster add no text.
+            out.push(if last == Some(g.cluster) {
+                ""
+            } else {
+                &text[..kept]
+            });
+            last = Some(g.cluster);
+        }
+        out
+    }
+
+    /// Add one glyph: its cluster's text, or "" when it belongs to the
+    /// cluster of the glyph before it.
+    pub fn push(&mut self, cluster: &str) {
+        let start = match self.starts.last() {
+            Some(s) if cluster.is_empty() => *s,
+            _ => self.text.len() as u32,
+        };
+        self.starts.push(start);
+        self.text.push_str(cluster);
+    }
+
+    /// The text glyph `i` adds, as given to [GlyphText::push].
+    pub fn cluster(&self, i: usize) -> &str {
+        let Some(start) = self.starts.get(i) else {
+            return "";
+        };
+        if i > 0 && self.starts[i - 1] == *start {
+            return "";
+        }
+        let end = self.starts[i..].iter().find(|s| *s > start);
+        &self.text[*start as usize..end.map_or(self.text.len(), |e| *e as usize)]
+    }
+
+    /// Every cluster's text in glyph order.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Per glyph, the byte offset in [GlyphText::text] of its cluster.
+    pub fn starts(&self) -> &[u32] {
+        &self.starts
+    }
+
+    /// Append the text of `more` glyphs to that of `have` glyphs. If either
+    /// side does not cover its glyphs, the result says nothing.
+    fn append(&mut self, have: usize, other: &GlyphText, more: usize) {
+        if self.starts.len() != have || other.starts.len() != more {
+            *self = Self::default();
+            return;
+        }
+        let base = self.text.len() as u32;
+        self.starts.extend(other.starts.iter().map(|s| s + base));
+        self.text.push_str(&other.text);
+    }
+}
+
 /// A run placed at absolute logical coordinates, ready for [Painter::glyphs].
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlacedRun {
     pub font: FontId,
     pub size: f64,
     pub glyphs: Vec<Glyph>,
+    /// What the glyphs spell; empty when unknown.
+    pub source: GlyphText,
 }
 
 impl PlacedRun {
     pub fn draw(&self, painter: &mut dyn Painter, color: Rgba) {
-        painter.glyphs(self.font, self.size, &self.glyphs, color);
+        painter.glyphs_with_text(self.font, self.size, &self.glyphs, &self.source, color);
     }
 }
 
@@ -192,12 +280,15 @@ impl LaidOutLine {
             });
             match out.last_mut() {
                 Some(last) if last.font == run.font && last.size == run.size => {
+                    last.source
+                        .append(last.glyphs.len(), &run.source, run.glyphs.len());
                     last.glyphs.extend(glyphs)
                 }
                 _ => out.push(PlacedRun {
                     font: run.font,
                     size: run.size,
                     glyphs: glyphs.collect(),
+                    source: run.source.clone(),
                 }),
             }
         }
@@ -231,11 +322,13 @@ mod tests {
                     font: FontId(1),
                     size: 10.,
                     glyphs: vec![g(5, 0., 0), g(6, 7.5, 1)],
+                    source: GlyphText::default(),
                 },
                 ShapedRun {
                     font: FontId(2),
                     size: 10.,
                     glyphs: vec![g(9, 15., 3)],
+                    source: GlyphText::default(),
                 },
             ],
         }
@@ -274,6 +367,7 @@ mod tests {
             font: FontId(2),
             size: 10.,
             glyphs: vec![],
+            source: GlyphText::default(),
         }];
         LaidOutLine {
             runs: vec![line().runs[1].clone()],
@@ -282,6 +376,24 @@ mod tests {
         .place_into(Point(0., 0.), &mut same);
         assert_eq!(same.len(), 1, "same face and size extends the previous run");
         assert_eq!(same[0].glyphs.len(), 1);
+    }
+
+    #[test]
+    fn a_glyph_text_follows_ligatures_marks_and_dropped_breaks() {
+        // "office \nñ": a ligature at 1, a space and break without glyphs,
+        // and a letter whose mark is a second glyph.
+        let text = "office \nn\u{303}";
+        let glyphs = [g(1, 0., 0), g(2, 1., 1), g(3, 2., 4), g(4, 3., 5)];
+        let n = [g(5, 0., 8), g(6, 0., 8)];
+        let all = [0, 1, 4, 5, 8];
+        let mut t = GlyphText::of(text, &glyphs, &all);
+        assert_eq!(t.text(), "office");
+        assert_eq!(t.cluster(1), "ffi");
+        t.append(4, &GlyphText::of(text, &n, &all), 2);
+        assert_eq!(t.starts(), [0, 1, 4, 5, 6, 6]);
+        assert_eq!((t.cluster(4), t.cluster(5)), ("n\u{303}", ""));
+        t.append(5, &GlyphText::default(), 0);
+        assert_eq!(t, GlyphText::default(), "a length mismatch says nothing");
     }
 
     #[test]

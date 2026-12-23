@@ -1193,8 +1193,9 @@ fn zoom(fonts: &FontBook) -> Result<Value, String> {
         }
         let mut glyphs = 0;
         for b in &card(&c)?.blocks {
-            for (font, _, _, gs) in b.para.placed(b.origin) {
-                for Glyph { id, baseline } in gs {
+            for (run, _) in b.para.placed(b.origin) {
+                let font = run.font;
+                for Glyph { id, baseline } in run.glyphs {
                     let want = m.apply(baseline);
                     ensure!(
                         drawn

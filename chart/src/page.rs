@@ -212,9 +212,7 @@ fn place_line(para: &Paragraph, x: f64, baseline: f64, out: &mut Vec<(PlacedRun,
     let Some(l) = para.lines.first() else {
         return 0.;
     };
-    for (font, size, color, glyphs) in para.placed(Point(x - l.left, baseline - l.baseline)) {
-        out.push((PlacedRun { font, size, glyphs }, color));
-    }
+    out.extend(para.placed(Point(x - l.left, baseline - l.baseline)));
     l.width
 }
 
@@ -277,9 +275,7 @@ fn chorded(
         l.baseline += d;
     }
     para.height += para.lines.len() as f64 * lane;
-    for (font, size, color, glyphs) in para.placed(origin) {
-        out.push((PlacedRun { font, size, glyphs }, color));
-    }
+    out.extend(para.placed(origin));
     for l in &para.lines {
         lines.push(TextLine {
             left: origin.0 + l.left,

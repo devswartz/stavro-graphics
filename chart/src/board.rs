@@ -169,6 +169,7 @@ fn notes(staff: &Staff, music: &[PlacedRun]) -> Vec<Note> {
                         id: g.id,
                         baseline: Point(g.baseline.0 - o.0, g.baseline.1 - o.1),
                     }],
+                    source: Default::default(),
                 },
                 stem: Rect(
                     note.stem.0 - o.0,

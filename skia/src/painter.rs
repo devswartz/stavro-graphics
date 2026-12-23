@@ -13,8 +13,8 @@ use skia_safe::{
 };
 use stavro_graphics::path::{Cap, FillRule, Join, Verb};
 use stavro_graphics::{
-    Affine, Blend, FontId, Glyph, Image, Layer, Mask, MeshError, Paint as PathPaint, Painter, Path,
-    Point, Rect, Rgba, Stroke, Transform,
+    Affine, Blend, FontId, Glyph, GlyphText, Image, Layer, Mask, MeshError, Paint as PathPaint,
+    Painter, Path, Point, Rect, Rgba, Stroke, Transform,
 };
 
 /// A drawing problem detected during a pass. Surfaces collect these; the
@@ -72,6 +72,8 @@ pub struct SkiaPainter<'a> {
     /// Apply layer masks as an image filter on the layer instead of a
     /// `DstIn` pass over its pixels (see [SkiaPainter::with_filter_masks]).
     filter_masks: bool,
+    /// Keep each run's source text (see [SkiaPainter::with_source_text]).
+    source_text: bool,
 }
 
 /// What the matching `restore` must undo.
@@ -99,6 +101,7 @@ impl<'a> SkiaPainter<'a> {
             base,
             stack: Vec::new(),
             filter_masks: false,
+            source_text: false,
         }
     }
 
@@ -109,6 +112,15 @@ impl<'a> SkiaPainter<'a> {
     /// GPU surfaces keep the direct pass.
     pub(crate) fn with_filter_masks(mut self) -> Self {
         self.filter_masks = true;
+        self
+    }
+
+    /// Pass each run's source text and clusters to Skia. SkPDF writes it as
+    /// `/ActualText` where a glyph is not simply one character (a ligature,
+    /// a shaped or composed form), so search, copy and screen readers get
+    /// the source. Pixels do not depend on it, so other surfaces skip it.
+    pub(crate) fn with_source_text(mut self) -> Self {
+        self.source_text = true;
         self
     }
 
@@ -645,6 +657,17 @@ impl Painter for SkiaPainter<'_> {
     }
 
     fn glyphs(&mut self, font: FontId, size: f64, glyphs: &[Glyph], color: Rgba) {
+        self.glyphs_with_text(font, size, glyphs, &GlyphText::default(), color);
+    }
+
+    fn glyphs_with_text(
+        &mut self,
+        font: FontId,
+        size: f64,
+        glyphs: &[Glyph],
+        text: &GlyphText,
+        color: Rgba,
+    ) {
         if glyphs.is_empty() || !self.finite("glyph size", &[size]) {
             return;
         }
@@ -676,7 +699,17 @@ impl Painter for SkiaPainter<'_> {
         f.set_hinting(FontHinting::None);
         f.set_linear_metrics(true);
         let mut builder = TextBlobBuilder::new();
-        let (ids, positions) = builder.alloc_run_pos(&f, glyphs.len(), None);
+        let source = text.text().as_bytes();
+        let (ids, positions) =
+            if self.source_text && !source.is_empty() && text.starts().len() == glyphs.len() {
+                let (ids, positions, utf8, clusters) =
+                    builder.alloc_run_text_pos(&f, glyphs.len(), source.len(), None);
+                utf8.copy_from_slice(source);
+                clusters.copy_from_slice(text.starts());
+                (ids, positions)
+            } else {
+                builder.alloc_run_pos(&f, glyphs.len(), None)
+            };
         for (i, g) in glyphs.iter().enumerate() {
             ids[i] = g.id;
             positions[i] = skia_safe::Point::new(g.baseline.0 as f32, g.baseline.1 as f32);

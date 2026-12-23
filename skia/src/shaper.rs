@@ -7,8 +7,8 @@ use skia_safe::textlayout::{
     ParagraphBuilder, ParagraphStyle, TextDirection, TextStyle as SkTextStyle,
 };
 use stavro_graphics::{
-    validate_spans, Cluster, Direction, LaidOutLine, Paragraph, ParagraphLine, ShapedGlyph,
-    ShapedRun, TextError, TextLayout, TextMeasure, TextSpan, TextStyle,
+    validate_spans, Cluster, Direction, GlyphText, LaidOutLine, Paragraph, ParagraphLine,
+    ShapedGlyph, ShapedRun, TextError, TextLayout, TextMeasure, TextSpan, TextStyle,
 };
 
 impl FontBook {
@@ -59,6 +59,19 @@ fn shaped_glyphs(
         });
     }
     Some(glyphs)
+}
+
+/// Give every run of a layout the text its glyphs spell.
+fn say_source(text: &str, mut runs: Vec<&mut ShapedRun>) {
+    let mut clusters: Vec<usize> = runs
+        .iter()
+        .flat_map(|r| r.glyphs.iter().map(|g| g.cluster))
+        .collect();
+    clusters.sort_unstable();
+    clusters.dedup();
+    for run in &mut runs {
+        run.source = GlyphText::of(text, &run.glyphs, &clusters);
+    }
 }
 
 /// Positions closer than this (logical units) are one breakpoint.
@@ -188,15 +201,15 @@ impl TextMeasure for FontBook {
         // Keep fractional baselines and widths; positions must not depend on
         // pixel rounding so every host and the PDF get the same layout.
         ps.set_apply_rounding_hack(false);
-        let mut builder = ParagraphBuilder::new(&ps, self.collection.clone());
-        builder.push_style(&ts);
-        builder.add_text(text);
-        let mut paragraph = builder.build();
         let width = if max_width.is_finite() {
             max_width as f32
         } else {
             f32::MAX
         };
+        let mut builder = ParagraphBuilder::new(&ps, self.collection.clone());
+        builder.push_style(&ts);
+        builder.add_text(text);
+        let mut paragraph = builder.build();
         paragraph.layout(width);
 
         let metrics = paragraph.get_line_metrics();
@@ -235,11 +248,18 @@ impl TextMeasure for FontBook {
                 return;
             };
             let size = f64::from(info.font().size());
-            out.runs.push(ShapedRun { font, size, glyphs });
+            out.runs.push(ShapedRun {
+                font,
+                size,
+                glyphs,
+                source: GlyphText::default(),
+            });
         });
         if let Some(e) = error {
             return Err(e);
         }
+
+        say_source(text, lines.iter_mut().flat_map(|l| &mut l.runs).collect());
 
         // Line byte ranges: each line runs from its first cluster to the next
         // line's first cluster (so trailing spaces and newlines stay with it).
@@ -340,11 +360,18 @@ impl TextMeasure for FontBook {
                 return;
             };
             let size = f64::from(info.font().size());
-            out.runs.push(ShapedRun { font, size, glyphs });
+            out.runs.push(ShapedRun {
+                font,
+                size,
+                glyphs,
+                source: GlyphText::default(),
+            });
         });
         if let Some(e) = error {
             return Err(e);
         }
+
+        say_source(text, lines.iter_mut().flat_map(|l| &mut l.runs).collect());
 
         let mut clusters = Vec::new();
         let mut i = 0;

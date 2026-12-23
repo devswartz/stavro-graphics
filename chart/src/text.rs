@@ -478,9 +478,8 @@ impl TextCard {
                 let baseline = b.origin.1 + c.top - descent - 0.5;
                 let bounds = Rect(x, baseline - ascent, line.width, ascent + descent);
                 let origin = Point(x - line.left, baseline - line.baseline);
-                for (font, size, _, glyphs) in chord.placed(origin) {
-                    b.chords.push((PlacedRun { font, size, glyphs }, bounds));
-                }
+                b.chords
+                    .extend(chord.placed(origin).into_iter().map(|(r, _)| (r, bounds)));
             }
         }
         Ok(())
