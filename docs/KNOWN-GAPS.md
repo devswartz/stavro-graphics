@@ -43,8 +43,9 @@ Logged, not fixed in M0.
   selected range), in GTK (`GtkAccessibleText`) and on Windows (AccessKit text
   runs, UI Automation's Text pattern). The Windows ranges are tested through
   AccessKit's own reader on Linux, and `scripts/windows-uia.ps1` reads the
-  text, caret and selection of one left-to-right block in CI; no screen
-  reader has read them yet. On the web the textbox's `aria-description` names the caret
+  text, caret and selection of one left-to-right block, and CI run 51452670888
+  (cb543e5) judged that Text pattern on Windows; no screen reader has read
+  them yet. On the web the textbox's `aria-description` names the caret
   and selection in words, not as a DOM selection. On iPad the element has the
   value, but VoiceOver cannot move by character in it.
 - **Selection by long press and handles (M8).** Touch places the caret by
