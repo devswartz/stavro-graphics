@@ -1,5 +1,5 @@
-//! The capture rule the demo's hosts share (winit window, web page, FFI
-//! engine). The library only defines [Reply::capture]; this module is the
+//! The capture rule every host shares (a window, a web page, an embedded
+//! control). The core crate only defines [Reply::capture]; this module is the
 //! host-side bookkeeping that acts on it, kept here so it is tested once.
 
 use stavro_graphics::{

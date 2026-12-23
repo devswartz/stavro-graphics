@@ -2759,13 +2759,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "stavro-graphics-chart"
+version = "0.1.0"
+dependencies = [
+ "chordsketch-chordpro",
+ "lopdf",
+ "serde_json",
+ "stavro-graphics",
+ "stavro-graphics-host",
+ "stavro-graphics-skia",
+]
+
+[[package]]
 name = "stavro-graphics-demo"
 version = "0.1.0"
 dependencies = [
  "accesskit",
  "accesskit_winit",
- "chordsketch-chordpro",
- "lopdf",
  "memory-stats",
  "muda",
  "objc2 0.6.5",
@@ -2774,6 +2784,7 @@ dependencies = [
  "serde_json",
  "softbuffer",
  "stavro-graphics",
+ "stavro-graphics-chart",
  "stavro-graphics-skia",
  "stavro-win-menu",
  "winit",
@@ -2800,6 +2811,14 @@ dependencies = [
  "serde_json",
  "stavro-graphics",
  "stavro-graphics-demo",
+ "stavro-graphics-skia",
+]
+
+[[package]]
+name = "stavro-graphics-host"
+version = "0.1.0"
+dependencies = [
+ "stavro-graphics",
  "stavro-graphics-skia",
 ]
 

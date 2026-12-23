@@ -22,11 +22,10 @@ native-menu = ["window", "dep:muda", "dep:stavro-win-menu"]
 winit = { version = "0.30", optional = true }
 softbuffer = { version = "0.4", optional = true }
 memory-stats = { version = "1.2", optional = true }
-chordsketch-chordpro = "=0.10.0"
 serde_json = "1.0.157"
 stavro-graphics = { path = ".." }
+stavro-graphics-chart = { path = "../chart" }
 stavro-graphics-skia = { path = "../skia" }
-lopdf = { version = "0.48", default-features = false }
 
 # macOS only: an autorelease pool and a Core Animation flush around each M10
 # perf-check present (the suite runs inside one winit callback, so the run

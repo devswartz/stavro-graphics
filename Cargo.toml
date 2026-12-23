@@ -7,8 +7,8 @@ license = "MIT OR Apache-2.0"
 
 [workspace]
 resolver = "2"
-members = ["demo", "skia", "ffi", "ffi/uniffi-bindgen", "web", "gtk", "edge/win-menu"]
-default-members = [".", "demo", "skia", "ffi"]
+members = ["host", "chart", "demo", "skia", "ffi", "ffi/uniffi-bindgen", "web", "gtk", "edge/win-menu"]
+default-members = [".", "host", "chart", "demo", "skia", "ffi"]
 
 [dependencies]
 # Grapheme clusters (UAX #29) for caret positions and selection.

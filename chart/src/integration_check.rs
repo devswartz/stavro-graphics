@@ -16,7 +16,7 @@
 //! Every part reports `pass`; a part that errors reports its message. The
 //! report's top-level `pass` is the AND of all parts.
 
-use crate::area::{self, page_width, AreaLayout, DrawingArea, PAGE_ORIGIN};
+use crate::area::{self, page_width, AreaLayout, ChartArea, PAGE_ORIGIN};
 use crate::chart::{ChartConfig, FixtureChart, IPAD_PORTRAIT, MAC_WINDOW, PRINT, PRINT_LYRIC_SIZE};
 use crate::chart_access::{self, BLOCK, CARDS, CARD_NODES, ROOT, STAFF, WORD};
 use crate::commands::{Card, Command, Kind, Shortcut, ALTERNATE_SHORTCUTS, CATALOG};
@@ -179,12 +179,12 @@ pub fn run_with(book: &FontBook, memory: &mut dyn FnMut() -> Option<u64>, opts: 
     })
 }
 
-fn new_area(book: &FontBook, size: (f64, f64), scale: f64) -> Result<DrawingArea, String> {
-    DrawingArea::new(size, scale, book.clone()).map_err(|e| format!("area: {e}"))
+fn new_area(book: &FontBook, size: (f64, f64), scale: f64) -> Result<ChartArea, String> {
+    ChartArea::new(size, scale, book.clone()).map_err(|e| format!("area: {e}"))
 }
 
 /// Deliver frames until the area rests; returns the clock after.
-fn settle(a: &mut DrawingArea, mut now: Duration) -> Duration {
+fn settle(a: &mut ChartArea, mut now: Duration) -> Duration {
     for _ in 0..2_000 {
         if !a.wants_frame() {
             break;
@@ -196,7 +196,7 @@ fn settle(a: &mut DrawingArea, mut now: Duration) -> Duration {
 }
 
 /// The area's ops through the recording backend.
-pub fn area_ops(a: &mut DrawingArea) -> Result<Vec<Op>, String> {
+pub fn area_ops(a: &mut ChartArea) -> Result<Vec<Op>, String> {
     let mut s = Surface::default();
     let mut off = Offscreen::default();
     a.render_with(&mut s.painter(), &mut off)?;
@@ -248,7 +248,7 @@ fn mouse(phase: PointerPhase, at: Point) -> Event<'static> {
 }
 
 /// A short pen stroke on the chart page.
-fn stroke(a: &mut DrawingArea, mut now: Duration) -> Duration {
+fn stroke(a: &mut ChartArea, mut now: Duration) -> Duration {
     a.command(Command::Tool(Tool::Pen), now);
     let pts = [Point(200., 220.), Point(240., 230.), Point(280., 250.)];
     a.input(mouse(PointerPhase::Down, pts[0]), now);
@@ -295,7 +295,7 @@ fn parity(book: &FontBook) -> Result<Value, String> {
             let size = (width + 2. * PAGE_ORIGIN, chart.page_size().1 * 1.25 + 200.);
             for scale in [1., 1.25, 2.] {
                 let layout = AreaLayout::fixed(width, lyric);
-                let mut a = DrawingArea::with_layout(size, scale, book.clone(), layout)
+                let mut a = ChartArea::with_layout(size, scale, book.clone(), layout)
                     .map_err(|e| format!("area: {e}"))?;
                 if zoom {
                     a.key("z", Modifiers::NONE, T0);
@@ -339,7 +339,7 @@ fn parity(book: &FontBook) -> Result<Value, String> {
 // -------------------------------------------------------------- commands
 
 /// State a command is run from, so that it has something to change.
-fn setup(a: &mut DrawingArea, c: Command, mut now: Duration) -> Duration {
+fn setup(a: &mut ChartArea, c: Command, mut now: Duration) -> Duration {
     match c {
         Command::Undo | Command::Clear => now = stroke(a, now),
         Command::Redo => {
@@ -376,7 +376,7 @@ struct Snapshot {
     ops: String,
 }
 
-fn snapshot(a: &mut DrawingArea) -> Result<Snapshot, String> {
+fn snapshot(a: &mut ChartArea) -> Result<Snapshot, String> {
     let ops = ops_text(&area_ops(a)?);
     Ok(Snapshot {
         controls: a.controls(),
@@ -399,8 +399,8 @@ fn shortcut_label(s: &Shortcut) -> String {
 /// Run `via` on a fresh area after `prepare`, then settle.
 fn after(
     book: &FontBook,
-    prepare: &dyn Fn(&mut DrawingArea, Duration) -> Duration,
-    via: &dyn Fn(&mut DrawingArea, Duration),
+    prepare: &dyn Fn(&mut ChartArea, Duration) -> Duration,
+    via: &dyn Fn(&mut ChartArea, Duration),
 ) -> Result<(Snapshot, Snapshot), String> {
     let mut a = new_area(book, WINDOW, 1.)?;
     let now = prepare(&mut a, T0);
@@ -416,7 +416,7 @@ fn commands(book: &FontBook) -> Result<Value, String> {
     let mut failures = Vec::new();
     let mut compare = |id: &str,
                        label: &str,
-                       prepare: &dyn Fn(&mut DrawingArea, Duration) -> Duration,
+                       prepare: &dyn Fn(&mut ChartArea, Duration) -> Duration,
                        c: Command,
                        key: Option<(&str, Modifiers)>|
      -> Result<(), String> {
@@ -447,7 +447,7 @@ fn commands(book: &FontBook) -> Result<Value, String> {
     };
     for info in CATALOG {
         let c = info.command;
-        let prepare = move |a: &mut DrawingArea, now| setup(a, c, now);
+        let prepare = move |a: &mut ChartArea, now| setup(a, c, now);
         let key = info.shortcut.map(|s| (s.key, s.modifiers));
         let label = info
             .shortcut
@@ -460,7 +460,7 @@ fn commands(book: &FontBook) -> Result<Value, String> {
         }
     }
     // Undo and redo of the focused text: the menu item and Ctrl/Cmd+Z.
-    let typed = |a: &mut DrawingArea, now: Duration| {
+    let typed = |a: &mut ChartArea, now: Duration| {
         a.access_action(AccessId(BLOCK), AccessAction::Focus, now);
         a.key("x", Modifiers::NONE, now);
         a.key("y", Modifiers::NONE, now);
@@ -473,7 +473,7 @@ fn commands(book: &FontBook) -> Result<Value, String> {
         Command::Undo,
         Some(("z", CMD)),
     )?;
-    let undone = |a: &mut DrawingArea, now: Duration| {
+    let undone = |a: &mut ChartArea, now: Duration| {
         let now = typed(a, now);
         a.command(Command::Undo, now);
         now
@@ -527,7 +527,7 @@ fn focus_routing(book: &FontBook) -> Result<Value, String> {
         ..Modifiers::NONE
     };
     // (text focused, key, modifiers, takes_shortcut, handled, what else holds)
-    type Probe = fn(&DrawingArea) -> bool;
+    type Probe = fn(&ChartArea) -> bool;
     let table: [(bool, &str, Modifiers, bool, bool, &str, Probe); 12] = [
         (
             false,
@@ -822,7 +822,7 @@ fn access(book: &FontBook) -> Result<Value, String> {
         format!("two text inputs with values, got {}", inputs.len()),
     );
     // Every word's bounds are its page rects under the displayed transform.
-    let consistent = |a: &DrawingArea, tree: &AccessTree| -> bool {
+    let consistent = |a: &ChartArea, tree: &AccessTree| -> bool {
         let t = a.chart().transform();
         a.chart().words().iter().enumerate().all(|(i, w)| {
             let Some(n) = tree.get(AccessId(WORD + i as u64)) else {
@@ -943,7 +943,7 @@ fn access(book: &FontBook) -> Result<Value, String> {
 
 // -------------------------------------------------------- display change
 
-type Change = dyn Fn(&mut DrawingArea) -> Result<(), String>;
+type Change = dyn Fn(&mut ChartArea) -> Result<(), String>;
 
 fn display_change(book: &FontBook) -> Result<Value, String> {
     let mut failures = Vec::new();

@@ -3,13 +3,13 @@
 //! them. The native menus (opt-in `native-menu`), the context menu, the
 //! accelerator lookup and the smoke test read this one table, so a menu
 //! item and its shortcut cannot drift apart: a catalog item runs
-//! [DrawingArea::command], the same code as its key.
+//! [ChartArea::command], the same code as its key.
 
 // Labels, titles and the context menu feed the native menus (Windows).
 #![cfg_attr(not(all(windows, feature = "native-menu")), allow(dead_code))]
 
 use stavro_graphics::Modifiers;
-use stavro_graphics_demo::area::DrawingArea;
+use stavro_graphics_demo::area::ChartArea;
 use stavro_graphics_demo::commands::{CommandInfo, Group, Kind, Shortcut, CATALOG};
 
 /// A command only the window (not the area) can run.
@@ -95,7 +95,7 @@ impl Item {
     }
 
     /// Whether the row can run and whether it is checked, for `area`.
-    pub fn state(self, area: &DrawingArea) -> (bool, bool) {
+    pub fn state(self, area: &ChartArea) -> (bool, bool) {
         match self {
             Item::Window(_) => (true, false),
             Item::Catalog(c) => {

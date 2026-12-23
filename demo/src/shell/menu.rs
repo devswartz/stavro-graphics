@@ -10,7 +10,7 @@
 
 use super::commands::{find, Item, CONTEXT, MENUS};
 use muda::{CheckMenuItem, IsMenuItem, Menu, MenuId, MenuItem, PredefinedMenuItem, Submenu};
-use stavro_graphics_demo::area::DrawingArea;
+use stavro_graphics_demo::area::ChartArea;
 use stavro_graphics_demo::commands::Kind;
 use std::rc::Rc;
 use winit::window::Window;
@@ -114,7 +114,7 @@ impl PaneMenu {
     }
 
     /// Update every row's enabled and checked state from `area`.
-    pub fn sync(&self, area: &DrawingArea) {
+    pub fn sync(&self, area: &ChartArea) {
         for (item, r) in &self.rows {
             let (enabled, checked) = item.state(area);
             r.sync(enabled, checked);

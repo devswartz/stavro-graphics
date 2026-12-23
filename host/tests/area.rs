@@ -1,0 +1,162 @@
+//! The drawing area around a view that is not the demo's chart.
+
+use stavro_graphics::{
+    recording, Event, Painter, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect,
+    Reply, View,
+};
+use stavro_graphics_host::area::{exclusive, live, CacheUsage};
+use stavro_graphics_host::{DrawingArea, Hooks};
+use stavro_graphics_skia::fonts::bundled;
+use std::time::Duration;
+
+#[derive(Default)]
+struct Probe {
+    shown: Option<Rect>,
+    refreshed_at: Option<f64>,
+    entries: usize,
+    phases: Vec<PointerPhase>,
+    frames: u32,
+    laid_out: u32,
+}
+
+impl View for Probe {
+    fn render(&self, painter: &mut dyn Painter) {
+        // Half transparent: the frame must still be opaque.
+        painter.fill(Rect(0., 0., 10., 10.), [0, 0, 0, 128]);
+    }
+    fn on_pointer(&mut self, s: PointerSample, _: Duration) -> Reply {
+        self.phases.push(s.phase);
+        Reply {
+            handled: true,
+            capture: s.phase == PointerPhase::Down,
+            ..Reply::default()
+        }
+    }
+    fn on_frame(&mut self, _: Duration) -> Reply {
+        self.frames += 1;
+        Reply::default()
+    }
+}
+
+fn hooks() -> Hooks<Probe> {
+    Hooks {
+        set_view: |v, r| v.shown = Some(r),
+        refresh_caches: |v, _, scale| {
+            v.refreshed_at = Some(scale);
+            v.entries = 3;
+            Ok(())
+        },
+        cache_usage: |v| CacheUsage {
+            entries: v.entries,
+            bytes: 100 * v.entries,
+        },
+    }
+}
+
+fn area() -> DrawingArea<Probe> {
+    DrawingArea::with_hooks(
+        Probe::default(),
+        (50., 30.),
+        2.,
+        bundled::book().unwrap(),
+        hooks(),
+    )
+}
+
+fn down(a: &mut DrawingArea<Probe>) -> Reply {
+    let (id, kind) = (PointerId(7), PointerKind::Touch);
+    let s = PointerSample::new(id, kind, PointerPhase::Down, Point(5., 5.));
+    a.input(Event::Pointer(s), Duration::ZERO)
+}
+
+#[test]
+fn hooks_see_the_viewport_and_every_paint() {
+    let _g = exclusive();
+    let mut a = area();
+    assert_eq!(a.view().shown, Some(Rect(0., 0., 50., 30.)));
+    assert_eq!(a.view().refreshed_at, None, "no pixels before a paint");
+    a.resize(80., 0.);
+    assert_eq!(a.view().shown, Some(Rect(0., 0., 80., 1.)));
+    assert_eq!(a.pixel_size(), (160, 2));
+    a.set_scale(3.);
+    let mut out = recording::Surface::default();
+    a.render_with(&mut out.painter(), &mut recording::Offscreen::default())
+        .unwrap();
+    assert_eq!(a.view().refreshed_at, Some(3.));
+    assert_eq!(out.ops.len(), 1, "the area adds nothing to the view");
+}
+
+#[test]
+fn a_failed_layout_keeps_the_old_size() {
+    let _g = exclusive();
+    let mut a = area();
+    while a.take_redraw() {}
+    let failed = a.resize_with(90., 90., |_, _| Err("no room"));
+    assert_eq!(failed, Err("no room"));
+    assert_eq!(a.size(), (50., 30.));
+    assert_eq!(a.view().shown, Some(Rect(0., 0., 50., 30.)));
+    assert!(!a.take_redraw());
+    a.resize_with(90., 60., |v, size| {
+        assert_eq!(size, (90., 60.));
+        v.laid_out += 1;
+        Ok::<(), ()>(())
+    })
+    .unwrap();
+    assert_eq!((a.size(), a.view().laid_out), ((90., 60.), 1));
+    assert!(a.take_redraw());
+    assert!(!a.wants_frame(), "a layout alone asks for no frame");
+}
+
+#[test]
+fn losing_focus_cancels_a_captured_contact() {
+    let _g = exclusive();
+    let mut a = area();
+    a.focus(true, Duration::ZERO);
+    assert!(a.has_focus());
+    assert!(down(&mut a).capture);
+    a.focus(false, Duration::ZERO);
+    assert!(!a.has_focus());
+    let want = [PointerPhase::Down, PointerPhase::Cancel];
+    assert_eq!(a.view().phases, want);
+}
+
+#[test]
+fn frames_run_only_when_asked_for() {
+    let _g = exclusive();
+    let mut a = area();
+    a.frame(Duration::ZERO);
+    assert_eq!((a.view().frames, a.stats().frames_requested), (0, 0));
+    a.view_mut().entries = 0;
+    assert!(a.wants_frame(), "the escape hatch asks for one");
+    a.frame(Duration::ZERO);
+    assert!(!a.wants_frame());
+    assert_eq!((a.view().frames, a.stats().frames_requested), (1, 1));
+}
+
+#[test]
+fn frames_are_opaque_over_any_backdrop() {
+    let _g = exclusive();
+    let mut a = area().with_backdrop([10, 20, 30, 0]);
+    let frame = a.render_rgba().unwrap();
+    assert_eq!((frame.width, frame.height), (100, 60));
+    assert!(frame.data.chunks(4).all(|p| p[3] == 255));
+    assert_eq!(frame.data[frame.data.len() - 4..], [10, 20, 30, 255]);
+}
+
+#[test]
+fn every_resource_is_counted_and_released() {
+    let _g = exclusive();
+    let base = live();
+    let mut a = area();
+    a.render_rgba().unwrap();
+    let held = live();
+    assert_eq!(held.areas, base.areas + 1);
+    assert_eq!(held.raster_surfaces, base.raster_surfaces + 1);
+    assert_eq!(held.cache_entries, base.cache_entries + 3);
+    assert_eq!(held.cache_bytes, base.cache_bytes + 300);
+    let report = a.dispose();
+    assert_eq!((report.held.areas, report.held.cache_entries), (1, 3));
+    assert_eq!(live(), base);
+    drop(area());
+    assert_eq!(live(), base);
+}

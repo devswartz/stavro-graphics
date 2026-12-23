@@ -139,7 +139,7 @@ usage: stavro-graphics-demo                  open the window (on Windows the
                                              a dir, also save m10-perf-<os>.json
        stavro-graphics-demo --integration-check [dir]
                                              run the M11 embedding checks headless
-                                             (the DrawingArea every native host
+                                             (the ChartArea every native host
                                              embeds: M0 parity, commands, focus
                                              routing, accessibility, display
                                              change, gestures, 5 + 50 create and

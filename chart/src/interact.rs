@@ -30,7 +30,7 @@ use stavro_graphics::viewport::Viewport;
 use stavro_graphics::{Point, Rect, Reply, Transform};
 use std::time::Duration;
 
-pub(crate) const ORIGIN: Point = Point(24., 24.);
+pub const ORIGIN: Point = Point(24., 24.);
 const DURATION: Duration = Duration::from_millis(200);
 
 /// How long one eased zoom or scroll sample takes.

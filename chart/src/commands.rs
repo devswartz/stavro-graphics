@@ -3,9 +3,9 @@
 //!
 //! A host builds its menus from [CATALOG] (ids, labels, groups, kinds and
 //! shortcuts), runs a chosen entry with
-//! [DrawingArea::command](crate::area::DrawingArea::command) and reads the
+//! [ChartArea::command](crate::area::ChartArea::command) and reads the
 //! checked and enabled state back from
-//! [DrawingArea::command_state](crate::area::DrawingArea::command_state).
+//! [ChartArea::command_state](crate::area::ChartArea::command_state).
 //! A command and its shortcut give identical state and draw ops: the area
 //! runs the same code for both (checked by `--integration-check`).
 //!
@@ -132,7 +132,7 @@ pub enum Kind {
 }
 
 /// A key and the modifiers held, in the portable key names the area's
-/// [key](crate::area::DrawingArea::key) takes (`"z"`, `"+"`, `"["`).
+/// [key](crate::area::ChartArea::key) takes (`"z"`, `"+"`, `"["`).
 /// `command` is Ctrl on Windows and Linux and Cmd on Apple platforms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Shortcut {

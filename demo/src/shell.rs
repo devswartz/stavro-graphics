@@ -1,4 +1,4 @@
-//! M11: the native application shell around [DrawingArea] (the default
+//! M11: the native application shell around [ChartArea] (the default
 //! window on Windows; `--shell-smoke` on every window build).
 //!
 //! One winit window per document window, each with its own drawing area.
@@ -11,7 +11,7 @@
 //! (docs/DESKTOP-GPU.md). Around it:
 //!
 //! - **Commands.** Every row of the menu table ([commands]) runs through
-//!   [App::run_item]: a catalog row calls [DrawingArea::command], the code
+//!   [App::run_item]: a catalog row calls [ChartArea::command], the code
 //!   its shortcut runs; the File rows (New Window, Close, Export PDF, Exit)
 //!   are the window's own. With the opt-in `native-menu` feature (Windows)
 //!   the rows are a Win32 menu bar and a right-click menu; without it the
@@ -22,7 +22,7 @@
 //! - **Focus.** Window focus is area focus: losing it cancels every contact.
 //! - **Accessibility (Windows).** AccessKit's UI Automation adapter, fed the
 //!   area's own tree ([access::tree]) after every paint and on request;
-//!   assistive-technology actions run [DrawingArea::access_action].
+//!   assistive-technology actions run [ChartArea::access_action].
 //! - **Display changes.** A scale change sets the area's scale; a resize
 //!   re-wraps the page. Closing a window disposes its area and checks that
 //!   the process's live resources ([area::live]) went with it.
@@ -39,7 +39,7 @@ use stavro_graphics::{
 };
 #[cfg(any(windows, target_os = "linux"))]
 use stavro_graphics::{Painter, Rect, Transform};
-use stavro_graphics_demo::area::{DisposeReport, DrawingArea, BACKDROP};
+use stavro_graphics_demo::area::{ChartArea, DisposeReport, BACKDROP};
 use stavro_graphics_demo::commands::{Command, CommandInfo};
 use stavro_graphics_demo::ink::{PALETTE, WIDTHS};
 use stavro_graphics_demo::toolbar::{self, Toolbar};
@@ -121,7 +121,7 @@ pub(crate) struct Pane {
     /// Taken out briefly while the tree is built from the pane.
     #[cfg(windows)]
     adapter: Option<accesskit_winit::Adapter>,
-    area: Option<DrawingArea>,
+    area: Option<ChartArea>,
     target: Target,
     window: Rc<Window>,
     /// The drawn ink strip is shown (no native menus).
@@ -182,11 +182,11 @@ impl Target {
 }
 
 impl Pane {
-    fn area(&self) -> &DrawingArea {
+    fn area(&self) -> &ChartArea {
         self.area.as_ref().expect("live pane")
     }
 
-    fn area_mut(&mut self) -> &mut DrawingArea {
+    fn area_mut(&mut self) -> &mut ChartArea {
         self.area.as_mut().expect("live pane")
     }
 
@@ -254,7 +254,7 @@ pub enum KeyOutcome {
 /// The key path shared by the window and the smoke run: the area first
 /// (OS repeats only for named keys), then the File shortcuts.
 pub fn route_key(
-    area: &mut DrawingArea,
+    area: &mut ChartArea,
     focused: bool,
     key: &str,
     named: bool,
@@ -278,7 +278,7 @@ pub fn route_key(
 }
 
 /// A catalog row, as a menu or the context menu runs it.
-pub fn run_catalog(area: &mut DrawingArea, info: &CommandInfo, now: Duration) -> Reply {
+pub fn run_catalog(area: &mut ChartArea, info: &CommandInfo, now: Duration) -> Reply {
     area.command(info.command, now)
 }
 
@@ -438,7 +438,7 @@ impl App {
             paints: 0,
         };
         let size = pane.area_size();
-        let area = DrawingArea::new(size, pane.scale(), self.book.clone())
+        let area = ChartArea::new(size, pane.scale(), self.book.clone())
             .map_err(|e| format!("drawing area: {e}"))?;
         pane.area = Some(area);
         pane.window.set_visible(true);
@@ -528,7 +528,7 @@ impl App {
         if let Err(e) = pane.target.make_current() {
             eprintln!("stavro-graphics-demo: close: {e}");
         }
-        let report = pane.area.take().map(DrawingArea::dispose);
+        let report = pane.area.take().map(ChartArea::dispose);
         drop(pane);
         report
     }
@@ -676,7 +676,7 @@ impl App {
     }
 
     /// The strip's buttons for the accessibility tree.
-    fn strip_buttons(&self, area: &DrawingArea) -> Vec<access::StripButton> {
+    fn strip_buttons(&self, area: &ChartArea) -> Vec<access::StripButton> {
         self.toolbar
             .items()
             .filter_map(|(r, item)| {
@@ -1061,7 +1061,7 @@ fn paint_gpu(
     gl: &mut GlWindow,
     book: &FontBook,
     toolbar: &Toolbar,
-    area: &mut DrawingArea,
+    area: &mut ChartArea,
     strip: bool,
     top: f64,
     (w, h): (u32, u32),
@@ -1107,7 +1107,7 @@ fn paint_cpu(
     strip_rgba: &mut Vec<u8>,
     book: &FontBook,
     toolbar: &Toolbar,
-    area: &mut DrawingArea,
+    area: &mut ChartArea,
     strip: bool,
     top_px: u32,
     (w, h): (u32, u32),

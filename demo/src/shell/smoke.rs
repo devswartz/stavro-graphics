@@ -15,7 +15,7 @@ use stavro_graphics::recording::{self, Op};
 use stavro_graphics::{
     Modifiers, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect, View,
 };
-use stavro_graphics_demo::area::{self, DrawingArea, LiveCounts};
+use stavro_graphics_demo::area::{self, ChartArea, LiveCounts};
 use stavro_graphics_demo::commands::{Command, Kind, ALTERNATE_SHORTCUTS, CATALOG};
 use stavro_graphics_demo::host::Session;
 use stavro_graphics_demo::ink::{Tool, PALETTE};
@@ -105,7 +105,7 @@ fn rss_mb() -> Option<f64> {
 }
 
 /// The area's draw ops, offscreen images flattened to the ops they hold.
-fn ops(area: &mut DrawingArea) -> Result<Vec<Op>, String> {
+fn ops(area: &mut ChartArea) -> Result<Vec<Op>, String> {
     let mut surface = recording::Surface::default();
     let mut off = recording::Offscreen::default();
     {
@@ -153,7 +153,7 @@ fn same(a: &[Op], b: &[Op]) -> bool {
 }
 
 /// Run an area's animation out on its own clock from `t`.
-fn settle_at(area: &mut DrawingArea, mut t: Duration) -> Duration {
+fn settle_at(area: &mut ChartArea, mut t: Duration) -> Duration {
     for _ in 0..1000 {
         if !area.wants_frame() {
             break;
@@ -363,8 +363,8 @@ fn finish(app: &mut App) {
     }
 }
 
-fn fresh(app: &App, size: (f64, f64), scale: f64) -> Result<DrawingArea, String> {
-    DrawingArea::new(size, scale, app.book.clone()).map_err(|e| format!("area: {e}"))
+fn fresh(app: &App, size: (f64, f64), scale: f64) -> Result<ChartArea, String> {
+    ChartArea::new(size, scale, app.book.clone()).map_err(|e| format!("area: {e}"))
 }
 
 /// Every catalog shortcut (and alternate) against its command, through the
@@ -637,7 +637,7 @@ fn display_change(app: &mut App, _: &ActiveEventLoop) -> Result<(), String> {
     settle_at(&mut a, t);
     let mut f = fresh(app, narrow, scale)?;
     let narrow_same = same(&ops(&mut a)?, &ops(&mut f)?);
-    let root_w = |a: &DrawingArea| a.access_tree().root().map(|r| r.bounds.2);
+    let root_w = |a: &ChartArea| a.access_tree().root().map(|r| r.bounds.2);
     let rewrap = root_w(&a) != Some(size.0) || size.0 == narrow.0;
     a.resize(size.0, size.1).map_err(|e| e.to_string())?;
     settle_at(&mut a, t);
