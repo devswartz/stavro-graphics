@@ -27,8 +27,8 @@ sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 CREAM = (255, 253, 248)
 # Text the chart must contain, once per sample (so exactly twice per sheet).
-# Words with fl/ff ligatures are avoided: poppler cannot map ligature glyphs
-# back to text (see docs/KNOWN-GAPS.md).
+# Extracted text is the source text (Painter::glyphs_with_text), so lines with
+# ligatures ("floor", "Coffee") are matched as written.
 EXPECTED = [
     "Lamp at the Window",
     "An original chart written for Stavro Graphics",
@@ -36,7 +36,8 @@ EXPECTED = [
     "Everyone joins on the chorus.",
     "Verse",
     "Chorus",
-    "Morning light on the kitchen",
+    "Morning light on the kitchen floor,",
+    "Coffee warm by the open door,",
     "Cantaré con júbilo, ¡qué alegría, Señor!",
     "Sing it out, sing it loud and long,",
     "주님의 사랑 노래해",
@@ -59,10 +60,9 @@ GALLERY_MEAN = 4.0  # mean absolute channel difference, 0-255
 GALLERY_STRONG = 48  # a pixel differs strongly when any channel differs by more
 GALLERY_STRONG_SHARE = 0.04
 
-# Page 3 (M5 board): text it must contain (the board title is checked in
-# parts: "offscreen" is set with an ff ligature poppler cannot map back).
+# Page 3 (M5 board): text it must contain.
 BOARD_TEXT = [
-    "M5 · Images and", "Photo: crop, scale, mask, fade", "Evening light over still water",
+    "M5 · Images and offscreen", "Photo: crop, scale, mask, fade", "Evening light over still water",
     "translucent text over a masked, faded photo", "Image mask, blend, gradients, shadows",
     "Cached page: moving layer (Y), thumbnail, annotations (W)", "Evening Hymn",
 ]
