@@ -64,4 +64,4 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse --is-shallow-repository)" = false
-          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts=--all .
+          "$RUNNER_TEMP/gitleaks" git --config .gitleaks.toml --redact --no-banner --log-opts=--all .

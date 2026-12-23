@@ -1,0 +1,19 @@
+# gitleaks configuration: the default rules, plus one narrow allowlist.
+[extend]
+useDefault = true
+
+# False positive on the branch scott1717-copy (an intentional exact copy, so its
+# history is not rewritten). Line 62 of scripts/candidate.py is an apt-get package
+# list; generic-api-key reads the package name after 'xauth' as a secret.
+# All of commit, path and line must match.
+[[allowlists]]
+description = "apt-get package list in scripts/candidate.py on scott1717-copy"
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = [
+  "19dddde230e2defde7661926d6357b95cc57bdaf",
+  "f50fdcc7d53d1bbe5c5d3a859a8567db0c79435f",
+]
+paths = ['''^scripts/candidate\.py$''']
+regexTarget = "line"
+regexes = ['''run\('sudo','apt-get','install','-y','xvfb','xauth','libgl1-mesa-dri','mesa-utils'(,'gdb')?\)''']
