@@ -26,9 +26,12 @@ use serde_json::{json, Map, Value};
 use stavro_graphics::access::{AccessAction, AccessRole};
 use stavro_graphics::recording::{Offscreen, Op, Surface};
 use stavro_graphics::{Event, Modifiers, Point};
-use stavro_graphics_demo::area::{live, DrawingArea, LiveCounts};
-use stavro_graphics_demo::commands::{Card, Command, Kind, Shortcut, ALTERNATE_SHORTCUTS, CATALOG};
-use stavro_graphics_demo::ink::{Tool, PALETTE};
+use stavro_graphics_chart::area::ChartArea;
+use stavro_graphics_chart::commands::{
+    Card, Command, Kind, Shortcut, ALTERNATE_SHORTCUTS, CATALOG,
+};
+use stavro_graphics_chart::ink::{Tool, PALETTE};
+use stavro_graphics_host::area::{live, LiveCounts};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -222,7 +225,7 @@ fn norm(ops: &[Op]) -> Vec<String> {
         .collect()
 }
 
-fn record_all(a: &mut DrawingArea) -> Result<Vec<Op>, String> {
+fn record_all(a: &mut ChartArea) -> Result<Vec<Op>, String> {
     let mut surf = Surface::default();
     let mut off = Offscreen::default();
     {
@@ -233,7 +236,7 @@ fn record_all(a: &mut DrawingArea) -> Result<Vec<Op>, String> {
 }
 
 /// The fields of the control state a command can change.
-fn state_key(c: &stavro_graphics_demo::area::ControlState) -> Value {
+fn state_key(c: &stavro_graphics_chart::area::ControlState) -> Value {
     json!({"card": c.card.name(), "zoom": (c.zoom_percent * 100.).round() / 100.,
         "tool": c.tool.name(), "color": c.color, "width": c.width, "smoothing": c.smoothing,
         "undo": c.can_undo, "redo": c.can_redo, "eased": c.eased,
@@ -268,9 +271,9 @@ fn commands_equal_shortcuts(book: &stavro_graphics_skia::FontBook) -> Result<Vec
     let mut out = Vec::new();
     for (sc, command, id) in pairs {
         let t0 = Duration::from_secs(1);
-        let make = || -> Result<DrawingArea, String> {
+        let make = || -> Result<ChartArea, String> {
             let mut a =
-                DrawingArea::new((1000., 600.), 1., book.clone()).map_err(|e| e.to_string())?;
+                ChartArea::new((1000., 600.), 1., book.clone()).map_err(|e| e.to_string())?;
             a.focus(true, t0);
             Ok(a)
         };
@@ -358,8 +361,8 @@ fn strokes(a: &StavroArea) -> Vec<(Tool, [u8; 4], usize)> {
             .iter()
             .map(|s| {
                 let t = match s.kind {
-                    stavro_graphics_demo::ink::StrokeKind::Pen => Tool::Pen,
-                    stavro_graphics_demo::ink::StrokeKind::Highlighter => Tool::Highlighter,
+                    stavro_graphics_chart::ink::StrokeKind::Pen => Tool::Pen,
+                    stavro_graphics_chart::ink::StrokeKind::Highlighter => Tool::Highlighter,
                 };
                 (t, s.color, s.points.len())
             })
@@ -643,7 +646,7 @@ async fn steps(
 
     // Every catalog action, activated as the menu does, against a twin.
     let (w, h) = a.with_core(|c| c.size()).ok_or("no core")?;
-    let mut twin = DrawingArea::new((w, h), scale, book.clone()).map_err(|e| e.to_string())?;
+    let mut twin = ChartArea::new((w, h), scale, book.clone()).map_err(|e| e.to_string())?;
     twin.focus(true, now());
     let mut sequence: Vec<Command> = CATALOG.iter().map(|c| c.command).collect();
     // Draw something first so Undo/Redo/Clear have work, then leave the
@@ -1374,7 +1377,7 @@ async fn lifecycle(
     r.check("dispose", pct(&dispose, 50.) <= DISPOSE_MEDIAN_MS && pct(&dispose, 95.) <= DISPOSE_P95_MS,
         json!({"median": pct(&dispose, 50.), "p95": pct(&dispose, 95.), "max": dispose.iter().copied().fold(0., f64::max),
             "core_dispose_median": pct(&core_dispose, 50.), "budget": [DISPOSE_MEDIAN_MS, DISPOSE_P95_MS],
-            "definition": "window.close() to the area widget finalized and DrawingArea::dispose returned"}));
+            "definition": "window.close() to the area widget finalized and ChartArea::dispose returned"}));
     r.check("live_back_to_baseline_after_every_dispose", leaks.is_empty(), json!({
         "baseline": {"live": counts(base.0), "widgets": base.1, "access_nodes": base.2, "windows": base.3},
         "cycles": WARMUP + CYCLES, "mismatches": leaks}));
@@ -1497,7 +1500,7 @@ fn tile_seams(
         (1.5, (1000., 600.)),
         (2., (1000., 600.)),
     ] {
-        let mut core = DrawingArea::new(size, scale, book.clone()).map_err(|e| e.to_string())?;
+        let mut core = ChartArea::new(size, scale, book.clone()).map_err(|e| e.to_string())?;
         let mut tiled = Tiles::default();
         for step in ["fresh", "click_word", "zoom_125"] {
             let t0 = now() + Duration::from_millis(1);

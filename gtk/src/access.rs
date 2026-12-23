@@ -14,7 +14,7 @@
 //!   pan and rewrap;
 //! - it installs one action per `AccessAction` (`node.click`, `node.focus`,
 //!   `node.increment`, `node.decrement`, `node.scroll-into-view`), enabled
-//!   only where the node accepts it; each runs `DrawingArea::access_action`;
+//!   only where the node accepts it; each runs `ChartArea::access_action`;
 //! - text inputs implement `GtkAccessibleText` (value, caret, selection).
 //!
 //! Nodes are matched by id across rebuilds: the same ids, roles and parents

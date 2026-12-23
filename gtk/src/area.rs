@@ -28,8 +28,9 @@ use stavro_graphics::access::{AccessAction, AccessId};
 use stavro_graphics::{
     Event, Modifiers, Point, PointerId, PointerKind, PointerPhase, PointerSample, Reply, Tilt,
 };
-use stavro_graphics_demo::area::{AreaLayout, ControlState, DisposeReport, DrawingArea};
-use stavro_graphics_demo::commands::{Command, CommandState};
+use stavro_graphics_chart::area::{AreaLayout, ChartArea, ControlState};
+use stavro_graphics_chart::commands::{Command, CommandState};
+use stavro_graphics_host::area::DisposeReport;
 use stavro_graphics_skia::FontBook;
 use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
@@ -139,7 +140,7 @@ mod imp {
 
     #[derive(Default)]
     pub struct StavroArea {
-        pub core: RefCell<Option<DrawingArea>>,
+        pub core: RefCell<Option<ChartArea>>,
         pub tiles: RefCell<Tiles>,
         pub stale: Cell<bool>,
         pub tick: RefCell<Option<gtk::TickCallbackId>>,
@@ -364,7 +365,7 @@ impl StavroArea {
     /// An area whose page is laid out as `layout` says (kept across resizes).
     pub fn with_layout(layout: AreaLayout) -> Result<Self, String> {
         let area: Self = glib::Object::new();
-        let core = DrawingArea::with_layout((1000., 600.), 1., book()?, layout)
+        let core = ChartArea::with_layout((1000., 600.), 1., book()?, layout)
             .map_err(|e| format!("chart: {e}"))?;
         area.imp().core.replace(Some(core));
         area.imp().counters.borrow_mut().created = Some(Instant::now());
@@ -373,7 +374,7 @@ impl StavroArea {
     }
 
     /// Run `f` on the engine area (None after disposal).
-    pub fn with_core<R>(&self, f: impl FnOnce(&mut DrawingArea) -> R) -> Option<R> {
+    pub fn with_core<R>(&self, f: impl FnOnce(&mut ChartArea) -> R) -> Option<R> {
         self.imp().core.borrow_mut().as_mut().map(f)
     }
 
@@ -435,7 +436,7 @@ impl StavroArea {
     }
 
     fn render(&self) {
-        const _: () = assert!(stavro_graphics_demo::area::BACKDROP[3] == 255);
+        const _: () = assert!(stavro_graphics_host::area::BACKDROP[3] == 255);
         let imp = self.imp();
         let began = Instant::now();
         let scale = self.device_scale();
@@ -849,7 +850,7 @@ impl StavroArea {
                     .contains(gdk::ModifierType::CONTROL_MASK);
                 let (x, y) = area.imp().cursor.get();
                 let anchor = Point(x, y);
-                let step = stavro_graphics_demo::interact::SCROLL_STEP;
+                let step = stavro_graphics_chart::interact::SCROLL_STEP;
                 let event = match (c.unit(), ctrl) {
                     (gdk::ScrollUnit::Wheel, false) => Event::Scroll {
                         delta: Point(dx * step, dy * step),

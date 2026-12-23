@@ -2811,7 +2811,8 @@ dependencies = [
  "memory-stats",
  "serde_json",
  "stavro-graphics",
- "stavro-graphics-demo",
+ "stavro-graphics-chart",
+ "stavro-graphics-host",
  "stavro-graphics-skia",
 ]
 

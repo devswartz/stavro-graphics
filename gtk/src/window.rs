@@ -4,13 +4,13 @@
 //! named after its `commands::CATALOG` id (`navigate.gallery` is
 //! `win.navigate-gallery`), so a button, a menu item and a shortcut run the
 //! same command; check and radio entries are boolean-state actions whose
-//! state and enabled flag come from `DrawingArea::command_state`.
+//! state and enabled flag come from `ChartArea::command_state`.
 //!
 //! Shortcuts. GTK runs application accelerators in the window's *capture*
 //! phase, before the focused widget sees the key. Catalog shortcuts with
 //! Ctrl are registered with `set_accels_for_action`; while the area's text
 //! card has focus, every accelerator the area says it takes
-//! (`DrawingArea::takes_shortcut`: Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y, …) is
+//! (`ChartArea::takes_shortcut`: Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y, …) is
 //! withdrawn so the text gets it, and restored when the text loses focus.
 //! Plain-key shortcuts (g, p, 1…4, s, +, …) are the area's own keys: the
 //! area handles them while it has keyboard focus, and the menu only
@@ -20,10 +20,10 @@
 use crate::area::StavroArea;
 use gtk::prelude::*;
 use gtk::{gio, glib};
-use stavro_graphics_demo::commands::{
+use stavro_graphics_chart::commands::{
     Card, Command, CommandInfo, Group, Kind, Shortcut, ALTERNATE_SHORTCUTS, CATALOG,
 };
-use stavro_graphics_demo::ink::{Tool, PALETTE, WIDTHS};
+use stavro_graphics_chart::ink::{Tool, PALETTE, WIDTHS};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::rc::Rc;

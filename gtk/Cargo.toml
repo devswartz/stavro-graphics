@@ -18,7 +18,8 @@ gtk = { package = "gtk4", version = "0.11", features = ["gnome_46"] }
 memory-stats = "1.2"
 serde_json = "1.0.157"
 stavro-graphics = { path = ".." }
-stavro-graphics-demo = { path = "../demo", default-features = false }
+stavro-graphics-chart = { path = "../chart" }
+stavro-graphics-host = { path = "../host" }
 stavro-graphics-skia = { path = "../skia" }
 
 [[bin]]
