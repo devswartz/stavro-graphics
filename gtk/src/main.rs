@@ -14,6 +14,7 @@
 mod access;
 #[cfg(target_os = "linux")]
 mod area;
+#[cfg(target_os = "linux")]
 mod ime;
 #[cfg(target_os = "linux")]
 mod parity;
