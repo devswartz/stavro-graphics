@@ -81,6 +81,22 @@ docs/APPLE.md).
 | Cards | Navigate menu, toolbar ‹ card › , `⌘[` `⌘]` | toolbar ‹ card menu › , hardware keys |
 | Pen, colour, width, undo | Pen and Edit menus, toolbar | toolbar, hardware keys |
 
+## Text input
+
+While a text block is being edited, keys go through the platform's text system
+(`ChartTextInput.swift`), and the engine keeps the text, caret and selection.
+
+- **macOS**: `ChartNSView` is an `NSTextInputClient`: input methods with the
+  candidate window beside the composed text, dead keys, press-and-hold accents,
+  the character palette and dictation. Editing commands and Cmd shortcuts keep
+  the shared key mapping.
+- **iPad**: `ChartTextField`, an invisible `UITextInput` over the chart, is
+  first responder during editing. That shows the on-screen keyboard and brings
+  its input methods, autocorrect and dictation; it goes away when the text
+  loses focus or the keyboard is dismissed (tap the text to get it back). The
+  chart pans the edited line out from under the keyboard, as far as the page
+  scrolls. There is no system selection loupe or edit menu.
+
 ## M11 application integration (macOS)
 
 The menus (File, Edit, View, Navigate, Pen, Window) and the toolbar are built

@@ -871,6 +871,47 @@ public protocol ChartEngineProtocol: AnyObject, Sendable {
      */
     func takesShortcut(key: String, shift: Bool, alt: Bool, command: Bool)  -> Bool
     
+    /**
+     * Boxes of a range of the edited text in view points, one per run on
+     * each line; the caret's box for an empty range.
+     */
+    func textBoxes(span: TextSpan)  -> [Bounds]
+    
+    /**
+     * Final text (`insertText`): replaces `replace`, else the composition,
+     * else the selection.
+     */
+    func textCommit(text: String, replace: TextSpan?, time: Double)  -> Reply
+    
+    /**
+     * Keep the composed text as it stands (`unmarkText`).
+     */
+    func textFinish(time: Double)  -> Reply
+    
+    /**
+     * The text being edited, or `None` when keys are the chart's own. Ask
+     * after each input: the host shows its keyboard and input method only
+     * while there is one.
+     */
+    func textInput()  -> TextInputState?
+    
+    /**
+     * The offset in the edited text nearest a view point.
+     */
+    func textOffsetNear(x: Double, y: Double)  -> UInt32?
+    
+    /**
+     * Composed text (`setMarkedText`): replaces the composition before it,
+     * or `replace`, or the selection. `selected` is the highlighted part
+     * within `text`. Empty text cancels the composition.
+     */
+    func textPreedit(text: String, selected: TextSpan?, replace: TextSpan?, time: Double)  -> Reply
+    
+    /**
+     * Move the selection: its fixed end and the caret.
+     */
+    func textSelect(anchor: UInt32, caret: UInt32, time: Double)  -> Reply
+    
 }
 /**
  * The demo chart view, hosted by a native view. Create one per native view.
@@ -1431,6 +1472,110 @@ open func takesShortcut(key: String, shift: Bool, alt: Bool, command: Bool) -> B
         FfiConverterBool.lower(shift),
         FfiConverterBool.lower(alt),
         FfiConverterBool.lower(command),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Boxes of a range of the edited text in view points, one per run on
+     * each line; the caret's box for an empty range.
+     */
+open func textBoxes(span: TextSpan) -> [Bounds]  {
+    return try!  FfiConverterSequenceTypeBounds.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_text_boxes(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeTextSpan_lower(span),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Final text (`insertText`): replaces `replace`, else the composition,
+     * else the selection.
+     */
+open func textCommit(text: String, replace: TextSpan?, time: Double) -> Reply  {
+    return try!  FfiConverterTypeReply_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_text_commit(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(text),
+        FfiConverterOptionTypeTextSpan.lower(replace),
+        FfiConverterDouble.lower(time),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Keep the composed text as it stands (`unmarkText`).
+     */
+open func textFinish(time: Double) -> Reply  {
+    return try!  FfiConverterTypeReply_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_text_finish(
+            self.uniffiCloneHandle(),
+        FfiConverterDouble.lower(time),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The text being edited, or `None` when keys are the chart's own. Ask
+     * after each input: the host shows its keyboard and input method only
+     * while there is one.
+     */
+open func textInput() -> TextInputState?  {
+    return try!  FfiConverterOptionTypeTextInputState.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_text_input(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The offset in the edited text nearest a view point.
+     */
+open func textOffsetNear(x: Double, y: Double) -> UInt32?  {
+    return try!  FfiConverterOptionUInt32.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_text_offset_near(
+            self.uniffiCloneHandle(),
+        FfiConverterDouble.lower(x),
+        FfiConverterDouble.lower(y),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Composed text (`setMarkedText`): replaces the composition before it,
+     * or `replace`, or the selection. `selected` is the highlighted part
+     * within `text`. Empty text cancels the composition.
+     */
+open func textPreedit(text: String, selected: TextSpan?, replace: TextSpan?, time: Double) -> Reply  {
+    return try!  FfiConverterTypeReply_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_text_preedit(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(text),
+        FfiConverterOptionTypeTextSpan.lower(selected),
+        FfiConverterOptionTypeTextSpan.lower(replace),
+        FfiConverterDouble.lower(time),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Move the selection: its fixed end and the caret.
+     */
+open func textSelect(anchor: UInt32, caret: UInt32, time: Double) -> Reply  {
+    return try!  FfiConverterTypeReply_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_text_select(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(anchor),
+        FfiConverterUInt32.lower(caret),
+        FfiConverterDouble.lower(time),uniffiCallStatus
     )
 })
 }
@@ -3087,6 +3232,156 @@ public func FfiConverterTypeTextElement_lift(_ buf: RustBuffer) throws -> TextEl
 
 
 /**
+ * The text an input method edits now.
+ */
+public struct TextInputState: Equatable, Hashable {
+    /**
+     * The text, with any composed (marked) text in it.
+     */
+    public var value: String
+    public var selection: TextSpan
+    /**
+     * The end of the selection that moves.
+     */
+    public var caret: UInt32
+    /**
+     * The composed text while a composition is open.
+     */
+    public var marked: TextSpan?
+    /**
+     * The box a candidate window goes beside, in view points.
+     */
+    public var candidate: Bounds
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The text, with any composed (marked) text in it.
+         */value: String, selection: TextSpan, 
+        /**
+         * The end of the selection that moves.
+         */caret: UInt32, 
+        /**
+         * The composed text while a composition is open.
+         */marked: TextSpan?, 
+        /**
+         * The box a candidate window goes beside, in view points.
+         */candidate: Bounds) {
+        self.value = value
+        self.selection = selection
+        self.caret = caret
+        self.marked = marked
+        self.candidate = candidate
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TextInputState: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTextInputState: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TextInputState {
+        return
+            try TextInputState(
+                value: FfiConverterString.read(from: &buf), 
+                selection: FfiConverterTypeTextSpan.read(from: &buf), 
+                caret: FfiConverterUInt32.read(from: &buf), 
+                marked: FfiConverterOptionTypeTextSpan.read(from: &buf), 
+                candidate: FfiConverterTypeBounds.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TextInputState, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.value, into: &buf)
+        FfiConverterTypeTextSpan.write(value.selection, into: &buf)
+        FfiConverterUInt32.write(value.caret, into: &buf)
+        FfiConverterOptionTypeTextSpan.write(value.marked, into: &buf)
+        FfiConverterTypeBounds.write(value.candidate, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTextInputState_lift(_ buf: RustBuffer) throws -> TextInputState {
+    return try FfiConverterTypeTextInputState.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeTextInputState_lower(_ value: TextInputState) -> RustBuffer {
+    return FfiConverterTypeTextInputState.lower(value)
+}
+
+
+/**
+ * A range of the edited text in UTF-16 code units.
+ */
+public struct TextSpan: Equatable, Hashable {
+    public var start: UInt32
+    public var length: UInt32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(start: UInt32, length: UInt32) {
+        self.start = start
+        self.length = length
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TextSpan: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTextSpan: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TextSpan {
+        return
+            try TextSpan(
+                start: FfiConverterUInt32.read(from: &buf), 
+                length: FfiConverterUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TextSpan, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.start, into: &buf)
+        FfiConverterUInt32.write(value.length, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTextSpan_lift(_ buf: RustBuffer) throws -> TextSpan {
+    return try FfiConverterTypeTextSpan.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeTextSpan_lower(_ value: TextSpan) -> RustBuffer {
+    return FfiConverterTypeTextSpan.lower(value)
+}
+
+
+/**
  * A point in view points (predicted touches).
  */
 public struct ViewPoint: Equatable, Hashable {
@@ -4533,6 +4828,54 @@ fileprivate struct FfiConverterOptionTypeShortcut: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeTextInputState: FfiConverterRustBuffer {
+    typealias SwiftType = TextInputState?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeTextInputState.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeTextInputState.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeTextSpan: FfiConverterRustBuffer {
+    typealias SwiftType = TextSpan?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeTextSpan.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeTextSpan.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceDouble: FfiConverterRustBuffer {
     typealias SwiftType = [Double]
 
@@ -4625,6 +4968,31 @@ fileprivate struct FfiConverterSequenceTypeAlternateShortcut: FfiConverterRustBu
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeAlternateShortcut.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeBounds: FfiConverterRustBuffer {
+    typealias SwiftType = [Bounds]
+
+    public static func write(_ value: [Bounds], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeBounds.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [Bounds] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [Bounds]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeBounds.read(from: &buf))
         }
         return seq
     }
@@ -5387,6 +5755,27 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_takes_shortcut() != 58621) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_text_boxes() != 10856) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_text_commit() != 10437) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_text_finish() != 46126) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_text_input() != 20516) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_text_offset_near() != 6359) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_text_preedit() != 41921) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_text_select() != 52336) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_constructor_chartengine_new() != 16305) {

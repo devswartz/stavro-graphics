@@ -25,6 +25,10 @@ public final class ChartController {
     /// Report an error or clear it (nil). Hosts show it visibly.
     public var onError: (String?) -> Void = { _ in }
 
+    /// Called after every input the engine took, so a view can keep its
+    /// native text input in step with `textInput()`.
+    var onInput: () -> Void = {}
+
     private var image: CGImage?
 
     public init(page: PageWidth, size: CGSize = CGSize(width: 800, height: 600), scale: Double = 2) throws {
@@ -280,6 +284,7 @@ public final class ChartController {
         let host = HostReply(repaint: reply.repaint || force, wantsFrame: reply.wantsFrame)
         if pacer.apply(host) == .start { onFramesNeeded(true) }
         if pacer.needsDisplay { image = nil; onNeedsDisplay() }
+        onInput()
         return reply
     }
 

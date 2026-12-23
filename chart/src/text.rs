@@ -633,6 +633,36 @@ impl TextCard {
             .collect()
     }
 
+    /// Boxes of a byte range of the focused block in card units: one per
+    /// run on each line, or the caret there when the range is empty.
+    pub fn range_boxes(&self, range: Range<usize>) -> Vec<Rect> {
+        let Some(i) = self.focus else {
+            return Vec::new();
+        };
+        let b = &self.blocks[i];
+        let at = b.para.snap(range.start);
+        let boxes = if b.para.snap(range.end) > at {
+            b.para.selection_rects(range)
+        } else {
+            let caret = b.para.caret_rect(Caret::downstream(at));
+            caret
+                .or_else(|| b.para.caret_rect(Caret::upstream(at)))
+                .map(|r| Rect(r.x - CARET_WIDTH / 2., r.top, CARET_WIDTH, r.bottom - r.top))
+                .into_iter()
+                .collect()
+        };
+        boxes
+            .into_iter()
+            .map(|r| Rect(r.0 + b.origin.0, r.1 + b.origin.1, r.2, r.3))
+            .collect()
+    }
+
+    /// The offset in the focused block nearest a card point.
+    pub fn offset_near(&self, at: Point) -> Option<usize> {
+        let b = &self.blocks[self.focus?];
+        Some(b.para.hit(b.local(at)).offset)
+    }
+
     fn near_caret(&self, b: usize, at: Point) -> bool {
         self.focus == Some(b)
             && self.caret_box().is_some_and(|r| {

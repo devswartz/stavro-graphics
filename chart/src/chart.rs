@@ -1218,6 +1218,30 @@ impl FixtureChart {
             .then(Affine::from(self.state.transform()))
     }
 
+    /// View-unit boxes of a byte range of the text being edited (see
+    /// [TextCard::range_boxes]), for platforms that ask where text is.
+    pub fn text_range_boxes(&self, range: std::ops::Range<usize>) -> Vec<Rect> {
+        let m = self.text_to_view();
+        let boxes = self.text.as_ref().map(|t| t.range_boxes(range));
+        boxes
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| {
+                let (a, b) = (
+                    m.apply(Point(r.0, r.1)),
+                    m.apply(Point(r.0 + r.2, r.1 + r.3)),
+                );
+                Rect(a.0, a.1, b.0 - a.0, b.1 - a.1)
+            })
+            .collect()
+    }
+
+    /// The offset in the text being edited nearest a view point.
+    pub fn text_offset_near(&self, at: Point) -> Option<usize> {
+        let at = self.text_to_view().invert()?.apply(at);
+        self.text.as_ref()?.offset_near(at)
+    }
+
     /// The M9 annotated page.
     pub fn page(&self) -> Option<&AnnotatedPage> {
         self.page.as_ref()

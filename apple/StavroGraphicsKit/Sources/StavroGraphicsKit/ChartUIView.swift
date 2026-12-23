@@ -27,6 +27,10 @@ import UIKit
 ///   UIKit keeps delivering a touch to this view after it leaves the bounds,
 ///   which is the capture the engine asks for. The engine's tap/pan fallback
 ///   is off because the recognizers above already do that.
+/// - While a text block is being edited a `ChartTextField` over the chart
+///   is first responder, which shows the on-screen keyboard and brings
+///   input methods, autocorrect and dictation. It goes away with the text's
+///   focus.
 /// - Resigning active (app switch, Control Center) cancels open strokes.
 /// - A CADisplayLink exists only while the engine wants frames.
 /// - M11: a hardware keyboard gets UIKeyCommands built from the command
@@ -46,11 +50,18 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
     private let accessElements = ChartAccessibility.IOSElements()
     private var accessPending = false
     private var accessScheduled = false
+    private let textField: ChartTextField
+    /// First responder is passing between the chart and its text field: the
+    /// area keeps its focus.
+    private var passingFocus = false
+    /// The keyboard's last frame on the screen (off it once dismissed).
+    private var keyboard: CGRect?
 
     deinit { KitLive.views.add(-1) }
 
     public init(controller: ChartController) {
         self.controller = controller
+        textField = ChartTextField(controller: controller)
         super.init(frame: CGRect(origin: .zero, size: controller.viewSize))
         isMultipleTouchEnabled = true
         backgroundColor = UIColor(red: 226 / 255, green: 224 / 255, blue: 220 / 255, alpha: 1)
@@ -89,6 +100,21 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
         // Moving to a screen with another scale (e.g. Sidecar, external display).
         registerForTraitChanges([UITraitDisplayScale.self]) { (view: ChartUIView, _: UITraitCollection) in
             view.displayScaleChanged()
+        }
+
+        textField.frame = bounds
+        textField.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(textField)
+        textField.onPress = { [weak self] in self?.fieldPress($0) ?? false }
+        textField.onResign = { [weak self] in
+            guard let self, !passingFocus else { return }
+            controller.focus(false)
+        }
+        controller.onInput = { [weak self] in self?.syncTextField() }
+        for name in [UIResponder.keyboardDidShowNotification, UIResponder.keyboardDidChangeFrameNotification] {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(keyboardMoved(_:)), name: name, object: nil
+            )
         }
 
         let previousDisplay = controller.onNeedsDisplay
@@ -143,14 +169,48 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
 
     public override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
-        if ok { controller.focus(true) }
+        if ok, !passingFocus { controller.focus(true) }
         return ok
     }
 
     public override func resignFirstResponder() -> Bool {
         let ok = super.resignFirstResponder()
-        if ok { controller.focus(false) }
+        if ok, !passingFocus { controller.focus(false) }
         return ok
+    }
+
+    /// The chart or its text field is first responder.
+    var hasKeyboardFocus: Bool { isFirstResponder || textField.isFirstResponder }
+
+    /// After every input: the text field is first responder exactly while
+    /// the focused chart edits text.
+    private func syncTextField() {
+        let moved = textField.sync()
+        if moved { revealCaret() }
+        guard !passingFocus else { return }
+        passingFocus = true
+        if textField.isEditing {
+            if isFirstResponder { textField.becomeFirstResponder() }
+        } else if textField.isFirstResponder {
+            becomeFirstResponder()
+        }
+        passingFocus = false
+    }
+
+    @objc private func keyboardMoved(_ note: Notification) {
+        keyboard = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
+        revealCaret()
+    }
+
+    /// Pan the edited line out from under the keyboard.
+    private func revealCaret() {
+        guard textField.isFirstResponder, let window, let keyboard,
+              let caret = controller.textInput().map({ ChartAccessibility.rect($0.candidate) }) else { return }
+        let covered = convert(window.convert(keyboard, from: window.screen.coordinateSpace), from: window)
+        let overlap = caret.maxY + 12 - covered.minY
+        if covered.intersects(bounds), overlap > 0 {
+            controller.pan(dx: 0, dy: -overlap, time: ChartController.now())
+        }
     }
 
     // MARK: Key commands (M11)
@@ -323,6 +383,12 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
     }
 
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        // The touch settles where focus goes before the keyboard follows.
+        if !hasKeyboardFocus {
+            passingFocus = true
+            if becomeFirstResponder() { controller.focus(true) }
+            passingFocus = false
+        }
         controller.pointer(samples(touches, event, .down))
         super.touchesBegan(touches, with: event)
     }
@@ -368,7 +434,26 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
         )
     }
 
+    /// A key pressed while the text field is first responder. The field's own
+    /// text handling types and deletes; caret keys, Escape and Cmd shortcuts
+    /// keep the shared mapping.
+    private func fieldPress(_ press: UIPress) -> Bool {
+        guard let key = press.key else { return false }
+        let moves: Bool = switch key.keyCode {
+        case .keyboardLeftArrow, .keyboardRightArrow, .keyboardUpArrow, .keyboardDownArrow,
+             .keyboardHome, .keyboardEnd, .keyboardDeleteForward, .keyboardEscape: true
+        default: key.modifierFlags.contains(.command)
+        }
+        guard moves, let p = textPress(key) else { return false }
+        return controller.textKey(p, time: press.timestamp).handled
+    }
+
     public override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        // What the text field passes on is UIKit's.
+        if textField.isFirstResponder {
+            super.pressesBegan(presses, with: event)
+            return
+        }
         // M8: the text card takes every key while it has focus.
         if controller.textFocused {
             var any = false
@@ -458,7 +543,7 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
     /// Run an accessibility action from an element.
     @discardableResult
     public func performAccess(id: UInt64, action: AccessAction) -> Bool {
-        if action == .focus, !isFirstResponder { becomeFirstResponder() }
+        if action == .focus, !hasKeyboardFocus { becomeFirstResponder() }
         return controller.accessAction(id: id, action: action).handled
     }
 

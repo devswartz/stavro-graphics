@@ -854,6 +854,102 @@ fn text_card_through_the_ffi() {
     assert!(!state(&e).text_focused);
 }
 
+/// The native text systems through the ffi: nothing to edit until the text
+/// has focus, offsets in UTF-16, a composition in steps, reconversion of a
+/// range, autocorrect's replacement, cancel, selection and geometry.
+#[test]
+fn text_input_through_the_ffi() {
+    let span = |start, length| TextSpan { start, length };
+    let e = engine(PageWidth::MacWindow, 900., 700., 2.);
+    assert_eq!(e.text_input(), None);
+    assert!(!e.text_commit("x".into(), None, 1.).handled);
+    assert!(e.text_boxes(span(0, 1)).is_empty());
+    e.key("8".into(), 1.);
+    let (mut t, _) = settle(&e, 1.);
+    let click = &text(&e)["probes"]["click"]["at"];
+    e.pointer(vec![mouse(click, PointerPhase::Down, t, false)]);
+    e.pointer(vec![mouse(click, PointerPhase::Up, t + 0.05, false)]);
+    let now = |t: &mut f64| {
+        *t += 0.1;
+        *t
+    };
+    let get = |e: &ChartEngine| e.text_input().expect("a text target");
+    let units = |s: &str| s.encode_utf16().collect::<Vec<_>>();
+    let slice = |s: &str, r: TextSpan| {
+        let (a, b) = (r.start as usize, (r.start + r.length) as usize);
+        String::from_utf16(&units(s)[a..b]).unwrap()
+    };
+
+    // After the Hangul, whose UTF-8 and UTF-16 offsets differ.
+    let start = get(&e);
+    let word = start.value.find("한글").expect("Hangul in the text");
+    let at = start.value[..word].encode_utf16().count() as u32;
+    assert!(at < word as u32, "the Hebrew before it is two bytes each");
+    e.text_select(at + 2, at + 2, now(&mut t));
+    let s = get(&e);
+    assert_eq!((s.selection, s.caret), (span(at + 2, 0), at + 2));
+    assert_eq!(s.marked, None);
+
+    // Three steps, one commit.
+    for step in ["ㅎ", "하", "한"] {
+        assert!(
+            e.text_preedit(step.into(), Some(span(1, 0)), None, now(&mut t))
+                .handled
+        );
+        let s = get(&e);
+        assert_eq!(s.marked, Some(span(at + 2, 1)));
+        assert_eq!(slice(&s.value, s.marked.unwrap()), step);
+        assert!(s.candidate.height > 0. && s.candidate.width > 0.);
+    }
+    e.text_commit("한".into(), None, now(&mut t));
+    let s = get(&e);
+    assert_eq!(slice(&s.value, span(at, 3)), "한글한");
+    assert_eq!((s.marked, s.caret), (None, at + 3));
+
+    // Reconversion marks existing text; cancelling restores it.
+    let before = get(&e).value;
+    e.text_preedit("국".into(), None, Some(span(at, 2)), now(&mut t));
+    let s = get(&e);
+    assert_eq!(slice(&s.value, span(at, 2)), "국한");
+    e.text_preedit(String::new(), None, None, now(&mut t));
+    assert_eq!(get(&e).value, before);
+
+    // unmarkText keeps the text; a replacement names its own range.
+    e.text_select(at, at, now(&mut t));
+    e.text_preedit("가나".into(), Some(span(0, 1)), None, now(&mut t));
+    e.text_finish(now(&mut t));
+    let s = get(&e);
+    assert_eq!(
+        (s.marked, slice(&s.value, span(at, 2))),
+        (None, "가나".into())
+    );
+    e.text_commit("다".into(), Some(span(at, 2)), now(&mut t));
+    assert_eq!(get(&e).value, before.replacen("한글", "다한글", 1));
+
+    // A range's boxes, and back from a box to its offset.
+    let boxes = e.text_boxes(span(at, 1));
+    assert_eq!(boxes.len(), 1, "{boxes:?}");
+    let b = boxes[0];
+    let caret = e.text_boxes(span(at, 0))[0];
+    assert!(caret.width < b.width && (caret.x + caret.width / 2. - b.x).abs() < 1.);
+    let near = |x| e.text_offset_near(x, b.y + b.height / 2.);
+    assert_eq!(near(b.x + 0.1 * b.width), Some(at));
+    assert_eq!(near(b.x + 0.9 * b.width), Some(at + 1));
+
+    // The caret end of a backward selection.
+    e.text_select(at + 2, at, now(&mut t));
+    let s = get(&e);
+    assert_eq!((s.selection, s.caret), (span(at, 2), at));
+
+    // Losing focus keeps the composition's text.
+    e.text_preedit("라".into(), None, None, now(&mut t));
+    let shown = get(&e).value;
+    e.focus(false, now(&mut t));
+    e.focus(true, now(&mut t));
+    let s = get(&e);
+    assert_eq!((s.value, s.marked), (shown, None));
+}
+
 #[test]
 fn text_check_passes_through_the_ffi() {
     let report = stavro_graphics_ffi::text_check().expect("text check");

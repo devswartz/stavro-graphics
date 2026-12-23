@@ -29,6 +29,9 @@ import QuartzCore
 ///   pixel density without changing zoom.
 /// - A display link exists only while the engine wants frames; once settled
 ///   the view is idle with no timers.
+/// - Text goes through AppKit's text system while a text block is being
+///   edited (`NSTextInputClient`, see `ChartTextInput.swift`): input
+///   methods, dead keys, press-and-hold accents and dictation.
 /// - M11: keys reach the chart only while it is first responder (gaining
 ///   and losing it is the area's focus; losing it cancels open strokes).
 ///   Catalog commands from menus and toolbars arrive as
@@ -57,6 +60,23 @@ public final class ChartNSView: NSView, NSMenuItemValidation {
     private var penEraser = false
     private var pointerDown = false
     private var resignObserver: NSObjectProtocol?
+
+    /// What the text system said about the key event it is handling.
+    struct TextEvent {
+        /// Nil outside a key event (the character palette, dictation).
+        var time: Double?
+        var isRepeat = false
+        /// It sent text.
+        var received = false
+        /// It sent an editing command, which the shared key mapping runs.
+        var command = false
+    }
+
+    var textEvent = TextEvent()
+    /// The input method has an open composition here.
+    private var composing = false
+    /// The input method itself is making the change.
+    private var inInputMethod = false
 
     /// Accessibility notifications posted, by name (for the integration check).
     public private(set) var accessibilityNotifications: [String: Int] = [:]
@@ -94,6 +114,7 @@ public final class ChartNSView: NSView, NSMenuItemValidation {
             needsDisplay = true
             accessibilityChanged()
         }
+        controller.onInput = { [weak self] in self?.syncInputMethod() }
         controller.onFramesNeeded = { [weak self] on in self?.setFramesRunning(on) }
         controller.onError = { [weak self] message in
             self?.errorLabel.stringValue = message ?? ""
@@ -114,6 +135,7 @@ public final class ChartNSView: NSView, NSMenuItemValidation {
         resignObserver = nil
         controller.detach()
         controller.onNeedsDisplay = {}
+        controller.onInput = {}
         controller.onFramesNeeded = { _ in }
         controller.onError = { _ in }
         onFrameShown = {}
@@ -274,9 +296,15 @@ public final class ChartNSView: NSView, NSMenuItemValidation {
         }
         if controller.textFocused {
             let name = Self.keyName(event) ?? chars
-            if controller.takesShortcut(
-                name, shift: flags.contains(.shift), alt: flags.contains(.option), command: flags.contains(.command)
+            let command = flags.contains(.command)
+            if composing && !command || controller.takesShortcut(
+                name, shift: flags.contains(.shift), alt: flags.contains(.option), command: command
             ) {
+                // Plain keys go to the text system first.
+                if !command {
+                    keyDown(with: event)
+                    return true
+                }
                 if let press = textPress(event) { controller.textKey(press, time: event.timestamp) }
                 return true
             }
@@ -332,6 +360,43 @@ public final class ChartNSView: NSView, NSMenuItemValidation {
         )
     }
 
+    /// Offer a key to the text system, then to the text card. An input
+    /// method that takes the key says nothing; one that ends its composition
+    /// with it may send both text and the command.
+    private func textKeyDown(_ event: NSEvent) {
+        textEvent = TextEvent(time: event.timestamp, isRepeat: event.isARepeat)
+        let taken = inputContext?.handleEvent(event) ?? false
+        let done = textEvent
+        textEvent = TextEvent()
+        if done.command || !taken && !done.received, controller.textFocused, let press = textPress(event) {
+            controller.textKey(press, time: event.timestamp)
+        }
+    }
+
+    /// The text system's editing commands: `textKeyDown` runs the key.
+    public override func doCommand(by selector: Selector) {
+        textEvent.command = true
+    }
+
+    func fromInputMethod(_ change: () -> Void) {
+        inInputMethod = true
+        change()
+        inInputMethod = false
+    }
+
+    /// After every input: when the chart ended the composition itself (a
+    /// click, undo, focus loss), the input method drops its own.
+    private func syncInputMethod() {
+        let was = composing
+        composing = controller.textInput()?.marked != nil
+        guard !inInputMethod, was else { return }
+        if composing {
+            inputContext?.invalidateCharacterCoordinates()
+        } else {
+            inputContext?.discardMarkedText()
+        }
+    }
+
     public override func keyDown(with event: NSEvent) {
         // Tab and Shift+Tab move along the key-view loop.
         if event.specialKey == .tab || event.specialKey == .backTab {
@@ -341,7 +406,7 @@ public final class ChartNSView: NSView, NSMenuItemValidation {
         // M8: the text card takes every key while it has focus; keys it
         // does not know are swallowed rather than becoming ink shortcuts.
         if controller.textFocused {
-            if let press = textPress(event) { controller.textKey(press, time: event.timestamp) }
+            textKeyDown(event)
             return
         }
         let mods = event.modifierFlags.intersection([.command, .control, .option])

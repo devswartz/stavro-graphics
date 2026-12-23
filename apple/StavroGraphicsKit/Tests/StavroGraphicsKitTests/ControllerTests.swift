@@ -185,6 +185,136 @@ final class ControllerTests: XCTestCase {
         XCTAssertFalse(c.textFocused)
     }
 
+    /// A controller whose text card is open with the caret in its first
+    /// block, and the time after that.
+    private func editingText() throws -> (ChartController, Double) {
+        let c = try ChartController(page: .macWindow, size: CGSize(width: 900, height: 700), scale: 2)
+        var t = 1.0
+        c.key("8", time: t)
+        for _ in 0..<120 {
+            t += 1.0 / 60
+            if !c.engine.frame(time: t).wantsFrame { break }
+        }
+        let summary = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(c.textSummary().utf8)) as? [String: Any]
+        )
+        let click = try XCTUnwrap((summary["probes"] as? [String: Any])?["click"] as? [String: Any])
+        let at = try XCTUnwrap(click["at"] as? [Double])
+        for (phase, dt) in [(PointerPhase.down, 0.0), (.up, 0.02)] {
+            c.pointer([PointerSample(id: 0, kind: .mouse, phase: phase, x: at[0], y: at[1], time: t + dt,
+                                     pressure: nil, altitude: nil, azimuth: nil, eraser: false)])
+        }
+        return (c, t + 0.1)
+    }
+
+    /// Composition through the controller: marked text replaces itself, the
+    /// final text replaces it, one undo takes it back, and offsets are
+    /// UTF-16 units.
+    func testCompositionThroughTheController() throws {
+        let idle = try ChartController(page: .macWindow, size: CGSize(width: 400, height: 300), scale: 1)
+        XCTAssertNil(idle.textInput(), "no text target outside the text card")
+        XCTAssertFalse(idle.textCommit("a", time: 1).handled)
+
+        let (c, start) = try editingText()
+        var t = start
+        let before = try XCTUnwrap(c.textInput())
+        XCTAssertNil(before.marked)
+        XCTAssertEqual(before.selection, TextSpan(start: before.caret, length: 0))
+        let at = Int(before.caret)
+        for composed in ["\u{1112}", "\u{D558}", "\u{D55C}"] {
+            t += 0.1
+            c.textPreedit(composed, selected: NSRange(location: 1, length: 0), time: t)
+            let s = try XCTUnwrap(c.textInput())
+            XCTAssertEqual(s.marked?.range, NSRange(location: at, length: 1))
+            XCTAssertEqual(s.text(in: NSRange(location: at, length: 1)), composed)
+            XCTAssertEqual(s.value.utf16.count, before.value.utf16.count + 1)
+        }
+        XCTAssertFalse(c.textBoxes(NSRange(location: at, length: 1)).isEmpty)
+        t += 0.1
+        c.textCommit("\u{D55C}", time: t)
+        let after = try XCTUnwrap(c.textInput())
+        XCTAssertNil(after.marked)
+        XCTAssertEqual(Int(after.caret), at + 1)
+        // Autocorrect replaces a range.
+        t += 0.1
+        c.textCommit("ab", replacing: NSRange(location: at, length: 1), time: t)
+        XCTAssertEqual(c.textInput()?.text(in: NSRange(location: at, length: 2)), "ab")
+        for _ in 0..<2 {
+            t += 0.1
+            c.textKey(TextKey.Press(key: "z", command: true), time: t)
+        }
+        XCTAssertEqual(c.textInput()?.value, before.value)
+        t += 0.1
+        c.textSelect(anchor: 3, caret: 1, time: t)
+        XCTAssertEqual(c.textInput()?.selection.range, NSRange(location: 1, length: 2))
+        XCTAssertEqual(c.textInput()?.caret, 1)
+    }
+
+    #if os(macOS)
+    /// The AppKit view as AppKit's text system drives it.
+    func testChartViewIsATextInputClient() throws {
+        let none = NSRange(location: NSNotFound, length: 0)
+        let (c, _) = try editingText()
+        let view = ChartNSView(controller: c)
+        let before = try XCTUnwrap(c.textInput())
+        let at = Int(before.caret)
+        XCTAssertFalse(view.hasMarkedText())
+        XCTAssertEqual(view.selectedRange(), NSRange(location: at, length: 0))
+
+        view.setMarkedText("\u{D558}", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+        XCTAssertTrue(view.hasMarkedText())
+        XCTAssertEqual(view.markedRange(), NSRange(location: at, length: 1))
+        view.insertText(NSAttributedString(string: "\u{D55C}"), replacementRange: none)
+        XCTAssertFalse(view.hasMarkedText())
+        var actual = none
+        let read = view.attributedSubstring(forProposedRange: NSRange(location: at, length: 1), actualRange: &actual)
+        XCTAssertEqual(read?.string, "\u{D55C}")
+        XCTAssertEqual(actual, NSRange(location: at, length: 1))
+        // An accent chosen for a held key replaces the plain letter.
+        view.insertText("\u{E9}", replacementRange: NSRange(location: at, length: 1))
+        XCTAssertEqual(c.textInput()?.text(in: NSRange(location: at, length: 1)), "\u{E9}")
+        // Cancelled, then kept as it stands.
+        view.setMarkedText("x", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+        view.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: none)
+        XCTAssertFalse(view.hasMarkedText())
+        view.setMarkedText("y", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+        view.unmarkText()
+        XCTAssertFalse(view.hasMarkedText())
+        XCTAssertEqual(c.textInput()?.text(in: NSRange(location: at + 1, length: 1)), "y")
+        // The chart ending the composition itself leaves nothing marked.
+        view.setMarkedText("q", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+        c.focus(false)
+        XCTAssertFalse(view.hasMarkedText())
+    }
+    #endif
+
+    #if os(iOS)
+    /// The text field as UIKit's keyboard drives it.
+    func testTextFieldFollowsUIKit() throws {
+        let (c, _) = try editingText()
+        let field = ChartTextField(controller: c)
+        c.onInput = { [weak field] in field?.sync() }
+        field.sync()
+        let before = try XCTUnwrap(c.textInput())
+        let at = Int(before.caret)
+        XCTAssertEqual(field.offset(from: field.beginningOfDocument, to: try XCTUnwrap(field.selectedTextRange).start), at)
+        field.setMarkedText("\u{D558}", selectedRange: NSRange(location: 1, length: 0))
+        XCTAssertNotNil(field.markedTextRange)
+        field.insertText("\u{D55C}")
+        XCTAssertNil(field.markedTextRange)
+        let caret = try XCTUnwrap(field.selectedTextRange).start
+        let back = try XCTUnwrap(field.position(from: caret, offset: -1))
+        let typed = try XCTUnwrap(field.textRange(from: back, to: caret))
+        XCTAssertEqual(field.text(in: typed), "\u{D55C}")
+        field.replace(typed, withText: "ab")
+        XCTAssertEqual(c.textInput()?.text(in: NSRange(location: at, length: 2)), "ab")
+        field.deleteBackward()
+        field.deleteBackward()
+        XCTAssertEqual(c.textInput()?.value, before.value)
+        XCTAssertFalse(field.caretRect(for: field.endOfDocument).isEmpty)
+    }
+    #endif
+
     func testViewportCheckPassesThroughTheEngine() throws {
         let report = try ViewportCheck.run()
         let json = try JSONSerialization.jsonObject(with: Data(report.utf8)) as? [String: Any]

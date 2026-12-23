@@ -50,6 +50,8 @@ uniffi::setup_scaffolding!();
 
 mod app;
 pub use app::*;
+mod input;
+pub use input::*;
 
 /// Lyric size in the interactive hosts (points per em).
 const LYRIC_SIZE: f64 = 16.;

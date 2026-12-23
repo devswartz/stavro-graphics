@@ -51,5 +51,5 @@ narrow window rewraps with words inside the view.
 ## Still manual
 
 - VoiceOver passes on Mac and iPad (reading order, rotor headings, word
-  activation, text editing).
+  activation, text editing). See `docs/SCREEN-READERS.md`.
 - The exported PDF has no structure tags (see `docs/KNOWN-GAPS.md`).
