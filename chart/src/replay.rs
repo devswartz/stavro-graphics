@@ -76,6 +76,17 @@ pub enum OwnedEdit {
     Select(usize, usize),
 }
 
+impl From<TextEdit<'_>> for OwnedEdit {
+    fn from(edit: TextEdit<'_>) -> Self {
+        match edit {
+            TextEdit::Preedit { text, cursor } => OwnedEdit::Preedit(text.to_owned(), cursor),
+            TextEdit::Commit { text, replace } => OwnedEdit::Commit(text.to_owned(), replace),
+            TextEdit::Finish => OwnedEdit::Finish,
+            TextEdit::Select { anchor, caret } => OwnedEdit::Select(anchor, caret),
+        }
+    }
+}
+
 impl OwnedEdit {
     pub fn borrow(&self) -> TextEdit<'_> {
         match self {

@@ -6,6 +6,8 @@
 //   * creates the WebGL 2 context an area draws into, or copies CPU frames,
 //   * builds the HTML controls from the engine's command catalog and reflects
 //     the engine's control state back into them,
+//   * gives the engine's text target a hidden textarea, so the browser's
+//     input methods and on-screen keyboard reach it,
 //   * mirrors the engine's accessibility tree as DOM over the canvas,
 //   * creates and disposes drawing areas (each: its own canvas and context).
 // Several areas can live on the page. Rust-called functions act on the area
@@ -110,6 +112,7 @@
       wake();
     }
     frameDone(pageWidth) {
+      this.syncText();
       if (this.page) this.page[0] = pageWidth;
       const done = performance.now();
       this.frameMs.push(done - tickAt);
@@ -625,6 +628,7 @@
     // The Rust loop consumed input this tick and drew nothing for it.
     noFrame() {
       const a = A();
+      a.syncText();
       a.pendingInputs.length = 0;
       a.pendingInk = null;
     },
@@ -640,6 +644,7 @@
       const a = A();
       a.inkState = state;
       if (a.id === 0) document.body.dataset.tool = state.tool;
+      a.syncText();
       if (a === targetArea()) reflect();
       if (state.zoom != null) {
         const z = Math.round(state.zoom * 100);
@@ -769,6 +774,152 @@
     return line;
   }
 
+  // ---- Text input -----------------------------------------------------------
+  // While the engine has a text target (`ime` in its control state) a hidden
+  // textarea beside the caret has the focus and holds the target's text, so
+  // the browser gives what it gives any text field: input methods, dead keys,
+  // the on-screen keyboard, autocorrect, dictation, paste and copy. Its
+  // changes go to the engine as `preedit`, `commit` and `select` lines, and
+  // the engine's answer is copied back into it. Physical keys still take the
+  // keydown path below. The browser counts UTF-16 units, the engine UTF-8
+  // bytes.
+  const utf8 = new TextEncoder();
+  const utf8Text = new TextDecoder();
+  const byteOf = (text, unit) => utf8.encode(text.slice(0, unit)).length;
+  const unitOf = (text, byte) => utf8Text.decode(utf8.encode(text).subarray(0, byte)).length;
+  // The one replacement that turns `a` into `b`, as [start, end, inserted] in
+  // UTF-16 units of `a`, never inside a surrogate pair.
+  function change(a, b, caret) {
+    const low = (s, i) => i > 0 && i < s.length && /[\uDC00-\uDFFF]/.test(s[i]) && /[\uD800-\uDBFF]/.test(s[i - 1]);
+    // The common end is measured first and stops at the caret: a letter
+    // typed beside an equal one belongs to the caret's side.
+    let tail = 0;
+    const most = Math.min(a.length, b.length - Math.min(caret, b.length));
+    while (tail < most && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail += 1;
+    let head = 0;
+    while (head < Math.min(a.length, b.length) - tail && a[head] === b[head]) head += 1;
+    while (low(a, head) || low(b, head)) head -= 1;
+    while (tail > 0 && (low(a, a.length - tail) || low(b, b.length - tail))) tail -= 1;
+    return [head, a.length - tail, b.slice(head, b.length - tail)];
+  }
+  const TEXT_LINE = /^(preedit|commit|finish|select|key|mkey|pointer|command|access|blur|focus) /;
+
+  function attachText(area) {
+    const { el: wrap, canvas } = area;
+    const ta = el("textarea", { class: "ime", tabindex: -1, autocomplete: "off", autocapitalize: "sentences", spellcheck: "false", "aria-label": "Text", "aria-hidden": "true" });
+    wrap.append(ta);
+    let on = false; // the engine has a text target
+    let composing = false; // the browser is composing
+    let sent = false; // a preedit went to the engine
+    let muted = false; // the browser is being told to drop its composition
+    let start = 0; // where the composition began, UTF-16 units
+    let known = ""; // the textarea's text the engine knows of
+    let range = "0,0"; // and its selection
+    const held = () => document.activeElement === ta;
+    const now = () => performance.now();
+    const selection = () => `${ta.selectionStart},${ta.selectionEnd}`;
+    const note = () => { known = ta.value; range = selection(); };
+    const commit = (from, to, text) => area.push(`commit ${now()} ${from === null ? "-" : `${byteOf(known, from)},${byteOf(known, to)}`} ${JSON.stringify(text)}`);
+    // The engine ended the composition itself: make the browser drop it.
+    // Focus stays inside the drawing area, so nothing else is told.
+    const drop = () => {
+      muted = true;
+      wrap.focus({ preventScroll: true });
+      if (on) ta.focus({ preventScroll: true });
+      muted = composing = sent = false;
+    };
+    const grab = () => { if (!held()) ta.focus({ preventScroll: true }); };
+
+    // Copy the engine's state in (called after every engine tick).
+    area.syncText = () => {
+      const t = (area.inkState && area.inkState.ime) || null;
+      if (area.queue.some((l) => TEXT_LINE.test(l))) return; // it answers older input
+      const was = on;
+      on = t !== null;
+      ta.setAttribute("aria-hidden", String(!on));
+      if (!on) {
+        if (composing) drop();
+        else if (held()) wrap.focus({ preventScroll: true });
+        if (was) { ta.value = ""; note(); }
+        return;
+      }
+      const [x, y, w, h] = t.candidate;
+      Object.assign(ta.style, { left: `${x}px`, top: `${y}px`, width: `${Math.max(2, w)}px`, height: `${Math.max(16, h)}px` });
+      if (composing && sent && !t.marked) drop();
+      if (composing) return; // the browser owns the text meanwhile
+      if (ta.value !== t.value) ta.value = t.value;
+      const [a, c] = [unitOf(t.value, t.anchor), unitOf(t.value, t.caret)];
+      if (ta.selectionStart !== Math.min(a, c) || ta.selectionEnd !== Math.max(a, c)) {
+        ta.setSelectionRange(Math.min(a, c), Math.max(a, c), a > c ? "backward" : "forward");
+      }
+      note();
+      if (wrap.contains(document.activeElement)) grab();
+    };
+
+    ta.addEventListener("compositionstart", () => {
+      if (muted) return;
+      composing = true;
+      sent = false;
+      start = Math.min(ta.selectionStart, ta.selectionEnd);
+    });
+    let data = "";
+    ta.addEventListener("compositionupdate", (e) => { data = e.data || ""; });
+    const preedit = () => {
+      const at = byteOf(data, Math.min(data.length, Math.max(0, ta.selectionStart - start)));
+      sent = data !== "";
+      area.push(`preedit ${now()} ${at},${at} ${JSON.stringify(data)}`);
+    };
+    ta.addEventListener("compositionend", (e) => {
+      if (muted || !composing) return;
+      composing = false;
+      if (e.data) commit(null, null, e.data);
+      else if (sent) area.push(`preedit ${now()} - ""`);
+      sent = false;
+      note();
+    });
+    ta.addEventListener("input", (e) => {
+      if (muted) return;
+      if (composing) return preedit();
+      if (ta.value === known) return; // Safari repeats the composed text
+      const [from, to, text] = change(known, ta.value, ta.selectionEnd);
+      const typed = from === to && range === `${from},${from}`;
+      if (text === "\n" || e.inputType === "insertLineBreak") area.push(`key Enter ${now()}`);
+      else commit(typed ? null : from, to, text);
+      note();
+    });
+    // The on-screen keyboard and screen readers move the caret this way.
+    area.textSelection = () => {
+      if (!on || composing || muted || !held() || selection() === range || ta.value !== known) return;
+      range = selection();
+      const [a, c] = ta.selectionDirection === "backward" ? [ta.selectionEnd, ta.selectionStart] : [ta.selectionStart, ta.selectionEnd];
+      area.push(`select ${now()} ${byteOf(known, a)},${byteOf(known, c)}`);
+    };
+
+    // A press on the canvas keeps the text field (and the on-screen
+    // keyboard); the engine keeps the composed text and starts afresh.
+    canvas.addEventListener("pointerdown", () => {
+      if (composing) {
+        area.push(`finish ${now()}`);
+        drop();
+      } else if (!held()) {
+        wrap.focus({ preventScroll: true });
+      }
+    });
+    canvas.addEventListener("mousedown", (e) => { if (held()) e.preventDefault(); });
+    // iOS shows its keyboard only for a focus made inside the touch itself,
+    // before the engine has answered: guess from the text blocks under it.
+    // A wrong guess is undone by the engine's next state.
+    canvas.addEventListener("pointerup", (e) => {
+      if (e.pointerType === "mouse") return;
+      for (const { el: n } of area.nodes.values()) {
+        if (n.dataset.role !== "textbox") continue;
+        const r = n.getBoundingClientRect();
+        if (e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom) return grab();
+      }
+    });
+  }
+  document.addEventListener("selectionchange", () => { for (const a of areas.values()) a.textSelection(); });
+
   // Keys go to the engine as the browser names them; the area routes them
   // (text card, catalog shortcut, chart key). Named keys and the space go
   // by name and repeat while held; a character goes as typed (Shift already
@@ -778,7 +929,8 @@
   const NAMED = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "Backspace", "Delete", "Enter", "Escape"]);
   const CMD_KEYS = new Set(["p", "z", "y", "a", "[", "]", "arrowleft", "arrowright", "arrowup", "arrowdown", "home", "end", "backspace", "delete"]);
   function onKey(area, e) {
-    if (e.isComposing || e.key === "Tab") return;
+    // 229: the input method has the key (its name can be a plain letter).
+    if (e.isComposing || e.keyCode === 229 || e.key === "Tab") return;
     const t = e.timeStamp;
     const m = modsOf(e);
     const named = NAMED.has(e.key) || e.key === " ";
@@ -799,6 +951,7 @@
 
   function attachInput(area) {
     const { canvas, el: wrap } = area;
+    attachText(area);
     // Keys reach the engine only through the drawing area (the focused
     // component); a toolbar control that has focus keeps its own keys.
     wrap.addEventListener("keydown", (e) => onKey(area, e));
@@ -819,7 +972,6 @@
       area.push(`blur ${performance.now()}`);
     });
     canvas.addEventListener("pointerdown", (e) => {
-      wrap.focus({ preventScroll: true });
       if (e.pointerType === "mouse" && e.button !== 0) return;
       canvas.setPointerCapture(e.pointerId);
       area.push(sampleLine(area, e, "down", e));

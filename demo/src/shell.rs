@@ -19,6 +19,9 @@
 //! - **Keys.** A key goes to the area only while its window has focus. A key
 //!   the area leaves unhandled (and that is not an OS repeat) falls through
 //!   to the File shortcuts ([commands::window_shortcut]).
+//! - **Input methods.** While the area has a text target, winit's IME events
+//!   become portable text edits ([stavro_graphics_demo::ime]) and the
+//!   candidate window follows the caret.
 //! - **Focus.** Window focus is area focus: losing it cancels every contact.
 //! - **Accessibility (Windows).** AccessKit's UI Automation adapter, fed the
 //!   area's own tree ([access::tree]) after every paint and on request;
@@ -41,6 +44,7 @@ use stavro_graphics::{
 use stavro_graphics::{Painter, Rect, Transform};
 use stavro_graphics_demo::area::{ChartArea, DisposeReport, BACKDROP};
 use stavro_graphics_demo::commands::{Command, CommandInfo};
+use stavro_graphics_demo::ime::WindowIme;
 use stavro_graphics_demo::ink::{PALETTE, WIDTHS};
 use stavro_graphics_demo::toolbar::{self, Toolbar};
 use stavro_graphics_demo::window::Renderer;
@@ -130,6 +134,7 @@ pub(crate) struct Pane {
     cursor: Point,
     mouse_down: bool,
     mods: ModifiersState,
+    ime: WindowIme,
     touches: Vec<(u64, PointerKind)>,
     /// Paints presented.
     paints: u64,
@@ -230,6 +235,14 @@ impl Pane {
             alt: self.mods.alt_key(),
             command: self.mods.control_key(),
         }
+    }
+
+    /// Turn the input method on while the area wants text and keep its
+    /// candidate window beside the caret.
+    fn sync_ime(&mut self) {
+        let origin = Point(0., self.top());
+        let target = self.area().text_target();
+        self.ime.sync(&self.window, target.as_ref(), origin);
     }
 
     /// Ask for a paint if the area changed or animates.
@@ -434,6 +447,7 @@ impl App {
             cursor: Point(0., 0.),
             mouse_down: false,
             mods: ModifiersState::empty(),
+            ime: WindowIme::default(),
             touches: Vec::new(),
             paints: 0,
         };
@@ -669,6 +683,7 @@ impl App {
             return;
         };
         pane.schedule();
+        pane.sync_ime();
         #[cfg(all(windows, feature = "native-menu"))]
         if let (Some(m), Some(a)) = (&pane.menu, &pane.area) {
             m.sync(a);
@@ -893,12 +908,18 @@ impl ApplicationHandler<UserEvent> for App {
                 if let Err(e) = self.paint(i) {
                     eprintln!("stavro-graphics-demo: paint: {e}");
                 }
+                self.panes[i].sync_ime();
                 if self.panes[i].area().wants_frame() {
                     self.panes[i].window.request_redraw();
                 }
             }
             WindowEvent::Focused(f) => self.focus(i, f),
             WindowEvent::ModifiersChanged(m) => self.panes[i].mods = m.state(),
+            WindowEvent::Ime(e) => {
+                if let Some(edit) = self.panes[i].ime.edit(&e) {
+                    self.send(i, Event::Text(edit));
+                }
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state != ElementState::Pressed {
                     return;

@@ -41,6 +41,9 @@
   .area:focus-visible, .area:focus-within { outline: 3px solid #0b57d0; outline-offset: -3px; }
   .mirror { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
   .mirror * { position: absolute; margin: 0; padding: 0; border: 0; background: transparent; color: transparent; font: 12px sans-serif; overflow: hidden; pointer-events: none; }
+  /* Holds the edited text for the browser's input methods; what is seen is
+     the canvas. 16px keeps iOS from zooming in on focus. */
+  .ime { position: absolute; left: 0; top: 0; width: 2px; height: 16px; margin: 0; padding: 0; border: 0; outline: 0; resize: none; overflow: hidden; white-space: pre; font: 16px sans-serif; background: transparent; color: transparent; caret-color: transparent; opacity: 0.01; pointer-events: none; }
   .live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   footer { padding: 4px 12px 8px; font-size: 12px; color: #3a424b; }
   @media (forced-colors: active) { .area:focus-within { outline-color: Highlight; } }

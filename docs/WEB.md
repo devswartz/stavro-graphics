@@ -73,11 +73,16 @@ Costs: the wasm grows from 11.8 MB to 13.7 MB (4.7 MB gzipped), for Ganesh and i
 | Pixel wheel (trackpad two-finger scroll, smooth-scrolling mice) | `pan dx dy t` | `Pan`, immediate. Browsers expose no momentum phase, so a trackpad's own momentum arrives as more pixel pans |
 | Arrow keys (repeats allowed) | `key ArrowDown t` | `Key`, a 40 px eased scroll |
 | An unmodified printable key, no repeat or IME composition (Z toggles 100%/125%, + / - zoom, 0 home, I eased / immediate, G to the M4 gallery, J to the M5 image board, Y / W / U slide, edit and cache on it) | `key k t` | `Key` |
+| Typing, composition, autocorrect and dictation in the text field (below) | `preedit t a,b "text"`, `commit t from,to "text"`, `finish t`, `select t anchor,caret`; offsets are UTF-8 bytes, `-` for none | `Text` |
 | `ResizeObserver`, or a change in `devicePixelRatio` | `resize w h dpr` | the host re-wraps (width) or reallocates the surface (dpr) |
 
 Zoom samples are never merged; only consecutive `resize` lines collapse. `devicePixelRatio` changes the raster size only. The logical layout depends on the CSS width alone, and both the parity test (density cases) and a unit test check this.
 
 The web has no stylus samples yet. A `pointerType == "pen"` mapping to `Event::Stylus` is a natural addition, but nothing requires it in M0.
+
+### Text input
+
+While the engine reports a text target (the `ime` key of the area's state), a transparent `<textarea>` inside the drawing area has focus. It sits on the caret, so candidate windows open beside the composed text and a phone or tablet shows its on-screen keyboard. It holds a copy of the edited text and selection: `input` events become `commit` lines, composition events become `preedit` lines, and a moved selection becomes `select`. Navigation, Escape and the shortcuts still go through the shared key path. When the engine ends a composition itself (a click, undo, leaving the text), the page makes the browser drop its own. With no text target the area has focus and the field is hidden from assistive technology.
 
 ### The M11 host: drawing areas, toolbar and ARIA mirror
 

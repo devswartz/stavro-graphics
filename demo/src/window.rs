@@ -33,9 +33,10 @@
 use crate::chart::{ChartConfig, FixtureChart, Word, PRINT_LYRIC_SIZE};
 use crate::export::PRINT_WORD;
 use crate::host::Session;
+use crate::ime::WindowIme;
 use crate::ink::Control;
 use crate::pointers::PointerRouter;
-use crate::replay::{self, Line};
+use crate::replay::{self, Line, OwnedEdit};
 use crate::toolbar::{self, Toolbar};
 use stavro_graphics::{
     Event, Modifiers, Painter, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect,
@@ -160,6 +161,7 @@ struct Host {
     /// The left button went down on the page and is still down.
     mouse_down: bool,
     mods: ModifiersState,
+    ime: WindowIme,
     router: PointerRouter,
     toolbar: Toolbar,
     /// Device of each touch contact, fixed when it went down.
@@ -227,6 +229,7 @@ impl Host {
             cursor: Point(0., 0.),
             mouse_down: false,
             mods: ModifiersState::empty(),
+            ime: WindowIme::default(),
             router: PointerRouter::new(Rect(0., 0., 1000., 700. - toolbar::HEIGHT)),
             toolbar,
             touches: Vec::new(),
@@ -335,6 +338,17 @@ impl Host {
         if self.session.take_redraw() {
             self.request_redraw();
         }
+        self.sync_ime();
+    }
+
+    /// Turn the input method on while text has focus and keep its candidate
+    /// window beside the caret.
+    fn sync_ime(&mut self) {
+        if let Some(g) = &self.gfx {
+            let target = self.session.chart().text_target();
+            let origin = Point(0., toolbar::HEIGHT);
+            self.ime.sync(&g.window, target.as_ref(), origin);
+        }
     }
 
     /// Dispatch one portable event and schedule whatever the reply asks for.
@@ -411,7 +425,7 @@ impl Host {
     /// as typed (Shift already chose it); any held modifier other than
     /// Shift on a character, or any on a named key, makes it a
     /// [Event::ModifiedKey]. Typed characters come from the logical key, so
-    /// keyboard layouts apply; IME composition is not handled (M8 gap).
+    /// keyboard layouts apply; composed text comes as [WindowEvent::Ime].
     fn text_key(&mut self, key: &Key, repeat: bool) {
         let m = self.modifiers();
         let name = match key {
@@ -2072,6 +2086,7 @@ impl ApplicationHandler for Host {
                 self.session.frame(now);
                 self.session.take_redraw();
                 self.paint();
+                self.sync_ime();
                 if self.session.wants_frame() {
                     self.request_redraw();
                 }
@@ -2151,6 +2166,12 @@ impl ApplicationHandler for Host {
                 self.send_line(Line::Blur(ms));
             }
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
+            WindowEvent::Ime(e) => {
+                if let Some(edit) = self.ime.edit(&e) {
+                    let ms = self.ms();
+                    self.send_line(Line::Text(OwnedEdit::from(edit), ms));
+                }
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state != ElementState::Pressed {
                     return;

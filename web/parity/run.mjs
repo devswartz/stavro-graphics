@@ -61,8 +61,9 @@
 //    (downstream) through real key presses; a mouse drag selects across
 //    the wrapped right-to-left block; typing an ink-shortcut letter inserts
 //    it (the ink tool is unchanged) and Ctrl/Cmd+Z undoes it; Escape leaves
-//    the text; frame times, input latency and no animation frame in 2 idle
-//    seconds. The card at rest and with the drag selection are also states
+//    the text; Chromium's own composition (preedit, commit, cancel) and a
+//    candidate box beside it; frame times, input latency and no animation
+//    frame in 2 idle seconds. The card at rest and with the drag selection are also states
 //    of the renderer parity comparison (4).
 // 12. Printing (M9) on each renderer: the shared print suite inside the
 //    wasm build, Ctrl+P, the preview keys and the page downloads.
@@ -1381,8 +1382,55 @@ try {
     await press(apple ? "Meta+z" : "Control+z");
     const s9 = await text();
     check(s9.texts[0] === before, "Ctrl/Cmd+Z restores the text");
+    // Input methods: Chromium's own composition (CDP), as an input method
+    // drives it, through the page's hidden text field.
+    const cdp = await context.newCDPSession(page);
+    const field = () => page.evaluate(() => { const e = document.activeElement; return { on: e.classList.contains("ime"), value: e.value, start: e.selectionStart }; });
+    const target = () => page.evaluate(() => window.stavro.inkState().ime);
+    const ime = async (method, args) => { await cdp.send(method, args); await page.waitForTimeout(60); await settle(); };
+    check((await field()).on && (await field()).value === before, "the text field holds the focused block's text");
+    const caretAt = (await target()).caret;
+    const compose = (t) => ime("Input.imeSetComposition", { text: t, selectionStart: t.length, selectionEnd: t.length });
+    for (const t of ["ㅎ", "하", "한"]) await compose(t);
+    const k1 = await target();
+    const want = Buffer.from(before).subarray(0, caretAt).toString() + "한" + Buffer.from(before).subarray(caretAt).toString();
+    check(k1.value === want && JSON.stringify(k1.marked) === JSON.stringify([caretAt, caretAt + 3]), `a Hangul composition shows as the preedit (${JSON.stringify(k1.marked)})`);
+    if (shots) await page.screenshot({ path: path.join(shots, `web-${renderer}-dpr${dpr}-preedit.png`) });
+    await ime("Input.insertText", { text: "한" });
+    const k2 = await target();
+    check(k2.value === want && k2.marked === null && k2.caret === caretAt + 3 && (await field()).value === want, "it commits once, and the text field agrees");
+    await press(apple ? "Meta+z" : "Control+z");
+    check((await text()).texts[0] === before, "one undo takes the composition back");
+    // A press during a composition keeps what is shown, once.
+    await compose("국");
+    await page.mouse.click(...at(pr.click.at));
+    await settle();
+    const k3 = await target();
+    check(k3.marked === null && k3.value.split("국").length === before.split("국").length + 1 && (await field()).on, "a click during a composition keeps the text once");
+    await press(apple ? "Meta+z" : "Control+z");
+    // Cancelled by the input method.
+    await compose("가");
+    await compose("");
+    check((await text()).texts[0] === before && (await target()).marked === null, "a cancelled composition leaves the text as it was");
+    // What an on-screen keyboard does without keys: insert, replace, delete.
+    await ime("Input.insertText", { text: "zq" });
+    const at0 = await field();
+    await page.evaluate(() => { const t = document.activeElement; t.setRangeText("fix", t.selectionStart - 2, t.selectionStart, "end"); t.dispatchEvent(new InputEvent("input", { inputType: "insertReplacementText" })); });
+    await page.waitForTimeout(60);
+    await settle();
+    const k4 = await target();
+    check(k4.value === at0.value.slice(0, at0.start - 2) + "fix" + at0.value.slice(at0.start), "an autocorrection replaces the word it names");
+    await page.evaluate(() => document.activeElement.setSelectionRange(1, 4));
+    await page.waitForTimeout(60);
+    await settle();
+    const k5 = await target();
+    const u8 = (s) => Buffer.byteLength(s);
+    check(k5.anchor === u8(k4.value.slice(0, 1)) && k5.caret === u8(k4.value.slice(0, 4)), `a selection made in the text field reaches the engine (${k5.anchor},${k5.caret})`);
+    for (let i = 0; i < 6 && (await text()).texts[0] !== before; i++) await press(apple ? "Meta+z" : "Control+z");
+    check((await text()).texts[0] === before, "undo takes the keyboard's edits back");
     await press("Escape");
     const s10 = await text();
+    check(!(await field()).on, "leaving the text puts the text field away");
     check(!s10.focused, "Escape leaves the text");
     const c1 = await counters();
     const m = await page.evaluate(() => window.stavro.metrics());

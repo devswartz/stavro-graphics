@@ -8,7 +8,7 @@
 //! never depends on it.
 
 use stavro_graphics::access::{AccessAction, AccessId, AccessRole};
-use stavro_graphics::{Event, Modifiers, Reply, View};
+use stavro_graphics::{Event, Modifiers, Rect, Reply, View};
 use stavro_graphics_chart::area::ChartArea;
 use stavro_graphics_chart::chart::FixtureChart;
 use stavro_graphics_chart::commands::{Command, CATALOG};
@@ -225,6 +225,14 @@ impl Host {
             "document": c.document,
             "has_focus": c.has_focus,
             "commands": cmds,
+            // What the page's hidden text field edits (UTF-8 offsets).
+            "ime": self.area.text_target().map(|t| {
+                let Rect(x, y, w, h) = t.candidate;
+                serde_json::json!({
+                    "value": t.value, "anchor": t.anchor, "caret": t.caret,
+                    "marked": t.marked, "candidate": [x, y, w, h],
+                })
+            }),
         })
         .to_string()
     }

@@ -16,9 +16,13 @@
 //! - `EventControllerKey` on the area itself, so keys arrive only while the
 //!   area has keyboard focus; a key the view does not use propagates, so the
 //!   window's accelerators and focus navigation still get it.
+//! - `IMMulticontext` (see `ime.rs`), attached to the key controller only
+//!   while the view has a text target: typed and composed text, the preedit,
+//!   the surrounding text and the candidate window's place.
 //! - `EventControllerFocus`: losing focus cancels every captured contact.
 
 use crate::access;
+use crate::ime::Ime;
 use crate::tiles::{self, Tiles};
 use gtk::glib::subclass::Signal;
 use gtk::prelude::*;
@@ -170,6 +174,7 @@ mod imp {
         /// The frame clock's current frame began (its before-paint phase).
         pub clock_frame: Cell<Option<Instant>>,
         pub update_handler: RefCell<Option<(gdk::FrameClock, Vec<glib::SignalHandlerId>)>>,
+        pub ime: std::cell::OnceCell<Ime>,
     }
 
     #[glib::object_subclass]
@@ -224,6 +229,9 @@ mod imp {
                 for id in ids {
                     clock.disconnect(id);
                 }
+            }
+            if let Some(ime) = self.ime.get() {
+                ime.client(None);
             }
             self.access.borrow_mut().clear();
             while let Some(child) = self.obj().first_child() {
@@ -280,6 +288,9 @@ mod imp {
         fn realize(&self) {
             self.parent_realize();
             let area = self.obj();
+            if let Some(ime) = self.ime.get() {
+                ime.client(Some(area.upcast_ref()));
+            }
             self.counters
                 .borrow_mut()
                 .realized
@@ -318,6 +329,9 @@ mod imp {
         }
 
         fn unrealize(&self) {
+            if let Some(ime) = self.ime.get() {
+                ime.client(None);
+            }
             if let Some((surface, id)) = self.scale_handler.take() {
                 surface.disconnect(id);
             }
@@ -523,7 +537,7 @@ impl StavroArea {
     }
 
     /// An input arrived with GDK event time `event_ms` (0 if unknown).
-    fn stamp(&self, event_ms: u32) {
+    pub(crate) fn stamp(&self, event_ms: u32) {
         let imp = self.imp();
         let now = mono_us();
         imp.input_began.set(Some(Instant::now()));
@@ -573,6 +587,7 @@ impl StavroArea {
             self.ensure_ticking();
         }
         self.sync_access();
+        self.sync_ime();
         self.emit_by_name::<()>("changed", &[]);
         if let Some(began) = imp.input_began.take() {
             if redraw || frames || imp.stale.get() {
@@ -659,6 +674,19 @@ impl StavroArea {
         }
     }
 
+    /// The input method follows the view's text target.
+    fn sync_ime(&self) {
+        if let Some(ime) = self.imp().ime.get() {
+            let target = self.with_core(|c| c.text_target()).flatten();
+            ime.sync(target.as_ref(), self.has_focus());
+        }
+    }
+
+    /// The area's input method (the smoke run speaks to it).
+    pub fn ime(&self) -> &Ime {
+        self.imp().ime.get().expect("made with the controllers")
+    }
+
     fn sync_access(&self) {
         if access::sync(self) {
             self.queue_allocate();
@@ -731,6 +759,9 @@ impl StavroArea {
                 area.pointer(
                     contact(kind, PointerPhase::Up, Point(x + dx, y + dy)).with_modifiers(m),
                 );
+                if kind == PointerKind::Touch {
+                    area.ime().show_keyboard(g.current_event().as_ref());
+                }
             }
         ));
         drag.connect_cancel(glib::clone!(
@@ -901,7 +932,9 @@ impl StavroArea {
                 }
             }
         ));
+        let ime = Ime::new(self, &keys);
         self.add_controller(keys);
+        let _ = self.imp().ime.set(ime);
 
         let focus = gtk::EventControllerFocus::new();
         focus.connect_enter(glib::clone!(

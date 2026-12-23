@@ -11,7 +11,8 @@
 //! dropdowns, the menu model, command = shortcut (headless pairs), focus
 //! routing (a key with a toolbar button focused never reaches the area;
 //! with the area focused it does; text focus withdraws the accelerators it
-//! takes; focus-out cancels a drag), pen strokes while switching tool and
+//! takes; focus-out cancels a drag), text typed and composed through the
+//! input-method context, pen strokes while switching tool and
 //! colour by clicking the toolbar, wheel and Ctrl+wheel gestures, resize
 //! and scale change and back, embedding parity at the M0 widths, zooms and
 //! scales, 5 + 50 window create/dispose cycles, and 2 idle seconds.
@@ -870,6 +871,56 @@ async fn steps(
         "ctrl_z_before": has(&accels_before), "ctrl_z_while_text": has(&accels_text), "ctrl_z_after": has(&accels_after),
         "text_undo_redo_before_after_typing_and_ctrl_z": [undo_before, undo_after],
     }));
+
+    // The input method: real keys through GTK's own Compose, then Korean
+    // composition spoken by the context's signals (no Korean input method is
+    // installed on a build machine).
+    a.command(Command::Show(Card::Text));
+    settle(&a).await;
+    let detached = !a.ime().attached();
+    if let Some(id) = text_id {
+        a.access_action(id, AccessAction::Focus);
+    }
+    a.grab_focus();
+    sleep(50).await;
+    let value = || {
+        let t = a.with_core(|c| c.text_target()).flatten();
+        t.map(|t| t.value).unwrap_or_default()
+    };
+    let attached = a.ime().attached();
+    let start = value();
+    for k in ["b", "Multi_key", "apostrophe", "e"] {
+        key(k).await?;
+    }
+    let composed = value();
+    a.ime().context().emit_by_name::<()>("commit", &[&"한"]);
+    let committed = value();
+    let deleted = a
+        .ime()
+        .context()
+        .emit_by_name::<bool>("delete-surrounding", &[&-1i32, &1i32]);
+    let after_delete = value();
+    key("Escape").await?;
+    let left = !a.ime().attached();
+    a.command(Command::Show(Card::Chart));
+    settle(&a).await;
+    let ime_ok = detached
+        && attached
+        && left
+        && composed == format!("bé{start}")
+        && committed == format!("bé한{start}")
+        && deleted
+        && after_delete == composed;
+    let head = |s: &str| s.chars().take(6).collect::<String>();
+    r.check(
+        "input_method",
+        ime_ok,
+        json!({
+            "attached_before_during_after_text_focus": [!detached, attached, !left],
+            "typed_b_compose_apostrophe_e": head(&composed), "committed": head(&committed),
+            "deleted_surrounding": deleted, "after_delete": head(&after_delete),
+        }),
+    );
 
     // Pen strokes, switching tool and colour by clicking the toolbar.
     a.grab_focus();
