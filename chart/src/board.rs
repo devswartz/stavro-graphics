@@ -656,6 +656,13 @@ impl Board {
         }
     }
 
+    /// Forget the cached images (their GPU context was lost). Content and
+    /// state stay; the next refresh renders the caches again.
+    pub fn drop_caches(&mut self) {
+        self.page_cache = Cache::default();
+        self.note_cache = Cache::default();
+    }
+
     /// Bring the caches up to date for drawing at `scale` pixels per page
     /// unit. Content that changed is always re-rendered; a resolution
     /// change only when `settled` (not mid-zoom), so a zoom animation

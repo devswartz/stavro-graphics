@@ -826,6 +826,12 @@ impl Desk {
         scale * self.placement(k).to_parent.determinant().abs().sqrt()
     }
 
+    /// Forget the cached images (their GPU context was lost). Content and
+    /// state stay; the next refresh renders the caches again.
+    pub fn drop_caches(&mut self) {
+        self.caches = Default::default();
+    }
+
     /// Bring the caches up to date for drawing at `scale` pixels per card
     /// unit. A child whose content changed is re-rendered at once; a scale
     /// change only when `settled`. Old images are recycled.

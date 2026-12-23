@@ -93,7 +93,30 @@ impl GlSurface {
         stencil_bits: usize,
         device_scale: f64,
     ) -> Result<Self, GlError> {
-        let mut context = direct_contexts::make_gl(interface, None).ok_or(GlError::NoContext)?;
+        let context = direct_contexts::make_gl(interface, None).ok_or(GlError::NoContext)?;
+        Self::with_context(
+            context,
+            width,
+            height,
+            samples,
+            stencil_bits,
+            device_scale,
+        )
+    }
+
+    /// Like [GlSurface::with_interface], on a Skia context the host already
+    /// has: windows that share one GL context pass clones of one
+    /// [DirectContext], and so share its programs, glyph atlas and resource
+    /// cache. The host makes the right window current before each pass, and
+    /// flushes one window's pass before making another current.
+    pub fn with_context(
+        mut context: DirectContext,
+        width: u32,
+        height: u32,
+        samples: usize,
+        stencil_bits: usize,
+        device_scale: f64,
+    ) -> Result<Self, GlError> {
         let surface = wrap(&mut context, width, height, samples, stencil_bits)?;
         Ok(Self {
             surface,

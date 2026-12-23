@@ -1039,6 +1039,25 @@ impl FixtureChart {
         }
     }
 
+    /// Forget every cached image: board, desk, book and document. A host
+    /// whose GPU context was lost calls this before drawing with a new one,
+    /// because an image of the old context draws nothing. The document, the
+    /// ink, the zoom and every other state stay.
+    pub fn drop_caches(&mut self) {
+        if let Some(b) = &mut self.board {
+            b.drop_caches();
+        }
+        if let Some(d) = &mut self.desk {
+            d.drop_caches();
+        }
+        if let Some(b) = &mut self.book {
+            b.drop_caches();
+        }
+        if let Some(d) = &mut self.document {
+            d.purge();
+        }
+    }
+
     /// The M6 desk of nested views.
     pub fn desk(&self) -> Option<&Desk> {
         self.desk.as_ref()

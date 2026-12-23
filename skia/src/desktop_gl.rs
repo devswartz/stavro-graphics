@@ -1,18 +1,24 @@
 //! The desktop window's GPU Surface (feature `desktop-gl`, Windows and
-//! Linux): a winit window, an OpenGL context and window surface from
-//! glutin, and a [GlSurface] (Skia Ganesh) over the window's default
-//! framebuffer.
+//! Linux): winit windows, one OpenGL context from glutin that they share,
+//! a window surface each, and a [GlSurface] (Skia Ganesh) over each
+//! window's default framebuffer.
+//!
+//! [GlShare] owns nothing by itself: it finds or makes the shared context.
+//! Every [GlWindow] holds the context, so it goes with the last window. A
+//! second window therefore costs a window surface, not a context: Skia's
+//! programs, glyph atlas and resource cache are already warm.
 //!
 //! This module holds the crate's **only first-party unsafe code**: the two
-//! glutin calls that create the GL context and the window surface from the
-//! window's raw handle ([create_context_and_surface]). glutin marks them
-//! `unsafe` because the handle must stay valid for as long as the context
-//! and surface exist. [GlWindow] guarantees that by owning the window and
-//! dropping it last (see the struct's field order). Everything else here
-//! (config selection, making the context current, Skia's GL interface from
-//! glutin's `get_proc_address`, presenting) is safe API. The CPU path
-//! (`RasterSurface` and softbuffer in the demo) does not depend on this
-//! module. Rationale and the list of unsafe sites: `docs/DESKTOP-GPU.md`.
+//! glutin calls that create the GL context ([create_context]) and a window
+//! surface ([create_window_surface]) from a window's raw handle. glutin
+//! marks them `unsafe` because the handle must stay valid for as long as
+//! the context or surface exists. `Shared` and [GlWindow] guarantee that by
+//! owning the window and dropping it last (see their field order).
+//! Everything else here (config selection, making the context current,
+//! Skia's GL interface from glutin's `get_proc_address`, presenting) is
+//! safe API. The CPU path (`RasterSurface` and softbuffer in the demo) does
+//! not depend on this module. Rationale and the list of unsafe sites:
+//! `docs/DESKTOP-GPU.md`.
 
 use crate::{GlError, GlSurface};
 use glutin::config::{Config, ConfigTemplateBuilder, GlConfig};
@@ -27,31 +33,70 @@ use glutin::surface::{
 use glutin_winit::DisplayBuilder;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use skia_safe::gpu::gl::Interface;
+use skia_safe::gpu::{direct_contexts, DirectContext};
+use std::cell::{Cell, RefCell};
 use std::num::NonZeroU32;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
+use winit::dpi::PhysicalSize;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowAttributes};
+
+/// The GL context, and Skia's context over it, that a host's windows share.
+///
+/// Clone it freely: clones name the same context. It is made by the first
+/// window and destroyed with the last one (or at [GlShare::lose]), and the
+/// next window after that makes a new one.
+#[derive(Clone, Default)]
+pub struct GlShare(Rc<Slot>);
+
+#[derive(Default)]
+struct Slot {
+    /// Weak: the windows keep the context alive, not the host's handle.
+    shared: RefCell<Weak<Shared>>,
+    made: Cell<u64>,
+}
+
+/// The shared context. It is made from a small window of its own that is
+/// never shown (the anchor), not from the first document window: any
+/// document window can then close first, and there is always a surface to
+/// make current when one has.
+///
+/// **Field order is drop order** and load-bearing, as in [GlWindow]:
+/// `skia` frees its GPU objects while the context exists (and is current,
+/// see `Drop`), then the anchor's surface and the context go while the
+/// anchor window they were created from still exists.
+struct Shared {
+    skia: RefCell<DirectContext>,
+    anchor_surface: Surface<WindowSurface>,
+    context: PossiblyCurrentContext,
+    config: Config,
+    _anchor: Window,
+    /// The [GlWindow] whose surface is current (0: the anchor's).
+    current: Cell<u64>,
+    next_id: Cell<u64>,
+    lost: Cell<bool>,
+}
 
 /// A winit window drawn by Skia over OpenGL.
 ///
 /// **Field order is drop order** (Rust drops fields top to bottom), and it
 /// is load-bearing:
-/// 1. `skia` releases Skia's GPU objects while the context still exists
-///    and is current;
-/// 2. `surface` and 3. `context` are destroyed while the window whose raw
-///    handle they were created from still exists (the safety condition of
-///    the two unsafe calls);
-/// 4. `window` goes last. The host may hold more `Rc` clones of it, which
-///    only extends its life.
+/// 1. `skia` releases this window's Skia surface while the context exists;
+/// 2. `surface` is destroyed while the window whose raw handle it was
+///    created from still exists (the safety condition of the unsafe call);
+/// 3. `window` follows. The host may hold more `Rc` clones of it, which
+///    only extends its life;
+/// 4. `shared` goes last: with the final window it destroys the context.
 ///
 /// Rust offers no way to test drop order, so the order is pinned by this
 /// comment and by review; do not reorder the fields.
 pub struct GlWindow {
     skia: GlSurface,
     surface: Surface<WindowSurface>,
-    context: PossiblyCurrentContext,
     window: Rc<Window>,
     info: GlInfo,
+    id: u64,
+    shared: Rc<Shared>,
 }
 
 /// What the host reports about the context it got.
@@ -71,43 +116,102 @@ pub struct GlInfo {
     pub vsync: bool,
 }
 
-impl GlWindow {
-    /// Create the window with an OpenGL context and wrap its default
-    /// framebuffer in a [GlSurface] at the window's scale factor. Any
-    /// failure is returned as text: the host then falls back to the CPU
-    /// path (in a fresh window: the window made here is dropped).
+impl GlShare {
+    /// A share with no context yet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Create a window that draws with the shared context, making the
+    /// context if this is the first. Any failure is returned as text: the
+    /// host then falls back to the CPU path (in a fresh window: the window
+    /// made here is dropped).
     ///
     /// `vsync`: swap on vertical sync (the interactive default), or swap at
     /// once (the smoke run, so its timings measure drawing, not the display).
-    pub fn new(
+    ///
+    /// The context belongs to a hidden window of its own, whose events
+    /// (with an id the host does not know) reach the host's event handler:
+    /// ignore events of unknown windows.
+    pub fn window(
+        &self,
         event_loop: &ActiveEventLoop,
         attrs: WindowAttributes,
         vsync: bool,
-    ) -> Result<Self, String> {
+    ) -> Result<GlWindow, String> {
+        let shared = self.shared(event_loop)?;
+        let window = glutin_winit::finalize_window(event_loop, attrs, &shared.config)
+            .map_err(|e| format!("GL window: {e}"))?;
+        GlWindow::on(shared, Rc::new(window), vsync)
+    }
+
+    /// Draw an existing window with the shared context: how a host gets a
+    /// window back after its context was lost. The window must have been
+    /// made by [GlShare::window], and its old [GlWindow] dropped.
+    pub fn attach(
+        &self,
+        event_loop: &ActiveEventLoop,
+        window: Rc<Window>,
+        vsync: bool,
+    ) -> Result<GlWindow, String> {
+        GlWindow::on(self.shared(event_loop)?, window, vsync)
+    }
+
+    /// Give the context up: Skia drops its GPU objects without touching GL,
+    /// every window of this context reports [GlWindow::is_lost], and the
+    /// next [GlShare::window] or [GlShare::attach] makes a new context. For
+    /// a host that found its context lost, and for tests of that path.
+    pub fn lose(&self) {
+        if let Some(s) = self.0.shared.take().upgrade() {
+            s.lose();
+        }
+    }
+
+    /// Contexts made so far: 1 however many windows were opened, plus one
+    /// for each time the context was lost or the last window closed.
+    pub fn contexts_made(&self) -> u64 {
+        self.0.made.get()
+    }
+
+    /// Windows drawing with the shared context now.
+    pub fn windows(&self) -> usize {
+        self.0.shared.borrow().strong_count()
+    }
+
+    fn shared(&self, event_loop: &ActiveEventLoop) -> Result<Rc<Shared>, String> {
+        let live = self.0.shared.borrow().upgrade();
+        if let Some(s) = live.filter(|s| !s.is_lost()) {
+            return Ok(s);
+        }
+        let s = Rc::new(Shared::new(event_loop)?);
+        self.0.made.set(self.0.made.get() + 1);
+        *self.0.shared.borrow_mut() = Rc::downgrade(&s);
+        Ok(s)
+    }
+}
+
+impl Shared {
+    fn new(event_loop: &ActiveEventLoop) -> Result<Self, String> {
         let template = ConfigTemplateBuilder::new()
             .with_alpha_size(8)
             .with_stencil_size(8);
+        let attrs = Window::default_attributes()
+            .with_title("")
+            .with_visible(false)
+            .with_decorations(false)
+            .with_inner_size(PhysicalSize::new(16, 16));
         let (window, config) = DisplayBuilder::new()
             .with_window_attributes(Some(attrs))
             .build(event_loop, template, pick_config)
             .map_err(|e| format!("GL display: {e}"))?;
-        let window = Rc::new(window.ok_or("GL display made no window")?);
-        let raw = window
-            .window_handle()
-            .map_err(|e| format!("window handle: {e}"))?
-            .as_raw();
-        let size = window.inner_size();
-        let (context, surface) = create_context_and_surface(&config, raw, size.width, size.height)?;
+        let anchor = window.ok_or("GL display made no window")?;
+        let context = create_context(&config, raw_handle(&anchor)?)?;
+        let size = anchor.inner_size();
+        let anchor_surface =
+            create_window_surface(&config, raw_handle(&anchor)?, size.width, size.height)?;
         let context = context
-            .make_current(&surface)
+            .make_current(&anchor_surface)
             .map_err(|e| format!("make GL context current: {e}"))?;
-        let interval = if vsync {
-            SwapInterval::Wait(NonZeroU32::MIN)
-        } else {
-            SwapInterval::DontWait
-        };
-        // Not every platform lets the interval change; the default is fine.
-        let vsync = surface.set_swap_interval(&context, interval).is_ok() && vsync;
         let display = config.display();
         // GLX and WGL hand out a pointer for any name, so Skia would call a
         // bogus `eglGetCurrentDisplay` and crash listing EGL extensions;
@@ -121,20 +225,106 @@ impl GlWindow {
         })
         .ok_or(GlError::NoInterface)
         .map_err(|e| e.to_string())?;
-        let stencil_bits = config.stencil_size();
-        let samples = config.num_samples();
-        let skia = GlSurface::with_interface(
-            interface,
+        let skia = direct_contexts::make_gl(interface, None)
+            .ok_or(GlError::NoContext)
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            skia: RefCell::new(skia),
+            anchor_surface,
+            context,
+            config,
+            _anchor: anchor,
+            current: Cell::new(0),
+            next_id: Cell::new(1),
+            lost: Cell::new(false),
+        })
+    }
+
+    /// Make `surface` (of window `id`; 0: the anchor) current. Skia's
+    /// pending work for the surface current until now is sent first:
+    /// framebuffer 0 means whichever surface is current when GL runs.
+    fn make_current(&self, id: u64, surface: &Surface<WindowSurface>) -> Result<(), String> {
+        if self.current.get() == id && self.context.is_current() {
+            return Ok(());
+        }
+        if self.context.is_current() && !self.is_lost() {
+            // A failed flush shows up as a lost device or a failed present.
+            let _ = self.skia.borrow_mut().flush_and_submit();
+        }
+        if let Err(e) = self.context.make_current(surface) {
+            self.lose();
+            return Err(format!("make GL context current: {e}"));
+        }
+        self.current.set(id);
+        Ok(())
+    }
+
+    fn lose(&self) {
+        self.lost.set(true);
+        self.skia.borrow_mut().abandon();
+    }
+
+    fn is_lost(&self) -> bool {
+        self.lost.get() || self.skia.borrow_mut().is_device_lost()
+    }
+}
+
+impl Drop for Shared {
+    /// Make the context current so Skia can free its GPU objects; then the
+    /// fields drop in their documented order.
+    fn drop(&mut self) {
+        let _ = self.context.make_current(&self.anchor_surface);
+    }
+}
+
+impl GlWindow {
+    /// Create one window with a context of its own: [GlShare::window] on a
+    /// share nothing else uses. A host with several windows keeps one
+    /// [GlShare] instead. The note there about events applies here too.
+    pub fn new(
+        event_loop: &ActiveEventLoop,
+        attrs: WindowAttributes,
+        vsync: bool,
+    ) -> Result<Self, String> {
+        GlShare::new().window(event_loop, attrs, vsync)
+    }
+
+    fn on(shared: Rc<Shared>, window: Rc<Window>, vsync: bool) -> Result<Self, String> {
+        let config = &shared.config;
+        let size = window.inner_size();
+        let surface = create_window_surface(config, raw_handle(&window)?, size.width, size.height)?;
+        let id = shared.next_id.get();
+        shared.next_id.set(id + 1);
+        shared.make_current(id, &surface)?;
+        let interval = if vsync {
+            SwapInterval::Wait(NonZeroU32::MIN)
+        } else {
+            SwapInterval::DontWait
+        };
+        // Not every platform lets the interval change; the default is fine.
+        let vsync = surface.set_swap_interval(&shared.context, interval).is_ok() && vsync;
+        let (samples, stencil_bits) = (config.num_samples(), config.stencil_size());
+        let context = shared.skia.borrow().clone();
+        let skia = GlSurface::with_context(
+            context,
             size.width.max(1),
             size.height.max(1),
             usize::from(samples),
             usize::from(stencil_bits),
             window.scale_factor(),
-        )
-        .map_err(|e| e.to_string())?;
+        );
+        let skia = match skia {
+            Ok(s) => s,
+            Err(e) => {
+                // `surface` is about to go: do not leave it current.
+                let _ = shared.make_current(0, &shared.anchor_surface);
+                return Err(e.to_string());
+            }
+        };
+        let display = config.display();
         let info = GlInfo {
             platform: platform_name(&display),
-            api: match context.context_api() {
+            api: match shared.context.context_api() {
                 ContextApi::Gles(_) => "OpenGL ES",
                 ContextApi::OpenGl(_) => "OpenGL",
             },
@@ -146,10 +336,19 @@ impl GlWindow {
         Ok(Self {
             skia,
             surface,
-            context,
             window,
             info,
+            id,
+            shared,
         })
+    }
+
+    /// The context is gone: making it current, flushing or swapping failed,
+    /// Skia noticed a lost device, or the host called [GlShare::lose].
+    /// Nothing drawn here shows any more. Drop this `GlWindow` and every GPU
+    /// image made with it, then [GlShare::attach] its window again.
+    pub fn is_lost(&self) -> bool {
+        self.shared.is_lost()
     }
 
     /// The winit window.
@@ -179,40 +378,46 @@ impl GlWindow {
             return Ok(());
         };
         if w.get() != self.skia.width() || h.get() != self.skia.height() {
-            self.surface.resize(&self.context, w, h);
+            self.surface.resize(&self.shared.context, w, h);
         }
         self.skia
             .resize(w.get(), h.get(), scale)
             .map_err(|e| e.to_string())
     }
 
-    /// Make this window's context current on this thread. A host with
-    /// several `GlWindow`s (the M11 shell opens one per document window)
-    /// calls it before each window's pass and before dropping anything that
-    /// holds this window's GPU images.
+    /// Make the shared context current on this window. A host with several
+    /// `GlWindow`s calls it before each window's pass and before dropping
+    /// anything that holds GPU images. Work Skia still holds for the
+    /// window that was current is sent there first.
     pub fn make_current(&self) -> Result<(), String> {
-        self.context
-            .make_current(&self.surface)
-            .map_err(|e| format!("make GL context current: {e}"))
+        self.shared.make_current(self.id, &self.surface)
     }
 
     /// Send the pass to GL and swap buffers. Nothing is read back.
     pub fn present(&mut self) -> Result<(), String> {
+        if self.is_lost() {
+            return Err("the GL context was lost".into());
+        }
         if !self.skia.flush() {
+            self.shared.lose();
             return Err("Skia could not flush to GL".into());
         }
         self.surface
-            .swap_buffers(&self.context)
-            .map_err(|e| format!("swap buffers: {e}"))
+            .swap_buffers(&self.shared.context)
+            .map_err(|e| {
+                self.shared.lose();
+                format!("swap buffers: {e}")
+            })
     }
 }
 
 impl Drop for GlWindow {
-    /// Make the context current so Skia frees its GPU objects in this
-    /// window's context even when another window's was current; then the
-    /// fields drop in their documented order.
+    /// Finish what Skia holds for this window, then leave the anchor
+    /// current: this window's surface is about to go. The fields then drop
+    /// in their documented order.
     fn drop(&mut self) {
         let _ = self.make_current();
+        let _ = self.shared.make_current(0, &self.shared.anchor_surface);
     }
 }
 
@@ -237,35 +442,51 @@ fn platform_name(display: &glutin::display::Display) -> &'static str {
     }
 }
 
-/// The module's only unsafe code: create the GL context (desktop OpenGL,
-/// else OpenGL ES) and the window surface for `raw`.
+fn raw_handle(window: &Window) -> Result<RawWindowHandle, String> {
+    Ok(window
+        .window_handle()
+        .map_err(|e| format!("window handle: {e}"))?
+        .as_raw())
+}
+
+/// Create the GL context (desktop OpenGL, else OpenGL ES) for the anchor
+/// window `raw`. One of the module's two unsafe operations.
 #[allow(unsafe_code)]
-fn create_context_and_surface(
-    config: &Config,
-    raw: RawWindowHandle,
-    width: u32,
-    height: u32,
-) -> Result<(NotCurrentContext, Surface<WindowSurface>), String> {
+fn create_context(config: &Config, raw: RawWindowHandle) -> Result<NotCurrentContext, String> {
     let display = config.display();
     let desktop = ContextAttributesBuilder::new().build(Some(raw));
     let gles = ContextAttributesBuilder::new()
         .with_context_api(ContextApi::Gles(None))
         .build(Some(raw));
-    let surface_attrs = SurfaceAttributesBuilder::<WindowSurface>::new().build(
+    // SAFETY: `raw` is the handle of a live window that the only caller
+    // (`Shared::new`) moves into the returned `Shared`, whose field order
+    // drops this context before that window (on an early return the locals
+    // drop in reverse order: context first). `config` came from the same
+    // display, so the context is compatible with it.
+    unsafe { display.create_context(config, &desktop) }
+        .or_else(|_| unsafe { display.create_context(config, &gles) })
+        .map_err(|e| format!("GL context: {e}"))
+}
+
+/// Create the window surface for `raw`. The module's other unsafe
+/// operation.
+#[allow(unsafe_code)]
+fn create_window_surface(
+    config: &Config,
+    raw: RawWindowHandle,
+    width: u32,
+    height: u32,
+) -> Result<Surface<WindowSurface>, String> {
+    let attrs = SurfaceAttributesBuilder::<WindowSurface>::new().build(
         raw,
         NonZeroU32::new(width).unwrap_or(NonZeroU32::MIN),
         NonZeroU32::new(height).unwrap_or(NonZeroU32::MIN),
     );
-    // SAFETY: `raw` is the handle of a live window that the caller
-    // (`GlWindow::new`) moves into the returned `GlWindow`, whose field order
-    // drops this context before that window. `config` came from the same
-    // display, so the context is compatible with it.
-    let context = unsafe { display.create_context(config, &desktop) }
-        .or_else(|_| unsafe { display.create_context(config, &gles) })
-        .map_err(|e| format!("GL context: {e}"))?;
-    // SAFETY: as above: the surface is created for the same live window and
-    // is dropped (as a `GlWindow` field) before that window.
-    let surface = unsafe { display.create_window_surface(config, &surface_attrs) }
-        .map_err(|e| format!("GL window surface: {e}"))?;
-    Ok((context, surface))
+    // SAFETY: `raw` is the handle of a live window. Both callers own that
+    // window and keep it longer than the surface: `Shared::new` (the
+    // anchor) and `GlWindow::on` move the two into a struct whose field
+    // order drops the surface first, and on an early return the local
+    // surface drops before the window, which was bound earlier.
+    unsafe { config.display().create_window_surface(config, &attrs) }
+        .map_err(|e| format!("GL window surface: {e}"))
 }

@@ -9,6 +9,8 @@
 
 use super::commands::{self, Item, WindowCommand, FILE};
 use super::{route_key, run_catalog, App, KeyOutcome};
+#[cfg(any(windows, target_os = "linux"))]
+use super::{Target, BACKDROP};
 use serde_json::{json, Value};
 use stavro_graphics::access::{AccessAction, AccessRole};
 use stavro_graphics::recording::{self, Op};
@@ -19,6 +21,8 @@ use stavro_graphics_demo::area::{self, ChartArea, LiveCounts};
 use stavro_graphics_demo::commands::{Command, Kind, ALTERNATE_SHORTCUTS, CATALOG};
 use stavro_graphics_demo::host::Session;
 use stavro_graphics_demo::ink::{Tool, PALETTE};
+#[cfg(any(windows, target_os = "linux"))]
+use stavro_graphics_skia::{OffscreenPool, Pixels, RetainedFrame};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
@@ -200,7 +204,7 @@ pub(crate) fn script(app: &mut App, el: &ActiveEventLoop) {
         json!({"ms": cold, "budget_ms": COLD_MS}),
     );
     type Step = fn(&mut App, &ActiveEventLoop) -> Result<(), String>;
-    let steps: [(&str, Step); 8] = [
+    let steps: &[(&str, Step)] = &[
         ("commands", commands_vs_shortcuts),
         ("menu rows", menu_rows),
         ("focus", focus_routing),
@@ -209,6 +213,8 @@ pub(crate) fn script(app: &mut App, el: &ActiveEventLoop) {
         ("parity", parity),
         ("access", accessibility),
         ("windows", window_shortcuts),
+        #[cfg(any(windows, target_os = "linux"))]
+        ("shared context and its loss", context_loss),
     ];
     for (name, step) in steps {
         if let Err(e) = step(app, el) {
@@ -823,6 +829,212 @@ fn window_shortcuts(app: &mut App, el: &ActiveEventLoop) -> Result<(), String> {
         opened && closed,
         json!({"opened": opened, "closed": closed}),
     );
+    Ok(())
+}
+
+/// What window `i` shows, in pixels: on the GPU a frame drawn like a
+/// presented one and read back (this is the only readback of the run), on
+/// the CPU the strip and the area's frame, the bytes that were presented.
+#[cfg(any(windows, target_os = "linux"))]
+fn capture(app: &mut App, i: usize) -> Result<Pixels, String> {
+    let (book, toolbar) = (&app.book, &app.toolbar);
+    let pane = &mut app.panes[i];
+    let (scale, top, strip) = (pane.scale(), pane.top(), pane.strip);
+    let size = pane.window.inner_size();
+    let area = pane.area.as_mut().expect("live pane");
+    match &mut pane.target {
+        Target::Gpu(gl) => {
+            let size = (size.width, size.height);
+            super::draw_gpu(gl, book, toolbar, area, strip, top, size, scale)?;
+            gl.surface()
+                .pixels()
+                .ok_or_else(|| "cannot read the frame back".into())
+        }
+        Target::Cpu(cpu) => {
+            let mut data = cpu.strip.data().to_vec();
+            let frame = area.render_rgba()?;
+            data.extend_from_slice(frame.data);
+            let height = (data.len() / 4) as u32 / frame.width;
+            Ok(Pixels {
+                width: frame.width,
+                height,
+                data,
+            })
+        }
+        Target::Lost => Err("the GL context was lost".into()),
+    }
+}
+
+/// The area's CPU frame of pane `i`, drawn with a raster surface and a cache
+/// pool used for nothing else, so nothing of it can reach a later frame.
+#[cfg(any(windows, target_os = "linux"))]
+fn cpu_reference(app: &mut App, i: usize) -> Result<Vec<u8>, String> {
+    use stavro_graphics::Damage;
+    let pane = &mut app.panes[i];
+    let scale = pane.scale();
+    let area = pane.area.as_mut().expect("live pane");
+    area.chart_mut().drop_caches();
+    let mut pool = OffscreenPool::new();
+    area.refresh_caches(&mut pool.raster(&app.book))?;
+    let mut frame = RetainedFrame::default();
+    frame
+        .paint(
+            area.pixel_size(),
+            scale,
+            BACKDROP,
+            &app.book,
+            Damage::All,
+            |p| area.render(p),
+        )
+        .map_err(|e| e.to_string())?;
+    area.chart_mut().drop_caches();
+    Ok(frame.data().to_vec())
+}
+
+/// Three windows with different content on one GL context; the context is
+/// lost and all three come back on a new one; it is lost again with no GPU
+/// to return to and all three come back on the CPU. Their pixels are
+/// compared each time. The loss is a simulated one ([GlShare::lose]): Skia's
+/// context is abandoned and the GL context destroyed, which is what a host
+/// does when its driver reports a real loss.
+///
+/// [GlShare::lose]: stavro_graphics_skia::GlShare::lose
+#[cfg(any(windows, target_os = "linux"))]
+fn context_loss(app: &mut App, el: &ActiveEventLoop) -> Result<(), String> {
+    if app.panes[0].target.name() != "gpu" {
+        put(
+            app,
+            "context_loss",
+            json!("not run: the CPU renderer is active"),
+        );
+        return Ok(());
+    }
+    // These frames include readbacks and rebuilds: not frame-time samples.
+    let samples = (app.paint_us.len(), app.open_us.len());
+    let result = context_loss_steps(app, el);
+    app.paint_us.truncate(samples.0);
+    app.open_us.truncate(samples.1);
+    result
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn context_loss_steps(app: &mut App, el: &ActiveEventLoop) -> Result<(), String> {
+    use stavro_graphics_demo::commands::Card;
+    use stavro_graphics_demo::window::{compare_frames, EDGE_OFF_MAX_BOARD};
+    let before = app.share.contexts_made();
+    let alone = capture(app, 0)?;
+    // The second window zooms and gets ink, the third opens the document.
+    let zoomed = app.open_window(el)?;
+    app.focus(zoomed, true);
+    let now = app.now();
+    app.panes[zoomed].area_mut().command(Command::ZoomIn, now);
+    settle(app, zoomed);
+    press(app, el, zoomed, "p", Modifiers::NONE);
+    for (phase, x) in [
+        (PointerPhase::Down, 200.),
+        (PointerPhase::Move, 320.),
+        (PointerPhase::Up, 320.),
+    ] {
+        pen(app, zoomed, phase, Point(x, 200.));
+    }
+    settle(app, zoomed);
+    let document = app.open_window(el)?;
+    app.focus(document, true);
+    let now = app.now();
+    app.panes[document]
+        .area_mut()
+        .command(Command::Show(Card::Document), now);
+    settle(app, document);
+    let panes = [0, zoomed, document];
+    for i in panes {
+        app.paint(i)?;
+    }
+    let shown = panes
+        .iter()
+        .map(|&i| capture(app, i))
+        .collect::<Result<Vec<_>, _>>()?;
+    let states: Vec<_> = panes
+        .iter()
+        .map(|&i| app.panes[i].area().controls())
+        .collect();
+    let distinct = shown[0].data != shown[1].data
+        && shown[1].data != shown[2].data
+        && shown[0].data != shown[2].data;
+    let undisturbed = shown[0].data == alone.data;
+    let (made, windows) = (app.share.contexts_made(), app.share.windows());
+    check(
+        app,
+        "shared context: three windows draw with one GL context",
+        made == before && windows == panes.len() && distinct && undisturbed,
+        json!({"contexts_made": made, "windows": windows, "windows_differ": distinct,
+               "first_window_undisturbed": undisturbed}),
+    );
+
+    // Lost, and there is a GPU to return to. One window finds out as it
+    // paints; the others must come back with it.
+    app.share.lose();
+    let refused = app.paint(zoomed).is_err();
+    app.paint_or_recover(el, zoomed)?;
+    let mut same = Vec::new();
+    for (k, &i) in panes.iter().enumerate() {
+        let gpu = app.panes[i].target.name() == "gpu";
+        same.push(gpu && capture(app, i)?.data == shown[k].data);
+    }
+    let kept = panes
+        .iter()
+        .zip(&states)
+        .all(|(&i, s)| app.panes[i].area().controls() == *s);
+    let remade = app.share.contexts_made() - made;
+    check(
+        app,
+        "context loss: every window returns on a new GL context with the same pixels",
+        refused && remade == 1 && same.iter().all(|s| *s) && kept,
+        json!({"paint_reported_the_loss": refused, "new_contexts": remade,
+               "windows_pixel_identical": same, "state_kept": kept}),
+    );
+
+    // Lost, and the GPU does not come back. What the CPU must show is drawn
+    // first, by a raster of its own, from the same state.
+    let want = panes
+        .iter()
+        .map(|&i| cpu_reference(app, i))
+        .collect::<Result<Vec<_>, _>>()?;
+    app.share.lose();
+    app.renderer_why = Some("GPU lost: refused by the smoke run".into());
+    app.paint_or_recover(el, 0)?;
+    let mut diffs = Vec::new();
+    let mut pass = true;
+    for (k, &i) in panes.iter().enumerate() {
+        let name = app.panes[i].target.name();
+        let frame = capture(app, i)?;
+        // The area's part of the window, below the shell's own strip.
+        let exact = frame.data.ends_with(&want[k]);
+        let d = compare_frames(&frame, &shown[k], EDGE_OFF_MAX_BOARD);
+        // The document is not held to the renderer parity tolerance, which
+        // was never set for it (one flat pixel level more on llvmpipe); the
+        // exact comparison covers it.
+        pass &= name == "cpu" && exact && (i == document || d.pass);
+        let d: Value = serde_json::from_str(&d.json()).map_err(|e| e.to_string())?;
+        diffs.push(json!({"renderer": name, "same_as_cpu_reference": exact, "against_gpu": d}));
+    }
+    let kept = panes
+        .iter()
+        .zip(&states)
+        .all(|(&i, s)| app.panes[i].area().controls() == *s);
+    check(
+        app,
+        "context loss without a GPU: every window returns on the CPU",
+        pass && kept,
+        json!({"windows": diffs, "state_kept": kept}),
+    );
+
+    // Leave one fresh GPU window for the rest of the run.
+    while !app.panes.is_empty() {
+        app.close_window(0);
+    }
+    app.renderer_why = None;
+    app.open_window(el)?;
+    app.focus(0, true);
     Ok(())
 }
 

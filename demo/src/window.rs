@@ -43,11 +43,11 @@ use stavro_graphics::{
     Affine, Damage, Event, Modifiers, Painter, Point, PointerId, PointerKind, PointerPhase,
     PointerSample, Rect, Transform, View,
 };
-#[cfg(any(windows, target_os = "linux"))]
-use stavro_graphics_skia::GlWindow;
 use stavro_graphics_skia::{
     fonts::bundled, FontBook, OffscreenPool, OffscreenStats, RetainedFrame,
 };
+#[cfg(any(windows, target_os = "linux"))]
+use stavro_graphics_skia::{GlShare, GlWindow};
 #[cfg(any(windows, target_os = "linux"))]
 use stavro_graphics_skia::{Pixels, RasterSurface};
 use std::io::Write;
@@ -203,6 +203,13 @@ struct Host {
     renderer: Renderer,
     active: &'static str,
     renderer_why: Option<String>,
+    /// The window's GL context: kept apart from the window so a lost one
+    /// can be made again for it.
+    #[cfg(any(windows, target_os = "linux"))]
+    share: GlShare,
+    /// The last paint found the GL context lost; the event handler that
+    /// asked for it recovers ([Host::recover]).
+    lost: bool,
     /// GPU details for the smoke report (platform, API, version).
     gpu_info: Option<String>,
     /// Smoke mode, GPU path: GPU-to-CPU readbacks before the test-only
@@ -258,6 +265,9 @@ impl Host {
             renderer: Renderer::Auto,
             active: "none",
             renderer_why: None,
+            #[cfg(any(windows, target_os = "linux"))]
+            share: GlShare::new(),
+            lost: false,
             gpu_info: None,
             interactive_readbacks: None,
             renderer_parity: None,
@@ -313,6 +323,11 @@ impl Host {
             ),
         };
         if let Err(e) = presented {
+            #[cfg(any(windows, target_os = "linux"))]
+            if matches!(&mut gfx.target, Target::Gpu(gl) if gl.is_lost()) {
+                self.lost = true;
+                return;
+            }
             return self.fail(e);
         }
         self.session.drew(began.elapsed());
@@ -1696,6 +1711,16 @@ impl Host {
                 }
             },
         };
+        self.create_cpu(event_loop, attrs, why)
+    }
+
+    /// A window drawn on the CPU through softbuffer, for the reason `why`.
+    fn create_cpu(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        attrs: winit::window::WindowAttributes,
+        why: String,
+    ) -> Result<(), String> {
         let window = Rc::new(
             event_loop
                 .create_window(attrs)
@@ -1723,7 +1748,14 @@ impl Host {
     ) -> Result<(), String> {
         // The smoke run swaps without waiting for vertical sync, so its
         // timings measure drawing rather than the display's refresh.
-        let gl = GlWindow::new(event_loop, attrs, !self.smoke)?;
+        let gl = self.share.window(event_loop, attrs, !self.smoke)?;
+        self.adopt(gl);
+        Ok(())
+    }
+
+    /// Draw through `gl` from now on.
+    #[cfg(any(windows, target_os = "linux"))]
+    fn adopt(&mut self, gl: GlWindow) {
         let i = gl.info();
         self.gpu_info = Some(format!(
             "{{\"backend\": \"Skia Ganesh GL\", \"platform\": {:?}, \"api\": {:?}, \"version\": {:?}, \"samples\": {}, \"stencil_bits\": {}, \"vsync\": {}}}",
@@ -1734,6 +1766,79 @@ impl Host {
             target: Target::Gpu(Box::new(gl)),
         });
         self.active = "gpu";
+    }
+
+    /// The GL context was lost: draw this window with a new one, or, when
+    /// there is none to be had, carry on in a fresh window on the CPU. (A
+    /// window GL has drawn in is not reliable for software frames: on
+    /// Windows its pixel format is fixed for good.) The page, the ink, the
+    /// zoom and the text stay; only the cached images are drawn again.
+    #[cfg(any(windows, target_os = "linux"))]
+    fn recover(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
+        self.lost = false;
+        let window = match self.gfx.take() {
+            // The old context goes with its last window.
+            Some(gfx) => gfx.window,
+            None => return Ok(()),
+        };
+        self.session.chart_mut().drop_caches();
+        match self.share.attach(event_loop, window.clone(), !self.smoke) {
+            Ok(gl) => self.adopt(gl),
+            Err(e) if self.renderer == Renderer::Gpu => {
+                return Err(format!("GPU renderer lost (--renderer=gpu): {e}"));
+            }
+            Err(e) => {
+                eprintln!("stavro-graphics-demo: GPU renderer lost ({e}); using the CPU renderer");
+                let mut attrs = Window::default_attributes()
+                    .with_title(TITLE)
+                    .with_inner_size(window.inner_size());
+                if let Ok(at) = window.outer_position() {
+                    attrs = attrs.with_position(at);
+                }
+                self.create_cpu(event_loop, attrs, format!("GPU lost: {e}"))?;
+                self.gpu_info = None;
+                self.ime = WindowIme::default();
+            }
+        }
+        self.resize_page();
+        self.session.invalidate();
+        self.session.take_redraw();
+        self.paint();
+        if self.lost {
+            return Err("the new GL context was lost at once".into());
+        }
+        Ok(())
+    }
+
+    #[cfg(not(any(windows, target_os = "linux")))]
+    fn recover(&mut self, _: &ActiveEventLoop) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Smoke mode, GPU path only: lose the GL context (simulated,
+    /// [GlShare::lose]) and check that the same window comes back on a new
+    /// one with the same pixels.
+    #[cfg(any(windows, target_os = "linux"))]
+    fn context_loss(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
+        if self.active != "gpu" {
+            return Ok(());
+        }
+        let before = self.gpu_capture()?;
+        let made = self.share.contexts_made();
+        self.share.lose();
+        self.paint();
+        if !std::mem::take(&mut self.lost) {
+            return Err("a paint on a lost GL context did not report it".into());
+        }
+        self.recover(event_loop)?;
+        let after = self.gpu_capture()?;
+        if self.active != "gpu" || self.share.contexts_made() != made + 1 {
+            return Err("the window did not return on one new GL context".into());
+        }
+        if before.data != after.data {
+            return Err("the recovered window's pixels differ".into());
+        }
+        println!("{{\"context_loss\": {{\"new_contexts\": 1, \"pixels_identical\": true}}}}");
         Ok(())
     }
 
@@ -1998,30 +2103,30 @@ fn cpu_frame(
 // frame has one colour; flat pixels may differ by FLAT_TOL per channel, and
 // at most EDGE_OFF_MAX of the edge pixels may differ by more than EDGE_TOL.
 #[cfg(any(windows, target_os = "linux"))]
-const FLAT_TOL: u8 = 1;
+pub const FLAT_TOL: u8 = 1;
 #[cfg(any(windows, target_os = "linux"))]
 const EDGE_TOL: u8 = 48;
 #[cfg(any(windows, target_os = "linux"))]
 const EDGE_OFF_MAX: f64 = 0.005;
 /// The board's resampled photo, shadows and curved paths (as on the web).
 #[cfg(any(windows, target_os = "linux"))]
-const EDGE_OFF_MAX_BOARD: f64 = 0.01;
+pub const EDGE_OFF_MAX_BOARD: f64 = 0.01;
 
 #[cfg(any(windows, target_os = "linux"))]
-struct FrameDiff {
+pub struct FrameDiff {
     size: (u32, u32),
     differing: u64,
     max_delta: u8,
-    flat_max_delta: u8,
+    pub flat_max_delta: u8,
     edge: u64,
     edge_off: u64,
     edge_off_max: f64,
-    pass: bool,
+    pub pass: bool,
 }
 
 #[cfg(any(windows, target_os = "linux"))]
 impl FrameDiff {
-    fn edge_off_fraction(&self) -> f64 {
+    pub fn edge_off_fraction(&self) -> f64 {
         if self.edge == 0 {
             0.
         } else {
@@ -2029,7 +2134,7 @@ impl FrameDiff {
         }
     }
 
-    fn json(&self) -> String {
+    pub fn json(&self) -> String {
         format!(
             "{{\"size\": [{}, {}], \"differing\": {}, \"max_delta\": {}, \"flat_max_delta\": {}, \"edge\": {}, \"edge_off\": {}, \"edge_off_fraction\": {:.5}, \"edge_off_max\": {}, \"pass\": {}}}",
             self.size.0,
@@ -2048,7 +2153,7 @@ impl FrameDiff {
 
 /// Compare `a` against the reference `b` (same size, RGBA).
 #[cfg(any(windows, target_os = "linux"))]
-fn compare_frames(a: &Pixels, b: &Pixels, edge_off_max: f64) -> FrameDiff {
+pub fn compare_frames(a: &Pixels, b: &Pixels, edge_off_max: f64) -> FrameDiff {
     let mut r = FrameDiff {
         size: (b.width, b.height),
         differing: 0,
@@ -2106,7 +2211,11 @@ impl ApplicationHandler for Host {
         }
         self.resize_page();
         if self.smoke {
-            match self.script() {
+            #[cfg(any(windows, target_os = "linux"))]
+            let done = self.script().and_then(|()| self.context_loss(event_loop));
+            #[cfg(not(any(windows, target_os = "linux")))]
+            let done = self.script();
+            match done {
                 Ok(()) => {
                     let until = Instant::now() + Duration::from_secs(IDLE_SECONDS);
                     self.phase = Phase::Idle {
@@ -2126,7 +2235,12 @@ impl ApplicationHandler for Host {
         }
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        // Not this window: the hidden one the GL context was made with, or
+        // one a recovery replaced.
+        if self.gfx.as_ref().is_none_or(|g| g.window.id() != id) {
+            return;
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(_) => {
@@ -2145,6 +2259,12 @@ impl ApplicationHandler for Host {
                 self.session.frame(now);
                 self.session.take_redraw();
                 self.paint();
+                if self.lost {
+                    if let Err(e) = self.recover(event_loop) {
+                        self.fail(e);
+                        return event_loop.exit();
+                    }
+                }
                 self.sync_ime();
                 if self.session.wants_frame() {
                     self.request_redraw();

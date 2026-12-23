@@ -569,6 +569,12 @@ impl Book {
         moving(false)
     }
 
+    /// Forget the cached images (their GPU context was lost). Content and
+    /// state stay; the next refresh renders the caches again.
+    pub fn drop_caches(&mut self) {
+        self.caches = Default::default();
+    }
+
     /// Bring the page caches up to date for `scale` pixels per page unit.
     /// A page whose ink changed is re-rendered at once; a scale change only
     /// when `settled`. Returns which pages were re-rendered.
@@ -1007,6 +1013,11 @@ impl BookCard {
     /// Pixels per page unit for `scale` pixels per card unit.
     pub fn page_scale(scale: f64) -> f64 {
         scale * SPREAD_SCALE
+    }
+
+    /// See [Book::drop_caches].
+    pub fn drop_caches(&mut self) {
+        self.book.drop_caches()
     }
 
     pub fn refresh(

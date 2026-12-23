@@ -57,7 +57,7 @@ mod retained;
 mod shaper;
 
 #[cfg(all(feature = "desktop-gl", any(windows, target_os = "linux")))]
-pub use desktop_gl::{GlInfo, GlWindow};
+pub use desktop_gl::{GlInfo, GlShare, GlWindow};
 pub use fonts::{FontBook, FontError};
 #[cfg(any(feature = "gl", windows, target_os = "linux"))]
 pub use gl::{GlError, GlSurface};

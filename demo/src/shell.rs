@@ -3,11 +3,13 @@
 //!
 //! One winit window per document window, each with its own drawing area.
 //! On Windows and Linux a window draws with Skia Ganesh over OpenGL
-//! (`GlWindow`: its own glutin context, the area's caches as GPU render
-//! targets, nothing read back); the CPU path (Skia raster presented with
+//! (`GlWindow`: a window surface on the one glutin context all windows
+//! share, the area's caches as GPU render targets, nothing read back). If
+//! that context is lost, every window moves to a new one with its document
+//! as it was ([App::recover]); the CPU path (Skia raster presented with
 //! softbuffer) is the fallback: `--renderer=cpu`, any GPU set-up failure
-//! under the default `--renderer=auto` (later windows then open on the CPU
-//! at once), and macOS. `--renderer=gpu` fails instead
+//! under the default `--renderer=auto`, also after a loss (later windows then
+//! open on the CPU at once), and macOS. `--renderer=gpu` fails instead
 //! (docs/DESKTOP-GPU.md). Around it:
 //!
 //! - **Commands.** Every row of the menu table ([commands]) runs through
@@ -49,9 +51,9 @@ use stavro_graphics_demo::ink::{PALETTE, WIDTHS};
 use stavro_graphics_demo::present::{Contents, Part, Presenter};
 use stavro_graphics_demo::toolbar::{self, Toolbar};
 use stavro_graphics_demo::window::Renderer;
-#[cfg(any(windows, target_os = "linux"))]
-use stavro_graphics_skia::GlWindow;
 use stavro_graphics_skia::{fonts::bundled, FontBook, PixelRect, RetainedFrame};
+#[cfg(any(windows, target_os = "linux"))]
+use stavro_graphics_skia::{GlShare, GlWindow};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -144,8 +146,8 @@ pub(crate) struct Pane {
 }
 
 impl Drop for Pane {
-    /// The area's cached images may be textures of this pane's context:
-    /// free them with that context current (another window's may be).
+    /// The area's cached images may be textures of the shared context: free
+    /// them with it current.
     fn drop(&mut self) {
         if self.area.is_some() {
             let _ = self.target.make_current();
@@ -156,13 +158,16 @@ impl Drop for Pane {
 
 /// Where a pane's frames go. Each variant keeps its own `Rc` of the window.
 enum Target {
-    /// Skia Ganesh over the window's own OpenGL context (boxed: it holds
-    /// the context and Skia's GPU state).
+    /// Skia Ganesh over the OpenGL context all windows share (boxed: it
+    /// holds Skia's GPU state).
     #[cfg(any(windows, target_os = "linux"))]
     Gpu(Box<GlWindow>),
     /// Skia CPU raster: the strip and the area's frame are copied into a
     /// softbuffer buffer.
     Cpu(Box<CpuPane>),
+    /// Between a lost GL context and its replacement ([App::recover]).
+    #[cfg(any(windows, target_os = "linux"))]
+    Lost,
 }
 
 struct CpuPane {
@@ -178,16 +183,30 @@ impl Target {
             #[cfg(any(windows, target_os = "linux"))]
             Target::Gpu(_) => "gpu",
             Target::Cpu(_) => "cpu",
+            #[cfg(any(windows, target_os = "linux"))]
+            Target::Lost => "lost",
         }
     }
 
-    /// Make this pane's GL context current (several windows, several
-    /// contexts). Nothing to do on the CPU.
+    /// Make the shared GL context current on this pane's window. Nothing to
+    /// do on the CPU.
     fn make_current(&self) -> Result<(), String> {
         match self {
             #[cfg(any(windows, target_os = "linux"))]
             Target::Gpu(gl) => gl.make_current(),
             Target::Cpu(_) => Ok(()),
+            #[cfg(any(windows, target_os = "linux"))]
+            Target::Lost => Ok(()),
+        }
+    }
+
+    /// The pane draws on a GL context that is gone.
+    #[cfg(any(windows, target_os = "linux"))]
+    fn is_lost(&self) -> bool {
+        match self {
+            Target::Gpu(gl) => gl.is_lost(),
+            Target::Cpu(_) => false,
+            Target::Lost => true,
         }
     }
 }
@@ -364,6 +383,9 @@ pub(crate) struct App {
     pub(crate) renderer_why: Option<String>,
     /// The first GPU window's context (smoke report).
     pub(crate) gpu_info: Option<serde_json::Value>,
+    /// The GL context every window draws with.
+    #[cfg(any(windows, target_os = "linux"))]
+    share: GlShare,
 }
 
 impl App {
@@ -390,6 +412,8 @@ impl App {
             renderer: Renderer::Auto,
             renderer_why: None,
             gpu_info: None,
+            #[cfg(any(windows, target_os = "linux"))]
+            share: GlShare::new(),
         })
     }
 
@@ -415,14 +439,40 @@ impl App {
     /// Returns the pane's index.
     fn open_window(&mut self, el: &ActiveEventLoop) -> Result<usize, String> {
         let began = Instant::now();
+        let pane = self.new_pane(el, None)?;
+        self.panes.push(pane);
+        let i = self.panes.len() - 1;
+        // The window may have come up at another size or scale.
+        self.sync_geometry(i);
+        self.paint(i)?;
+        self.open_us.push(began.elapsed().as_micros() as u64);
+        Ok(i)
+    }
+
+    /// A shown window with a drawing area: a new one, or the one of the
+    /// pane this window replaces ([App::recover]), at that pane's place.
+    fn new_pane(
+        &mut self,
+        el: &ActiveEventLoop,
+        replaces: Option<(ChartArea, &Window)>,
+    ) -> Result<Pane, String> {
         self.seq += 1;
         let seq = self.seq;
         // Invisible until the accessibility adapter is attached (AccessKit
         // must see the window before the OS shows it).
-        let attrs = Window::default_attributes()
+        let mut attrs = Window::default_attributes()
             .with_title(TITLE)
             .with_inner_size(LogicalSize::new(1000., 700.))
             .with_visible(false);
+        if let Some((_, old)) = &replaces {
+            attrs = attrs
+                .with_inner_size(old.inner_size())
+                .with_maximized(old.is_maximized());
+            // Wayland does not tell.
+            if let Ok(at) = old.outer_position() {
+                attrs = attrs.with_position(at);
+            }
+        }
         let (window, target) = self.create_target(el, attrs)?;
         #[cfg(windows)]
         let adapter =
@@ -459,17 +509,97 @@ impl App {
             paints: 0,
         };
         let size = pane.area_size();
-        let area = ChartArea::new(size, pane.scale(), self.book.clone())
-            .map_err(|e| format!("drawing area: {e}"))?;
-        pane.area = Some(area);
+        pane.area = Some(match replaces {
+            Some((area, _)) => area,
+            None => ChartArea::new(size, pane.scale(), self.book.clone())
+                .map_err(|e| format!("drawing area: {e}"))?,
+        });
         pane.window.set_visible(true);
-        self.panes.push(pane);
-        let i = self.panes.len() - 1;
-        // The window may have come up at another size or scale.
-        self.sync_geometry(i);
-        self.paint(i)?;
-        self.open_us.push(began.elapsed().as_micros() as u64);
-        Ok(i)
+        Ok(pane)
+    }
+
+    /// Paint window `i`; if that finds the GL context lost, recover.
+    fn paint_or_recover(&mut self, el: &ActiveEventLoop, i: usize) -> Result<(), String> {
+        let painted = self.paint(i);
+        #[cfg(any(windows, target_os = "linux"))]
+        if self.panes[i].target.is_lost() {
+            eprintln!(
+                "stavro-graphics-demo: {}; making a new GL context",
+                painted.err().unwrap_or_else(|| "GL context lost".into())
+            );
+            return self.recover(el);
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        let _ = el;
+        painted
+    }
+
+    /// The shared GL context was lost, and with it every window's frame and
+    /// cached image: put all of them on a new context, or on the CPU if
+    /// there is none to be had. Documents, ink, zoom and undo are not on
+    /// the GPU and stay as they are. If a window can have neither, the
+    /// program ends with the error.
+    #[cfg(any(windows, target_os = "linux"))]
+    fn recover(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
+        let done = self.replace_lost(el);
+        if let Err(e) = &done {
+            self.fail(format!("no renderer after the GL context was lost: {e}"));
+            el.exit();
+        }
+        done
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    fn replace_lost(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
+        let lost: Vec<usize> = (0..self.panes.len())
+            .filter(|&i| self.panes[i].target.is_lost())
+            .collect();
+        // Everything of the old context goes before the new one is made.
+        for &i in &lost {
+            let pane = &mut self.panes[i];
+            if let Some(area) = &mut pane.area {
+                area.chart_mut().drop_caches();
+            }
+            pane.target = Target::Lost;
+        }
+        for i in lost {
+            if self.renderer_why.is_none() {
+                match self.regain_gpu(el, i) {
+                    Ok(()) => continue,
+                    Err(e) if self.renderer == Renderer::Gpu => {
+                        return Err(format!("GPU renderer (--renderer=gpu): {e}"));
+                    }
+                    Err(e) => {
+                        eprintln!(
+                            "stavro-graphics-demo: GPU renderer lost ({e}); using the CPU renderer"
+                        );
+                        self.renderer_why = Some(format!("GPU lost: {e}"));
+                    }
+                }
+            }
+            // A window GL has drawn in is not reliable for software frames
+            // (on Windows its pixel format is fixed for good), so the area
+            // moves to a fresh one.
+            let area = self.panes[i].area.take().ok_or("a live pane")?;
+            let old = self.panes[i].window.clone();
+            let mut pane = self.new_pane(el, Some((area, &old)))?;
+            if let Some(area) = &mut pane.area {
+                area.chart_mut().drop_caches();
+            }
+            self.panes[i] = pane;
+            self.sync_geometry(i);
+            self.paint(i)?;
+        }
+        Ok(())
+    }
+
+    /// Put window `i` on the shared context again and paint it.
+    #[cfg(any(windows, target_os = "linux"))]
+    fn regain_gpu(&mut self, el: &ActiveEventLoop, i: usize) -> Result<(), String> {
+        let window = self.panes[i].window.clone();
+        let gl = self.share.attach(el, window, self.smoke.is_none())?;
+        self.panes[i].target = Target::Gpu(Box::new(gl));
+        self.paint(i)
     }
 
     /// Make the window and its frame target: the GPU unless the CPU was
@@ -518,7 +648,7 @@ impl App {
     ) -> Result<(Rc<Window>, Target), String> {
         // The smoke run swaps without waiting for vertical sync, so its
         // timings measure drawing rather than the display's refresh.
-        let gl = GlWindow::new(el, attrs, self.smoke.is_none())?;
+        let gl = self.share.window(el, attrs, self.smoke.is_none())?;
         if self.gpu_info.is_none() {
             let i = gl.info();
             self.gpu_info = Some(serde_json::json!({
@@ -539,7 +669,7 @@ impl App {
         Err("this build has no GPU window renderer (macOS: Metal is a later step)".into())
     }
 
-    /// Close window `i`: dispose its area (in its own GL context: its
+    /// Close window `i`: dispose its area (with the GL context current: its
     /// cached images may be textures there), then drop the window.
     fn close_window(&mut self, i: usize) -> Option<DisposeReport> {
         let mut pane = self.panes.remove(i);
@@ -863,8 +993,11 @@ impl App {
             #[cfg(any(windows, target_os = "linux"))]
             Target::Gpu(gl) => {
                 let size = (w.get(), h.get());
-                paint_gpu(gl, book, toolbar, area, *strip, top, size, scale)?
+                draw_gpu(gl, book, toolbar, area, *strip, top, size, scale)?;
+                gl.present()?
             }
+            #[cfg(any(windows, target_os = "linux"))]
+            Target::Lost => return Err("the GL context was lost".into()),
             Target::Cpu(cpu) => {
                 // No strip: nothing above the area.
                 let top_px = ((top * scale).round() as u32).min(h.get());
@@ -953,8 +1086,11 @@ impl ApplicationHandler<UserEvent> for App {
                     area.frame(now);
                 }
                 area.take_redraw();
-                if let Err(e) = self.paint(i) {
+                if let Err(e) = self.paint_or_recover(el, i) {
                     eprintln!("stavro-graphics-demo: paint: {e}");
+                }
+                if el.exiting() {
+                    return;
                 }
                 self.panes[i].sync_ime();
                 if self.panes[i].area().wants_frame() {
@@ -1121,12 +1257,13 @@ impl ApplicationHandler<UserEvent> for App {
     }
 }
 
-/// One frame on the GPU: make the pane's context current, refresh the
-/// area's caches as render targets of that context, draw the strip and the
-/// area (translated below the strip and clipped to it) and present.
+/// One frame on the GPU, up to presenting it: make the shared context
+/// current on this window, refresh the area's caches as render targets of
+/// that context, draw the strip and the area (translated below the strip
+/// and clipped to it).
 #[cfg(any(windows, target_os = "linux"))]
 #[allow(clippy::too_many_arguments)]
-fn paint_gpu(
+fn draw_gpu(
     gl: &mut GlWindow,
     book: &FontBook,
     toolbar: &Toolbar,
@@ -1164,7 +1301,7 @@ fn paint_gpu(
     if !errors.is_empty() {
         return Err(format!("paint errors: {errors:?}"));
     }
-    gl.present()
+    Ok(())
 }
 
 /// One frame on the CPU: the strip (`top_px` high, redrawn when a button
