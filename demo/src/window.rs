@@ -35,17 +35,20 @@ use crate::export::PRINT_WORD;
 use crate::host::Session;
 use crate::ink::Control;
 use crate::pointers::PointerRouter;
+use crate::present::{Contents, Part, Presenter};
 use crate::replay::{self, Line};
 use crate::toolbar::{self, Toolbar};
 use stavro_graphics::{
-    Event, Modifiers, Painter, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect,
-    Transform, View,
+    Affine, Damage, Event, Modifiers, Painter, Point, PointerId, PointerKind, PointerPhase,
+    PointerSample, Rect, Transform, View,
 };
 #[cfg(any(windows, target_os = "linux"))]
 use stavro_graphics_skia::GlWindow;
 use stavro_graphics_skia::{
-    fonts::bundled, FontBook, OffscreenPool, OffscreenStats, Pixels, RasterSurface,
+    fonts::bundled, FontBook, OffscreenPool, OffscreenStats, RetainedFrame,
 };
+#[cfg(any(windows, target_os = "linux"))]
+use stavro_graphics_skia::{Pixels, RasterSurface};
 use std::io::Write;
 use std::num::NonZeroU32;
 use std::rc::Rc;
@@ -137,7 +140,15 @@ enum Target {
     #[cfg(any(windows, target_os = "linux"))]
     Gpu(Box<GlWindow>),
     /// Skia CPU raster, copied into a softbuffer buffer.
-    Cpu(softbuffer::Surface<Rc<Window>, Rc<Window>>),
+    Cpu(Box<CpuWindow>),
+}
+
+/// The CPU renderer's window: only what changed is drawn and copied.
+struct CpuWindow {
+    presenter: Presenter,
+    frame: RetainedFrame,
+    /// The toolbar as last drawn.
+    toolbar: Vec<(bool, bool)>,
 }
 
 enum Phase {
@@ -284,16 +295,18 @@ impl Host {
             toolbar: &self.toolbar,
             width: f64::from(size.width) / scale,
         };
+        let damage = self.session.take_damage();
         let presented = match &mut gfx.target {
             #[cfg(any(windows, target_os = "linux"))]
             Target::Gpu(gl) => paint_gpu(gl, &scene, &mut self.session, scale, true).map(|_| ()),
-            Target::Cpu(surface) => paint_cpu(
-                surface,
+            Target::Cpu(cpu) => paint_cpu(
+                cpu,
                 &scene,
                 &mut self.session,
                 &mut self.offscreen,
                 (w, h),
                 scale,
+                damage,
             ),
         };
         if let Err(e) = presented {
@@ -1521,6 +1534,8 @@ impl Host {
                 // its clock: a wall-clock frame here would jump any running
                 // animation to the end and change what the fixture compares.
             }
+            #[cfg(any(windows, target_os = "linux"))]
+            self.check_kept_frame(name)?;
             let got = replay::ink_summary(self.session.chart());
             let want: serde_json::Value =
                 serde_json::from_str(expected).map_err(|e| format!("{name}.ink.json: {e}"))?;
@@ -1532,6 +1547,8 @@ impl Host {
         }
         (self.router, self.mouse_down) = saved;
         self.session = m0;
+        // The window shows the fixtures' chart.
+        self.session.invalidate();
         self.set_view_bounds();
         // Repaint the M0 chart so the idle period starts from its frame.
         self.paint();
@@ -1670,12 +1687,14 @@ impl Host {
                 .create_window(attrs)
                 .map_err(|e| format!("create window: {e}"))?,
         );
-        let surface = softbuffer::Context::new(window.clone())
-            .and_then(|ctx| softbuffer::Surface::new(&ctx, window.clone()))
-            .map_err(|e| format!("softbuffer: {e}"))?;
+        let cpu = CpuWindow {
+            presenter: Presenter::new(&window)?,
+            frame: RetainedFrame::default(),
+            toolbar: Vec::new(),
+        };
         self.gfx = Some(Gfx {
             window,
-            target: Target::Cpu(surface),
+            target: Target::Cpu(Box::new(cpu)),
         });
         self.active = "cpu";
         self.renderer_why = Some(why);
@@ -1799,6 +1818,19 @@ impl Host {
         Ok(pixels)
     }
 
+    /// Test only: the frame the CPU window built up from partial repaints
+    /// holds the same pixels as a whole new one.
+    #[cfg(any(windows, target_os = "linux"))]
+    fn check_kept_frame(&mut self, name: &str) -> Result<(), String> {
+        let whole = self.cpu_capture()?;
+        match self.gfx.as_ref().map(|g| &g.target) {
+            Some(Target::Cpu(cpu)) if cpu.frame.data() != whole.data => Err(format!(
+                "replay {name}: the partly repainted frame differs from a whole one"
+            )),
+            _ => Ok(()),
+        }
+    }
+
     /// Test only: draw the current state with the CPU raster (no cache
     /// refresh: the caller makes sure no GPU image is in view).
     #[cfg(any(windows, target_os = "linux"))]
@@ -1874,32 +1906,59 @@ fn paint_gpu(
     Ok(())
 }
 
-/// One frame on the CPU: refresh the caches as raster surfaces, draw, and
-/// copy the pixels into the window's softbuffer.
+/// One frame on the CPU: refresh the caches as raster surfaces, draw what
+/// changed (`damage`, in the view's coordinates, and the toolbar if it looks
+/// different) and copy it into the window's softbuffer.
 fn paint_cpu(
-    surface: &mut softbuffer::Surface<Rc<Window>, Rc<Window>>,
+    cpu: &mut CpuWindow,
     scene: &Scene<'_>,
     session: &mut Session,
     pool: &mut OffscreenPool,
-    (w, h): (NonZeroU32, NonZeroU32),
+    size: (NonZeroU32, NonZeroU32),
     scale: f64,
+    damage: Damage,
 ) -> Result<(), String> {
     // M5: re-render stale offscreen caches first (usually nothing).
+    let cached = pool.stats().renders;
     let mut offscreen = pool.raster(scene.book);
     session
         .refresh_caches(&mut offscreen, scale)
         .map_err(|e| format!("offscreen: {e}"))?;
-    let pixels = cpu_frame(scene, session, w.get(), h.get(), scale)?;
-    surface
-        .resize(w, h)
-        .map_err(|e| format!("resize surface: {e}"))?;
-    let mut buffer = surface.buffer_mut().map_err(|e| format!("buffer: {e}"))?;
-    for (dst, px) in buffer.iter_mut().zip(pixels.data.as_chunks::<4>().0) {
-        *dst = (u32::from(px[0]) << 16) | (u32::from(px[1]) << 8) | u32::from(px[2]);
+    let below = Rect(0., toolbar::HEIGHT, scene.bounds.2, scene.bounds.3);
+    let mut damage = damage
+        .mapped(Affine::translate(0., toolbar::HEIGHT))
+        .within(below);
+    if pool.stats().renders != cached {
+        damage = Damage::All;
     }
-    buffer.present().map_err(|e| format!("present: {e}"))
+    let look = scene.toolbar.look(session.chart().ink());
+    if look != cpu.toolbar {
+        cpu.toolbar = look;
+        let strip = Rect(0., 0., scene.width, toolbar::HEIGHT);
+        damage = damage.union(Damage::rect(strip, 0.));
+    }
+    let (w, h) = (size.0.get(), size.1.get());
+    let changed = cpu
+        .frame
+        .paint((w, h), scale, BACKDROP, scene.book, damage, |p| {
+            scene.draw(p, session)
+        })
+        .map_err(|e| e.to_string())?;
+    cpu.presenter.present(&Contents {
+        size,
+        backdrop: BACKDROP,
+        parts: &[Part {
+            data: cpu.frame.data(),
+            size: (w, h),
+            at: (0, 0),
+        }],
+        changed: &changed,
+        serial: cpu.frame.serial(),
+    })
 }
 
+/// Test only: the whole scene in pixels.
+#[cfg(any(windows, target_os = "linux"))]
 fn cpu_frame(
     scene: &Scene<'_>,
     session: &Session,

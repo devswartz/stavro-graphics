@@ -50,7 +50,7 @@
 use crate::chart::{ChartConfig, ChartError, FixtureChart};
 use crate::commands::{Card, Command, CommandState};
 use crate::ink::{Control, Tool, PALETTE, WIDTHS};
-use stavro_graphics::{Event, Modifiers, Reply};
+use stavro_graphics::{Event, Modifiers, Reply, Rgba};
 use stavro_graphics_host::area::{CacheUsage, Hooks, ViewMut};
 use stavro_graphics_skia::FontBook;
 use std::ops::{Deref, DerefMut};
@@ -138,6 +138,12 @@ impl ChartArea {
     /// the host has its own). Allocates no pixels until the first render.
     pub fn new(size: (f64, f64), device_scale: f64, book: FontBook) -> Result<Self, ChartError> {
         Self::with_layout(size, device_scale, book, AreaLayout::default())
+    }
+
+    /// The colour [DrawingArea::render_rgba] draws the page over.
+    pub fn with_backdrop(mut self, color: Rgba) -> Self {
+        self.area = self.area.with_backdrop(color);
+        self
     }
 
     /// Like [ChartArea::new] with the page laid out as `layout` says,

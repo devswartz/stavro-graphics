@@ -14,8 +14,8 @@ use crate::page::{AnnotatedPage, Paper, PrintPreview};
 use crate::text::{TextCard, TEXT_CARD};
 use chordsketch_chordpro::ast::{CommentStyle, DirectiveKind, Line};
 use stavro_graphics::{
-    Affine, FontId, LaidOutLine, Painter, PlacedRun, Point, PointerId, PointerSample, Rect, Reply,
-    Rgba, TextError, TextMeasure, TextStyle, View,
+    Affine, Damage, FontId, LaidOutLine, Painter, PlacedRun, Point, PointerId, PointerSample, Rect,
+    Reply, Rgba, TextError, TextMeasure, TextStyle, View,
 };
 use std::time::Duration;
 
@@ -884,7 +884,35 @@ impl FixtureChart {
 
     /// Apply an ink control (tool, colour, width, smoothing, undo, redo, clear).
     pub fn control(&mut self, c: Control) -> Reply {
-        self.ink.control(c)
+        let r = self.ink.control(c);
+        self.page_reply(r)
+    }
+
+    /// A reply whose damage is in units that `to_view` maps to the view.
+    /// If something else changed on screen unreported, all of it repaints.
+    fn placed(&mut self, r: Reply, to_view: Affine) -> Reply {
+        let stale = r.redraw && std::mem::take(&mut self.state.stale);
+        r.map_damage(|d| {
+            if stale {
+                Damage::All
+            } else {
+                d.mapped(to_view)
+            }
+        })
+    }
+
+    /// A reply whose damage is in page units.
+    fn page_reply(&mut self, r: Reply) -> Reply {
+        self.placed(r, Affine::from(self.state.transform()))
+    }
+
+    /// The selected word's highlight, in page units.
+    fn highlight(&self) -> Damage {
+        let rects = self.selected_word.map(|i| self.words[i].rects.iter());
+        rects
+            .into_iter()
+            .flatten()
+            .fold(Damage::NONE, |d, r| d.union(Damage::rect(*r, 0.)))
     }
 
     /// Left page margin; text and staff start here.
@@ -1344,14 +1372,20 @@ impl FixtureChart {
         let mut pts = Vec::new();
         let mapped = map_event(inv, event, &mut pts);
         match &mut self.text {
-            Some(t) => t.input(mapped),
+            Some(t) => {
+                let r = t.input(mapped);
+                self.placed(r, self.text_to_view())
+            }
             None => Reply::default(),
         }
     }
 
     fn text_unfocus(&mut self) -> Reply {
         match &mut self.text {
-            Some(t) => t.unfocus(),
+            Some(t) => {
+                let r = t.unfocus();
+                self.placed(r, self.text_to_view())
+            }
             None => Reply::default(),
         }
     }
@@ -1368,7 +1402,8 @@ impl FixtureChart {
         let mut pts = Vec::new();
         let mapped = map_event(inv, event, &mut pts);
         match &mut self.book {
-            Some(b) => b.input(mapped, now),
+            // Its pages are images of their own: a change repaints it all.
+            Some(b) => b.input(mapped, now).map_damage(|_| Damage::All),
             None => Reply::default(),
         }
     }
@@ -1385,7 +1420,8 @@ impl FixtureChart {
         let mut pts = Vec::new();
         let mapped = map_event(inv, event, &mut pts);
         match &mut self.desk {
-            Some(d) => d.input(mapped, now),
+            // Its children are images of their own: a change repaints it all.
+            Some(d) => d.input(mapped, now).map_damage(|_| Damage::All),
             None => Reply::default(),
         }
     }
@@ -1898,16 +1934,15 @@ impl View for FixtureChart {
         let Some(hit) = self.word_at(self.state.transform().to_page(at)) else {
             return unfocus;
         };
+        let before = self.highlight();
         let r = if self.selected_word == Some(hit) {
             self.state.toggle(now)
         } else {
             self.selected_word = Some(hit);
             self.state.reselect(now)
         };
-        r.merge(Reply {
-            redraw: leave.redraw,
-            ..Reply::default()
-        })
+        let damage = before.union(self.highlight());
+        self.page_reply(r.map_damage(|_| damage)).merge(unfocus)
     }
 
     fn access(&self, tree: &mut stavro_graphics::access::AccessTree) {
@@ -1952,7 +1987,7 @@ impl View for FixtureChart {
         }
         let r = self.motion.key(key, now);
         if r.handled {
-            return r;
+            return self.page_reply(r);
         }
         if key.eq_ignore_ascii_case("g") && self.show_gallery {
             // Ease to the gallery card at 100%, its top at the view's top.
@@ -2123,7 +2158,8 @@ impl View for FixtureChart {
             return r;
         }
         if sample.phase == stavro_graphics::PointerPhase::Down {
-            self.desk_unfocus();
+            // Its ring goes with the next repaint.
+            self.state.stale |= self.desk_unfocus().redraw;
         }
         // M7: a contact on the book (or holding its page) is the book's.
         let r = self.book_input(stavro_graphics::Event::Pointer(sample), now);
@@ -2138,18 +2174,18 @@ impl View for FixtureChart {
         }
         let mut leave = Reply::default();
         if sample.phase == stavro_graphics::PointerPhase::Down {
-            leave.redraw = self.text_unfocus().redraw;
+            let r = self.text_unfocus();
+            (leave.redraw, leave.damage) = (r.redraw, r.damage);
         }
         // The tile takes mouse and touch contacts that land on it while
         // the Select tool is active (a pen always writes).
         if self.ink.tool == crate::ink::Tool::Select || self.motion.dragging() {
             if let Some(r) = self.motion.pointer(sample, self.state.transform(), now) {
-                return r.merge(leave);
+                return self.page_reply(r).merge(leave);
             }
         }
-        self.ink
-            .pointer(sample, self.state.transform(), now)
-            .merge(leave)
+        let r = self.ink.pointer(sample, self.state.transform(), now);
+        self.page_reply(r).merge(leave)
     }
 
     /// Display-only: drawn after the open stroke, never committed.
@@ -2162,14 +2198,23 @@ impl View for FixtureChart {
         if r.handled {
             return r;
         }
-        self.ink.predict(id, points, self.state.transform())
+        let r = self.ink.predict(id, points, self.state.transform());
+        self.page_reply(r)
     }
 
     fn on_frame(&mut self, now: Duration) -> Reply {
         if let Some(d) = self.document.as_mut().filter(|_| self.document_open) {
             return d.on_frame(now);
         }
-        let mut r = self.state.frame(now).merge(self.motion.frame(now));
+        // While the page rests, its own frame is only the highlight's fade.
+        let rests = self.state.viewport.is_settled();
+        let mut r = self.state.frame(now);
+        if rests {
+            let highlight = self.highlight();
+            r = self.page_reply(r.map_damage(|_| highlight));
+        }
+        let tile = self.motion.frame(now);
+        r = r.merge(self.page_reply(tile));
         if let Some(b) = &mut self.board {
             r = r.merge(b.frame(now));
         }

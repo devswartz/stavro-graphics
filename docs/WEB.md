@@ -35,9 +35,9 @@ The page draws with **WebGL 2** when the browser has it, and falls back to the M
 
 | | WebGL 2 (preferred) | CPU (fallback) |
 |---|---|---|
-| Surface | `GlSurface` (`stavro-graphics-skia`, feature `gl`): a Skia Ganesh `DirectContext` over the current WebGL 2 context, wrapping its default framebuffer (framebuffer 0, `GL_RGBA8`, 8 stencil bits, bottom-left origin) | `RasterSurface`: CPU Skia raster in wasm memory |
+| Surface | `GlSurface` (`stavro-graphics-skia`, feature `gl`): a Skia Ganesh `DirectContext` over the current WebGL 2 context, wrapping its default framebuffer (framebuffer 0, `GL_RGBA8`, 8 stencil bits, bottom-left origin) | the area's `RetainedFrame`: CPU Skia raster in wasm memory |
 | Size | the canvas backing store, `ceil(css × devicePixelRatio)`, set before the frame is drawn | the same |
-| Presenting | `flush_and_submit`, then the browser composites the drawing buffer when the frame callback returns. **No pixels are read back.** | the RGBA pixels are copied to a 2D canvas with `putImageData` |
+| Presenting | `flush_and_submit`, then the browser composites the drawing buffer when the frame callback returns. **No pixels are read back.** | the area keeps its last frame and repaints only the replies' damage; those pixels are copied to a 2D canvas with `putImageData` |
 | Chosen when | WebGL 2 is available, and the URL has no `?renderer=cpu` | `?renderer=cpu`, no WebGL 2, or Skia could not use the context |
 
 How it fits together:

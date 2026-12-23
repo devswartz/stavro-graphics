@@ -214,9 +214,14 @@ async function rendererParity(lamp, ox, oy, scale) {
       const css = await page.evaluate(() => document.getElementById("chart").getBoundingClientRect().toJSON());
       const f = {};
       f.chart = await capture(page);
+      const whole = f.chart.width * f.chart.height;
       await page.mouse.click(css.x + ox + (lamp[0] + lamp[2] / 2) * scale, css.y + oy + (lamp[1] + lamp[3] / 2) * scale);
       await page.waitForFunction(() => !document.body.dataset.idle || document.body.dataset.error, null, { timeout: 5000 }).catch(() => {});
       await settle();
+      if (renderer === "cpu") {
+        const px = await page.evaluate(() => window.stavro.metrics().blitPixels);
+        check(px > 0 && px < whole / 10, `selecting a word copies ${px} of ${whole} pixels to the canvas`);
+      }
       f.selected = await capture(page);
       // Ink through the replay lines: a pen stroke with rising pressure and
       // a highlighter stroke, at 125%.
@@ -301,9 +306,16 @@ async function checkRenderer(page, r) {
   check(got[0] === r, `renderer is ${got[0]}${got[1] ? ` (${got[1]})` : ""}: "${got[2]}"`);
 }
 // The frame read back through the page's test-only capture hook, as RGBA.
+// A capture is a whole new frame: on the CPU renderer the canvas, which got
+// only what each frame repainted, must already show the same pixels.
 async function capture(page) {
   const b64 = await page.evaluate(async () => {
+    const canvas = document.getElementById("chart");
+    const shown = document.body.dataset.renderer === "cpu" && canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
     const c = await window.stavro.requestCapture();
+    let off = shown && shown.length !== c.data.length ? -1 : 0;
+    if (shown) for (let i = 0; i < shown.length; i++) if (shown[i] !== c.data[i]) off++;
+    if (off) throw new Error(`the canvas differs from a whole frame (${off} bytes)`);
     let s = "";
     for (let i = 0; i < c.data.length; i += 0x8000) s += String.fromCharCode.apply(null, c.data.subarray(i, i + 0x8000));
     return JSON.stringify({ width: c.width, height: c.height, data: btoa(s) });

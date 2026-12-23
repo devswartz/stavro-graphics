@@ -755,7 +755,7 @@ fn moving() -> Reply {
         handled: true,
         redraw: true,
         next_frame: true,
-        capture: false,
+        ..Reply::default()
     }
 }
 
@@ -1423,7 +1423,7 @@ impl DocView {
             handled: true,
             redraw: was,
             next_frame: self.animating(),
-            capture: false,
+            ..Reply::default()
         }
     }
 
