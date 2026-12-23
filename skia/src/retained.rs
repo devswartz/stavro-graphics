@@ -96,8 +96,9 @@ pub struct RetainedFrame {
 impl RetainedFrame {
     /// Bring the frame up to date: `draw` draws the whole view, of which
     /// `damage` (in logical units) changed since the last paint. Returns the
-    /// pixels repainted (up to two areas, perhaps empty). The whole frame is repainted for [Damage::All], the
-    /// first time, at a new size, scale or backdrop and after an error.
+    /// pixels repainted (up to two areas, perhaps empty). The whole frame is
+    /// repainted for [Damage::All], the first time, at a new size, scale or
+    /// backdrop and after an error.
     ///
     /// `backdrop` must be opaque (its alpha is ignored), so the pixels are
     /// both premultiplied and unpremultiplied.

@@ -123,13 +123,14 @@ Logged, not fixed in M0.
   annotations in `assets/print/annotations.txt`, so every target draws the
   same strokes; ink drawn live in the app is not added to it (as with the
   M0 sheet above).
-- **No damage-region repaint (M10).** The ROADMAP's M10 row lists
-  damage-region repaint. M10 instead makes a full frame cheap: it culls
-  off-screen pages, draws settled pages from a byte-budget page cache, and
-  re-renders only the page a stroke commits to. Every host still rasterises
-  and presents the whole window each frame. Partial present (softbuffer's
-  damage rectangles, `setNeedsDisplayInRect`, a scissored GL pass) would be
-  a host-side addition and would need a dirty-rectangle reply from the view.
+- **Damage-region repaint covers the CPU hosts on Linux, Windows and the
+  web only.** Replies say what to repaint, and the winit windows, the GTK
+  area and the web canvas repaint only that on their CPU renderers
+  ([ROADMAP.md](ROADMAP.md), "Repaint less"). The GPU renderers, the macOS
+  and iPad apps and the FFI still draw every frame whole. So do zooms,
+  scrolls and the moving cards everywhere, because their replies ask for
+  the whole view. The M10 suite draws whole frames on purpose, so its
+  numbers still judge a full frame.
 - **Desktop M10 and the judged M11 Windows run measure the CPU path.** The
   GPU renderer is merged (Windows and Linux winit windows and the M11
   Windows shell, [DESKTOP-GPU.md](DESKTOP-GPU.md)), but `--perf-check` stays

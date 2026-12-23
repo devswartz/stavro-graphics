@@ -8,9 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - `stavro-graphics-host`, a library crate that embeds any `View` in a native host: `DrawingArea`, `Session` and `PointerRouter`, taken out of the demo and made generic over the view. Its `embed` example is a complete host for a small view.
 - `stavro-graphics-chart`, the demo application's chart, cards, command catalog, `ChartArea` and check suites, taken out of the `demo` crate so every demo host can use them.
+- `Damage` and `Reply::damage`: a reply says which part of the view to repaint, up to two rectangles, or all of it (the default). `Reply::repaint` and `Reply::map_damage` build and convert it, and `nest` maps a child's damage to its parent.
+- `RetainedFrame` in `stavro-graphics-skia`: a kept raster frame that repaints only the damage, to the same pixels as a whole repaint. `DrawingArea::render_rgba` uses it, and `Frame` gains `painted` (the pixels repainted) and `serial`.
+- `ChartArea::with_backdrop`.
 
 ### Changed
 
+- The CPU renderers of the winit windows, the GTK area and the web canvas repaint and copy only what changed. GPU renderers, the Apple apps and the FFI still draw whole frames.
+- **Breaking:** `Reply` has a new public field `damage`, and `Reply` and `Routed` no longer implement `Eq` (they hold coordinates). `PartialEq` stays.
 - The `ffi`, `web` and `gtk` hosts depend on `stavro-graphics-host` and `stavro-graphics-chart` and no longer on the `demo` crate. Behaviour is unchanged.
 - The `demo` crate keeps the winit window and the command line, and re-exports the chart crate. The chart's drawing area is now `area::ChartArea`; `DrawingArea` is the generic type from `stavro-graphics-host`.
 
