@@ -32,9 +32,9 @@
 //! The caret does not blink: an idle card asks for no frames.
 
 use stavro_graphics::{
-    Affinity, Caret, Direction, Event, FontId, Modifiers, Motion, Paragraph, Path, PlacedRun,
-    Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect, Reply, Rgba, Stroke,
-    TextError, TextMeasure, TextSpan, TextStyle,
+    Affinity, Caret, Damage, Direction, Event, FontId, Glyph, Modifiers, Motion, Paragraph, Path,
+    PlacedRun, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect, Reply, Rgba,
+    Stroke, TextError, TextMeasure, TextSpan, TextStyle,
 };
 use stavro_graphics_skia::fonts::bundled;
 use std::ops::Range;
@@ -58,6 +58,8 @@ pub const CARET_WIDTH: f64 = 1.5;
 pub const HANDLE_REACH: f64 = 14.;
 /// Margin around a block's text that still counts as the block.
 const BLOCK_MARGIN: f64 = 6.;
+/// How far from its origin a glyph may draw, in ems.
+const GLYPH_REACH: f64 = 1.5;
 
 const PAPER: Rgba = [253, 251, 246, 255];
 const MUTED: Rgba = [120, 104, 80, 255];
@@ -323,6 +325,38 @@ pub struct TextCard {
     pub layouts: u64,
 }
 
+/// The parts of the card that input changes, as drawn.
+struct Drawn {
+    /// Each block's ring, and whether it is the focused one.
+    rings: Vec<(Rect, bool)>,
+    /// The caret and the selection.
+    marks: Vec<Rect>,
+    /// Text, chords and the status line.
+    runs: Vec<Run>,
+}
+
+/// One drawn run: face, size, colour, positioned glyphs.
+type Run = (FontId, f64, Rgba, Vec<Glyph>);
+
+impl Drawn {
+    /// Where the two draw something the other does not.
+    fn changed(&self, now: &Drawn) -> Damage {
+        fn differing<'a, T: PartialEq>(a: &'a [T], b: &'a [T]) -> impl Iterator<Item = &'a T> {
+            let gone = a.iter().filter(|x| !b.contains(x));
+            gone.chain(b.iter().filter(|x| !a.contains(x)))
+        }
+        let rings = differing(&self.rings, &now.rings).map(|(r, _)| Damage::rect(*r, 1.));
+        let marks = differing(&self.marks, &now.marks).map(|r| Damage::rect(*r, 0.));
+        let runs = differing(&self.runs, &now.runs).map(|(_, size, _, glyphs)| {
+            Damage::around(glyphs.iter().map(|g| g.baseline), size * GLYPH_REACH)
+        });
+        rings
+            .chain(marks)
+            .chain(runs)
+            .fold(Damage::NONE, Damage::union)
+    }
+}
+
 fn redraw() -> Reply {
     Reply {
         handled: true,
@@ -543,6 +577,10 @@ impl TextCard {
 
     /// Leave the text. Returns a redraw if it had focus.
     pub fn unfocus(&mut self) -> Reply {
+        self.tracked(Self::leave)
+    }
+
+    fn leave(&mut self) -> Reply {
         self.drag = None;
         if self.focus.take().is_some() {
             self.typing = false;
@@ -618,8 +656,37 @@ impl TextCard {
             })
     }
 
-    /// One event in card units.
+    /// What an event can change on the card.
+    fn drawn(&self) -> Drawn {
+        let ring = |(i, b): (usize, &Block)| (b.bounds(), self.focus == Some(i));
+        let run = |r: &PlacedRun, color| (r.font, r.size, color, r.glyphs.clone());
+        let mut runs: Vec<Run> = Vec::new();
+        for b in &self.blocks {
+            runs.extend(b.para.placed(b.origin));
+            runs.extend(b.chords.iter().map(|(r, _)| run(r, CHORD)));
+        }
+        runs.extend(self.status.iter().map(|r| run(r, MUTED)));
+        let caret = self.caret_box();
+        Drawn {
+            rings: self.blocks.iter().enumerate().map(ring).collect(),
+            marks: self.selection_boxes().into_iter().chain(caret).collect(),
+            runs,
+        }
+    }
+
+    /// Run `f`, whose repaint covers what it changed, in card units.
+    fn tracked(&mut self, f: impl FnOnce(&mut Self) -> Reply) -> Reply {
+        let before = self.drawn();
+        let r = f(self);
+        r.map_damage(|_| before.changed(&self.drawn()))
+    }
+
+    /// One event in card units; so is the reply's damage.
     pub fn input(&mut self, event: Event<'_>) -> Reply {
+        self.tracked(|card| card.take(event))
+    }
+
+    fn take(&mut self, event: Event<'_>) -> Reply {
         match event {
             Event::Pointer(s) => self.pointer(s),
             Event::Click(at) => match self.block_at(at) {
@@ -734,7 +801,7 @@ impl TextCard {
             return Reply::default();
         }
         match key {
-            "Escape" => self.unfocus(),
+            "Escape" => self.leave(),
             "Backspace" | "Delete" => {
                 let sel = self.selection();
                 let range = if !sel.is_empty() {

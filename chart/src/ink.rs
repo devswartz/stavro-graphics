@@ -4,8 +4,8 @@
 //! page points at every zoom and pan.
 
 use stavro_graphics::{
-    Painter, Point, PointerId, PointerKind, PointerPhase, PointerSample, Reply, Rgba, Transform,
-    VelocityTracker,
+    Damage, Painter, Point, PointerId, PointerKind, PointerPhase, PointerSample, Reply, Rgba,
+    Transform, VelocityTracker,
 };
 use std::time::Duration;
 
@@ -126,6 +126,13 @@ impl Stroke {
                 self.width * pressure_factor(p)
             }
         }
+    }
+
+    /// Everything the stroke can cover, at any pressure and smoothed or not
+    /// (the smoothed path stays within the raw points' bounds).
+    fn extent(&self) -> Damage {
+        let reach = self.width * pressure_factor(Some(1.)) / 2.;
+        Damage::around(self.points.iter().map(|p| p.at), reach)
     }
 
     fn near(&self, at: Point, radius: f64) -> bool {
@@ -263,6 +270,8 @@ pub struct Ink {
     /// A pen has been used: from now on touch does not ink (palm rule).
     pen_seen: bool,
     next_id: u64,
+    /// Strokes that came or went in the running call.
+    touched: Damage,
 }
 
 impl Default for Ink {
@@ -274,6 +283,7 @@ impl Default for Ink {
 const CHANGED: Reply = Reply {
     handled: true,
     redraw: true,
+    damage: Damage::All,
     next_frame: false,
     capture: false,
 };
@@ -293,6 +303,7 @@ impl Ink {
             redo: Vec::new(),
             pen_seen: false,
             next_id: 1,
+            touched: Damage::NONE,
         }
     }
 
@@ -326,7 +337,38 @@ impl Ink {
     }
 
     /// Apply a control. Changing tool mid-stroke leaves the open stroke alone.
+    /// The damage is in page units: the strokes that changed, so nothing for
+    /// a new tool, colour or width (a host that draws its own controls
+    /// repaints those).
     pub fn control(&mut self, c: Control) -> Reply {
+        self.tracked(|ink| ink.apply(c))
+    }
+
+    /// The open stroke and its predicted tail.
+    fn open_extent(&self) -> Damage {
+        self.open_stroke().map_or(Damage::NONE, |s| {
+            let reach = s.width * pressure_factor(Some(1.)) / 2.;
+            // The tail starts at the last sample.
+            let last = s.points.last().filter(|_| !self.predicted.is_empty());
+            let tail = last.map(|p| p.at).into_iter();
+            let tail = tail.chain(self.predicted.iter().copied());
+            s.extent().union(Damage::around(tail, reach))
+        })
+    }
+
+    fn touch(&mut self, d: Damage) {
+        self.touched = self.touched.union(d);
+    }
+
+    /// Run `f`, whose repaint covers the open stroke before and after it and
+    /// every stroke it touched, in page units.
+    fn tracked(&mut self, f: impl FnOnce(&mut Self) -> Reply) -> Reply {
+        self.touched = self.open_extent();
+        let r = f(self);
+        r.map_damage(|_| self.touched.union(self.open_extent()))
+    }
+
+    fn apply(&mut self, c: Control) -> Reply {
         match c {
             Control::Tool(t) => self.tool = t,
             Control::Color(rgba) => self.color = [rgba[0], rgba[1], rgba[2], 255],
@@ -338,7 +380,10 @@ impl Ink {
                 }
             }
             Control::Width(_) => return Reply::default(),
-            Control::Smoothing(on) => self.smoothing = on,
+            Control::Smoothing(on) => {
+                self.smoothing = on;
+                self.touch_all();
+            }
             Control::Undo => {
                 let Some(a) = self.undo.pop() else {
                     return Reply::default();
@@ -357,11 +402,32 @@ impl Ink {
                 if self.strokes.is_empty() {
                     return Reply::default();
                 }
+                self.touch_all();
                 let all = std::mem::take(&mut self.strokes);
                 self.commit(Action::Clear(all));
             }
         }
         CHANGED
+    }
+
+    fn touch_all(&mut self) {
+        let all = self.strokes.iter().map(Stroke::extent);
+        let all = all.fold(Damage::NONE, Damage::union);
+        self.touch(all);
+    }
+
+    fn touch_action(&mut self, a: &Action) {
+        let d = match a {
+            Action::Add(s) => s.extent(),
+            Action::Erase(removed) => removed
+                .iter()
+                .fold(Damage::NONE, |d, (_, s)| d.union(s.extent())),
+            Action::Clear(all) => all
+                .iter()
+                .map(Stroke::extent)
+                .fold(Damage::NONE, Damage::union),
+        };
+        self.touch(d);
     }
 
     fn commit(&mut self, a: Action) {
@@ -370,6 +436,7 @@ impl Ink {
     }
 
     fn revert(&mut self, a: &Action) {
+        self.touch_action(a);
         match a {
             Action::Add(s) => self.strokes.retain(|x| x.id != s.id),
             Action::Erase(removed) => {
@@ -383,6 +450,7 @@ impl Ink {
     }
 
     fn reapply(&mut self, a: &Action) {
+        self.touch_action(a);
         match a {
             Action::Add(s) => self.strokes.push(s.clone()),
             Action::Erase(removed) => {
@@ -407,8 +475,13 @@ impl Ink {
         }
     }
 
-    /// One pointer sample in view coordinates; `t` maps page to view.
+    /// One pointer sample in view coordinates; `t` maps page to view. The
+    /// reply's damage is in page units.
     pub fn pointer(&mut self, s: PointerSample, t: Transform, now: Duration) -> Reply {
+        self.tracked(|ink| ink.sample(s, t, now))
+    }
+
+    fn sample(&mut self, s: PointerSample, t: Transform, now: Duration) -> Reply {
         let at = t.to_page(s.at);
         // Bad data is not drawn: a non-finite position or pressure is
         // rejected, not guessed at.
@@ -551,7 +624,9 @@ impl Ink {
         let mut i = 0;
         while i < self.strokes.len() {
             if self.strokes[i].near(at, ERASER_RADIUS) {
-                hit.push((i, self.strokes.remove(i)));
+                let s = self.strokes.remove(i);
+                self.touch(s.extent());
+                hit.push((i, s));
             } else {
                 i += 1;
             }
@@ -567,6 +642,7 @@ impl Ink {
         self.predicted.clear();
         match self.open.take() {
             Some(Open::Stroke { stroke, .. }) => {
+                self.touch(stroke.extent());
                 self.strokes.push(stroke.clone());
                 self.commit(Action::Add(stroke));
             }
@@ -585,16 +661,20 @@ impl Ink {
         }
     }
 
+    /// The host's guess at where the open stroke goes next, drawn after it
+    /// until the next sample. The reply's damage is in page units.
     pub fn predict(&mut self, id: PointerId, points: &[Point], t: Transform) -> Reply {
         if !matches!(&self.open, Some(Open::Stroke { id: open, .. }) if *open == id) {
             return Reply::default();
         }
-        self.predicted = points
-            .iter()
-            .map(|p| t.to_page(*p))
-            .filter(|p| p.0.is_finite() && p.1.is_finite())
-            .collect();
-        CHANGED
+        self.tracked(|ink| {
+            ink.predicted = points
+                .iter()
+                .map(|p| t.to_page(*p))
+                .filter(|p| p.0.is_finite() && p.1.is_finite())
+                .collect();
+            CHANGED
+        })
     }
 
     /// Highlighter strokes, drawn under the text.

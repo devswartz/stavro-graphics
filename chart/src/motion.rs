@@ -24,7 +24,7 @@
 
 use stavro_graphics::anim::{Animatable, Completion, Easing, Fling, Outcome, Track};
 use stavro_graphics::{
-    Painter, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect, Reply, Rgba,
+    Damage, Painter, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect, Reply, Rgba,
     Transform, VelocityTracker,
 };
 use std::time::Duration;
@@ -136,7 +136,7 @@ fn reply(redraw: bool, next_frame: bool) -> Reply {
         handled: true,
         redraw,
         next_frame,
-        capture: false,
+        ..Reply::default()
     }
 }
 
@@ -238,7 +238,28 @@ impl Motion {
         reply(true, true)
     }
 
+    /// The tile as drawn, in page units.
+    fn drawn(&self) -> Damage {
+        match self.visible {
+            true => Damage::rect(self.bounds(), 0.),
+            false => Damage::NONE,
+        }
+    }
+
+    /// Run `f`, whose repaint covers the tile before and after it.
+    fn tracked(&mut self, f: impl FnOnce(&mut Self) -> Reply) -> Reply {
+        let before = self.drawn();
+        let r = f(self);
+        r.map_damage(|_| before.union(self.drawn()))
+    }
+
+    /// A key of the tile's. The reply's damage is in page units, like that
+    /// of [Motion::pointer] and [Motion::frame].
     pub fn key(&mut self, key: &str, now: Duration) -> Reply {
+        self.tracked(|m| m.press(key, now))
+    }
+
+    fn press(&mut self, key: &str, now: Duration) -> Reply {
         let p = self.policy;
         let k = key.to_ascii_lowercase();
         if !matches!(k.as_str(), "m" | "n") && !self.visible {
@@ -323,6 +344,12 @@ impl Motion {
     /// Claims a contact that lands on the tile; returns `None` for anything
     /// that is not the tile's, so ink and the host gestures get it.
     pub fn pointer(&mut self, s: PointerSample, t: Transform, now: Duration) -> Option<Reply> {
+        let before = self.drawn();
+        let r = self.contact(s, t, now)?;
+        Some(r.map_damage(|_| before.union(self.drawn())))
+    }
+
+    fn contact(&mut self, s: PointerSample, t: Transform, now: Duration) -> Option<Reply> {
         let at = t.to_page(s.at);
         if !(at.0.is_finite() && at.1.is_finite()) {
             return None;
@@ -348,8 +375,8 @@ impl Motion {
                 Some(Reply {
                     handled: true,
                     redraw: true,
-                    next_frame: false,
                     capture: true,
+                    ..Reply::default()
                 })
             }
             PointerPhase::Move | PointerPhase::Up | PointerPhase::Cancel => {
@@ -401,6 +428,10 @@ impl Motion {
     }
 
     pub fn frame(&mut self, now: Duration) -> Reply {
+        self.tracked(|m| m.advance(now))
+    }
+
+    fn advance(&mut self, now: Duration) -> Reply {
         if !self.animating() {
             return Reply::default();
         }
@@ -413,7 +444,7 @@ impl Motion {
             handled: false,
             redraw: true,
             next_frame: self.animating(),
-            capture: false,
+            ..Reply::default()
         }
     }
 
