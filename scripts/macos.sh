@@ -92,10 +92,26 @@ package() {
   build
   mkdir -p "$(dirname "$archive")" "$(dirname "$pdf")"
   rm -f "$archive" "$pdf"
+  # Licences for redistribution, inside the bundle so they travel with the app
+  # (before signing, which seals Resources).
+  licences="$app/Contents/Resources/Licences"
+  rm -rf "$licences"
+  mkdir -p "$licences/fonts"
+  cp LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES "$licences/"
+  cp assets/fonts/README.md "$licences/fonts/"
+  for f in assets/fonts/*/OFL.txt; do
+    face="$(basename "$(dirname "$f")")"
+    mkdir -p "$licences/fonts/$face"
+    cp "$f" "$licences/fonts/$face/"
+  done
   # Unsigned prototype: ad-hoc sign so it launches on Apple silicon after
   # the tester removes the quarantine flag (see apple/README.md).
   codesign --force --deep --sign - "$app"
   tar -C "$(dirname "$app")" -czf "$archive" "$(basename "$app")"
+  list="$(tar -tzf "$archive")"
+  for f in LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES fonts/noto-sans/OFL.txt; do
+    grep -qF "Contents/Resources/Licences/$f" <<<"$list" || { echo "archive is missing $f" >&2; exit 1; }
+  done
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT
   # M1: the bundled ink recordings, replayed through the app's own engine.

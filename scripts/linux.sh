@@ -122,7 +122,7 @@ package() {
   fi
   # Fonts are embedded in the binary; ship them and their licences alongside for redistribution.
   cp -R assets/fonts "$stage/fonts"
-  [ ! -f LICENSE ] || cp LICENSE "$stage/"
+  cp LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES "$stage/"
   cat >"$stage/README.txt" <<'RUNEOF'
 Stavro Graphics M0 demo (Linux, x86_64)
 
@@ -179,6 +179,7 @@ another). It needs GTK 4.14 or later (libgtk-4-1). ./stavro-graphics-gtk
 DIR/m11-gtk-linux.json.
 
 The fonts are compiled into the binary; fonts/ holds copies and licences.
+Licences: LICENSE-MIT or LICENSE-APACHE (your choice); THIRD-PARTY-NOTICES.
 It needs an X11 or Wayland session and these shared libraries, which every
 desktop distribution ships: libc, libfontconfig1, libfreetype6, libX11,
 libxkbcommon (and libxkbcommon-x11 on X11). It draws on the GPU through
@@ -192,6 +193,9 @@ RUNEOF
   # Extract outside the checkout and run from an unrelated cwd.
   mkdir -p "$work/extract" "$work/cwd"
   tar -C "$work/extract" -xzf "$archive"
+  for f in LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES fonts/noto-sans/OFL.txt; do
+    test -s "$work/extract/$name/$f" || { echo "archive is missing $f" >&2; exit 1; }
+  done
   (cd "$work/cwd" && "$work/extract/$name/stavro-graphics-demo" --export-pdf "$pdf" >"$work/placements.json")
   python3 -I "$root/scripts/validate-pdf.py" "$pdf" "$work/placements.json"
   # The bundled ink fixtures, replayed headless by the packaged binary.

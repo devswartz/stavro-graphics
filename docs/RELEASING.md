@@ -46,6 +46,6 @@ TestFlight is separate: starting **Stavro Graphics Apple** by hand, on any ref i
 
    The macOS app and Windows exe are unsigned; say so in the notes and link the README's "Trying the builds".
 
-Before the first release, check that each downloadable archive carries `LICENSE-MIT`, `LICENSE-APACHE` and the third-party notices it needs. The packaging scripts do not add the two licence files yet.
+Every downloadable archive carries `LICENSE-MIT`, `LICENSE-APACHE`, `THIRD-PARTY-NOTICES` and the fonts' `OFL.txt` files (in the macOS app, under `Contents/Resources/Licences/`); the packaging scripts add them. After any dependency change, regenerate the notices with `python3 scripts/gen-notices.py` and commit the result.
 
 If a tag run fails, do not move the tag. Fix on `main` and release the next patch version.

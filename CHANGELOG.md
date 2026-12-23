@@ -23,7 +23,7 @@ The first version: roadmap milestones M0 to M11 ([docs/ROADMAP.md](docs/ROADMAP.
 - **M10, performance:** budgets fixed before measuring, a byte-budget cache, WebGL 2 rendering on the web, and a performance suite on every target.
 - **M11, native integration:** the embeddable `DrawingArea` in the demo, native hosts (Win32 menus and UI Automation, GTK 4, AppKit, iPad toolbar, HTML toolbar with an ARIA mirror), and the `access` module. Shipped to TestFlight as build 149.
 - **After M11:** GPU rendering for the Windows and Linux windows (Skia Ganesh over OpenGL, with a CPU fallback); see [docs/DESKTOP-GPU.md](docs/DESKTOP-GPU.md). Not in TestFlight build 149.
-- Dual licence, MIT OR Apache-2.0 ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)), declared in every package manifest.
+- Dual licence, MIT OR Apache-2.0 ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)), declared in every package manifest. The desktop and web downloads carry both licences, [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES) and the font licences.
 - A `Scans` workflow on every push and pull request: a dependency audit (cargo-deny, [deny.toml](deny.toml)) and a gitleaks secret scan of the full history.
 - This changelog and [docs/RELEASING.md](docs/RELEASING.md).
 

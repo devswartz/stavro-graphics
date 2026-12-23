@@ -153,7 +153,7 @@ function Invoke-Package {
     Get-ChildItem -Path $rel -Filter '*.dll' -File -ErrorAction SilentlyContinue | Copy-Item -Destination $stage
     # Fonts are embedded in the exe; ship them and their licences alongside for redistribution.
     Copy-Item -Recurse (Join-Path $root 'assets/fonts') (Join-Path $stage 'fonts')
-    if (Test-Path (Join-Path $root 'LICENSE')) { Copy-Item (Join-Path $root 'LICENSE') $stage }
+    foreach ($f in 'LICENSE-MIT', 'LICENSE-APACHE', 'THIRD-PARTY-NOTICES') { Copy-Item (Join-Path $root $f) $stage }
     foreach ($f in $archive, $pdf) { if (Test-Path $f) { Remove-Item -Force $f } }
     Compress-Archive -Path $stage -DestinationPath $archive -CompressionLevel Optimal
     # Extract outside the checkout and run the extracted exe from an unrelated cwd.

@@ -48,7 +48,7 @@ build() {
   mkdir -p "$site/fonts"
   cp assets/fonts/README.md "$site/fonts/"
   (cd assets/fonts && find . -mindepth 2 -type f -name '*.txt' -exec cp --parents {} "$site/fonts/" \;)
-  [ ! -f LICENSE ] || cp LICENSE "$site/"
+  cp LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES "$site/"
   echo "Serve this folder over HTTP and open index.html, e.g. 'python3 -m http.server 8000' here, then http://localhost:8000/ (browsers will not load the wasm from file://)." > "$site/README.txt"
   echo "Site: $site"
 }
@@ -79,7 +79,8 @@ package() {
   work="$(mktemp -d)"
   trap 'rm -rf "$work"' EXIT
   python3 -I -m zipfile -e "$zip" "$work/x"
-  for f in index.html app.js stavro-graphics-web.js stavro_graphics_web.wasm README.txt; do
+  for f in index.html app.js stavro-graphics-web.js stavro_graphics_web.wasm README.txt \
+    LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES fonts/noto-sans/OFL.txt; do
     test -s "$work/x/$f" || { echo "zip is missing $f" >&2; exit 1; }
   done
   echo "Zip: $zip"
