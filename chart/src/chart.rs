@@ -1153,6 +1153,7 @@ impl FixtureChart {
                 let view = self.state.view.unwrap_or(Rect(0., 0., 1024., 768.));
                 self.document = Some(crate::doc::DocView::new(m.clone(), photo.clone(), view));
             }
+            self.text_finish();
             self.document_open = true;
         }
         Reply {
@@ -1264,6 +1265,7 @@ impl FixtureChart {
         if self.page.is_none() || !self.show_gallery {
             return Reply::default();
         }
+        self.text_finish();
         self.preview_open = !self.preview_open;
         if let Some(pv) = &mut self.preview {
             if let Some(v) = self.state.view {
@@ -1347,6 +1349,13 @@ impl FixtureChart {
             Some(t) => t.input(mapped),
             None => Reply::default(),
         }
+    }
+
+    /// Keep an open composition's text before a modal page covers it.
+    fn text_finish(&mut self) {
+        self.text_input(stavro_graphics::Event::Text(
+            stavro_graphics::TextEdit::Finish,
+        ));
     }
 
     fn text_unfocus(&mut self) -> Reply {
@@ -2042,6 +2051,22 @@ impl View for FixtureChart {
             return Reply::default();
         }
         self.text_input(stavro_graphics::Event::ModifiedKey { key, modifiers })
+    }
+
+    /// An input method edits the focused text card, never a modal page.
+    fn on_text(&mut self, edit: stavro_graphics::TextEdit<'_>, _now: Duration) -> Reply {
+        if self.document_open || self.preview_open || !self.text_focused() {
+            return Reply::default();
+        }
+        self.text_input(stavro_graphics::Event::Text(edit))
+    }
+
+    fn text_target(&self) -> Option<stavro_graphics::TextTarget> {
+        if self.document_open || self.preview_open || !self.text_focused() {
+            return None;
+        }
+        let target = self.text.as_ref()?.target()?;
+        Some(target.mapped(self.text_to_view()))
     }
 
     fn on_zoom(&mut self, anchor: Point, factor: f64, now: Duration) -> Reply {

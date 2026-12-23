@@ -8,7 +8,8 @@
 //! | --- | --- |
 //! | resize, display change | [DrawingArea::resize], [DrawingArea::set_scale] |
 //! | pointer, key, wheel, pinch | [DrawingArea::input] (pointer samples go through the shared [PointerRouter]) |
-//! | focus in/out | [DrawingArea::focus] (focus-out cancels every contact) |
+//! | input method | [DrawingArea::input] with [Event::Text], while [DrawingArea::text_target] is `Some` |
+//! | focus in/out | [DrawingArea::focus] (focus-out cancels every contact and finishes a composition) |
 //! | application command | [DrawingArea::apply] |
 //! | frame callback | [DrawingArea::frame], only while [DrawingArea::wants_frame] |
 //! | paint | [DrawingArea::render_rgba] (CPU) or [DrawingArea::render_with] (the host's surface) |
@@ -33,7 +34,9 @@
 use crate::pointers::PointerRouter;
 use crate::session::{Session, Stats};
 use stavro_graphics::access::{AccessAction, AccessId, AccessTree};
-use stavro_graphics::{Event, Offscreen, OffscreenError, Painter, Rect, Reply, Rgba, View};
+use stavro_graphics::{
+    Event, Offscreen, OffscreenError, Painter, Rect, Reply, Rgba, TextEdit, TextTarget, View,
+};
 use stavro_graphics_skia::{FontBook, OffscreenPool, OffscreenStats, RasterSurface};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -328,13 +331,18 @@ impl<V: View> DrawingArea<V> {
     }
 
     /// Keyboard focus moved into (`true`) or out of the area. Focus-out
-    /// cancels every contact, so no stroke or drag is left open.
+    /// cancels every contact, so no stroke or drag is left open, and
+    /// finishes a composition, so no preedit is left either. The host
+    /// resets its input method and drops what that still delivers.
     pub fn focus(&mut self, focused: bool, now: Duration) -> Reply {
         self.focused = focused;
         let reply = if focused {
             Reply::default()
         } else {
-            self.apply(|v, router| router.cancel_all(v, now))
+            self.apply(|v, router| {
+                let finished = v.on_text(TextEdit::Finish, now);
+                router.cancel_all(v, now).merge(finished)
+            })
         };
         self.session_mut().invalidate();
         self.sync_live();
@@ -344,6 +352,13 @@ impl<V: View> DrawingArea<V> {
     /// True while the area has keyboard focus.
     pub fn has_focus(&self) -> bool {
         self.focused
+    }
+
+    /// What an input method edits now (see [View::text_target]). A host asks
+    /// after each input: `Some` turns the input method on, with the
+    /// candidate window beside the target's rectangle (logical units).
+    pub fn text_target(&self) -> Option<TextTarget> {
+        self.view().text_target()
     }
 
     /// The accessibility tree now (bounds in the area's logical units).

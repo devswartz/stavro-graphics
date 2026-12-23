@@ -14,6 +14,10 @@
 //! panend <vx> <vy> <ms>
 //! pointer <id> <mouse|touch|pen> <down|move|up|cancel> <x> <y> <ms> [p=<0..1>] [tilt=<alt>,<az>] [eraser] [mods=<mods>]
 //! predict <id> <ms> <x>,<y> ...
+//! preedit <ms> <from>,<to>|- <JSON string>
+//! commit <ms> <from>,<to>|- <JSON string>
+//! finish <ms>
+//! select <ms> <anchor>,<caret>
 //! blur <ms>
 //! control <tool name|color r,g,b|width w|smooth on/off|undo|redo|clear> <ms>
 //! frame <ms>
@@ -21,7 +25,10 @@
 //!
 //! Coordinates are view units (CSS pixels, logical points). `pointer` lines
 //! received between two frames keep their order: they are the coalesced
-//! samples. `blur` is focus loss and cancels every captured contact.
+//! samples. `preedit`, `commit`, `finish` and `select` are the input method's
+//! [TextEdit]s, with UTF-8 byte offsets (`-` for none).
+//! `blur` is focus loss: it cancels every captured contact and finishes an
+//! open composition.
 //! `frame` is one display frame at that time; a replay without any `frame`
 //! line never animates, and a host replaying lines live ignores `frame`
 //! lines and runs its own display clock instead. `<mods>` is any of `s`
@@ -34,7 +41,7 @@ use crate::ink::{Control, Tool};
 use crate::pointers::PointerRouter;
 use stavro_graphics::{
     dispatch, Event, Modifiers, Point, PointerId, PointerKind, PointerPhase, PointerSample, Reply,
-    Tilt,
+    TextEdit, Tilt,
 };
 use std::fmt;
 use std::time::Duration;
@@ -51,9 +58,64 @@ pub enum Line {
     PanEnd(Point, f64),
     Pointer(PointerSample, f64),
     Predict(PointerId, Vec<Point>, f64),
+    Text(OwnedEdit, f64),
     Blur(f64),
     Control(Control, f64),
     Frame(f64),
+}
+
+/// Byte offsets into the text, `-` in a line when absent.
+pub type TextRange = Option<(usize, usize)>;
+
+/// A [TextEdit] that owns its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OwnedEdit {
+    Preedit(String, TextRange),
+    Commit(String, TextRange),
+    Finish,
+    Select(usize, usize),
+}
+
+impl OwnedEdit {
+    pub fn borrow(&self) -> TextEdit<'_> {
+        match self {
+            OwnedEdit::Preedit(text, cursor) => TextEdit::Preedit {
+                text,
+                cursor: *cursor,
+            },
+            OwnedEdit::Commit(text, replace) => TextEdit::Commit {
+                text,
+                replace: *replace,
+            },
+            OwnedEdit::Finish => TextEdit::Finish,
+            OwnedEdit::Select(anchor, caret) => TextEdit::Select {
+                anchor: *anchor,
+                caret: *caret,
+            },
+        }
+    }
+}
+
+/// `<a>,<b>` in bytes, or `-`.
+fn offsets(field: &str, line: &str) -> Result<TextRange, String> {
+    if field == "-" {
+        return Ok(None);
+    }
+    field
+        .split_once(',')
+        .and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))
+        .map(Some)
+        .ok_or_else(|| format!("{line:?}: expected byte offsets a,b in {field:?}"))
+}
+
+/// The fields after `preedit` or `commit`: time, offsets, JSON string.
+fn text_fields(line: &str) -> Result<(f64, TextRange, String), String> {
+    let mut it = line.trim().splitn(4, char::is_whitespace).skip(1);
+    let mut next = || it.next().ok_or_else(|| format!("{line:?}: missing field"));
+    let ms = finite(next()?, line)?;
+    let at = offsets(next()?, line)?;
+    let text = serde_json::from_str(next()?).map_err(|e| format!("{line:?}: bad text: {e}"))?;
+    Ok((ms, at, text))
 }
 
 /// `s`, `a` and `c` for Shift, Alt and the command key.
@@ -178,6 +240,20 @@ impl Line {
             "pan" => arity(3).and_then(|()| Ok(Line::Pan(Point(num(0)?, num(1)?), num(2)?))),
             "scroll" => arity(3).and_then(|()| Ok(Line::Scroll(Point(num(0)?, num(1)?), num(2)?))),
             "panend" => arity(3).and_then(|()| Ok(Line::PanEnd(Point(num(0)?, num(1)?), num(2)?))),
+            "preedit" => {
+                let (ms, cursor, text) = text_fields(line)?;
+                Ok(Line::Text(OwnedEdit::Preedit(text, cursor), ms))
+            }
+            "commit" => {
+                let (ms, replace, text) = text_fields(line)?;
+                Ok(Line::Text(OwnedEdit::Commit(text, replace), ms))
+            }
+            "finish" => arity(1).and_then(|()| Ok(Line::Text(OwnedEdit::Finish, num(0)?))),
+            "select" => arity(2).and_then(|()| {
+                let (a, c) = offsets(rest[1], line)?
+                    .ok_or_else(|| format!("{line:?}: expected anchor,caret"))?;
+                Ok(Line::Text(OwnedEdit::Select(a, c), num(0)?))
+            }),
             "blur" => arity(1).and_then(|()| Ok(Line::Blur(num(0)?))),
             "frame" => arity(1).and_then(|()| Ok(Line::Frame(num(0)?))),
             "pointer" => {
@@ -279,6 +355,7 @@ impl Line {
             | Line::PanEnd(_, ms)
             | Line::Pointer(_, ms)
             | Line::Predict(_, _, ms)
+            | Line::Text(_, ms)
             | Line::Blur(ms)
             | Line::Frame(ms)
             | Line::Control(_, ms) => Some(*ms),
@@ -299,6 +376,19 @@ impl fmt::Display for Line {
             Line::Pan(d, ms) => write!(f, "pan {} {} {ms}", d.0, d.1),
             Line::Scroll(d, ms) => write!(f, "scroll {} {} {ms}", d.0, d.1),
             Line::PanEnd(v, ms) => write!(f, "panend {} {} {ms}", v.0, v.1),
+            Line::Text(edit, ms) => {
+                let (kind, at, text) = match edit {
+                    OwnedEdit::Preedit(text, at) => ("preedit", at, text),
+                    OwnedEdit::Commit(text, at) => ("commit", at, text),
+                    OwnedEdit::Finish => return write!(f, "finish {ms}"),
+                    OwnedEdit::Select(a, c) => return write!(f, "select {ms} {a},{c}"),
+                };
+                let text = serde_json::Value::from(text.as_str());
+                match at {
+                    Some((a, b)) => write!(f, "{kind} {ms} {a},{b} {text}"),
+                    None => write!(f, "{kind} {ms} - {text}"),
+                }
+            }
             Line::Blur(ms) => write!(f, "blur {ms}"),
             Line::Frame(ms) => write!(f, "frame {ms}"),
             Line::Pointer(s, ms) => {
@@ -402,7 +492,11 @@ pub fn apply(chart: &mut FixtureChart, router: &mut PointerRouter, line: &Line) 
                 Reply::default()
             }
         }
-        Line::Blur(ms) => router.cancel_all(chart, time(*ms)),
+        Line::Text(edit, ms) => dispatch(chart, Event::Text(edit.borrow()), time(*ms)),
+        Line::Blur(ms) => {
+            let finished = dispatch(chart, Event::Text(TextEdit::Finish), time(*ms));
+            router.cancel_all(chart, time(*ms)).merge(finished)
+        }
         Line::Control(c, _) => chart.control(*c),
         Line::Frame(ms) => dispatch(chart, Event::Frame, time(*ms)),
     }

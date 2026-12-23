@@ -2,7 +2,7 @@
 
 use stavro_graphics::{
     recording, Event, Painter, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect,
-    Reply, View,
+    Reply, TextEdit, TextTarget, View,
 };
 use stavro_graphics_host::area::{exclusive, live, CacheUsage};
 use stavro_graphics_host::{DrawingArea, Hooks};
@@ -17,6 +17,7 @@ struct Probe {
     phases: Vec<PointerPhase>,
     frames: u32,
     laid_out: u32,
+    edits: Vec<String>,
 }
 
 impl View for Probe {
@@ -31,6 +32,23 @@ impl View for Probe {
             capture: s.phase == PointerPhase::Down,
             ..Reply::default()
         }
+    }
+    fn on_text(&mut self, e: TextEdit<'_>, _: Duration) -> Reply {
+        self.edits.push(format!("{e:?}"));
+        Reply {
+            handled: true,
+            redraw: e == TextEdit::Finish,
+            ..Reply::default()
+        }
+    }
+    fn text_target(&self) -> Option<TextTarget> {
+        (!self.edits.is_empty()).then(|| TextTarget {
+            value: String::new(),
+            anchor: 0,
+            caret: 0,
+            marked: None,
+            candidate: Rect(1., 2., 3., 4.),
+        })
     }
     fn on_frame(&mut self, _: Duration) -> Reply {
         self.frames += 1;
@@ -159,4 +177,21 @@ fn every_resource_is_counted_and_released() {
     assert_eq!(live(), base);
     drop(area());
     assert_eq!(live(), base);
+}
+
+#[test]
+fn an_input_method_reaches_the_view_and_focus_loss_ends_it() {
+    let _g = exclusive();
+    let mut a = area();
+    assert_eq!(a.text_target(), None);
+    let edit = TextEdit::Preedit {
+        text: "가",
+        cursor: Some((0, 3)),
+    };
+    assert!(a.input(Event::Text(edit), Duration::ZERO).handled);
+    assert_eq!(a.text_target().unwrap().candidate, Rect(1., 2., 3., 4.));
+    a.focus(true, Duration::ZERO);
+    assert_eq!(a.view().edits.len(), 1);
+    assert!(a.focus(false, Duration::ZERO).redraw);
+    assert_eq!(a.view().edits[1], "Finish");
 }

@@ -8,7 +8,8 @@
 //! routes input to them, and [print] holds physical page geometry (paper
 //! sizes in points, margins, pixels at a dpi) for print and export surfaces,
 //! and [cache] holds a byte-budget LRU cache with hit, miss and eviction
-//! counters for rebuildable resources (rendered pages, layouts).
+//! counters for rebuildable resources (rendered pages, layouts), and
+//! [text_input] is the composition model hosts translate input methods to.
 //!
 //! The host handles input and timing and owns a backend-specific Surface.
 //! The view borrows a painter for one render call. A backend implements
@@ -31,6 +32,7 @@ pub mod pointer;
 pub mod print;
 pub mod recording;
 mod text;
+pub mod text_input;
 pub mod viewport;
 
 pub use image::{
@@ -50,6 +52,7 @@ pub use paragraph::{
 pub use text::{
     LaidOutLine, PlacedRun, ShapedGlyph, ShapedRun, TextError, TextLayout, TextMeasure, TextStyle,
 };
+pub use text_input::{TextEdit, TextTarget};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Point(pub f64, pub f64);
@@ -281,6 +284,10 @@ pub enum Event<'a> {
         id: PointerId,
         points: &'a [Point],
     },
+    /// A change from an input method: composed, committed or replaced text
+    /// (see [text_input]). Hosts send it only while [View::text_target] is
+    /// `Some`; a key an input method consumed is not also sent as a key.
+    Text(TextEdit<'a>),
     Frame,
 }
 
@@ -316,6 +323,15 @@ pub trait View {
     fn on_predicted(&mut self, _id: PointerId, _points: &[Point], _now: Duration) -> Reply {
         Reply::default()
     }
+    fn on_text(&mut self, _edit: TextEdit<'_>, _now: Duration) -> Reply {
+        Reply::default()
+    }
+    /// The text an input method edits now, or `None` while the view wants
+    /// none. A host enables its input method (and an on-screen keyboard)
+    /// only for `Some`, and asks again after each input it delivers.
+    fn text_target(&self) -> Option<TextTarget> {
+        None
+    }
     fn on_frame(&mut self, _now: Duration) -> Reply {
         Reply::default()
     }
@@ -349,6 +365,7 @@ pub fn dispatch(view: &mut dyn View, event: Event<'_>, now: Duration) -> Reply {
         Event::PanEnd { velocity } => view.on_pan_end(velocity, now),
         Event::Pointer(sample) => view.on_pointer(sample, now),
         Event::Predicted { id, points } => view.on_predicted(id, points, now),
+        Event::Text(edit) => view.on_text(edit, now),
         Event::Frame => view.on_frame(now),
     }
 }

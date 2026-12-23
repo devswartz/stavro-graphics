@@ -152,6 +152,7 @@ impl Host {
                     },
                     time(ms),
                 ),
+                Line::Text(edit, ms) => self.area.input(Event::Text(edit.borrow()), time(ms)),
                 Line::Blur(ms) => self.area.focus(false, time(ms)),
                 Line::Frame(ms) => self.area.frame(time(ms)),
                 Line::Control(c, ms) => {
@@ -355,6 +356,23 @@ mod tests {
         assert!(host.input("command nope 1").is_err());
         assert!(catalog_json().contains("view.zoom-in"));
         assert!(access_json(&host.area).contains("nodes"));
+    }
+
+    #[test]
+    fn composition_lines_reach_the_text_card() {
+        let mut host = Host::new(820., 1000., 1.).unwrap();
+        host.input("key 8 0").unwrap();
+        host.input("preedit 1 - \"x\"").unwrap();
+        assert!(host.area.text_target().is_none(), "no text focus yet");
+        let id = stavro_graphics::access::AccessId(100);
+        let focus = stavro_graphics::access::AccessAction::Focus;
+        host.area.access_action(id, focus, time(2.));
+        let before = host.area.text_target().unwrap().value;
+        host.input("preedit 3 0,3 \"하\"").unwrap();
+        assert_eq!(host.area.text_target().unwrap().marked, Some((0, 3)));
+        host.input("commit 4 - \"한\"").unwrap();
+        let t = host.area.text_target().unwrap();
+        assert_eq!((t.value, t.marked), (format!("한{before}"), None));
     }
 
     #[test]

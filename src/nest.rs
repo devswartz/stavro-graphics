@@ -25,9 +25,10 @@
 //!   child, mapped into its coordinates, wherever they are (outside its
 //!   clip, over other children, outside the parent) until `Up` or
 //!   `Cancel`. The reply passes the capture on to the parent's host.
-//! - [Event::Key], [Event::ModifiedKey], [Event::Scroll], [Event::Pan] and [Event::PanEnd] carry
-//!   no position: they go to the focused child, deltas mapped by the
-//!   linear part of the placement.
+//! - [Event::Key], [Event::ModifiedKey], [Event::Text], [Event::Scroll], [Event::Pan] and
+//!   [Event::PanEnd] carry no position: they go to the focused child, deltas
+//!   mapped by the linear part of the placement. The parent answers
+//!   [View::text_target] with the focused child's, [crate::TextTarget::mapped].
 //! - [Event::Frame] goes to every child, in paint order, and the replies
 //!   merge.
 //! - Anything no child receives, or that the child leaves unhandled, is
@@ -321,7 +322,7 @@ impl<K: Copy + PartialEq> Router<K> {
                 Some((k, c)) => send(self, k, Event::Zoom { anchor: c, factor }),
                 None => Routed::none(),
             },
-            Event::Key(_) | Event::ModifiedKey { .. } => match self.focus {
+            Event::Key(_) | Event::ModifiedKey { .. } | Event::Text(_) => match self.focus {
                 Some(k) if placement(k).is_some() => send(self, k, event),
                 _ => Routed::none(),
             },
@@ -434,6 +435,10 @@ mod tests {
                 handled: true,
                 ..Reply::default()
             }
+        }
+        fn on_text(&mut self, e: crate::TextEdit<'_>, _: Duration) -> Reply {
+            self.log.push(format!("{e:?}"));
+            Reply::default()
         }
         fn on_pan(&mut self, d: Point, _: Duration) -> Reply {
             self.log.push(format!("pan {} {}", d.0, d.1));
@@ -641,7 +646,11 @@ mod tests {
             Duration::ZERO,
             |k, e, t| dispatch(pair.get(k), e, t),
         );
-        assert_eq!(pair.front.log, ["pan 2 3"]);
+        let edit = Event::Text(crate::TextEdit::Finish);
+        r.route(edit, &kids, Duration::ZERO, |k, e, t| {
+            dispatch(pair.get(k), e, t)
+        });
+        assert_eq!(pair.front.log, ["pan 2 3", "Finish"]);
         assert_eq!(kids[1].1.bounds(), Rect(80., 80., 40., 40.));
     }
 }

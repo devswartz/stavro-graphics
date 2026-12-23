@@ -28,13 +28,17 @@
 //!   the block. Typing inserts, Backspace and Delete remove a grapheme or the
 //!   selection, Enter breaks the line, Ctrl or Cmd+Z undoes and Shift+Z or
 //!   Y redoes. Escape leaves the text.
+//! - An input method composes in the focused block ([TextEdit]): the preedit
+//!   stands underlined in the text, the clause being converted with a
+//!   thicker line, and only the commit is an undo step.
 //!
 //! The caret does not blink: an idle card asks for no frames.
 
+use stavro_graphics::text_input::floor_boundary;
 use stavro_graphics::{
     Affinity, Caret, Direction, Event, FontId, Modifiers, Motion, Paragraph, Path, PlacedRun,
     Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect, Reply, Rgba, Stroke,
-    TextError, TextMeasure, TextSpan, TextStyle,
+    TextEdit, TextError, TextMeasure, TextSpan, TextStyle, TextTarget,
 };
 use stavro_graphics_skia::fonts::bundled;
 use std::ops::Range;
@@ -289,6 +293,17 @@ struct Snapshot {
     caret: Caret,
 }
 
+/// An open composition.
+#[derive(Debug, Clone)]
+struct Composing {
+    /// The block before the composition: every preedit starts from it.
+    base: Snapshot,
+    /// The preedit's bytes in the block's text (empty while none can show).
+    marked: Range<usize>,
+    /// The clause being converted (empty at a caret).
+    clause: Range<usize>,
+}
+
 /// Why the last edit was refused (shown on the card).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Notice {
@@ -317,6 +332,7 @@ pub struct TextCard {
     redo: Vec<Snapshot>,
     /// Consecutive typed characters share one undo step.
     typing: bool,
+    composing: Option<Composing>,
     pub notice: Option<Notice>,
     /// Paragraph layouts since construction (each block counts once per
     /// change; pointer and caret work never re-lays out).
@@ -382,6 +398,7 @@ impl TextCard {
             undo: Vec::new(),
             redo: Vec::new(),
             typing: false,
+            composing: None,
             notice: None,
             layouts: 0,
         };
@@ -543,6 +560,7 @@ impl TextCard {
 
     /// Leave the text. Returns a redraw if it had focus.
     pub fn unfocus(&mut self) -> Reply {
+        self.finish();
         self.drag = None;
         if self.focus.take().is_some() {
             self.typing = false;
@@ -555,6 +573,7 @@ impl TextCard {
 
     /// Focus block `b` with the caret (and a collapsed selection) at `c`.
     pub fn place(&mut self, b: usize, c: Caret) {
+        self.finish();
         let para = &self.blocks[b].para;
         let c = para
             .caret(c)
@@ -634,6 +653,7 @@ impl TextCard {
             },
             Event::Key(k) => self.key(k, Modifiers::NONE),
             Event::ModifiedKey { key, modifiers } => self.key(key, modifiers),
+            Event::Text(edit) => self.text_edit(edit),
             _ => Reply::default(),
         }
     }
@@ -654,6 +674,7 @@ impl TextCard {
                 } else if self.focus != Some(b) || !s.modifiers.shift {
                     self.place(b, hit);
                 }
+                self.finish();
                 self.focus = Some(b);
                 self.caret = hit;
                 self.goal = None;
@@ -696,6 +717,7 @@ impl TextCard {
         let Some(b) = self.focus else {
             return Reply::default();
         };
+        self.finish();
         let motion = match (key, m.command) {
             ("ArrowLeft", false) => Some(Motion::Left),
             ("ArrowRight", false) => Some(Motion::Right),
@@ -761,12 +783,215 @@ impl TextCard {
                 self.edit(b, self.selection(), "\n")
             }
             k if k.chars().count() == 1 && !k.chars().all(char::is_control) => {
-                let r = self.edit(b, self.selection(), k);
-                self.typing = r.redraw && self.notice.is_none();
-                r
+                self.type_char(b, self.selection(), k)
             }
             _ => Reply::default(),
         }
+    }
+
+    /// Insert one typed character; a run of them is one undo step.
+    fn type_char(&mut self, b: usize, range: Range<usize>, ch: &str) -> Reply {
+        let r = self.edit(b, range, ch);
+        self.typing = r.redraw && self.notice.is_none();
+        r
+    }
+
+    /// One change from an input method.
+    fn text_edit(&mut self, edit: TextEdit<'_>) -> Reply {
+        let quiet = Reply {
+            handled: true,
+            ..Reply::default()
+        };
+        let Some(b) = self.focus else {
+            return Reply::default();
+        };
+        match edit {
+            TextEdit::Preedit { text, cursor } => self.preedit(b, text, cursor),
+            TextEdit::Commit { text, replace } => self.commit(b, text, replace),
+            TextEdit::Finish if self.finish() => {
+                self.refresh_status();
+                redraw()
+            }
+            TextEdit::Finish => quiet,
+            TextEdit::Select { anchor, caret } => {
+                let inside = self
+                    .marked()
+                    .is_some_and(|m| m.start <= anchor.min(caret) && anchor.max(caret) <= m.end);
+                if !inside {
+                    self.finish();
+                }
+                let para = &self.blocks[b].para;
+                let at = |o: usize| {
+                    let o = para.snap(o);
+                    para.caret(Caret::downstream(o))
+                        .unwrap_or(Caret::upstream(o))
+                };
+                let next = (at(anchor), at(caret));
+                if inside && (self.anchor.offset, self.caret.offset) == (anchor, caret) {
+                    return quiet;
+                }
+                (self.anchor, self.caret) = next;
+                self.goal = None;
+                self.typing = false;
+                self.refresh_status();
+                redraw()
+            }
+        }
+    }
+
+    /// The preedit's bytes in the focused block.
+    pub fn marked(&self) -> Option<Range<usize>> {
+        self.composing
+            .as_ref()
+            .map(|c| c.marked.clone())
+            .filter(|m| !m.is_empty())
+    }
+
+    fn preedit(&mut self, b: usize, text: &str, cursor: Option<(usize, usize)>) -> Reply {
+        if self.measure.is_none() {
+            self.notice = Some(Notice::ReadOnly);
+            return redraw();
+        }
+        let base = match self.composing.take() {
+            Some(c) => c.base,
+            None if text.is_empty() => {
+                return Reply {
+                    handled: true,
+                    ..Reply::default()
+                }
+            }
+            None => self.snapshot(b),
+        };
+        // `typing` stays: committed syllables undo together, as typed letters do.
+        self.notice = None;
+        self.goal = None;
+        self.reset(&base);
+        if text.is_empty() {
+            let _ = self.relayout(b);
+            self.refresh_status();
+            return redraw();
+        }
+        let range = self.selection();
+        let style = self.blocks[b].doc.style_at(range.start);
+        self.blocks[b].doc.replace(range.clone(), text, style);
+        let (mut marked, mut clause) = (range.start..range.start + text.len(), 0..0);
+        if let Err(e) = self.relayout(b) {
+            // Show the text without the preedit; the composition goes on.
+            self.refuse(e, &base);
+            marked = range.start..range.start;
+        } else {
+            let (from, to) = cursor.unwrap_or((text.len(), text.len()));
+            let para = &self.blocks[b].para;
+            let at = |o| para.snap(range.start + floor_boundary(text, o));
+            clause = at(from.min(to))..at(from.max(to));
+            let caret = Caret::downstream(at(to));
+            let caret = para.caret(caret).unwrap_or(caret);
+            (self.anchor, self.caret) = (caret, caret);
+        }
+        self.composing = Some(Composing {
+            base,
+            marked,
+            clause,
+        });
+        self.refresh_status();
+        redraw()
+    }
+
+    fn commit(&mut self, b: usize, text: &str, replace: Option<(usize, usize)>) -> Reply {
+        // Line breaks as the text stores them, and no other controls.
+        let text: String = text
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .chars()
+            .filter(|c| *c == '\n' || !c.is_control())
+            .collect();
+        let range = match replace {
+            Some((from, to)) => {
+                self.finish();
+                let para = &self.blocks[b].para;
+                para.snap(from.min(to))..para.snap(from.max(to))
+            }
+            None => {
+                if let Some(c) = self.composing.take() {
+                    self.reset(&c.base);
+                    if text.is_empty() {
+                        let _ = self.relayout(b);
+                    }
+                }
+                self.selection()
+            }
+        };
+        if text != "\n" && text.chars().count() == 1 {
+            return self.type_char(b, range, &text);
+        }
+        self.typing = false;
+        self.edit(b, range, &text)
+    }
+
+    /// End a composition with the text as it stands: one undo step. True if
+    /// one was open.
+    fn finish(&mut self) -> bool {
+        let Some(c) = self.composing.take() else {
+            return false;
+        };
+        self.typing = false;
+        if !c.marked.is_empty() {
+            self.undo.push(c.base);
+            self.redo.clear();
+        }
+        true
+    }
+
+    /// Put a block's text and selection back (the caller lays it out).
+    fn reset(&mut self, s: &Snapshot) {
+        self.blocks[s.block].doc = s.doc.clone();
+        (self.anchor, self.caret) = (s.anchor, s.caret);
+    }
+
+    /// Never show a layout that failed: put the text back and say why.
+    fn refuse(&mut self, e: TextError, before: &Snapshot) {
+        self.reset(before);
+        let _ = self.relayout(before.block);
+        self.notice = Some(match e {
+            TextError::MissingGlyph { ch, .. } => Notice::MissingGlyph(ch),
+            _ => Notice::ReadOnly,
+        });
+    }
+
+    /// What an input method edits, with the candidate box in card units.
+    pub fn target(&self) -> Option<TextTarget> {
+        let b = &self.blocks[self.focus?];
+        self.measure.as_ref()?;
+        let clause = self.composing.as_ref().map(|c| c.clause.clone());
+        // The clause's first line: a candidate window opens at its start.
+        let candidate = clause
+            .and_then(|c| b.para.selection_rects(c).first().copied())
+            .map(|r| Rect(r.0 + b.origin.0, r.1 + b.origin.1, r.2, r.3))
+            .or_else(|| self.caret_box())?;
+        Some(TextTarget {
+            value: b.doc.text.clone(),
+            anchor: self.anchor.offset,
+            caret: self.caret.offset,
+            marked: self.marked().map(|m| (m.start, m.end)),
+            candidate,
+        })
+    }
+
+    /// The preedit's underlines in card units, the clause's thicker.
+    pub fn underlines(&self) -> Vec<Rect> {
+        let (Some(c), Some(b)) = (&self.composing, self.focus) else {
+            return Vec::new();
+        };
+        let b = &self.blocks[b];
+        [(&c.marked, 1.), (&c.clause, 2.)]
+            .into_iter()
+            .flat_map(|(range, h)| {
+                b.para
+                    .selection_rects(range.clone())
+                    .into_iter()
+                    .map(move |r| Rect(r.0 + b.origin.0, r.1 + r.3 + b.origin.1 - h, r.2, h))
+            })
+            .collect()
     }
 
     fn travel(&mut self, b: usize, motion: Motion, extend: bool) {
@@ -834,13 +1059,7 @@ impl TextCard {
         let style = self.blocks[b].doc.style_at(range.start);
         self.blocks[b].doc.replace(range.clone(), with, style);
         if let Err(e) = self.relayout(b) {
-            // Never show a layout that failed: restore the text as it was.
-            self.blocks[b].doc = before.doc;
-            let _ = self.relayout(b);
-            self.notice = Some(match e {
-                TextError::MissingGlyph { ch, .. } => Notice::MissingGlyph(ch),
-                _ => Notice::ReadOnly,
-            });
+            self.refuse(e, &before);
             self.typing = false;
             self.refresh_status();
             return redraw();
@@ -877,6 +1096,7 @@ impl TextCard {
     }
 
     pub fn undo(&mut self) -> Reply {
+        self.finish();
         let Some(s) = self.undo.pop() else {
             return redraw();
         };
@@ -887,6 +1107,7 @@ impl TextCard {
     }
 
     pub fn redo(&mut self) -> Reply {
+        self.finish();
         let Some(s) = self.redo.pop() else {
             return redraw();
         };
@@ -926,6 +1147,9 @@ impl TextCard {
             for (run, _) in &b.chords {
                 run.draw(p, CHORD);
             }
+        }
+        for r in self.underlines() {
+            p.fill(r, INK_TEXT);
         }
         if let Some(r) = self.caret_box() {
             p.fill(r, CARET);
