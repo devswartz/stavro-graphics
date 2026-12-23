@@ -12,6 +12,9 @@ include = ["/src/**", "/assets/**", "/README.md", "/LICENSE-MIT", "/LICENSE-APAC
 license.workspace = true
 description = "Skia backend for Stavro Graphics: raster and PDF surfaces, HarfBuzz shaping."
 
+[package.metadata.docs.rs]
+all-features = true
+
 [dependencies]
 stavro-graphics.workspace = true
 # Feature pin (docs/APPLE.md "Skia feature pin"). These features give the

@@ -103,6 +103,7 @@ pub struct SkiaImage {
 }
 
 impl SkiaImage {
+    /// The Skia image, for a host that draws with Skia itself.
     pub fn image(&self) -> &skia_safe::Image {
         &self.image
     }
@@ -152,10 +153,12 @@ pub struct OffscreenPool {
 }
 
 impl OffscreenPool {
+    /// An empty pool.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// The counters so far.
     pub fn stats(&self) -> OffscreenStats {
         OffscreenStats {
             renders: self.renders,

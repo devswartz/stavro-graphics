@@ -14,6 +14,7 @@
 //! `cargo run -p stavro-graphics-host --example embed` is a complete host
 //! for a small view.
 #![forbid(unsafe_code)]
+#![warn(missing_docs)]
 
 pub mod area;
 pub mod pointers;

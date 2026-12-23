@@ -1,6 +1,6 @@
 //! An optional, reusable viewport: a page-to-view [Transform] (uniform
 //! scale plus translation) that zooms, pans and scrolls immediately or
-//! eased, on the [anim] core.
+//! eased, on the [anim](crate::anim) core.
 //!
 //! Every navigation request is one *step*: the map
 //!

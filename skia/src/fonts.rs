@@ -4,10 +4,14 @@ use skia_safe::textlayout::{FontCollection, TypefaceFontProvider};
 use skia_safe::{FontMgr, Typeface};
 use stavro_graphics::FontId;
 
+/// Why a face could not be added to a [FontBook].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FontError {
     /// The bytes did not parse as a font.
-    Unreadable { label: String },
+    Unreadable {
+        /// The label the caller gave the face.
+        label: String,
+    },
 }
 
 impl std::fmt::Display for FontError {
@@ -103,25 +107,34 @@ pub mod bundled {
     use super::{FontBook, FontError};
     use stavro_graphics::FontId;
 
+    /// Bravura, the SMuFL music font.
     pub const BRAVURA: &[u8] = include_bytes!("../assets/fonts/bravura/Bravura.otf");
+    /// Noto Sans Regular: Latin with accents.
     pub const NOTO_SANS: &[u8] =
         include_bytes!("../assets/fonts/noto-sans/NotoSans-Regular-subset.ttf");
+    /// Noto Sans KR Regular: Hangul and Latin.
     pub const NOTO_SANS_KR: &[u8] =
         include_bytes!("../assets/fonts/noto-sans-kr/NotoSansKR-Regular-subset.ttf");
+    /// Noto Sans Bold.
     pub const NOTO_SANS_BOLD: &[u8] =
         include_bytes!("../assets/fonts/noto-sans/NotoSans-Bold-subset.ttf");
+    /// Noto Sans Italic.
     pub const NOTO_SANS_ITALIC: &[u8] =
         include_bytes!("../assets/fonts/noto-sans/NotoSans-Italic-subset.ttf");
-    /// M8 faces: right-to-left and complex scripts, emoji and a serif.
+    /// Noto Sans Hebrew Regular.
     pub const NOTO_SANS_HEBREW: &[u8] =
         include_bytes!("../assets/fonts/noto-sans-hebrew/NotoSansHebrew-Regular-subset.ttf");
+    /// Noto Sans Arabic Regular.
     pub const NOTO_SANS_ARABIC: &[u8] =
         include_bytes!("../assets/fonts/noto-sans-arabic/NotoSansArabic-Regular-subset.ttf");
+    /// Noto Sans Devanagari Regular.
     pub const NOTO_SANS_DEVANAGARI: &[u8] = include_bytes!(
         "../assets/fonts/noto-sans-devanagari/NotoSansDevanagari-Regular-subset.ttf"
     );
+    /// Noto Emoji Regular, in one colour.
     pub const NOTO_EMOJI: &[u8] =
         include_bytes!("../assets/fonts/noto-emoji/NotoEmoji-Regular-subset.ttf");
+    /// Noto Serif Regular.
     pub const NOTO_SERIF: &[u8] =
         include_bytes!("../assets/fonts/noto-serif/NotoSerif-Regular-subset.ttf");
     /// SMuFL metadata for Bravura (anchors, bounding boxes, engraving defaults).
@@ -175,23 +188,32 @@ pub mod bundled {
         ),
     ];
 
+    /// Noto Sans, the default text face.
     pub const TEXT: FontId = FontId(0);
+    /// Noto Sans KR.
     pub const KOREAN: FontId = FontId(1);
+    /// Bravura.
     pub const MUSIC: FontId = FontId(2);
     /// Styled paragraphs (appended after the original three so existing ids hold).
     pub const BOLD: FontId = FontId(3);
+    /// Noto Sans Italic.
     pub const ITALIC: FontId = FontId(4);
     /// Fallback order for lyrics and chords: Noto Sans, then Noto Sans KR.
     pub const TEXT_FALLBACK: [FontId; 2] = [TEXT, KOREAN];
     /// Bold and italic Latin, then Hangul (Noto Sans KR has no bold or italic
     /// here, so Korean in a styled paragraph uses its Regular face).
     pub const BOLD_FALLBACK: [FontId; 2] = [BOLD, KOREAN];
+    /// See [BOLD_FALLBACK].
     pub const ITALIC_FALLBACK: [FontId; 2] = [ITALIC, KOREAN];
-    /// M8 scripts (appended so every earlier id holds).
+    /// Noto Sans Hebrew (this and the later ids are appended, so earlier ones hold).
     pub const HEBREW: FontId = FontId(5);
+    /// Noto Sans Arabic.
     pub const ARABIC: FontId = FontId(6);
+    /// Noto Sans Devanagari.
     pub const DEVANAGARI: FontId = FontId(7);
+    /// Noto Emoji.
     pub const EMOJI: FontId = FontId(8);
+    /// Noto Serif.
     pub const SERIF: FontId = FontId(9);
     /// Every script the bundle covers, Latin first: a span in this order
     /// shapes Latin, Hangul, Hebrew, Arabic, Devanagari and emoji with

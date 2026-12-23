@@ -65,6 +65,7 @@ pub struct GlInfo {
     pub version: String,
     /// Multisampling of the default framebuffer (0: none).
     pub samples: u8,
+    /// Stencil bits per pixel.
     pub stencil_bits: u8,
     /// The swap waits for vertical sync.
     pub vsync: bool,
@@ -151,10 +152,12 @@ impl GlWindow {
         })
     }
 
+    /// The winit window.
     pub fn window(&self) -> &Rc<Window> {
         &self.window
     }
 
+    /// The GL implementation behind the window.
     pub fn info(&self) -> &GlInfo {
         &self.info
     }
@@ -164,6 +167,7 @@ impl GlWindow {
         &mut self.skia
     }
 
+    /// The surface, to read its size and counters.
     pub fn surface_ref(&self) -> &GlSurface {
         &self.skia
     }

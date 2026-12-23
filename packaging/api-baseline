@@ -1,0 +1,3 @@
+# The commit or tag whose public API the library crates must stay compatible
+# with (packaging/check-api.sh; when to move it: docs/PACKAGING.md).
+34383451e405aabeccf06a6c8fa3765ff1825e89

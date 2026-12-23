@@ -25,7 +25,12 @@ pub enum PaintError {
     /// A glyph run named a font the [FontBook] does not have.
     UnknownFont(FontId),
     /// Glyph 0 (.notdef) or an id beyond the face's glyph count.
-    InvalidGlyph { font: FontId, id: u16 },
+    InvalidGlyph {
+        /// The run's font.
+        font: FontId,
+        /// The first bad glyph.
+        id: u16,
+    },
     /// A coordinate, size, width or scale was not finite (or scale <= 0).
     NonFinite(&'static str),
     /// `restore` without a matching `save`; ignored.

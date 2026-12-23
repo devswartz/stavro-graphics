@@ -37,6 +37,7 @@
     all(feature = "desktop-gl", any(windows, target_os = "linux")),
     deny(unsafe_code)
 )]
+#![warn(missing_docs)]
 
 /// Compiles and runs the README's example.
 #[cfg(doctest)]

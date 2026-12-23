@@ -39,10 +39,12 @@ impl RasterSurface {
         Self::new(w, h, dpi / POINTS_PER_INCH)
     }
 
+    /// Width in device pixels.
     pub fn width(&self) -> u32 {
         self.surface.width() as u32
     }
 
+    /// Height in device pixels.
     pub fn height(&self) -> u32 {
         self.surface.height() as u32
     }
@@ -227,12 +229,16 @@ pub fn decode_image(bytes: &[u8]) -> Option<Pixels> {
 
 /// An RGBA8 unpremultiplied copy of a raster surface.
 pub struct Pixels {
+    /// Width in pixels.
     pub width: u32,
+    /// Height in pixels.
     pub height: u32,
+    /// `width * height * 4` bytes, rows top first.
     pub data: Vec<u8>,
 }
 
 impl Pixels {
+    /// The pixel at column `x`, row `y`; panics outside the surface.
     pub fn get(&self, x: u32, y: u32) -> Rgba {
         let i = ((y * self.width + x) * 4) as usize;
         [

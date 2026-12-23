@@ -5,7 +5,7 @@
 //! painter fills, strokes and clips with, and [image] holds images, layers
 //! and offscreen rendering, [mesh] holds textured triangle meshes that
 //! deform an image, and [nest] places child views in a parent and
-//! routes input to them, and [print] holds physical page geometry (paper
+//! routes input to them, and [mod@print] holds physical page geometry (paper
 //! sizes in points, margins, pixels at a dpi) for print and export surfaces,
 //! and [cache] holds a byte-budget LRU cache with hit, miss and eviction
 //! counters for rebuildable resources (rendered pages, layouts), and

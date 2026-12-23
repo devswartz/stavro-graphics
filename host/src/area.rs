@@ -55,6 +55,7 @@ static CACHE_BYTES: AtomicUsize = AtomicUsize::new(0);
 /// Resources every [DrawingArea] in the process holds now.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct LiveCounts {
+    /// Drawing areas alive.
     pub areas: usize,
     /// CPU raster surfaces kept for [DrawingArea::render_rgba].
     pub raster_surfaces: usize,
@@ -62,6 +63,7 @@ pub struct LiveCounts {
     pub offscreen_surfaces: usize,
     /// Cache entries and bytes the views report ([Hooks::cache_usage]).
     pub cache_entries: usize,
+    /// See [LiveCounts::cache_entries].
     pub cache_bytes: usize,
 }
 
@@ -108,7 +110,9 @@ pub struct DisposeReport {
 /// A frame of pixels from [DrawingArea::render_rgba].
 #[derive(Debug, Clone, Copy)]
 pub struct Frame<'a> {
+    /// Width in device pixels.
     pub width: u32,
+    /// Height in device pixels.
     pub height: u32,
     /// RGBA, rows top first, `width * height * 4` bytes. Every pixel is
     /// opaque (the frame is drawn over an opaque backdrop), so the bytes
@@ -134,7 +138,9 @@ struct Held {
 /// Cache entries and bytes a view holds, for [live].
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct CacheUsage {
+    /// Cached items.
     pub entries: usize,
+    /// Their size as the view counts it.
     pub bytes: usize,
 }
 
@@ -277,6 +283,7 @@ impl<V: View> DrawingArea<V> {
         self.size
     }
 
+    /// Device pixels per logical unit.
     pub fn scale(&self) -> f64 {
         self.scale
     }
