@@ -8,11 +8,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - `stavro-graphics-host`, a library crate that embeds any `View` in a native host: `DrawingArea`, `Session` and `PointerRouter`, taken out of the demo and made generic over the view. Its `embed` example is a complete host for a small view.
 - `stavro-graphics-chart`, the demo application's chart, cards, command catalog, `ChartArea` and check suites, taken out of the `demo` crate so every demo host can use them.
+- Input-method composition: `TextEdit` (preedit, commit, finish, select), `Event::Text`, `View::on_text`, and `View::text_target`, which tells a host what is being edited and where the candidate window goes. The winit window, GTK, web, macOS and iPad hosts each translate their native text input to it.
+- The on-screen keyboard on iPad, with its input methods, autocorrect and dictation.
+- `WordBreak::KeepAll` with `TextMeasure::layout_with` and `paragraph_with`: Korean lines break at spaces, not inside words. The chart's lyrics and text card use it.
+- `Painter::glyphs_with_text`: a glyph run with its source text, which the PDF surface writes into the page.
+- `AccessTextRun` and `AccessNode::text_runs`: where each character of a text input is. On Windows, screen readers get the caret, the selection and text by character, word and line.
+- The native Windows menus are in the window's UI Automation tree.
+- [docs/SCREEN-READERS.md](docs/SCREEN-READERS.md), the checks to do by hand with a screen reader and an input method.
 
 ### Changed
 
 - The `ffi`, `web` and `gtk` hosts depend on `stavro-graphics-host` and `stavro-graphics-chart` and no longer on the `demo` crate. Behaviour is unchanged.
 - The `demo` crate keeps the winit window and the command line, and re-exports the chart crate. The chart's drawing area is now `area::ChartArea`; `DrawingArea` is the generic type from `stavro-graphics-host`.
+- `Paragraph::placed` returns `(PlacedRun, Rgba)` pairs, and `ShapedRun` and `PlacedRun` have a `source` field with the text they were shaped from.
+
+### Fixed
+
+- Text extracted from an exported PDF is the source text, also through ligatures (`fl`, `ff`), right-to-left runs and wrapped lines.
 
 ## [0.1.0] - 2026-12-23
 

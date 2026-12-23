@@ -13,57 +13,39 @@ Logged, not fixed in M0.
   pre-rendered SVG assets. iOS is not a listed target of the bindings, so it
   would also be our own cross-compile. Until decided, the M0 noteheads stay
   hand-placed from Bravura anchors.
-- **Ligature ToUnicode gap.** The PDF is drawn from glyph IDs, so a ligature
-  glyph (`fl`, `ff`) carries no text of its own and extraction drops it (see
-  "Ligatures in PDF text extraction" below). It breaks search, copy and
-  VoiceOver on exported PDFs; fix it before anyone relies on the PDFs as
-  text, either by passing source text and clusters to SkPDF or by disabling
-  these ligatures for PDF output.
 
 ## Other gaps
 
-- **Korean line breaking.** SkParagraph breaks Hangul between syllables
-  (ICU default). Korean typography usually wants word-keeping (`keep-all`)
-  so a break falls only at spaces. The fixture's Korean line is short and
-  never wraps at the named widths, so M0 does not exercise it (M8 typography). Needs a
-  line-break policy in the `TextMeasure` facade.
-- **Ligatures in PDF text extraction.** The PDF is drawn from glyph IDs, so
-  a ligature glyph (`fl`, `ff`) has no text of its own and `pdftotext` drops
-  it ("kitchen oor", "Co ee"). Rendering is correct. It matters for search,
-  copy and VoiceOver on exported PDFs; fix by passing the source text and
-  clusters to SkPDF (or disabling these ligatures for PDF output). The
-  validator avoids words that contain them.
-- **No IME composition (M8).** The text card takes committed characters
-  only: typed text arrives as finished characters (winit `Key::Character`,
-  the DOM `keydown` key, AppKit `characters`, UIKit `UIKey.characters`).
-  Marked (pre-edit) text from an input method (Japanese, Chinese, Korean
-  composition, the macOS accent popup, dictation) is not shown or
-  committed through the card. A real editor needs a composition range in
-  the app's storage and the platform text-input client (`NSTextInputClient`,
-  `UITextInput`, a hidden DOM `textarea`/`EditContext`, winit `Ime`).
+- **Input methods, per host.** Every host composes text in the card through
+  its native text system ([SCREEN-READERS.md](SCREEN-READERS.md) lists the
+  checks by hand; none has been run). What is still missing:
+  - **Windows and Linux winit window:** winit gives no access to the text
+    around the caret, so an input method cannot reconvert text that is
+    already committed.
+  - **iPad:** no loupe, edit menu or spelling marks. The edited line is panned
+    out from under the keyboard only as far as the page scrolls.
 - **No hyphenation (M8).** The roadmap row mentions hyphenation; M8 breaks
   lines at ICU line-break opportunities (UAX #14) only, through SkParagraph.
   Hyphenation needs dictionaries per language and a soft-hyphen policy in
-  the `TextMeasure` facade. Korean `keep-all` (above) is the same kind of
-  policy.
-- **No on-screen keyboard on iPad (M8).** `ChartUIView` takes hardware
-  keyboard presses (`pressesBegan`) but does not adopt `UIKeyInput`, so
-  focusing the text card does not bring up the software keyboard. Caret
-  placement and selection by touch and Pencil work without it.
-- **No key repeat on iPad (M8).** UIKit's `pressesBegan` gives one press
-  per key; hardware key repeat for arrows and Backspace is not synthesised.
-  The Mac and the other hosts repeat named editing keys.
+  the `TextMeasure` facade.
+- **Korean `keep-all` can break a line early.** The lyrics and the text card
+  keep Korean words whole (`WordBreak::KeepAll`). A line that also holds a
+  word with a hyphen can break slightly before it is full.
+- **No synthesised key repeat on iPad (M8).** UIKit's `pressesBegan` gives
+  one press per key; repeat for a held hardware arrow or Backspace key is not
+  synthesised. The Mac and the other hosts repeat named editing keys.
 - **Ctrl+letter is not typed on macOS (M8).** The shared Swift `TextKey`
   rules drop Control combinations (they are Emacs bindings in Cocoa text
   views, which the card does not implement); Cmd is the shortcut modifier.
 - **Text caret and selection reach only some screen readers (M11).** The
   rich-text blocks are text inputs on every host, with their value. The caret
   and selection are native text ranges on macOS (`AXTextArea` value and
-  selected range) and in GTK (`GtkAccessibleText`). On Windows the AccessKit
-  node carries the value only (no UIA `TextPattern` selection). On the web the
-  textbox's `aria-description` names the caret and selection in words, not as
-  a DOM selection. On iPad the element has the value but does not adopt
-  `UIAccessibilityReadingContent` or `UITextInput`.
+  selected range), in GTK (`GtkAccessibleText`) and on Windows (AccessKit text
+  runs, UI Automation's Text pattern). The Windows ranges are tested through
+  AccessKit's own reader on Linux; no CI check or screen reader has read them
+  on Windows yet. On the web the textbox's `aria-description` names the caret
+  and selection in words, not as a DOM selection. On iPad the element has the
+  value, but VoiceOver cannot move by character in it.
 - **Selection by long press and handles (M8).** Touch places the caret by
   tap and drags it by starting on the caret; there is no long-press word
   selection, loupe or pair of selection handles yet. Pencil follows the
@@ -196,21 +178,22 @@ Logged, not fixed in M0.
   already-turned page's back is the page image mirrored, not a separate
   render. The M7 book (`book.rs`) and its `--curl-check` keep the full
   shadow; only the 100-page document uses the cheaper one.
-- **Windows menus are visible to screen readers through MSAA, not UIA
-  (M11).** The native menu bar (muda, a Win32 `HMENU`) does not appear as a
-  UIA `MenuBar` in the window's tree, and UIA sees the open F10 drop-down as
-  an unnamed `Pane` (class `#32768`). AccessKit answers `WM_GETOBJECT` for the
-  UIA root and `OBJID_CLIENT`; `OBJID_MENU` falls through to `DefWindowProc`,
-  so MSAA exposes the menu bar with every menu by name and the drop-down's
-  rows by name. Both MSAA views are judged in CI (`scripts/windows-uia.ps1`),
-  and the UIA gaps are recorded in its report (`screen_reader`). A judged
-  check that the drop-down is a UIA `Menu` with named `MenuItem`s failed in
-  CI (run 49957331633) and was replaced by the two MSAA checks; the UIA gap
-  stays open. NVDA reads
-  MSAA menus; Narrator may announce an unnamed pane. There is no cheap safe
-  fix: it would mean answering `OBJID_MENU` with our own provider. Narrator
-  and NVDA are pending hands-on rows in
-  [M11-ACCEPTANCE.md](M11-ACCEPTANCE.md).
+- **An open native menu on Windows is a UIA pane (M11).** The menu bar is a
+  Win32 `HMENU` (muda), which UI Automation leaves out of a window whose tree
+  the application provides. The window's AccessKit tree now has the menu bar
+  itself: every menu, and the rows of the one a screen reader expands, with
+  their state, shortcut and action. What is left:
+  - The drop-down that F10 or a click opens is a system window (class
+    `#32768`) that UIA sees as an unnamed `Pane`. MSAA exposes its rows by
+    name. NVDA reads MSAA menus; Narrator may announce an unnamed pane.
+  - UIA focus does not follow the keyboard inside the native menu, and the
+    tree's menu nodes have no bounds. Both would need more Win32 calls, so
+    new unsafe code.
+  - CI (`scripts/windows-uia.ps1`) judges the two MSAA views and only
+    records whether UIA has a `MenuBar`. A judged UIA check is still to be
+    added there.
+
+  Narrator and NVDA are pending ([SCREEN-READERS.md](SCREEN-READERS.md)).
 - **Windows has no toolbar while native menus are on (M11).** With the
   default `native-menu` feature, the Windows window has a menu bar and a
   context menu but no toolbar; the drawn tool strip is shown only in a build
@@ -258,3 +241,6 @@ Logged, not fixed in M0.
   outside a landmark), one node each, on both renderers. Section 14 fails only
   on serious or critical findings; these two are page structure around the
   drawing area, not the area's mirror.
+- **The exported PDF has no structure tags.** Its text extracts as the
+  source text, but there are no headings, reading order or alternative text
+  for a screen reader.

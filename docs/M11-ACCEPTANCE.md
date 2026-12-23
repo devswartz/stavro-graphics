@@ -287,6 +287,8 @@ In earlier runs, a change of CPU moved the same code by up to about 30%. A 7763 
 
 ## Hands-on rows (pending, Devon's devices)
 
+The screen-reader and input-method steps are in [SCREEN-READERS.md](SCREEN-READERS.md).
+
 | Item | Device | Budget used | Status |
 | --- | --- | --- | --- |
 | Touch and Pencil on the area, and the new toolbar (Previous, card menu, Next, zoom %) | iPad | macOS row | **pending** (the iPad app is built in CI but not run) |
