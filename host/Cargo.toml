@@ -1,16 +1,21 @@
 [package]
 name = "stavro-graphics-host"
-version = "0.1.0"
-edition = "2021"
-publish = false
-license = "MIT OR Apache-2.0"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/stavro-graphics-host"
+readme = "README.md"
+keywords = ["graphics", "canvas", "widget", "embedding", "2d"]
+categories = ["graphics", "gui"]
+include = ["/src/**", "/examples/**", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+license.workspace = true
 description = "Host support for Stavro Graphics: the embeddable drawing area, its session and pointer routing, for any View."
 
 # The library is stavro-graphics (core) plus this crate. It must never depend
 # on the demo application (demo/, chart/).
 [dependencies]
-stavro-graphics = { path = ".." }
-stavro-graphics-skia = { path = "../skia" }
+stavro-graphics.workspace = true
+stavro-graphics-skia.workspace = true
 
 [[example]]
 name = "embed"

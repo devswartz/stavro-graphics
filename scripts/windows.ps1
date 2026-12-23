@@ -152,7 +152,7 @@ function Invoke-Package {
     # Any DLLs the build left beside the exe (Skia is linked statically, so usually none).
     Get-ChildItem -Path $rel -Filter '*.dll' -File -ErrorAction SilentlyContinue | Copy-Item -Destination $stage
     # Fonts are embedded in the exe; ship them and their licences alongside for redistribution.
-    Copy-Item -Recurse (Join-Path $root 'assets/fonts') (Join-Path $stage 'fonts')
+    Copy-Item -Recurse (Join-Path $root 'skia/assets/fonts') (Join-Path $stage 'fonts')
     foreach ($f in 'LICENSE-MIT', 'LICENSE-APACHE', 'THIRD-PARTY-NOTICES') { Copy-Item (Join-Path $root $f) $stage }
     foreach ($f in $archive, $pdf) { if (Test-Path $f) { Remove-Item -Force $f } }
     Compress-Archive -Path $stage -DestinationPath $archive -CompressionLevel Optimal

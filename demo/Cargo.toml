@@ -1,9 +1,9 @@
 [package]
 name = "stavro-graphics-demo"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
 publish = false
-license = "MIT OR Apache-2.0"
+license.workspace = true
 
 [features]
 # The native window host (winit; Skia Ganesh over GL on Windows and Linux,
@@ -23,9 +23,9 @@ winit = { version = "0.30", optional = true }
 softbuffer = { version = "0.4", optional = true }
 memory-stats = { version = "1.2", optional = true }
 serde_json = "1.0.157"
-stavro-graphics = { path = ".." }
+stavro-graphics.workspace = true
 stavro-graphics-chart = { path = "../chart" }
-stavro-graphics-skia = { path = "../skia" }
+stavro-graphics-skia.workspace = true
 
 # macOS only: an autorelease pool and a Core Animation flush around each M10
 # perf-check present (the suite runs inside one winit callback, so the run

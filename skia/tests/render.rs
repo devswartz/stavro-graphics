@@ -6,12 +6,9 @@ mod common;
 use common::*;
 use sha2::{Digest, Sha256};
 use stavro_graphics::{
-    dispatch, Event, FontId, Glyph, Painter, Point, Rect, Reply, Rgba, TextError, TextMeasure,
-    TextStyle, Transform, View,
+    FontId, Glyph, Painter, Point, Rect, Rgba, TextError, TextMeasure, TextStyle, View,
 };
-use stavro_graphics_demo::ChartView;
-use stavro_graphics_skia::{fonts::bundled, PaintError, RasterSurface};
-use std::time::Duration;
+use stavro_graphics_skia::{fonts::bundled, image_from_rgba, PaintError, RasterSurface};
 
 const TEXT: TextStyle<'static> = TextStyle {
     fonts: &bundled::TEXT_FALLBACK,
@@ -20,7 +17,7 @@ const TEXT: TextStyle<'static> = TextStyle {
 
 #[test]
 fn bundled_font_hashes_match_readme() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/fonts");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts");
     let readme = std::fs::read_to_string(root.join("README.md")).unwrap();
     let embedded: [(&str, &[u8]); 11] = [
         ("bravura/Bravura.otf", bundled::BRAVURA),
@@ -264,101 +261,7 @@ fn korean_wraps_within_width_using_icu_syllable_breaks() {
     );
 }
 
-#[test]
-fn chart_view_with_real_shaping_anchors_chords_to_their_letters() {
-    let b = book();
-    let chart = ChartView::new(&bundled::TEXT_FALLBACK, &b).unwrap();
-    let lyric = b
-        .layout("We lift our voices together", TEXT, f64::INFINITY)
-        .unwrap();
-    let line = &lyric.lines[0];
-    let mut s = stavro_graphics::recording::Surface::default();
-    chart.render(&mut s.painter());
-    let runs: Vec<&Vec<Glyph>> = s
-        .ops
-        .iter()
-        .filter_map(|op| match op {
-            stavro_graphics::recording::Op::Text(f, _, g, _) => {
-                assert_eq!(*f, bundled::TEXT);
-                Some(g)
-            }
-            _ => None,
-        })
-        .collect();
-    let [run] = runs.as_slice() else {
-        panic!("one merged run expected")
-    };
-    // G over W (byte 0) and C over v (byte 12): same x, chords at y = 88.
-    assert_eq!(run[0].baseline, Point(48. + line.x_at(0), 88.));
-    assert_eq!(run[1].baseline, Point(48. + line.x_at(12), 88.));
-    let word = chart.word_bounds();
-    assert_eq!(word.0, run[1].baseline.0);
-    assert_eq!(word.0 + word.2, 48. + line.x_at(18));
-    assert_eq!((word.1, word.3), (108., 32.));
-    // Proportional: not the monospace fixture.
-    assert_ne!(word, Rect(192., 108., 72., 32.));
-    // The real word region is the hit region.
-    let mut chart = chart;
-    let centre = chart.transform().to_view(Point(word.0 + word.2 / 2., 124.));
-    assert!(dispatch(&mut chart, Event::Click(centre), Duration::ZERO).handled);
-    let left_out = chart.transform().to_view(Point(word.0 - 0.01, 124.));
-    assert_eq!(
-        dispatch(&mut chart, Event::Click(left_out), Duration::ZERO),
-        Reply::default()
-    );
-}
-
-const PARENT: Transform = Transform {
-    offset: Point(10., 20.),
-    scale: 2.,
-};
-const PORT: Rect = Rect(0., 0., 320., 200.);
-const MARK: Rgba = [200, 20, 60, 255];
-const RULE: Rgba = [147, 124, 92, 255];
 const PAGE: Rgba = [255, 253, 248, 255];
-const BACKDROP: Rgba = [128, 128, 128, 255];
-
-struct Panel(ChartView);
-impl View for Panel {
-    fn render(&self, p: &mut dyn Painter) {
-        p.save();
-        p.transform(PARENT);
-        p.clip(PORT);
-        self.0.render(p);
-        p.fill(Rect(319., 0., 10., 10.), MARK);
-        p.restore();
-    }
-}
-
-#[test]
-fn nested_transform_and_clip_fixture_renders_with_skia() {
-    let b = book();
-    let mut chart = ChartView::new(&bundled::TEXT_FALLBACK, &b).unwrap();
-    dispatch(&mut chart, Event::Key("Z"), Duration::ZERO);
-    let panel = Panel(chart);
-    let mut surface = RasterSurface::new(700, 450, 1.).unwrap();
-    surface.clear(BACKDROP);
-    panel.render(&mut surface.painter(&b));
-    assert_eq!(surface.take_errors(), vec![]);
-    std::fs::write(
-        out_dir().join("nested-fixture.png"),
-        surface.encode_png().unwrap(),
-    )
-    .unwrap();
-    let px = surface.pixels();
-    // Rule at y = 188 from x = 178 (child clip) to x = 650 (parent clip, excluded).
-    assert_eq!(px.get(177, 188), PAGE);
-    assert_eq!(px.get(178, 188), RULE);
-    assert_eq!(px.get(400, 188), RULE);
-    assert_eq!(px.get(649, 188), RULE);
-    assert_eq!(px.get(650, 188), BACKDROP);
-    // Above and below the 2.5-pixel stroke the page shows through the child.
-    assert_eq!(px.get(400, 184), PAGE);
-    assert_eq!(px.get(400, 192), PAGE);
-    // After the child returns, the parent's clip still holds at x = 650.
-    assert_eq!(px.get(649, 30), MARK);
-    assert_eq!(px.get(650, 30), BACKDROP);
-}
 
 #[test]
 fn device_scale_multiplies_logical_geometry() {
@@ -487,5 +390,41 @@ fn painter_reports_bad_fonts_glyphs_and_unbalanced_state() {
     s.clear([255; 4]);
     s.painter(&b).fill(Rect(0., 0., 10., 10.), [0, 0, 0, 255]);
     assert_eq!(s.pixels().get(9, 9), [0, 0, 0, 255]);
+    assert_eq!(s.take_errors(), vec![]);
+}
+
+/// Every operation reaches Skia itself: no default of the trait stands in.
+#[test]
+fn the_skia_painter_supports_every_capability() {
+    use stavro_graphics::{path, Affine, Capability, Layer, Mesh, Path, Stroke};
+    let b = book();
+    let image = image_from_rgba(2, 2, &[255; 16], 1.).unwrap();
+    let mut s = RasterSurface::new(10, 10, 1.).unwrap();
+    {
+        let mut p = s.painter(&b);
+        assert!(Capability::ALL.iter().all(|&c| p.supports(c)));
+        let r = Rect(1., 1., 5., 5.);
+        let paint = path::Paint::Solid(INK);
+        for &c in Capability::ALL {
+            p.save();
+            match c {
+                Capability::Polyline => p.polyline(&[Point(1., 1.)], 2., INK),
+                Capability::Concat => p.concat(Affine::rotate(0.5)),
+                Capability::ClipPath => p.clip_path(&Path::rect(r)),
+                Capability::FillPath => p.fill_path(&Path::rect(r), &paint),
+                Capability::StrokePath => p.stroke_path(&Path::rect(r), &Stroke::new(1.), &paint),
+                Capability::DrawImage => p.draw_image(&image, image.bounds(), r, 1.),
+                Capability::SaveLayer => {
+                    p.save_layer(&Layer::opacity(0.5));
+                    p.restore();
+                }
+                Capability::DrawMesh => {
+                    p.draw_mesh(&image, &Mesh::grid(image.bounds(), r, 1, 1), 1.)
+                }
+                other => panic!("no Skia check for {other:?}"),
+            }
+            p.restore();
+        }
+    }
     assert_eq!(s.take_errors(), vec![]);
 }

@@ -46,8 +46,8 @@ build() {
   cp "$out/stavro-graphics-web.js" "$out/stavro_graphics_web.wasm" "$site/"
   # Fonts are embedded in the wasm; ship their licences for redistribution.
   mkdir -p "$site/fonts"
-  cp assets/fonts/README.md "$site/fonts/"
-  (cd assets/fonts && find . -mindepth 2 -type f -name '*.txt' -exec cp --parents {} "$site/fonts/" \;)
+  cp skia/assets/fonts/README.md "$site/fonts/"
+  (cd skia/assets/fonts && find . -mindepth 2 -type f -name '*.txt' -exec cp --parents {} "$site/fonts/" \;)
   cp LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES "$site/"
   echo "Serve this folder over HTTP and open index.html, e.g. 'python3 -m http.server 8000' here, then http://localhost:8000/ (browsers will not load the wasm from file://)." > "$site/README.txt"
   echo "Site: $site"

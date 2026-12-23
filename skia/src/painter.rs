@@ -13,12 +13,13 @@ use skia_safe::{
 };
 use stavro_graphics::path::{Cap, FillRule, Join, Verb};
 use stavro_graphics::{
-    Affine, Blend, FontId, Glyph, GlyphText, Image, Layer, Mask, MeshError, Paint as PathPaint,
-    Painter, Path, Point, Rect, Rgba, Stroke, Transform,
+    Affine, Blend, Capability, FontId, Glyph, GlyphText, Image, Layer, Mask, MeshError,
+    Paint as PathPaint, Painter, Path, Point, Rect, Rgba, Stroke, Transform,
 };
 
 /// A drawing problem detected during a pass. Surfaces collect these; the
 /// host checks them before presenting a frame or saving a file.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub enum PaintError {
     /// A glyph run named a font the [FontBook] does not have.
@@ -50,6 +51,10 @@ pub enum PaintError {
     /// A `draw_mesh` whose mesh fails [stavro_graphics::Mesh::validate];
     /// not drawn.
     InvalidMesh(MeshError),
+    /// An operation this painter does not draw (see
+    /// [stavro_graphics::Painter::unsupported]). It draws all of them now;
+    /// one added to the trait later would show up here first.
+    Unsupported(Capability),
 }
 
 impl std::fmt::Display for PaintError {
@@ -518,6 +523,14 @@ fn rect(Rect(x, y, w, h): Rect) -> skia_safe::Rect {
 }
 
 impl Painter for SkiaPainter<'_> {
+    fn supports(&self, _: Capability) -> bool {
+        true
+    }
+
+    fn unsupported(&mut self, capability: Capability) {
+        self.errors.push(PaintError::Unsupported(capability));
+    }
+
     fn save(&mut self) {
         self.canvas.save();
         self.stack.push(Entry::Save);

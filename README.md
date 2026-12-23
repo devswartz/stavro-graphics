@@ -97,7 +97,7 @@ The iPad app is uploaded to TestFlight only by starting the Apple workflow by ha
 
 The fixture chart is `assets/fixture/chart.cho` (original ChordPro, parsed with `chordsketch-chordpro` 0.10.0, parser crate only). The print sheet puts the chart at 100% in the upper region and at 125% with the word "lamp" selected below it on US Letter; the placement is `print_placements` in `chart/src/chart.rs`.
 
-Test images and PDFs are written to `target/test-output/`. Fonts and their licenses are in [assets/fonts](assets/fonts/README.md).
+Test images and PDFs are written to `target/test-output/`. Fonts and their licenses are in [skia/assets/fonts](skia/assets/fonts/README.md).
 
 See [CLAUDE.md](CLAUDE.md), [M0.md](M0.md) and [docs/REVISIONS.md](docs/REVISIONS.md) (REVISIONS wins on conflict).
 
@@ -110,7 +110,7 @@ Licensed under either of
 
 at your option.
 
-The bundled fonts keep their own SIL OFL 1.1 licences (see [assets/fonts](assets/fonts/README.md)). Dependencies keep their own licences.
+The bundled fonts keep their own SIL OFL 1.1 licences (see [skia/assets/fonts](skia/assets/fonts/README.md)). Dependencies keep their own licences.
 
 ### Contribution
 

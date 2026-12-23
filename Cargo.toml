@@ -1,9 +1,28 @@
 [package]
 name = "stavro-graphics"
-version = "0.1.0"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "Portable View and Painter traits for custom-drawn, animated, interactive documents, with a recorder for tests."
+documentation = "https://docs.rs/stavro-graphics"
+readme = "README.md"
+keywords = ["graphics", "canvas", "2d", "typography", "animation"]
+categories = ["graphics", "rendering", "gui"]
+include = ["/src/**", "/README.md", "/CHANGELOG.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+license.workspace = true
+
+[workspace.package]
+version = "0.2.0"
 edition = "2021"
-publish = false
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/devswartz/stavro-graphics"
+
+# The published crates (docs/PACKAGING.md). The version is what a package
+# asks a registry for; in this tree the path wins.
+[workspace.dependencies]
+stavro-graphics = { path = ".", version = "0.2.0" }
+stavro-graphics-host = { path = "host", version = "0.2.0" }
+stavro-graphics-skia = { path = "skia", version = "0.2.0" }
 
 [workspace]
 resolver = "2"

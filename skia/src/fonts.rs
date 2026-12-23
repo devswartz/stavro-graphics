@@ -103,29 +103,29 @@ pub mod bundled {
     use super::{FontBook, FontError};
     use stavro_graphics::FontId;
 
-    pub const BRAVURA: &[u8] = include_bytes!("../../assets/fonts/bravura/Bravura.otf");
+    pub const BRAVURA: &[u8] = include_bytes!("../assets/fonts/bravura/Bravura.otf");
     pub const NOTO_SANS: &[u8] =
-        include_bytes!("../../assets/fonts/noto-sans/NotoSans-Regular-subset.ttf");
+        include_bytes!("../assets/fonts/noto-sans/NotoSans-Regular-subset.ttf");
     pub const NOTO_SANS_KR: &[u8] =
-        include_bytes!("../../assets/fonts/noto-sans-kr/NotoSansKR-Regular-subset.ttf");
+        include_bytes!("../assets/fonts/noto-sans-kr/NotoSansKR-Regular-subset.ttf");
     pub const NOTO_SANS_BOLD: &[u8] =
-        include_bytes!("../../assets/fonts/noto-sans/NotoSans-Bold-subset.ttf");
+        include_bytes!("../assets/fonts/noto-sans/NotoSans-Bold-subset.ttf");
     pub const NOTO_SANS_ITALIC: &[u8] =
-        include_bytes!("../../assets/fonts/noto-sans/NotoSans-Italic-subset.ttf");
+        include_bytes!("../assets/fonts/noto-sans/NotoSans-Italic-subset.ttf");
     /// M8 faces: right-to-left and complex scripts, emoji and a serif.
     pub const NOTO_SANS_HEBREW: &[u8] =
-        include_bytes!("../../assets/fonts/noto-sans-hebrew/NotoSansHebrew-Regular-subset.ttf");
+        include_bytes!("../assets/fonts/noto-sans-hebrew/NotoSansHebrew-Regular-subset.ttf");
     pub const NOTO_SANS_ARABIC: &[u8] =
-        include_bytes!("../../assets/fonts/noto-sans-arabic/NotoSansArabic-Regular-subset.ttf");
+        include_bytes!("../assets/fonts/noto-sans-arabic/NotoSansArabic-Regular-subset.ttf");
     pub const NOTO_SANS_DEVANAGARI: &[u8] = include_bytes!(
-        "../../assets/fonts/noto-sans-devanagari/NotoSansDevanagari-Regular-subset.ttf"
+        "../assets/fonts/noto-sans-devanagari/NotoSansDevanagari-Regular-subset.ttf"
     );
     pub const NOTO_EMOJI: &[u8] =
-        include_bytes!("../../assets/fonts/noto-emoji/NotoEmoji-Regular-subset.ttf");
+        include_bytes!("../assets/fonts/noto-emoji/NotoEmoji-Regular-subset.ttf");
     pub const NOTO_SERIF: &[u8] =
-        include_bytes!("../../assets/fonts/noto-serif/NotoSerif-Regular-subset.ttf");
+        include_bytes!("../assets/fonts/noto-serif/NotoSerif-Regular-subset.ttf");
     /// SMuFL metadata for Bravura (anchors, bounding boxes, engraving defaults).
-    pub const BRAVURA_METADATA: &str = include_str!("../../assets/fonts/bravura/Bravura.json");
+    pub const BRAVURA_METADATA: &str = include_str!("../assets/fonts/bravura/Bravura.json");
 
     /// SHA-256 of each bundled file, as recorded in `assets/fonts/README.md`.
     pub const HASHES: [(&str, &str); 11] = [

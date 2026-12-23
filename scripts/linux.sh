@@ -121,7 +121,7 @@ package() {
     cp target/release/stavro-graphics-gtk "$stage/"
   fi
   # Fonts are embedded in the binary; ship them and their licences alongside for redistribution.
-  cp -R assets/fonts "$stage/fonts"
+  cp -R skia/assets/fonts "$stage/fonts"
   cp LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES "$stage/"
   cat >"$stage/README.txt" <<'RUNEOF'
 Stavro Graphics M0 demo (Linux, x86_64)

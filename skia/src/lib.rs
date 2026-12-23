@@ -38,6 +38,11 @@
     deny(unsafe_code)
 )]
 
+/// Compiles and runs the README's example.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;
+
 #[cfg(all(feature = "desktop-gl", any(windows, target_os = "linux")))]
 mod desktop_gl;
 pub mod fonts;
