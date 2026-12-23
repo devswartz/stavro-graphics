@@ -111,7 +111,7 @@ The hosted runners of [M10-ACCEPTANCE.md](M10-ACCEPTANCE.md): `windows-2025`, `u
 
 ## Budgets against measurements
 
-All times in ms. Budgets in brackets. Every figure is from the runs on `b0c925c` listed above, except the Linux GTK scale-2 rows marked `6c9052d` (desktop run 50164047058), which give the `b0c925c` failure beside them.
+All times in ms. Budgets in brackets. Every figure is from the runs on `b0c925c` listed above, except the Linux GTK scale-2 rows marked `6c9052d` (desktop run 50164047058), which give the `b0c925c` failure beside them, and the web frame and input-latency rows and web M10 figures marked `3d43d8f` (web run 51353420860, the first CI run with the shader warm-up of departure 34).
 
 ### Create → first frame and dispose (50 measured cycles after 5 warm-up)
 
@@ -163,16 +163,16 @@ The Windows core growth was +0.66 MB on `6fb69d6` and is +7.47 MB here. It passe
 | Linux GTK, scale 1 (G) | 11.86 / 19.48 / 93.55 (≤ 25 / 50 / 100; max 260.55, 529 frames at 990 × 620 px) | first max 34.59 / steady 17.14 (≤ 100 / 33; p95 31.20) | pass |
 | Linux GTK, scale 2 (G), on `6c9052d` | 16.71 / 26.36 / 47.05 (≤ 25 / 50 / 100; max 115.78, 489 frames at 1980 × 1240 px) | first max 50.51 / steady 17.51 (≤ 100 / 33; p95 36.35, 127 samples) | pass. On `b0c925c`: frame **25.41** / **58.63** / 91.97 (max 169.02, 323 frames), first max **107.98**, steady 28.66: **FAIL** (frame median, frame p95, first-input latency) |
 | macOS app (M) | 13.97 / 23.1 / 24.63 (≤ 33 / 66 / 120; 66 frames at backing scale 1) | 14.41 / 16.18 (≤ 120 / 50; 40 samples) | pass |
-| Web GL (W) | 3.5 / 8.4 / 87.7 (≤ 16 / 50 / 100; max 163.9, 118 frames) | 17.8 / 2.2 (≤ 150 / 33; 35 samples, max 17.5) | pass |
-| Web CPU (W) | 20.7 / 45.1 / 100.7 (≤ 120 / 200 / 300; max 100.7, 87 frames) | 34.8 / 24.7 (≤ 300 / 150; 34 samples, max 44.6) | pass |
+| Web GL (W), on `3d43d8f` | 2.9 / 7.5 / 9.7 (≤ 16 / 50 / 100; max 153.8, 122 frames) | 17.5 / 3.8 (≤ 150 / 33; 34 samples, max 18.9) | pass |
+| Web CPU (W), on `3d43d8f` | 20.9 / 36.6 / 157.6 (≤ 120 / 200 / 300; max 157.6, 88 frames) | 35.1 / 20.4 (≤ 300 / 150; 35 samples, max 46.6) | pass |
 
 Section 14 reports the web area's frame median, p95 and p99 by nearest rank (a17b278), judged against the M10 web budgets. A missing reading fails.
 
 The M10 suite on this revision, for reference, all passing. Figures are frame median / p95 / p99, then first-input p95 and steady median. The CPU of each runner is the summary's **Runner CPU** line (M10-ACCEPTANCE, "Two flaky misses on 56b5e46"):
 - Windows (AMD EPYC 9V45): 8.48 / 12.81 / 15.4; 15.23 and 6.46.
 - Linux (AMD EPYC 7763): 10.76 / 15.17 / 17.54; 17.16 and 8.42.
-- Web GL (AMD EPYC 9V74): 11.6 / 19.9 / 26.2; 29.6 and 7.4.
-- Web CPU (AMD EPYC 9V74): 64.9 / 98.7 / 135.4; 108.2 and 58.5.
+- Web GL, on `3d43d8f` (Intel Xeon 6975P-C): 11.0 / 17.9 / 21.8; 28.1 and 6.7.
+- Web CPU, on `3d43d8f` (Intel Xeon 6975P-C): 69.6 / 101.8 / 135.4; 114.2 and 64.1.
 - macOS (Apple M1, virtual): demo 10.49 / 16.44 / 20.94, 18.3 and 8.49; app 12.67 / 19.37 / 25.34, 23.28 and 10.93.
 
 ### The GTK rows: where the time goes
@@ -275,7 +275,7 @@ In earlier runs, a change of CPU moved the same code by up to about 30%. A 7763 
 | Accessibility | pass: AccessKit tree of 70 nodes, 1 document, 3 headings, 45 word buttons; a word's UIA Toggle selects it; bounds follow zoom (64.5 → 71.0 px); MSAA exposes the menu bar and the F10 drop-down by name. **Gap:** no UIA `MenuBar`, and the drop-down is an unnamed UIA `Pane` | pass: 68 NSAccessibility nodes (roles Document, Group, Heading, StaticText, Button, Figure, TextInput); pressing "Morning" selects it; the staff image has its description; the text area gives its value (100 characters) and selected range; rewrap from 6 to 7 lines leaves no word outside its line; zoom increment and decrement; focus and layout notifications, none while animating | pass: AT-SPI walk of 132 nodes (68 in the area): window, header bar and pen toolbar controls, dropdowns and every button named, headings, 6 lyric lines, 45 clickable words with bounds, 2 text inputs, clicking a word changes its state | pass: ARIA snapshot with headings, paragraphs, 45 word buttons and the text card's two textboxes with values; a click in the mirror reaches the engine; axe-core finds 0 serious or critical violations (2 moderate: `landmark-one-main`, `region`; 37 passes) | pass (same) | built, not run: **pending** (VoiceOver) | I `access` (45 words, headings 1 and 2, 6 lyric lines), WS, A, M, W |
 | Display scale change and resize | pass: scale 1.25 and 2 and back, and resize and back, equal a fresh area; the area gets the client size | pass: backing scale 1, 1.25, 2 and back give identical pixels to a fresh area (900, 1125, 1800 px wide); 4 resizes (9.69–28.81 ms) match the view's real size (departure 27) | pass: resize and back, and a scale change and back, give ops identical to a fresh area, at both scales | pass: DPR 2, 1.25 and 1 mid-session keep the logical layout (1100 × 703) with the backing store at 2200 × 1407, 1375 × 879 and 1100 × 704 | pass (same) | pending | I `display_change` (3 rows, ops and pixels identical), WS, G, M, W |
 | Create and dispose, live counts back to baseline | pass | pass | pass on `6c9052d`: scale 2 warm create median 95.26 (p95 106.85, first create 214.6); scale 1 passes (first create judged on a filled Mesa cache, departure 22). **FAIL** on `b0c925c` at 184.21 | pass | pass | n/a (one area per window, not cycled) | tables above |
-| Frame time | pass | pass | pass on `6c9052d`: scale 2 at 16.71 / 26.36 / 47.05; scale 1 passes. **FAIL** on `b0c925c` at 25.41 / 58.63 | pass (3.5 / 8.4 / 87.7) | pass (20.7 / 45.1 / 100.7) | pending | tables above |
+| Frame time | pass | pass | pass on `6c9052d`: scale 2 at 16.71 / 26.36 / 47.05; scale 1 passes. **FAIL** on `b0c925c` at 25.41 / 58.63 | pass on `3d43d8f` (2.9 / 7.5 / 9.7) | pass on `3d43d8f` (20.9 / 36.6 / 157.6) | pending | tables above |
 | Input latency (first and steady) | pass | pass | pass on `6c9052d`: scale 2 first-input max 50.51, steady 17.51; scale 1 passes. **FAIL** on `b0c925c` at 107.98 | pass | pass | pending | tables above |
 | Memory growth | pass (core +7.47 MB, close to 8) | pass (2.49 MB, M10 departure 15) | pass | pass | pass | n/a | tables above |
 | 0 idle frames in 2 s | pass | pass | pass | pass | pass | n/a | tables above |
@@ -364,8 +364,8 @@ These are recorded in [KNOWN-GAPS.md](KNOWN-GAPS.md):
 - **Windows has no toolbar with native menus on.** The drawn strip appears only in a build without them. Every toolbar command is in the menus.
 - **Fonts and the HarfBuzz face cache.** Skia keeps up to 100 HarfBuzz faces alive past `purge_all_caches`, so hosts must share the `FontBook` (now one per thread). The Apple FFI loads one book per window, which passes its growth row.
 - **GTK under llvmpipe.** On `b0c925c` (AMD EPYC 7763) the GTK host at `GDK_SCALE=2` missed four figures. It passes on `6c9052d` (AMD EPYC 9V45): frame 16.71 / 26.36, first-input max 50.51, warm create 95.26. GTK and GSK are still most of the frame (13.96 ms of the median). The fix has not run on a 7763. A real GPU is pending.
-- **Web GL frame p99 failed twice on shader compiles; fixed, not yet run in CI.** Web runs 50153204674 (`d3b6739`) and 51321169047 (`c461296`), both on commits that changed no web code, failed the GL area's frame p99 at 129.6 and 134.4 ms (≤ 100). An earlier version of this gap put it down to the runner. The cause is in the web host: the first ease to the cards below the page compiled 10 to 20 or more shader programs, most of them inside one frame. With 111 to 119 frames the p99 is the second-slowest frame, so that one frame decides it. The table below gives every run. Departure 34 is the fix. Two costs remain:
-  - The compile work has moved, not gone. It runs in idle ticks after the first frame, is not counted as page frames, and has no budget. The page records it (`metrics().warmUpMs`) and section 14 prints it: 24 slices, the longest 80 to 95 ms on the page on this SwiftShader box (load average about 17).
+- **Web GL frame p99 failed twice on shader compiles; fixed, and passing in the one CI run since.** Web runs 50153204674 (`d3b6739`) and 51321169047 (`c461296`), both on commits that changed no web code, failed the GL area's frame p99 at 129.6 and 134.4 ms (≤ 100). An earlier version of this gap put it down to the runner. The cause is in the web host: the first ease to the cards below the page compiled 10 to 20 or more shader programs, most of them inside one frame. With 111 to 119 frames the p99 is the second-slowest frame, so that one frame decides it. The table below gives every run. Departure 34 is the fix. Two costs remain:
+  - The compile work has moved, not gone. It runs in idle ticks after the first frame, is not counted as page frames, and has no budget. The page records it (`metrics().warmUpMs`) and section 14 prints it: 24 slices, the longest 80 to 95 ms on the page on this SwiftShader box (load average about 17), and 73.1 ms in web run 51353420860.
   - Input that arrives in that window waits for the slice in progress. With SwiftShader the GPU process took up to about 0.5 s to finish the heaviest slice, measured on that loaded box with an earlier 12-slice version.
 
   | Web run | Commit | GL area median / p95 / p99 (max), frames | Runner CPU | p99 |
@@ -382,8 +382,9 @@ These are recorded in [KNOWN-GAPS.md](KNOWN-GAPS.md):
   | 50168330258 | `8f92b5f` | 4 / 12.8 / 99.2 (206.9), 114 | AMD EPYC 7763 | pass |
   | 50168507173 | `0c09c73` | 2.7 / 6.9 / 53.2 (145.8), 118 | AMD EPYC 9V45 | pass |
   | 51321169047 | `c461296` | 2.9 / 10.4 / **134.4** (189.2), 113 | Intel Xeon 6973P-C | **FAIL** |
+  | 51353420860 | `3d43d8f` (with departure 34) | 2.9 / 7.5 / 9.7 (153.8), 122 | Intel Xeon 6975P-C | pass |
 
-  Every run used the same runner image (ubuntu-24.04 20261129.29.1) and Chrome 159.0.8154.6. The CPU model does not separate the failures: the EPYC 7763 passed three times and failed once.
+  Every run used the same runner image (ubuntu-24.04 20261129.29.1) and Chrome 159.0.8154.6. The CPU model does not separate the failures: the EPYC 7763 passed three times and failed once. In run 51353420860 the first ease past the cards linked 0 shader programs (55 had been linked before it). One passing run does not show how often the old failure would have recurred.
 
   Local runs on CT105 (software WebGL, not a judged runner): the old build's first ease past the cards linked 25 programs, the new build's 0 or 1. The full GL suite on the new build passed with the area at 2.4 / 4.9 / **6.9** ms (122 frames), and the M10 GL suite at 13.4 / 21.5 / 25.3. An earlier full run stopped at the M10 median, 19 ms (≤ 16), under heavy host load. Old and new builds run at the same moment had equal M10 medians in four pairs (22.4 and 22.1, 25.1 and 25.5, 26.1 and 26.2, 22.1 and 20.9), so the warm-up does not slow that suite.
 - **Web GL on SwiftShader depends on the runner CPU.** The M10 GL median measured 11.6 to 16.7 ms across the combined-tree runs and failed twice on an AMD EPYC 7763.
