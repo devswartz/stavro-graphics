@@ -734,7 +734,6 @@ fn parity(app: &mut App, _: &ActiveEventLoop) -> Result<(), String> {
 /// The window's AccessKit tree: roles, a word clicked through the action
 /// path, bounds that follow zoom.
 fn accessibility(app: &mut App, el: &ActiveEventLoop) -> Result<(), String> {
-    let _ = el;
     let tree = app.panes[0].area().access_tree();
     let valid = tree.validate().is_ok();
     let roles = |r: fn(&AccessRole) -> bool| tree.nodes.iter().filter(|n| r(&n.role)).count();
@@ -756,7 +755,8 @@ fn accessibility(app: &mut App, el: &ActiveEventLoop) -> Result<(), String> {
     let mut selected = false;
     let mut grows = false;
     if let Some((id, label, before)) = words.first().cloned() {
-        app.access_action(0, super::access::area_node(id), accesskit::Action::Click);
+        let node = super::access::area_node(id);
+        app.access_action(el, 0, node, accesskit::Action::Click, None);
         selected = app.panes[0]
             .area()
             .access_tree()

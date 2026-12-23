@@ -14,7 +14,7 @@
 //! Ids are chosen by the view and stay stable for the same content, so a
 //! host can keep native objects across rebuilds.
 
-use crate::Rect;
+use crate::{Affine, Direction, Paragraph, Point, Rect};
 
 /// A node's identity, chosen by the view and stable for the same content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -129,6 +129,111 @@ impl AccessText {
     }
 }
 
+/// One caret step of an [AccessTextRun]: a grapheme, or a hard line break
+/// (which has no width).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AccessCharacter {
+    /// UTF-8 length.
+    pub len: usize,
+    /// Distance from the run's leading edge (its right edge when `rtl`).
+    pub at: f64,
+    pub width: f64,
+}
+
+/// A piece of a text input's value on one line in one direction, for
+/// platforms that ask where each character is. A node's runs are in text
+/// order and cover its value; a line break belongs to the run it ends.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AccessTextRun {
+    /// UTF-8 byte range in the value.
+    pub range: std::ops::Range<usize>,
+    /// The visual line it is on.
+    pub line: usize,
+    /// View units, the full height of the line.
+    pub bounds: Rect,
+    pub rtl: bool,
+    pub characters: Vec<AccessCharacter>,
+}
+
+impl AccessTextRun {
+    /// The most characters in one run (AccessKit counts them in a byte).
+    pub const MAX_CHARACTERS: usize = 255;
+
+    /// The runs of a laid-out paragraph. `to_view` maps paragraph to view
+    /// units and must not rotate.
+    pub fn of(para: &Paragraph, to_view: Affine) -> Vec<AccessTextRun> {
+        let unit = |a: Point, b: Point| {
+            let (a, b) = (to_view.apply(a), to_view.apply(b));
+            Rect(a.0, a.1, b.0 - a.0, b.1 - a.1)
+        };
+        let mut out: Vec<AccessTextRun> = Vec::new();
+        let mut rest = para.graphemes.iter().peekable();
+        for (line, l) in para.lines.iter().enumerate() {
+            let first = out.len();
+            // Paragraph units: the open run's left and right edge.
+            let mut edges = (l.left, l.left);
+            let close = |out: &mut Vec<AccessTextRun>, e: (f64, f64)| {
+                if let Some(r) = out.last_mut() {
+                    r.bounds = unit(Point(e.0, l.top), Point(e.1, l.bottom));
+                }
+            };
+            while let Some(g) = rest.next_if(|g| g.line == line) {
+                let open = out.len() > first;
+                let joins = open && {
+                    let r = &out[out.len() - 1];
+                    let touches = if r.rtl {
+                        (g.x1 - edges.0).abs() < 0.01
+                    } else {
+                        (g.x0 - edges.1).abs() < 0.01
+                    };
+                    r.characters.len() < Self::MAX_CHARACTERS
+                        && (g.newline || (r.rtl == g.rtl && touches))
+                };
+                if !joins {
+                    if open {
+                        close(&mut out, edges);
+                    }
+                    edges = if g.rtl { (g.x1, g.x1) } else { (g.x0, g.x0) };
+                    out.push(AccessTextRun {
+                        range: g.range.start..g.range.start,
+                        line,
+                        bounds: Rect(0., 0., 0., 0.),
+                        rtl: g.rtl,
+                        characters: Vec::new(),
+                    });
+                }
+                let r = out.last_mut().expect("just pushed");
+                let width = if g.newline { 0. } else { g.x1 - g.x0 };
+                let k = unit(Point(0., 0.), Point(1., 1.)).2;
+                r.characters.push(AccessCharacter {
+                    len: g.range.len(),
+                    at: (edges.1 - edges.0) * k,
+                    width: width * k,
+                });
+                r.range.end = g.range.end;
+                if r.rtl {
+                    edges.0 -= width;
+                } else {
+                    edges.1 += width;
+                }
+            }
+            // An empty line (after a final line break) is still a place for
+            // the caret.
+            if out.len() == first {
+                out.push(AccessTextRun {
+                    range: l.range.clone(),
+                    line,
+                    bounds: Rect(0., 0., 0., 0.),
+                    rtl: para.base == Direction::Rtl,
+                    characters: Vec::new(),
+                });
+            }
+            close(&mut out, edges);
+        }
+        out
+    }
+}
+
 /// One element of the tree.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AccessNode {
@@ -148,6 +253,8 @@ pub struct AccessNode {
     pub selected: bool,
     /// Set for [AccessRole::TextInput] only.
     pub text: Option<AccessText>,
+    /// Where the text is, if the view says ([AccessTextRun::of]).
+    pub text_runs: Vec<AccessTextRun>,
 }
 
 impl AccessNode {
@@ -170,6 +277,7 @@ impl AccessNode {
             focused: false,
             selected: false,
             text: None,
+            text_runs: Vec::new(),
         }
     }
 }
@@ -192,8 +300,8 @@ pub enum AccessTreeError {
     Parent(AccessId),
     /// The focus names no node, or the focused flags disagree with it.
     Focus,
-    /// A text input without text (or text on another role), or offsets
-    /// outside the value or off a character boundary.
+    /// A text input without text (or text on another role), offsets outside
+    /// the value or off a character boundary, or runs that do not cover it.
     Text(AccessId),
 }
 
@@ -258,7 +366,14 @@ impl AccessTree {
             if let Some(t) = &n.text {
                 let ok = |o: usize| o <= t.value.len() && t.value.is_char_boundary(o);
                 let sel = t.selection.is_none_or(|(a, b)| a < b && ok(a) && ok(b));
-                if !ok(t.caret) || !sel {
+                // Runs, when given, cover the value in order.
+                let covered = n.text_runs.iter().try_fold(0, |at, r| {
+                    let len: usize = r.characters.iter().map(|c| c.len).sum();
+                    let fits = r.range.start == at && r.range.end == at + len && ok(r.range.end);
+                    fits.then_some(r.range.end)
+                });
+                let runs = n.text_runs.is_empty() || covered == Some(t.value.len());
+                if !ok(t.caret) || !sel || !runs {
                     return Err(AccessTreeError::Text(n.id));
                 }
             }
@@ -368,6 +483,23 @@ mod tests {
 
         let mut t = sample();
         t.nodes[3].text.as_mut().unwrap().caret = 2; // inside 'é'
+        assert_eq!(t.validate(), Err(AccessTreeError::Text(AccessId(4))));
+
+        let mut t = sample();
+        let run = |range: std::ops::Range<usize>, line| AccessTextRun {
+            characters: vec![AccessCharacter {
+                len: range.len(),
+                at: 0.,
+                width: 5.,
+            }],
+            range,
+            line,
+            bounds: Rect(10., 60., 5., 16.),
+            rtl: false,
+        };
+        t.nodes[3].text_runs = vec![run(0..3, 0), run(3..6, 1)];
+        assert_eq!(t.validate(), Ok(()));
+        t.nodes[3].text_runs.pop();
         assert_eq!(t.validate(), Err(AccessTreeError::Text(AccessId(4))));
 
         let mut t = sample();

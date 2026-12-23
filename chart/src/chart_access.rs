@@ -31,9 +31,10 @@
 use crate::chart::{FixtureChart, TextRole};
 use crate::commands::Card;
 use stavro_graphics::access::{
-    AccessAction, AccessActions, AccessId, AccessNode, AccessRole, AccessText, AccessTree,
+    AccessAction, AccessActions, AccessId, AccessNode, AccessRole, AccessText, AccessTextRun,
+    AccessTree,
 };
-use stavro_graphics::{Point, Rect, Reply, Transform};
+use stavro_graphics::{Affine, Point, Rect, Reply, Transform};
 use std::time::Duration;
 
 pub const ROOT: AccessId = AccessId(1);
@@ -361,6 +362,8 @@ fn text_blocks(chart: &FixtureChart, parent: AccessId, tree: &mut AccessTree) {
             caret: if focused { card.caret.offset } else { 0 },
             selection: (focused && !sel.is_empty()).then_some((sel.start, sel.end)),
         });
+        node.text_runs =
+            AccessTextRun::of(&b.para, Affine::translate(b.origin.0, b.origin.1).then(m));
         tree.push(node);
     }
 }

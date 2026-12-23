@@ -44,6 +44,11 @@ rfd = { version = "0.18", optional = true, default-features = false }
 muda = { version = "0.22", optional = true, default-features = false }
 stavro-win-menu = { path = "../edge/win-menu", optional = true }
 
+# The screen reader's side of the tree, to check text positions and
+# selection headlessly (accesskit_winit's adapters read the tree with it).
+[dev-dependencies.accesskit_consumer]
+version = "0.39"
+
 [dependencies.accesskit]
 version = "0.25"
 optional = true

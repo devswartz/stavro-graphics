@@ -136,6 +136,8 @@ pub(crate) struct Pane {
     mods: ModifiersState,
     ime: WindowIme,
     touches: Vec<(u64, PointerKind)>,
+    /// The menu an assistive technology expanded in the tree.
+    access_menu: Option<usize>,
     /// Paints presented.
     paints: u64,
 }
@@ -449,6 +451,7 @@ impl App {
             mods: ModifiersState::empty(),
             ime: WindowIme::default(),
             touches: Vec::new(),
+            access_menu: None,
             paints: 0,
         };
         let size = pane.area_size();
@@ -720,6 +723,11 @@ impl App {
         };
         let tree = area.access_tree();
         access::tree(&access::Frame {
+            // The drawn strip shows exactly when there is no native bar.
+            menus: (!pane.strip).then_some(access::MenuBar {
+                area,
+                expanded: pane.access_menu,
+            }),
             title: TITLE,
             size: pane.client(),
             scale: pane.scale(),
@@ -742,16 +750,24 @@ impl App {
     }
 
     /// An assistive technology's action on node `target` of window `i`.
-    fn access_action(&mut self, i: usize, target: accesskit::NodeId, action: accesskit::Action) {
+    fn access_action(
+        &mut self,
+        el: &ActiveEventLoop,
+        i: usize,
+        target: accesskit::NodeId,
+        action: accesskit::Action,
+        data: Option<&accesskit::ActionData>,
+    ) {
+        use accesskit::Action;
         use stavro_graphics::access::AccessAction;
         match access::target(target) {
             access::Target::Window => {
-                if action == accesskit::Action::Focus {
+                if action == Action::Focus {
                     self.panes[i].window.focus_window();
                 }
             }
             access::Target::Strip(n) => {
-                if action == accesskit::Action::Click {
+                if action == Action::Click {
                     let c = self
                         .toolbar
                         .items()
@@ -763,13 +779,54 @@ impl App {
                     }
                 }
             }
+            access::Target::Menu(m) => {
+                let open = &mut self.panes[i].access_menu;
+                *open = match action {
+                    Action::Click if *open == Some(m) => None,
+                    Action::Click | Action::Expand => Some(m),
+                    Action::Collapse if *open == Some(m) => None,
+                    _ => return,
+                };
+            }
+            access::Target::Row(m, r) => {
+                let row = access::menu_row(m, r)
+                    .filter(|_| action == Action::Click)
+                    .filter(|item| item.state(self.panes[i].area()).0);
+                if let Some(item) = row {
+                    // A chosen row closes its menu. It may also close the
+                    // window, so nothing after this touches pane `i`.
+                    self.panes[i].access_menu = None;
+                    self.push_access(i);
+                    self.run_item(el, i, item);
+                    return;
+                }
+            }
+            access::Target::Area(id)
+                if matches!(
+                    action,
+                    Action::SetTextSelection | Action::SetValue | Action::ReplaceSelectedText
+                ) =>
+            {
+                let area = self.panes[i].area();
+                let tree = area.access_tree();
+                let Some(edit) = access::text_edit(&tree, id, action, data) else {
+                    return;
+                };
+                let focused = tree.focus == Some(id);
+                let now = self.now();
+                let area = self.panes[i].area_mut();
+                if !focused {
+                    area.access_action(id, AccessAction::Focus, now);
+                }
+                area.input(Event::Text(edit.borrow()), now);
+            }
             access::Target::Area(id) => {
                 let a = match action {
-                    accesskit::Action::Click => AccessAction::Click,
-                    accesskit::Action::Focus => AccessAction::Focus,
-                    accesskit::Action::Increment => AccessAction::Increment,
-                    accesskit::Action::Decrement => AccessAction::Decrement,
-                    accesskit::Action::ScrollIntoView => AccessAction::ScrollIntoView,
+                    Action::Click => AccessAction::Click,
+                    Action::Focus => AccessAction::Focus,
+                    Action::Increment => AccessAction::Increment,
+                    Action::Decrement => AccessAction::Decrement,
+                    Action::ScrollIntoView => AccessAction::ScrollIntoView,
                     _ => return,
                 };
                 let now = self.now();
@@ -831,6 +888,7 @@ impl App {
     }
 
     fn handle_user(&mut self, el: &ActiveEventLoop, event: UserEvent) {
+        // Builds with neither event leave `el` unused.
         let _ = el;
         match event {
             #[cfg(windows)]
@@ -841,7 +899,7 @@ impl App {
                 match e.window_event {
                     accesskit_winit::WindowEvent::InitialTreeRequested => self.push_access(i),
                     accesskit_winit::WindowEvent::ActionRequested(r) => {
-                        self.access_action(i, r.target_node, r.action)
+                        self.access_action(el, i, r.target_node, r.action, r.data.as_ref())
                     }
                     accesskit_winit::WindowEvent::AccessibilityDeactivated => {}
                 }
