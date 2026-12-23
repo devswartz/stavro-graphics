@@ -1534,6 +1534,8 @@ impl Host {
                 // its clock: a wall-clock frame here would jump any running
                 // animation to the end and change what the fixture compares.
             }
+            #[cfg(any(windows, target_os = "linux"))]
+            self.check_kept_frame(name)?;
             let got = replay::ink_summary(self.session.chart());
             let want: serde_json::Value =
                 serde_json::from_str(expected).map_err(|e| format!("{name}.ink.json: {e}"))?;
@@ -1814,6 +1816,19 @@ impl Host {
         let pixels = gl.surface().pixels().ok_or("GPU readback failed")?;
         gl.present()?;
         Ok(pixels)
+    }
+
+    /// Test only: the frame the CPU window built up from partial repaints
+    /// holds the same pixels as a whole new one.
+    #[cfg(any(windows, target_os = "linux"))]
+    fn check_kept_frame(&mut self, name: &str) -> Result<(), String> {
+        let whole = self.cpu_capture()?;
+        match self.gfx.as_ref().map(|g| &g.target) {
+            Some(Target::Cpu(cpu)) if cpu.frame.data() != whole.data => Err(format!(
+                "replay {name}: the partly repainted frame differs from a whole one"
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// Test only: draw the current state with the CPU raster (no cache
