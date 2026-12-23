@@ -42,8 +42,9 @@ Logged, not fixed in M0.
   and selection are native text ranges on macOS (`AXTextArea` value and
   selected range), in GTK (`GtkAccessibleText`) and on Windows (AccessKit text
   runs, UI Automation's Text pattern). The Windows ranges are tested through
-  AccessKit's own reader on Linux; no CI check or screen reader has read them
-  on Windows yet. On the web the textbox's `aria-description` names the caret
+  AccessKit's own reader on Linux, and `scripts/windows-uia.ps1` reads the
+  text, caret and selection of one left-to-right block in CI; no screen
+  reader has read them yet. On the web the textbox's `aria-description` names the caret
   and selection in words, not as a DOM selection. On iPad the element has the
   value, but VoiceOver cannot move by character in it.
 - **Selection by long press and handles (M8).** Touch places the caret by
@@ -196,9 +197,9 @@ Logged, not fixed in M0.
   - UIA focus does not follow the keyboard inside the native menu, and the
     tree's menu nodes have no bounds. Both would need more Win32 calls, so
     new unsafe code.
-  - CI (`scripts/windows-uia.ps1`) judges the two MSAA views and only
-    records whether UIA has a `MenuBar`. A judged UIA check is still to be
-    added there.
+  - CI (`scripts/windows-uia.ps1`) judges the two MSAA views and the menu
+    bar and its top-level names in UIA. It does not expand a menu through
+    UIA, and it only records the native drop-down.
 
   Narrator and NVDA are pending ([SCREEN-READERS.md](SCREEN-READERS.md)).
 - **Windows has no toolbar while native menus are on (M11).** With the

@@ -282,6 +282,25 @@ function Probe-Popup {
   return $out
 }
 
+# A dedicated arrow key, as a keyboard sends it (extended, with its scan
+# code). SendKeys sends the numeric pad's, which types a digit with NumLock on.
+function Tap-RightArrow {
+  [StavroUser32]::keybd_event(0x27, 0x4D, 1, [UIntPtr]::Zero)
+  [StavroUser32]::keybd_event(0x27, 0x4D, 3, [UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 150
+}
+
+# The one selection of a UIA Text pattern: the UTF-16 offset it starts at
+# and its text (empty for a caret). $null if there is not exactly one.
+function Get-Selection($pattern) {
+  $sel = @($pattern.GetSelection())
+  if ($sel.Count -ne 1) { return $null }
+  $before = $pattern.DocumentRange.Clone()
+  $before.MoveEndpointByRange([System.Windows.Automation.Text.TextPatternRangeEndpoint]::End,
+    $sel[0], [System.Windows.Automation.Text.TextPatternRangeEndpoint]::Start)
+  return [ordered]@{ at = $before.GetText(-1).Length; text = $sel[0].GetText(-1) }
+}
+
 # Children of the window in the UIA raw view (where a menu bar would sit).
 function Raw-Children($el) {
   $w = [System.Windows.Automation.TreeWalker]::RawViewWalker
@@ -294,9 +313,10 @@ function Raw-Children($el) {
 }
 
 # Open `menu` on the window's menu bar from the keyboard (F10, arrows,
-# Down) and choose `item`. The native menu bar was not found in the UIA tree
-# in CI (AccessKit provides the window's tree), so the HMENU tells which menu
-# and row are highlighted; the keys and the menu itself are real.
+# Down) and choose `item`. The native menu bar is not in the UIA tree
+# (AccessKit provides the window's tree, with menu nodes of its own that do
+# not follow the keyboard), so the HMENU tells which menu and row are
+# highlighted; the keys and the menu itself are real.
 function Invoke-MenuItem($hwnd, [string]$menu, [string]$item, [switch]$Probe) {
   $target = [StavroUser32]::BarIndex($hwnd, $menu)
   if ($target -lt 0) { throw "no menu '$menu' in the HMENU" }
@@ -392,15 +412,22 @@ try {
   # What a screen reader gets from the native menus. The drop-down is a
   # system popup window (#32768) that UIA exposes through its MSAA proxy.
   # Judged: what holds (the MSAA menu bar, the path NVDA and Narrator's
-  # MSAA bridge read). Recorded, not judged: the known gaps, the UIA menu
-  # bar (AccessKit's provider owns the window's UIA element and UIA adds
-  # no non-client menu bar) and the drop-down as UIA sees it.
+  # MSAA bridge read, and the menu bar of the window's UIA tree). Recorded,
+  # not judged: the known gap, the native drop-down as UIA sees it.
   $pp = $script:popupProbe
   $msaaBar = $(if ($msaa -eq $true) { try { @([StavroMsaa]::MenuBar($hwnd)) } catch { @("error: $($_.Exception.Message)") } } else { @($msaa) })
   $want = @('File', 'Edit', 'View', 'Navigate', 'Pen')
   $missing = @($want | Where-Object { $msaaBar -notcontains $_ })
   Add-Check 'screen reader: MSAA exposes the menu bar (OBJID_MENU) with every menu by name' (
     $msaaBar.Count -gt 0 -and $msaaBar[0] -eq 'role 2' -and $missing.Count -eq 0) @{ msaa_objid_menu = $msaaBar; missing = $missing }
+  # The UIA menu bar is the window's own tree (AccessKit): UIA adds no
+  # non-client bar to a window whose tree the application provides.
+  $bars = @(Find-All $win ($CT::MenuBar))
+  $tops = @(if ($bars.Count) {
+    $bars[0].FindAll($TS::Children, ($PC::new($A::ControlTypeProperty, $CT::MenuItem))) |
+      ForEach-Object { $_.Current.Name } })
+  Add-Check 'screen reader: UIA has one MenuBar with every top-level menu by name' (
+    $bars.Count -eq 1 -and ($tops -join '|') -ceq ($want -join '|')) @{ menubars = $bars.Count; items = $tops }
   $ppMsaa = @(if ($null -ne $pp -and $pp.msaa -is [array]) { $pp.msaa } else { })
   $missingRows = @('Zoom In', 'Zoom Out', 'Actual Size' | Where-Object { $n = $_; -not @($ppMsaa | Where-Object { $_ -is [string] -and $_.Split("`t")[0] -eq $n }) })
   Add-Check 'screen reader: MSAA exposes the F10 drop-down (MENUPOPUP) with its rows by name' (
@@ -437,7 +464,43 @@ try {
   Add-Check 'right-click context menu > Zoom Out zooms the area out' ($null -eq $err -and $null -ne $wd) @{
     error = $err; width_before = $wc; width_after = $(Width (Get-Word $win $wordName)) }
 
-  # 7. Ctrl+N opens a second window with its own tree; Ctrl+W closes it.
+  # 7. A text block of the rich-text card: the UIA Text pattern gives its
+  # text, and the caret and selection that real keys make.
+  try {
+    $c = [System.Windows.Automation.AndCondition]::new(
+      ($PC::new($A::ControlTypeProperty, $CT::Edit)),
+      ($PC::new($A::NameProperty, 'Text block 1')))
+    $block = Wait-For { $win.FindFirst($TS::Descendants, $c) } 5000
+    if (-not $block) { throw "no Edit element named 'Text block 1'" }
+    $tp = $block.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
+    $value = $block.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+    $text = $tp.DocumentRange.GetText(-1)
+    Add-Check 'screen reader: a text block has the UIA Text pattern with its text' (
+      $text -ceq $value -and $text.StartsWith('Find the official ', [StringComparison]::Ordinal)) @{
+      text = $text; value = $value }
+
+    $front = Focus-Window $win
+    $block.SetFocus()
+    $start = Wait-For { $s = Get-Selection $tp; if ($s -and $s.at -eq 0 -and $s.text -ceq '') { $s } } 5000
+    $moved = $null; $all = $null
+    if ($front -and $start) {
+      Tap-RightArrow
+      Tap-RightArrow
+      $moved = Wait-For { $s = Get-Selection $tp; if ($s -and $s.at -eq 2 -and $s.text -ceq '') { $s } } 3000
+      Send '^a'
+      $all = Wait-For { $s = Get-Selection $tp; if ($s -and $s.at -eq 0 -and $s.text -ceq $value) { $s } } 3000
+    }
+    $last = $null; try { $last = Get-Selection $tp } catch { $last = "error: $($_.Exception.Message)" }
+    Add-Check 'screen reader: the UIA Text pattern reads the caret and the selection' (
+      $front -and $null -ne $start -and $null -ne $moved -and $null -ne $all) @{
+      foreground = $front; focused_caret = $start; after_two_right = $moved; after_ctrl_a = $all; last = $last }
+    if ($front -and $start) { Send '{ESC}' }   # leave the text: later keys are commands
+  } catch {
+    Add-Check 'screen reader: a text block is readable through the UIA Text pattern' $false @{
+      error = $_.Exception.Message }
+  }
+
+  # 8. Ctrl+N opens a second window with its own tree; Ctrl+W closes it.
   Focus-Window $win | Out-Null
   Send '^n'
   $two = Wait-For { $w = @(Get-Windows $proc); if ($w.Count -eq 2) { ,$w } } 10000
@@ -456,7 +519,7 @@ try {
   Add-Check 'Ctrl+W closes the focused window only' ($null -ne $two -and $one -eq 1 -and -not $proc.HasExited) @{
     windows = @(Get-Windows $proc).Count; running = -not $proc.HasExited }
 
-  # 8. Closing the last window ends the process cleanly.
+  # 9. Closing the last window ends the process cleanly.
   $win = (Get-Windows $proc)[0]
   $win.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
   $exited = $proc.WaitForExit(10000)
