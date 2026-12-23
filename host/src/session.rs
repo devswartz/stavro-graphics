@@ -4,7 +4,7 @@
 //! times). A native host owns the window and the OS; this owns nothing but
 //! the view and the numbers, so tests drive it with no display.
 
-use stavro_graphics::{dispatch, Event, Reply, View};
+use stavro_graphics::{dispatch, Damage, Event, Reply, View};
 use std::time::Duration;
 
 /// Counters a host keeps from its first frame.
@@ -37,6 +37,8 @@ pub struct Session<V> {
     view: V,
     wants_frame: bool,
     redraw: bool,
+    /// What changed since the last [Session::take_damage].
+    damage: Option<Damage>,
     pub stats: Stats,
 }
 
@@ -47,6 +49,7 @@ impl<V: View> Session<V> {
             view,
             wants_frame: false,
             redraw: true,
+            damage: Some(Damage::All),
             stats: Stats::default(),
         }
     }
@@ -91,19 +94,37 @@ impl<V: View> Session<V> {
         self.stats.frames_requested += 1;
         let reply = dispatch(&mut self.view, Event::Frame, now);
         self.wants_frame = reply.next_frame;
-        self.redraw |= reply.redraw;
+        self.note(reply);
         reply
     }
 
     /// Ask for a repaint for a reason the view does not know about (expose,
     /// resize, new display density).
     pub fn invalidate(&mut self) {
-        self.redraw = true;
+        self.note(Reply::repaint(Damage::All));
     }
 
-    /// True once if a repaint is due; clears the flag.
+    fn note(&mut self, reply: Reply) {
+        if reply.redraw {
+            self.redraw = true;
+            self.damage = Some(match self.damage {
+                Some(d) => d.union(reply.damage),
+                None => reply.damage,
+            });
+        }
+    }
+
+    /// True once if a repaint is due; clears the flag. The damage stays until
+    /// the paint takes it.
     pub fn take_redraw(&mut self) -> bool {
         std::mem::take(&mut self.redraw)
+    }
+
+    /// What to repaint, taken by the paint itself: everything that changed
+    /// since the last call. When nothing did, the paint has a reason the
+    /// view does not know (an expose), so the answer is [Damage::All].
+    pub fn take_damage(&mut self) -> Damage {
+        self.damage.take().unwrap_or_default()
     }
 
     /// Record one finished draw pass.
@@ -114,7 +135,7 @@ impl<V: View> Session<V> {
 
     /// Schedule what `reply` asks for (a repaint, another frame).
     pub fn absorb(&mut self, reply: Reply) {
-        self.redraw |= reply.redraw;
+        self.note(reply);
         self.wants_frame |= reply.next_frame;
     }
 }

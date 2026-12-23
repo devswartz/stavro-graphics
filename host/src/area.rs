@@ -33,8 +33,8 @@
 use crate::pointers::PointerRouter;
 use crate::session::{Session, Stats};
 use stavro_graphics::access::{AccessAction, AccessId, AccessTree};
-use stavro_graphics::{Event, Offscreen, OffscreenError, Painter, Rect, Reply, Rgba, View};
-use stavro_graphics_skia::{FontBook, OffscreenPool, OffscreenStats, RasterSurface};
+use stavro_graphics::{Damage, Event, Offscreen, OffscreenError, Painter, Rect, Reply, Rgba, View};
+use stavro_graphics_skia::{FontBook, OffscreenPool, OffscreenStats, PixelRect, RetainedFrame};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -110,6 +110,13 @@ pub struct Frame<'a> {
     /// opaque (the frame is drawn over an opaque backdrop), so the bytes
     /// are both premultiplied and unpremultiplied.
     pub data: &'a [u8],
+    /// The pixels this render repainted, in up to two areas (perhaps empty);
+    /// all others are the last frame's.
+    pub painted: [PixelRect; 2],
+    /// Counts the area's renders. A host that presents only `painted` must
+    /// present the whole frame when this is not one more than the last frame
+    /// it presented.
+    pub serial: u64,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -160,8 +167,7 @@ pub struct DrawingArea<V: View> {
     scale: f64,
     backdrop: Rgba,
     focused: bool,
-    surface: Option<RasterSurface>,
-    buffer: Vec<u8>,
+    frame: RetainedFrame,
     pool: OffscreenPool,
     held: Held,
 }
@@ -199,8 +205,7 @@ impl<V: View> DrawingArea<V> {
             scale: sane_scale(device_scale),
             backdrop: BACKDROP,
             focused: false,
-            surface: None,
-            buffer: Vec::new(),
+            frame: RetainedFrame::default(),
             pool: OffscreenPool::new(),
             held: Held::default(),
         }
@@ -408,39 +413,44 @@ impl<V: View> DrawingArea<V> {
     }
 
     /// Draw a frame on the CPU into the area's kept raster surface and
-    /// buffer, at [DrawingArea::pixel_size].
+    /// buffer, at [DrawingArea::pixel_size]. Only the damage of the replies
+    /// since the last render is repainted ([Frame::painted]), to the same
+    /// pixels a full repaint gives. The whole frame is repainted the first
+    /// time, at a new size or scale, when a cache was refreshed, after an
+    /// error, and when nothing changed (the host has its own reason to ask).
     pub fn render_rgba(&mut self) -> Result<Frame<'_>, String> {
         let began = Instant::now();
         let (w, h) = self.pixel_size();
-        if self
-            .surface
-            .as_ref()
-            .is_none_or(|s| (s.width(), s.height()) != (w, h))
-        {
-            self.surface = None;
-            self.surface = Some(
-                RasterSurface::new(w, h, self.scale).ok_or("could not create a raster surface")?,
-            );
+        let session = self.session.as_mut().expect("live");
+        let cached = self.pool.stats().renders;
+        let refreshed = (self.hooks.refresh_caches)(
+            session.view_mut(),
+            &mut self.pool.raster(&self.book),
+            self.scale,
+        );
+        let mut damage = session.take_damage();
+        if refreshed.is_err() || self.pool.stats().renders != cached {
+            damage = Damage::All;
         }
-        let view = self.session.as_mut().expect("live").view_mut();
-        (self.hooks.refresh_caches)(view, &mut self.pool.raster(&self.book), self.scale)
-            .map_err(|e| format!("offscreen: {e}"))?;
-        let surface = self.surface.as_mut().expect("created above");
-        surface.clear(self.backdrop);
-        view.render(&mut surface.painter(&self.book));
-        let errors = surface.take_errors();
-        if !errors.is_empty() {
-            return Err(format!("paint errors: {errors:?}"));
+        if let Err(e) = refreshed {
+            session.invalidate();
+            return Err(format!("offscreen: {e}"));
         }
-        // Read premultiplied: the frame is opaque, so the bytes are the
-        // unpremultiplied ones without dividing every pixel by its alpha.
-        surface.read_premul_rgba_into(&mut self.buffer);
-        self.session_mut().drew(began.elapsed());
+        let view = session.view();
+        let painted = self
+            .frame
+            .paint((w, h), self.scale, self.backdrop, &self.book, damage, |p| {
+                view.render(p)
+            })
+            .map_err(|e| e.to_string())?;
+        session.drew(began.elapsed());
         self.sync_live();
         Ok(Frame {
             width: w,
             height: h,
-            data: &self.buffer,
+            data: self.frame.data(),
+            painted,
+            serial: self.frame.serial(),
         })
     }
 
@@ -489,7 +499,7 @@ impl<V: View> DrawingArea<V> {
         let Some(s) = &self.session else { return };
         let CacheUsage { entries, bytes } = (self.hooks.cache_usage)(s.view());
         let now = Held {
-            raster: self.surface.is_some(),
+            raster: self.frame.is_allocated(),
             offscreen: self.pool.stats().live_surfaces,
             entries,
             bytes,
@@ -507,8 +517,7 @@ impl<V: View> DrawingArea<V> {
             return;
         }
         self.session = None;
-        self.surface = None;
-        self.buffer = Vec::new();
+        self.frame = RetainedFrame::default();
         let was = self.held;
         adjust(&RASTER, usize::from(was.raster), 0);
         adjust(&OFFSCREEN, was.offscreen, self.pool.stats().live_surfaces);

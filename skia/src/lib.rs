@@ -22,6 +22,9 @@
 //!   View into a raster surface (or, with `gl`, a GPU render target) and
 //!   returns its content as an image the painter can draw again.
 //!
+//! - [RetainedFrame] keeps the last CPU frame and repaints only its
+//!   [Damage](stavro_graphics::Damage), to the same pixels as a full paint.
+//!
 //! No first-party unsafe code, except two glutin calls in the `desktop-gl`
 //! module (GL context and window surface creation; docs/DESKTOP-GPU.md).
 //! Without that feature the crate is `forbid(unsafe_code)`; with it, it is
@@ -44,6 +47,7 @@ mod offscreen;
 mod painter;
 mod pdf;
 mod raster;
+mod retained;
 mod shaper;
 
 #[cfg(all(feature = "desktop-gl", any(windows, target_os = "linux")))]
@@ -58,4 +62,5 @@ pub use offscreen::{
 pub use painter::{PaintError, SkiaPainter};
 pub use pdf::{PdfDocument, PdfPage};
 pub use raster::{decode_image, png_dpi, Pixels, RasterSurface};
+pub use retained::{PixelRect, RetainedError, RetainedFrame};
 pub use skia_safe;

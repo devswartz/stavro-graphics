@@ -1,8 +1,8 @@
 //! CPU raster Surface. Needs no GPU or window.
 
-use crate::{FontBook, PaintError, SkiaPainter};
+use crate::{FontBook, PaintError, PixelRect, SkiaPainter};
 use skia_safe::{
-    surfaces, AlphaType, Color, ColorType, Data, EncodedImageFormat, Image, ImageInfo,
+    surfaces, AlphaType, ClipOp, Color, ColorType, Data, EncodedImageFormat, Image, ImageInfo,
 };
 use stavro_graphics::print::{dots_per_metre, PageSize, POINTS_PER_INCH};
 use stavro_graphics::Rgba;
@@ -52,6 +52,16 @@ impl RasterSurface {
         self.surface.canvas().clear(Color::from_argb(a, r, g, b));
     }
 
+    /// Fill the pixels of `r` only.
+    pub(crate) fn clear_rect(&mut self, r: PixelRect, [cr, g, b, a]: Rgba) {
+        let canvas = self.surface.canvas();
+        canvas.save();
+        let r = skia_safe::Rect::from_xywh(r.x as f32, r.y as f32, r.w as f32, r.h as f32);
+        canvas.clip_rect(r, ClipOp::Intersect, false);
+        canvas.clear(Color::from_argb(a, cr, g, b));
+        canvas.restore();
+    }
+
     /// Borrow a painter for one draw pass, in logical units.
     pub fn painter<'a>(&'a mut self, fonts: &'a FontBook) -> SkiaPainter<'a> {
         let scale = self.device_scale;
@@ -95,12 +105,21 @@ impl RasterSurface {
     /// alpha stays 255 and the bytes are the same as the unpremultiplied
     /// ones.
     pub fn read_premul_rgba_into(&mut self, data: &mut Vec<u8>) {
-        let (w, h) = (self.surface.width(), self.surface.height());
-        let info = ImageInfo::new((w, h), ColorType::RGBA8888, AlphaType::Premul, None);
-        data.resize((w * h * 4) as usize, 0);
+        self.read_premul_rgba_rect(PixelRect::full(self.width(), self.height()), data);
+    }
+
+    /// [RasterSurface::read_premul_rgba_into] for the pixels of `r` (inside
+    /// the surface) only; the rest of the frame in `data` stays.
+    pub(crate) fn read_premul_rgba_rect(&mut self, r: PixelRect, data: &mut Vec<u8>) {
+        let (w, h) = (self.width() as usize, self.height() as usize);
+        data.resize(w * h * 4, 0);
+        let size = (r.w as i32, r.h as i32);
+        let info = ImageInfo::new(size, ColorType::RGBA8888, AlphaType::Premul, None);
+        let from = (r.y as usize * w + r.x as usize) * 4;
+        let at = (r.x as i32, r.y as i32);
         let ok = self
             .surface
-            .read_pixels(&info, data, (w * 4) as usize, (0, 0));
+            .read_pixels(&info, &mut data[from..], w * 4, at);
         assert!(ok, "reading back a CPU raster surface cannot fail");
     }
 
