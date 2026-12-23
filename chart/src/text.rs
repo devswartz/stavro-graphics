@@ -38,7 +38,7 @@ use stavro_graphics::text_input::floor_boundary;
 use stavro_graphics::{
     Affinity, Caret, Direction, Event, FontId, Modifiers, Motion, Paragraph, Path, PlacedRun,
     Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect, Reply, Rgba, Stroke,
-    TextEdit, TextError, TextMeasure, TextSpan, TextStyle, TextTarget,
+    TextEdit, TextError, TextMeasure, TextSpan, TextStyle, TextTarget, WordBreak,
 };
 use stavro_graphics_skia::fonts::bundled;
 use std::ops::Range;
@@ -422,7 +422,13 @@ impl TextCard {
 
     fn lay_block(&mut self, i: usize, measure: &dyn TextMeasure) -> Result<(), TextError> {
         let b = &mut self.blocks[i];
-        let mut para = measure.paragraph(&b.doc.text, &b.doc.text_spans(), b.base, PARA_WIDTH)?;
+        let mut para = measure.paragraph_with(
+            &b.doc.text,
+            &b.doc.text_spans(),
+            b.base,
+            PARA_WIDTH,
+            WordBreak::KeepAll,
+        )?;
         self.layouts += 1;
         if b.lanes {
             // A chord lane above every line: lines move down; a point in a

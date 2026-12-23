@@ -15,7 +15,7 @@ use crate::text::{TextCard, TEXT_CARD};
 use chordsketch_chordpro::ast::{CommentStyle, DirectiveKind, Line};
 use stavro_graphics::{
     Affine, FontId, LaidOutLine, Painter, PlacedRun, Point, PointerId, PointerSample, Rect, Reply,
-    Rgba, TextError, TextMeasure, TextStyle, View,
+    Rgba, TextError, TextMeasure, TextStyle, View, WordBreak,
 };
 use std::time::Duration;
 
@@ -651,7 +651,7 @@ impl FixtureChart {
             }
             at += seg.text.len();
         }
-        let layout = measure.layout(&text, *lyric, content)?;
+        let layout = measure.layout_with(&text, *lyric, content, WordBreak::KeepAll)?;
         if layout.lines.is_empty() {
             return Err(TextError::InvalidStyle.into());
         }

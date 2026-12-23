@@ -20,6 +20,19 @@ pub struct TextStyle<'a> {
     pub size: f64,
 }
 
+/// Where a line may break inside a word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WordBreak {
+    /// Unicode line breaking (UAX #14): between any two Hangul syllables or
+    /// ideographs, otherwise between words.
+    #[default]
+    Normal,
+    /// Keep words whole, like CSS `word-break: keep-all`: text moves to the
+    /// next line at the space before the word. This is how Korean is usually
+    /// set. A word wider than the line still breaks inside.
+    KeepAll,
+}
+
 /// Shape and break text. Implemented by a backend.
 pub trait TextMeasure {
     /// Shape `text` and break it into lines no wider than `max_width`
@@ -46,6 +59,31 @@ pub trait TextMeasure {
         base: Direction,
         max_width: f64,
     ) -> Result<Paragraph, TextError>;
+
+    /// [TextMeasure::layout] with a word-breaking policy. The default ignores
+    /// the policy, which is right for a backend that never breaks a word.
+    fn layout_with(
+        &self,
+        text: &str,
+        style: TextStyle<'_>,
+        max_width: f64,
+        _words: WordBreak,
+    ) -> Result<TextLayout, TextError> {
+        self.layout(text, style, max_width)
+    }
+
+    /// [TextMeasure::paragraph] with a word-breaking policy; see
+    /// [TextMeasure::layout_with].
+    fn paragraph_with(
+        &self,
+        text: &str,
+        spans: &[TextSpan<'_>],
+        base: Direction,
+        max_width: f64,
+        _words: WordBreak,
+    ) -> Result<Paragraph, TextError> {
+        self.paragraph(text, spans, base, max_width)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -4,11 +4,12 @@
 
 use crate::FontBook;
 use skia_safe::textlayout::{
-    ParagraphBuilder, ParagraphStyle, TextDirection, TextStyle as SkTextStyle,
+    Paragraph as SkParagraph, ParagraphBuilder, ParagraphStyle, TextDirection,
+    TextStyle as SkTextStyle,
 };
 use stavro_graphics::{
     validate_spans, Cluster, Direction, GlyphText, LaidOutLine, Paragraph, ParagraphLine,
-    ShapedGlyph, ShapedRun, TextError, TextLayout, TextMeasure, TextSpan, TextStyle,
+    ShapedGlyph, ShapedRun, TextError, TextLayout, TextMeasure, TextSpan, TextStyle, WordBreak,
 };
 
 impl FontBook {
@@ -59,6 +60,73 @@ fn shaped_glyphs(
         });
     }
     Some(glyphs)
+}
+
+/// A space that [keep_words] turned into a line break: its byte offset and
+/// its own width.
+type Broken = (usize, f64);
+
+/// Lay `text` out at `width` so no line ends inside a word that would fit on
+/// the next one. SkParagraph has no such policy (ICU breaks between any two
+/// Hangul syllables), so where a line ends inside a word, the space before
+/// that word becomes a line break and the text is laid out again. Offsets do
+/// not move: both are one byte. Returns the paragraph, the text it was built
+/// from and the spaces replaced.
+fn keep_words(
+    text: &str,
+    width: f32,
+    words: WordBreak,
+    build: impl Fn(&str) -> Result<SkParagraph, TextError>,
+) -> Result<(SkParagraph, String, Vec<Broken>), TextError> {
+    let mut shown = text.to_owned();
+    let mut broken = Vec::new();
+    let mut from = 0;
+    loop {
+        let mut p = build(&shown)?;
+        p.layout(width);
+        let next = if words == WordBreak::KeepAll {
+            word_splits(&shown, &p, from)
+        } else {
+            None
+        };
+        let Some(space) = next else {
+            return Ok((p, shown, broken));
+        };
+        let w = p
+            .get_glyph_cluster_at(space)
+            .map_or(0., |c| f64::from(c.bounds.right - c.bounds.left));
+        broken.push((space, w));
+        shown.replace_range(space..space + 1, "\n");
+        from = space + 1;
+    }
+}
+
+/// The space to break at instead of the first line end, at or after `from`,
+/// that falls between two letters. A word that starts its line has none: it
+/// is wider than the line and stays broken.
+fn word_splits(text: &str, p: &SkParagraph, from: usize) -> Option<usize> {
+    let mut start = from;
+    let mut line = p.get_line_number_at(from)?;
+    // The first byte of each following line.
+    let ends = (from..text.len()).filter(|i| text.is_char_boundary(*i));
+    for at in ends {
+        let Some(n) = p.get_line_number_at(at) else {
+            continue;
+        };
+        if n <= line {
+            continue;
+        }
+        let letter = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+        if letter(text[..at].chars().next_back()) && letter(text[at..].chars().next()) {
+            if let Some(s) = text[start..at].rfind([' ', '\n']) {
+                if text.as_bytes()[start + s] == b' ' && !text[start..start + s].trim().is_empty() {
+                    return Some(start + s);
+                }
+            }
+        }
+        (line, start) = (n, at);
+    }
+    None
 }
 
 /// Give every run of a layout the text its glyphs spell.
@@ -187,6 +255,16 @@ impl TextMeasure for FontBook {
         style: TextStyle<'_>,
         max_width: f64,
     ) -> Result<TextLayout, TextError> {
+        self.layout_with(text, style, max_width, WordBreak::Normal)
+    }
+
+    fn layout_with(
+        &self,
+        text: &str,
+        style: TextStyle<'_>,
+        max_width: f64,
+        words: WordBreak,
+    ) -> Result<TextLayout, TextError> {
         if style.fonts.is_empty()
             || !(style.size.is_finite() && style.size > 0.)
             || max_width.is_nan()
@@ -206,11 +284,12 @@ impl TextMeasure for FontBook {
         } else {
             f32::MAX
         };
-        let mut builder = ParagraphBuilder::new(&ps, self.collection.clone());
-        builder.push_style(&ts);
-        builder.add_text(text);
-        let mut paragraph = builder.build();
-        paragraph.layout(width);
+        let (mut paragraph, shown, _) = keep_words(text, width, words, |text| {
+            let mut builder = ParagraphBuilder::new(&ps, self.collection.clone());
+            builder.push_style(&ts);
+            builder.add_text(text);
+            Ok(builder.build())
+        })?;
 
         let metrics = paragraph.get_line_metrics();
         let mut lines: Vec<LaidOutLine> = metrics
@@ -244,7 +323,7 @@ impl TextMeasure for FontBook {
                 // positioned relative to the painting one.
                 out.baseline = f64::from(info.origin().y);
             }
-            let Some(glyphs) = shaped_glyphs(text, info, out.baseline, &mut error) else {
+            let Some(glyphs) = shaped_glyphs(&shown, info, out.baseline, &mut error) else {
                 return;
             };
             let size = f64::from(info.font().size());
@@ -295,6 +374,17 @@ impl TextMeasure for FontBook {
         base: Direction,
         max_width: f64,
     ) -> Result<Paragraph, TextError> {
+        self.paragraph_with(text, spans, base, max_width, WordBreak::Normal)
+    }
+
+    fn paragraph_with(
+        &self,
+        text: &str,
+        spans: &[TextSpan<'_>],
+        base: Direction,
+        max_width: f64,
+        words: WordBreak,
+    ) -> Result<Paragraph, TextError> {
         validate_spans(text, spans, max_width)?;
         let first = match spans.first() {
             Some(s) => self.sk_style(s.style)?,
@@ -308,18 +398,20 @@ impl TextMeasure for FontBook {
             Direction::Ltr => TextDirection::LTR,
             Direction::Rtl => TextDirection::RTL,
         });
-        let mut builder = ParagraphBuilder::new(&ps, self.collection.clone());
-        for span in spans {
-            builder.push_style(&self.sk_style(span.style)?);
-            builder.add_text(&text[span.range.clone()]);
-            builder.pop();
-        }
-        let mut paragraph = builder.build();
-        paragraph.layout(if max_width.is_finite() {
+        let width = if max_width.is_finite() {
             max_width as f32
         } else {
             f32::MAX
-        });
+        };
+        let (mut paragraph, shown, broken) = keep_words(text, width, words, |text| {
+            let mut builder = ParagraphBuilder::new(&ps, self.collection.clone());
+            for span in spans {
+                builder.push_style(&self.sk_style(span.style)?);
+                builder.add_text(&text[span.range.clone()]);
+                builder.pop();
+            }
+            Ok(builder.build())
+        })?;
 
         // Lines tile: each starts where the previous one ends.
         let mut top = 0.;
@@ -356,7 +448,7 @@ impl TextMeasure for FontBook {
             if out.runs.is_empty() {
                 out.baseline = f64::from(info.origin().y);
             }
-            let Some(glyphs) = shaped_glyphs(text, info, out.baseline, &mut error) else {
+            let Some(glyphs) = shaped_glyphs(&shown, info, out.baseline, &mut error) else {
                 return;
             };
             let size = f64::from(info.font().size());
@@ -390,6 +482,24 @@ impl TextMeasure for FontBook {
                 }
                 _ => i += 1,
             }
+        }
+        // A space that became a break hangs past the line's end edge, as a
+        // trailing space does.
+        for (at, w) in broken {
+            clusters.retain(|c: &Cluster| c.range.start != at);
+            let n = paragraph.get_line_number_at(at).unwrap_or(0);
+            let Some(l) = lines.get(n) else { continue };
+            let x0 = match base {
+                Direction::Ltr => l.left + l.width,
+                Direction::Rtl => l.left - w,
+            };
+            clusters.push(Cluster {
+                range: at..at + 1,
+                line: n,
+                x0,
+                x1: x0 + w,
+                rtl: base == Direction::Rtl,
+            });
         }
         snap_to_font_units(&mut lines, &mut clusters, base, |id| {
             self.face(id)

@@ -51,7 +51,7 @@ pub use paragraph::{
 };
 pub use text::{
     GlyphText, LaidOutLine, PlacedRun, ShapedGlyph, ShapedRun, TextError, TextLayout, TextMeasure,
-    TextStyle,
+    TextStyle, WordBreak,
 };
 pub use text_input::{TextEdit, TextTarget};
 
