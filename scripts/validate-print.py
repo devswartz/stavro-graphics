@@ -32,7 +32,7 @@ PAPERS = {"letter": (612.0, 792.0), "a4": (595.2755905511812, 841.8897637795276)
 # 595.25 x 842): a quarter point, 0.09 mm.
 MEDIA_TOL_PT = 0.25
 # The page origin (content top-left) in points per paper, and the rule's
-# place in content points (demo/src/page.rs).
+# place in content points (chart/src/page.rs).
 ORIGIN = {"letter": (45.0, 36.0), "a4": (36.6377952755906, 60.9448818897638)}
 RULE_X, RULE_Y, RULE_MM = 0.0, 70.0, 100.0
 RULE_TOL_PX = 1.0

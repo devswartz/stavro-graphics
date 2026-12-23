@@ -6,8 +6,8 @@ The M0 demo chart runs in a browser. The page draws the same `FixtureChart`, fro
 
 **Chosen: skia-safe 0.159 on `wasm32-unknown-emscripten`, with Skia built from source.** Every crate above the browser glue is unchanged:
 
-- `stavro-graphics`, `stavro-graphics-skia` and `stavro-graphics-demo` compile for wasm as they are.
-- The demo needed no `cfg` at all.
+- `stavro-graphics`, `stavro-graphics-skia`, `stavro-graphics-host` and `stavro-graphics-chart` (the demo's chart, which `web/` links without the demo binary) compile for wasm as they are.
+- The chart and host crates need no wasm-specific `cfg`.
 
 As a result, line breaking, shaping (HarfBuzz through SkParagraph), chord anchoring and notehead and stem geometry are the same code, not a port.
 

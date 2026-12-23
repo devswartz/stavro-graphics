@@ -122,7 +122,7 @@ const latency = (v, kinds) => ({
   steady_ms: stats(v.slice(1)),
   samples_ms: v.map((x, i) => `${kinds[i]} ${Math.round(x * 10) / 10}`),
 });
-// Nearest-rank percentile, the rule demo/src/perf_check.rs `percentile` uses
+// Nearest-rank percentile, the rule chart/src/perf_check.rs `percentile` uses
 // for the M10 frame budgets (null when there is no sample).
 const percentile = (v, p) => {
   const a = [...v].filter(Number.isFinite).sort((x, y) => x - y);
