@@ -564,13 +564,17 @@
       a.gpuBytes = gpuResourceBytes;
       a.frameDone(pageWidth);
     },
-    // CPU: copy the finished frame to the canvas.
-    blit(heap, address, w, h, pageWidth) {
+    // CPU: copy the areas [x, y, w, h] the frame repainted to the canvas.
+    blit(heap, address, w, h, areas, pageWidth) {
       const a = A();
       a.sizeCanvas(w, h);
       if (!a.ctx) a.ctx = a.canvas.getContext("2d");
-      const bytes = new Uint8ClampedArray(heap.buffer, address, w * h * 4).slice();
-      a.ctx.putImageData(new ImageData(bytes, w, h), 0, 0);
+      for (const [x, y, aw, ah] of areas) {
+        // Whole rows out of wasm memory, of which the area is drawn.
+        const rows = new Uint8ClampedArray(heap.buffer, address + y * w * 4, ah * w * 4).slice();
+        a.ctx.putImageData(new ImageData(rows, w, ah), 0, y, x, 0, aw, ah);
+      }
+      a.blitPixels = areas.reduce((n, r) => n + r[2] * r[3], 0);
       a.frameDone(pageWidth);
     },
     // M10: a suite frame on the CPU renderer (not a page frame).
@@ -699,6 +703,8 @@
         predictedLines: a.predictedLines,
         wasmHeapBytes: a.wasmHeapBytes,
         gpuResourceBytes: a.gpuBytes,
+        // Pixels the last CPU frame copied to the canvas.
+        blitPixels: a.blitPixels,
         jsHeapUsedBytes: m ? m.usedJSHeapSize : null,
       };
     },
