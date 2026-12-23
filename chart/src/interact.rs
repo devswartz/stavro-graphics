@@ -77,6 +77,9 @@ pub(crate) struct Interaction {
     pub navigated: bool,
     /// The last contact down caught a fling: its tap is not a click.
     pub caught: bool,
+    /// The page changed on screen (it moved, a ring went) in a way no reply
+    /// has reported yet, so the next repaint must cover everything.
+    pub stale: bool,
 }
 
 fn handled(redraw: bool, next_frame: bool) -> Reply {
@@ -84,7 +87,7 @@ fn handled(redraw: bool, next_frame: bool) -> Reply {
         handled: true,
         redraw,
         next_frame,
-        capture: false,
+        ..Reply::default()
     }
 }
 
@@ -104,6 +107,7 @@ impl Interaction {
             counts: NavCounts::default(),
             navigated: false,
             caught: false,
+            stale: false,
         }
     }
 
@@ -116,12 +120,15 @@ impl Interaction {
     pub fn place(&mut self, t: Transform) {
         self.viewport = Viewport::new(t);
         self.fling = None;
+        self.stale = true;
     }
 
     /// Bring the viewport to `now` before an input is hit-tested, so every
     /// hit uses the transform displayed at the input's own time.
     pub fn sync(&mut self, now: Duration) {
+        let before = self.transform();
         let done = self.viewport.advance(now);
+        self.stale |= self.transform() != before;
         self.count(&done);
     }
 
@@ -185,6 +192,8 @@ impl Interaction {
         match id {
             Some(_) => {
                 self.counts.started += 1;
+                // This reply repaints everything.
+                self.stale = false;
                 handled(true, !self.viewport.is_settled())
             }
             None => handled(false, !self.viewport.is_settled()),
@@ -331,13 +340,17 @@ impl Interaction {
     pub fn frame(&mut self, now: Duration) -> Reply {
         let moving = !self.viewport.is_settled();
         self.sync(now);
+        if moving {
+            // This reply repaints everything.
+            self.stale = false;
+        }
         let redraw = self.fade.is_some() || moving;
         self.sample(now);
         Reply {
             handled: false,
             redraw,
             next_frame: self.animating(),
-            capture: false,
+            ..Reply::default()
         }
     }
 

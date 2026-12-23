@@ -1,12 +1,12 @@
 //! The drawing area around a view that is not the demo's chart.
 
 use stavro_graphics::{
-    recording, Event, Painter, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect,
-    Reply, TextEdit, TextTarget, View,
+    recording, Damage, Event, Painter, Point, PointerId, PointerKind, PointerPhase, PointerSample,
+    Rect, Reply, TextEdit, TextTarget, View,
 };
 use stavro_graphics_host::area::{exclusive, live, CacheUsage};
-use stavro_graphics_host::{DrawingArea, Hooks};
-use stavro_graphics_skia::fonts::bundled;
+use stavro_graphics_host::{DrawingArea, Hooks, Session};
+use stavro_graphics_skia::{fonts::bundled, PixelRect};
 use std::time::Duration;
 
 #[derive(Default)]
@@ -194,4 +194,98 @@ fn an_input_method_reaches_the_view_and_focus_loss_ends_it() {
     assert_eq!(a.view().edits.len(), 1);
     assert!(a.focus(false, Duration::ZERO).redraw);
     assert_eq!(a.view().edits[1], "Finish");
+}
+
+/// Fills one square, at `at`; every click moves it on.
+#[derive(Default)]
+struct Square {
+    at: f64,
+    stale_cache: bool,
+}
+
+impl Square {
+    fn drawn(&self) -> Rect {
+        Rect(self.at, self.at, 5., 5.)
+    }
+}
+
+impl View for Square {
+    fn render(&self, painter: &mut dyn Painter) {
+        painter.fill(self.drawn(), [200, 0, 0, 255]);
+    }
+    fn on_click(&mut self, _: Point, _: Duration) -> Reply {
+        let before = Damage::rect(self.drawn(), 0.);
+        self.at += 1.;
+        Reply::repaint(before.union(Damage::rect(self.drawn(), 0.)))
+    }
+}
+
+#[test]
+fn a_render_repaints_the_damage_and_falls_back_to_everything() {
+    let _g = exclusive();
+    let hooks = Hooks {
+        refresh_caches: |v: &mut Square, offscreen, _| {
+            if std::mem::take(&mut v.stale_cache) {
+                offscreen.render(&Square::default(), 4., 4., 1., None)?;
+            }
+            Ok(())
+        },
+        ..Hooks::default()
+    };
+    let book = bundled::book().unwrap();
+    let mut a = DrawingArea::with_hooks(Square::default(), (50., 30.), 2., book, hooks);
+    let click = |a: &mut DrawingArea<Square>| {
+        a.input(Event::Click(Point(1., 1.)), Duration::ZERO);
+    };
+    let painted = |a: &mut DrawingArea<Square>| {
+        let f = a.render_rgba().unwrap();
+        (f.painted.map(PixelRect::area).iter().sum::<u64>(), f.serial)
+    };
+    let all = 100 * 60;
+    click(&mut a);
+    assert_eq!(painted(&mut a), (all, 1), "the first frame");
+    click(&mut a);
+    // From 1 to 7 at scale 2, and one pixel around it.
+    assert_eq!(painted(&mut a), (14 * 14, 2));
+    click(&mut a);
+    click(&mut a);
+    assert_eq!(painted(&mut a), (16 * 16, 3), "two edits, one frame");
+    assert_eq!(painted(&mut a), (all, 4), "the host's own reason");
+    click(&mut a);
+    a.view_mut().stale_cache = true;
+    assert_eq!(painted(&mut a), (all, 5), "a cached image changed");
+    click(&mut a);
+    a.set_scale(1.);
+    assert_eq!(painted(&mut a), (50 * 30, 6), "a new scale");
+    click(&mut a);
+    a.resize(40., 30.);
+    assert_eq!(painted(&mut a), (40 * 30, 7), "a new size");
+}
+
+#[test]
+fn a_session_collects_damage_until_the_paint_takes_it() {
+    let mut s = Session::new(Square::default());
+    assert_eq!(s.take_damage(), Damage::All, "the first paint");
+    s.input(Event::Click(Point(0., 0.)), Duration::ZERO);
+    s.input(Event::Click(Point(0., 0.)), Duration::ZERO);
+    assert!(s.take_redraw());
+    let moved = Damage::rect(Rect(0., 0., 7., 7.), 0.);
+    let Damage::Rects([a, _]) = s.take_damage() else {
+        panic!("not everything");
+    };
+    assert_eq!(Damage::rect(a, 0.), moved);
+    assert_eq!(
+        s.take_damage(),
+        Damage::All,
+        "nothing is known to have changed"
+    );
+    s.input(Event::Click(Point(0., 0.)), Duration::ZERO);
+    s.invalidate();
+    assert_eq!(s.take_damage(), Damage::All);
+    s.absorb(Reply {
+        next_frame: true,
+        ..Reply::default()
+    });
+    s.absorb(Reply::repaint(moved));
+    assert_eq!(s.take_damage(), moved);
 }

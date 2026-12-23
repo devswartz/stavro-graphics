@@ -490,7 +490,7 @@ public final class LayerPerfPresenter: PerfPresenter, @unchecked Sendable {
                 onSize(points)
             }
             // Diagnostic only (an unbudgeted run, see `present_override`
-            // in demo/src/perf_check.rs): make the image but keep it off
+            // in chart/src/perf_check.rs): make the image but keep it off
             // the layer.
             if imageOnly {
                 frames += 1

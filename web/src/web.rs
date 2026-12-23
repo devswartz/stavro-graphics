@@ -13,8 +13,9 @@
 //!   canvas and makes it current; a `GlSurface` (Skia Ganesh) draws into its
 //!   default framebuffer, sized to the canvas backing store, and the browser
 //!   presents it when the frame callback returns. No pixels come back.
-//! - **CPU** (fallback, and `?renderer=cpu`): a `RasterSurface` whose RGBA
-//!   pixels the page copies to a 2D canvas with `putImageData`.
+//! - **CPU** (fallback, and `?renderer=cpu`): the area's own raster frame
+//!   (`render_rgba`), of which the page copies the pixels that were
+//!   repainted to a 2D canvas with `putImageData`.
 //!
 //! M5: before each draw the board's page caches are refreshed (usually a
 //! no-op, and only while the board is in view). Under WebGL 2 they are
@@ -32,9 +33,10 @@ use stavro_graphics_chart::area::ChartArea;
 use stavro_graphics_chart::chart::FixtureChart;
 use stavro_graphics_chart::perf_check::{self, Loss, Memory, PerfHost, PerfRun, Progress, Target};
 use stavro_graphics_skia::{
-    FontBook, GlSurface, OffscreenPool, OffscreenStats, PaintError, Pixels, RasterSurface,
+    FontBook, GlSurface, OffscreenPool, OffscreenStats, PaintError, PixelRect, Pixels,
+    RasterSurface,
 };
-use stavro_graphics_web::host::{access_json, catalog_json, Host};
+use stavro_graphics_web::host::{access_json, catalog_json, Host, BACKGROUND};
 use stavro_graphics_web::warm::{Cards, SLICES};
 
 /// Canvas colour outside the page (the native apps use the same).
@@ -42,7 +44,6 @@ use stavro_graphics_web::warm::{Cards, SLICES};
 /// Page images are CPU rasters uploaded as textures; without a cap Skia
 /// keeps every uploaded page past the document's own 64 MiB page cache.
 const GPU_CACHE_LIMIT: usize = 96 << 20;
-const BACKGROUND: [u8; 4] = [226, 224, 220, 255];
 /// The page asks for `stencil: true`, which WebGL 2 gives as 8 bits.
 const STENCIL_BITS: usize = 8;
 
@@ -62,16 +63,27 @@ fn check(errors: Vec<PaintError>) -> Result<(), String> {
 enum Renderer {
     /// WebGL 2 through Skia Ganesh.
     Gl(GlSurface),
-    /// CPU raster copied with putImageData. `None` until the first frame.
-    /// The pool holds the board's offscreen surfaces.
-    Cpu(Option<RasterSurface>, OffscreenPool),
+    /// CPU raster copied with putImageData.
+    Cpu(Cpu),
+}
+
+/// The CPU renderer. The page's frames come from its area, which keeps the
+/// pixels and says what each frame repainted; the M10 suite draws its own
+/// chart whole into `suite`.
+#[derive(Default)]
+struct Cpu {
+    /// The number of the page frame the canvas shows, 0 for none.
+    shown: u64,
+    suite: Option<RasterSurface>,
+    /// The suite's offscreen surfaces.
+    pool: OffscreenPool,
 }
 
 impl Renderer {
     fn offscreen_stats(&self) -> OffscreenStats {
         match self {
             Renderer::Gl(s) => s.offscreen_stats(),
-            Renderer::Cpu(_, pool) => pool.stats(),
+            Renderer::Cpu(cpu) => cpu.pool.stats(),
         }
     }
 }
@@ -252,18 +264,20 @@ impl WebPerfHost<'_> {
                 self.phases
                     .push([ms(t1 - t0), ms(t2 - t1), ms(sync), ms(wait)]);
             }
-            Renderer::Cpu(slot, pool) => {
+            Renderer::Cpu(cpu) => {
+                let Cpu { shown, suite, pool } = cpu;
+                *shown = 0; // the canvas shows the suite's frame now
                 chart
                     .refresh_caches(&mut pool.raster(self.book), dpr)
                     .map_err(|e| format!("offscreen: {e}"))?;
-                if !matches!(slot, Some(s) if s.width() == w && s.height() == h) {
-                    *slot = None;
-                    *slot = Some(
+                if !matches!(suite, Some(s) if s.width() == w && s.height() == h) {
+                    *suite = None;
+                    *suite = Some(
                         RasterSurface::new(w, h, dpr)
                             .ok_or_else(|| format!("cannot allocate a {w} x {h} surface"))?,
                     );
                 }
-                let surface = slot.as_mut().ok_or("no surface")?;
+                let surface = suite.as_mut().ok_or("no surface")?;
                 surface.clear(BACKGROUND);
                 chart.render(&mut surface.painter(self.book));
                 check(surface.take_errors())?;
@@ -308,7 +322,7 @@ impl PerfHost for WebPerfHost<'_> {
             Renderer::Gl(surface) => surface
                 .pixels()
                 .ok_or_else(|| "cannot read the WebGL framebuffer back".into()),
-            Renderer::Cpu(slot, _) => Ok(slot.as_mut().ok_or("no surface")?.pixels()),
+            Renderer::Cpu(cpu) => Ok(cpu.suite.as_mut().ok_or("no surface")?.pixels()),
         }
     }
     fn lose(&mut self) -> Result<Loss, String> {
@@ -321,9 +335,8 @@ impl PerfHost for WebPerfHost<'_> {
                     other => Err(format!("cannot lose the WebGL context: {other:?}")),
                 }
             }
-            Renderer::Cpu(slot, pool) => {
-                *slot = None;
-                *pool = OffscreenPool::new();
+            Renderer::Cpu(cpu) => {
+                *cpu = Cpu::default();
                 Ok(Loss::Recovered)
             }
         }
@@ -374,6 +387,14 @@ impl PerfHost for WebPerfHost<'_> {
 }
 
 impl Instance {
+    /// The surface's pool and the area's own (the CPU renderer's), summed.
+    fn offscreen_stats(&self) -> OffscreenStats {
+        add_stats(
+            self.renderer.offscreen_stats(),
+            self.host.area.offscreen_stats(),
+        )
+    }
+
     /// Apply this area's input lines and draw if needed; true while it
     /// still animates (the loop keeps running).
     fn tick(&mut self, lines: &str) -> bool {
@@ -469,7 +490,7 @@ impl Instance {
                         "page_rect": [b.page_rect().0, b.page_rect().1, b.page_rect().2, b.page_rect().3],
                     })
                 });
-                let o = self.renderer.offscreen_stats();
+                let o = self.offscreen_stats();
                 let (readbacks, gpu_resources) = match &self.renderer {
                     Renderer::Gl(s) => (s.readbacks(), s.gpu_resource_count()),
                     Renderer::Cpu(..) => (0, 0),
@@ -547,7 +568,7 @@ impl Instance {
                         "unit": chart.desk_placement().1 * chart.viewport().transform().scale,
                     })
                 });
-                let o = self.renderer.offscreen_stats();
+                let o = self.offscreen_stats();
                 let readbacks = match &self.renderer {
                     Renderer::Gl(s) => s.readbacks(),
                     Renderer::Cpu(..) => 0,
@@ -651,7 +672,7 @@ impl Instance {
                         "unit": to_view.determinant().abs().sqrt(),
                     })
                 });
-                let o = self.renderer.offscreen_stats();
+                let o = self.offscreen_stats();
                 let readbacks = match &self.renderer {
                     Renderer::Gl(s) => s.readbacks(),
                     Renderer::Cpu(..) => 0,
@@ -927,30 +948,33 @@ impl Instance {
                     surface.gpu_resource_bytes()
                 ));
             }
-            Renderer::Cpu(slot, pool) => {
-                self.host
-                    .area
-                    .refresh_caches(&mut pool.raster(&self.host.book))?;
-                if !matches!(slot, Some(s) if s.width() == w && s.height() == h) {
-                    *slot = None;
-                    *slot = Some(
-                        RasterSurface::new(w, h, dpr)
-                            .ok_or_else(|| format!("cannot allocate a {w} x {h} surface"))?,
-                    );
-                }
-                let surface = slot.as_mut().expect("surface was just created");
-                surface.clear(BACKGROUND);
-                self.host.area.render(&mut surface.painter(&self.host.book));
-                check(surface.take_errors())?;
-                let pixels = surface.pixels();
+            Renderer::Cpu(cpu) => {
+                let frame = self.host.area.render_rgba()?;
+                let (w, h) = (frame.width, frame.height);
                 if capture {
-                    send_capture(&pixels);
+                    send_capture(&Pixels {
+                        width: w,
+                        height: h,
+                        data: frame.data.to_vec(),
+                    });
                 }
+                // The canvas keeps its pixels: copy only what this frame
+                // repainted, if it follows the one shown.
+                let areas = if cpu.shown != 0 && cpu.shown + 1 == frame.serial {
+                    frame.painted.to_vec()
+                } else {
+                    vec![PixelRect::full(w, h)]
+                };
+                cpu.shown = frame.serial;
+                let areas: Vec<_> = areas
+                    .iter()
+                    .filter(|r| !r.is_empty())
+                    .map(|r| [r.x, r.y, r.w, r.h])
+                    .collect();
                 // The page copies the bytes out of wasm memory before this returns.
-                let address = pixels.data.as_ptr() as usize;
+                let address = frame.data.as_ptr() as usize;
                 run_script(format!(
-                    "stavro.blit(HEAPU8, {address}, {}, {}, {page_width})",
-                    pixels.width, pixels.height
+                    "stavro.blit(HEAPU8, {address}, {w}, {h}, {areas:?}, {page_width})"
                 ));
             }
         }
@@ -1041,7 +1065,7 @@ impl Instance {
                     }
                 }
             }
-            _ => Renderer::Cpu(None, OffscreenPool::new()),
+            _ => Renderer::Cpu(Cpu::default()),
         };
         let page = host.chart().page_size();
         run_script(format!("stavro.ready({}, {})", page.0, page.1));

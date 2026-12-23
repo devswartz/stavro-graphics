@@ -37,6 +37,9 @@ fn time(ms: f64) -> Duration {
     replay::time(ms)
 }
 
+/// The canvas behind the page.
+pub const BACKGROUND: [u8; 4] = [226, 224, 220, 255];
+
 /// The drawing area, its fonts and the canvas geometry.
 pub struct Host {
     pub book: FontBook,
@@ -69,7 +72,9 @@ impl Host {
         check(width, height, dpr)?;
         let book = bundled::book().map_err(|e| format!("bundled fonts: {e}"))?;
         let dpr = dpr.min(MAX_DPR);
-        let area = ChartArea::new((width, height), dpr, book.clone()).map_err(|e| e.to_string())?;
+        let area = ChartArea::new((width, height), dpr, book.clone())
+            .map_err(|e| e.to_string())?
+            .with_backdrop(BACKGROUND);
         Ok(Self {
             book,
             area,

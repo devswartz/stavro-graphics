@@ -1,7 +1,7 @@
 //! [Painter] over a Skia canvas, shared by every Skia Surface.
 
 use crate::offscreen::SkiaImage;
-use crate::FontBook;
+use crate::{FontBook, PixelRect};
 use skia_safe::{
     canvas::{SaveLayerRec, SrcRectConstraint},
     dash_path_effect,
@@ -74,13 +74,53 @@ pub struct SkiaPainter<'a> {
     filter_masks: bool,
     /// Keep each run's source text (see [SkiaPainter::with_source_text]).
     source_text: bool,
+    /// Leave out what cannot touch these pixels (see [SkiaPainter::with_cull]).
+    cull: Option<Cull>,
 }
 
 /// What the matching `restore` must undo.
 enum Entry {
     Save,
-    /// A layer; with a mask, an inner save sits on top of it.
-    Layer(Option<Mask>),
+    /// A layer; with a mask, an inner save sits on top of it. A shadow draws
+    /// its content again elsewhere, so the layer had a wider cull; this is
+    /// the one to go back to.
+    Layer(Option<Mask>, Option<Cull>),
+}
+
+/// Device pixels that must come out right, in up to two areas.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Cull([skia_safe::Rect; 2]);
+
+/// Slack around an operation's bounds for antialiasing, hairlines and
+/// rounding, in device pixels.
+const CULL_SLACK: f32 = 2.;
+
+impl Cull {
+    pub(crate) fn to(areas: [PixelRect; 2]) -> Cull {
+        Cull(
+            areas.map(|r| {
+                skia_safe::Rect::from_xywh(r.x as f32, r.y as f32, r.w as f32, r.h as f32)
+            }),
+        )
+    }
+
+    fn grown(self, by: f32) -> Cull {
+        Cull(self.0.map(|r| match r.is_empty() {
+            true => r,
+            false => r.with_outset((by, by)),
+        }))
+    }
+
+    /// True only if device rectangle `r` is certainly outside.
+    fn misses(self, r: skia_safe::Rect) -> bool {
+        self.0.iter().all(|c| {
+            c.is_empty()
+                || r.right + CULL_SLACK <= c.left
+                || r.left - CULL_SLACK >= c.right
+                || r.bottom + CULL_SLACK <= c.top
+                || r.top - CULL_SLACK >= c.bottom
+        })
+    }
 }
 
 impl<'a> SkiaPainter<'a> {
@@ -102,7 +142,26 @@ impl<'a> SkiaPainter<'a> {
             stack: Vec::new(),
             filter_masks: false,
             source_text: false,
+            cull: None,
         }
+    }
+
+    /// Leave out operations that cannot touch the pixels of `cull` and draw
+    /// all others whole. Inside `cull` the result is exactly what drawing
+    /// everything gives; outside it is undefined.
+    pub(crate) fn with_cull(mut self, cull: Cull) -> Self {
+        self.cull = Some(cull);
+        self
+    }
+
+    /// True if a shape with these local bounds, stroked `reach` beyond them,
+    /// can be left out.
+    fn culled(&self, bounds: &skia_safe::Rect, reach: f32) -> bool {
+        self.cull.is_some_and(|c| {
+            let r = bounds.with_outset((reach, reach));
+            let m = self.canvas.local_to_device_as_3x3();
+            c.misses(m.map_rect(r).0)
+        })
     }
 
     /// Masks become part of the layer's image filter (content `DstIn` the
@@ -163,14 +222,19 @@ impl<'a> SkiaPainter<'a> {
     /// Undo the innermost save or layer (the caller checked there is one).
     fn pop(&mut self) {
         match self.stack.pop() {
-            Some(Entry::Layer(Some(mask))) => {
+            Some(Entry::Layer(Some(mask), cull)) => {
+                self.cull = cull;
                 // Back to the layer's own transform and clip, then keep
                 // only the parts of the layer the mask covers.
                 self.canvas.restore();
                 self.apply_mask(&mask);
                 self.canvas.restore();
             }
-            Some(_) => {
+            Some(Entry::Layer(None, cull)) => {
+                self.cull = cull;
+                self.canvas.restore();
+            }
+            Some(Entry::Save) => {
                 self.canvas.restore();
             }
             None => {}
@@ -468,6 +532,14 @@ impl Painter for SkiaPainter<'_> {
     }
 
     fn save_layer(&mut self, layer: &Layer) {
+        let cull = self.cull;
+        if let Some(c) = cull {
+            // The clip bounds the composited layer with its shadow.
+            let clip = self.canvas.device_clip_bounds();
+            if clip.is_none_or(|b| c.misses(b.into())) {
+                return self.save();
+            }
+        }
         let mut p = Paint::default();
         let mut problem = None;
         if layer.opacity.is_finite() && (0. ..=1.).contains(&layer.opacity) {
@@ -497,6 +569,11 @@ impl Painter for SkiaPainter<'_> {
                 && s.blur >= 0.
             {
                 let sigma = s.blur as f32;
+                let m = self.canvas.local_to_device_as_3x3();
+                let stretch = m.scale_x().abs() + m.skew_x().abs() + m.scale_y().abs();
+                let stretch = stretch + m.skew_y().abs();
+                let throw = (s.offset.0.abs().max(s.offset.1.abs()) + 3. * s.blur) as f32;
+                self.cull = cull.map(|c| c.grown(throw * stretch + CULL_SLACK));
                 p.set_image_filter(image_filters::drop_shadow(
                     (s.offset.0 as f32, s.offset.1 as f32),
                     (sigma, sigma),
@@ -531,7 +608,7 @@ impl Painter for SkiaPainter<'_> {
         if mask.is_some() {
             self.canvas.save();
         }
-        self.stack.push(Entry::Layer(mask));
+        self.stack.push(Entry::Layer(mask, cull));
     }
 
     fn draw_image(&mut self, image: &Image, src: Rect, dst: Rect, opacity: f64) {
@@ -546,6 +623,9 @@ impl Painter for SkiaPainter<'_> {
         let Some((sk, src_px, dst)) = self.image_rects(image, src, dst) else {
             return;
         };
+        if self.culled(&dst, 0.) {
+            return;
+        }
         let mut p = Paint::default();
         p.set_anti_alias(true);
         p.set_alpha_f(opacity.clamp(0., 1.) as f32);
@@ -571,7 +651,7 @@ impl Painter for SkiaPainter<'_> {
             self.errors.push(PaintError::ForeignImage);
             return;
         };
-        if mesh.is_empty() {
+        if mesh.is_empty() || mesh.bounds().is_some_and(|b| self.culled(&rect(b), 0.)) {
             return;
         }
         let pt = |p: &Point| skia_safe::Point::new(p.0 as f32, p.1 as f32);
@@ -640,19 +720,28 @@ impl Painter for SkiaPainter<'_> {
     }
 
     fn fill(&mut self, r: Rect, color: Rgba) {
-        if self.finite("fill", &[r.0, r.1, r.2, r.3]) {
+        if self.finite("fill", &[r.0, r.1, r.2, r.3]) && !self.culled(&rect(r), 0.) {
             self.canvas.draw_rect(rect(r), &paint(color));
         }
     }
 
     fn line(&mut self, Point(x0, y0): Point, Point(x1, y1): Point, width: f64, color: Rgba) {
         if self.finite("line", &[x0, y0, x1, y1, width]) {
+            let (from, to) = ((x0 as f32, y0 as f32), (x1 as f32, y1 as f32));
+            let bounds = skia_safe::Rect::from_ltrb(
+                from.0.min(to.0),
+                from.1.min(to.1),
+                from.0.max(to.0),
+                from.1.max(to.1),
+            );
+            if self.culled(&bounds, width.abs() as f32) {
+                return;
+            }
             let mut p = paint(color);
             p.set_style(paint::Style::Stroke);
             p.set_stroke_width(width as f32);
             p.set_stroke_cap(paint::Cap::Butt);
-            self.canvas
-                .draw_line((x0 as f32, y0 as f32), (x1 as f32, y1 as f32), &p);
+            self.canvas.draw_line(from, to, &p);
         }
     }
 
@@ -715,7 +804,9 @@ impl Painter for SkiaPainter<'_> {
             positions[i] = skia_safe::Point::new(g.baseline.0 as f32, g.baseline.1 as f32);
         }
         if let Some(blob) = builder.make() {
-            self.canvas.draw_text_blob(&blob, (0., 0.), &paint(color));
+            if !self.culled(blob.bounds(), 0.) {
+                self.canvas.draw_text_blob(&blob, (0., 0.), &paint(color));
+            }
         }
     }
 
@@ -739,7 +830,10 @@ impl Painter for SkiaPainter<'_> {
         p.set_stroke_width(width as f32);
         p.set_stroke_cap(paint::Cap::Round);
         p.set_stroke_join(paint::Join::Round);
-        self.canvas.draw_path(&b.detach(), &p);
+        let path = b.detach();
+        if !self.culled(path.bounds(), width.abs() as f32) {
+            self.canvas.draw_path(&path, &p);
+        }
     }
 
     fn concat(&mut self, m: Affine) {
@@ -781,7 +875,10 @@ impl Painter for SkiaPainter<'_> {
         }
         match sk_paint(p) {
             Ok(paint) => {
-                self.canvas.draw_path(&sk_path(path), &paint);
+                let path = sk_path(path);
+                if !self.culled(path.bounds(), 0.) {
+                    self.canvas.draw_path(&path, &paint);
+                }
             }
             Err(e) => self.errors.push(PaintError::InvalidPaint(e)),
         }
@@ -799,6 +896,12 @@ impl Painter for SkiaPainter<'_> {
         if let Err(e) = apply_stroke(&mut paint, stroke) {
             return self.errors.push(PaintError::InvalidStroke(e));
         }
-        self.canvas.draw_path(&sk_path(path), &paint);
+        let path = sk_path(path);
+        // A miter reaches the limit times half the width; a square cap less
+        // than the width.
+        let reach = stroke.width * (stroke.miter_limit / 2.).max(1.);
+        if !self.culled(path.bounds(), reach as f32) {
+            self.canvas.draw_path(&path, &paint);
+        }
     }
 }

@@ -35,13 +35,16 @@
 //!   returned with `child: None` or `handled: false` for the parent to act
 //!   on; the router never handles input itself.
 //!
+//! A child's [Damage] rectangle is mapped into the parent's coordinates and
+//! clipped to the child ([Placement::damage_to_parent]).
+//!
 //! Each child's `redraw` or `next_frame` request is kept per child
 //! ([Router::take_dirty]), so a parent that caches children (an M5
 //! [crate::Offscreen] image each) re-renders only those that changed.
 
 use crate::{
-    dispatch, Affine, Event, Painter, Point, PointerId, PointerPhase, PointerSample, Rect, Reply,
-    View,
+    dispatch, Affine, Damage, Event, Painter, Point, PointerId, PointerPhase, PointerSample, Rect,
+    Reply, View,
 };
 use std::time::Duration;
 
@@ -118,6 +121,13 @@ impl Placement {
         Rect(x0, y0, x1 - x0, y1 - y0)
     }
 
+    /// A child's damage in parent coordinates: a rectangle is mapped and
+    /// clipped to the child. [Damage::All] stays all of the parent, which may
+    /// draw something around the child that changed with it (a focus ring).
+    pub fn damage_to_parent(&self, damage: Damage) -> Damage {
+        damage.mapped(self.to_parent).within(self.bounds())
+    }
+
     /// Enter the child's coordinates and clip on `p`: `concat` then `clip`.
     /// The caller brackets it with `save` / `restore` (see [render_child]).
     pub fn enter(&self, p: &mut dyn Painter) {
@@ -136,12 +146,13 @@ pub fn render_child(p: &mut dyn Painter, placement: &Placement, child: &dyn View
 }
 
 /// What [Router::route] did with one event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Routed<K> {
     /// The child the event was delivered to (the last one for a frame), or
     /// `None` if it went to no child.
     pub child: Option<K>,
-    /// The child's reply (merged over all children for a frame).
+    /// The child's reply (merged over all children for a frame), its damage
+    /// in parent coordinates.
     pub reply: Reply,
 }
 
@@ -245,9 +256,11 @@ impl<K: Copy + PartialEq> Router<K> {
         mut deliver: impl FnMut(K, Event<'_>, Duration) -> Reply,
     ) -> Routed<K> {
         let placement = |k: K| children.iter().find(|(c, _)| *c == k).map(|(_, p)| *p);
+        let to_parent = |k: K, d: Damage| placement(k).map_or(d, |pl| pl.damage_to_parent(d));
         let mut send = |this: &mut Self, k: K, e: Event<'_>| {
             let reply = deliver(k, e, now);
             this.note(k, reply);
+            let reply = reply.map_damage(|d| to_parent(k, d));
             Routed {
                 child: Some(k),
                 reply,
@@ -365,10 +378,9 @@ impl<K: Copy + PartialEq> Router<K> {
     ) -> Reply {
         let mut out = Reply::default();
         for (id, k) in std::mem::take(&mut self.captures) {
-            let at = children
-                .iter()
-                .find(|(c, _)| *c == k)
-                .and_then(|(_, pl)| pl.to_child(template.at))
+            let placement = children.iter().find(|(c, _)| *c == k).map(|(_, pl)| *pl);
+            let at = placement
+                .and_then(|pl| pl.to_child(template.at))
                 .unwrap_or(template.at);
             let s = PointerSample {
                 id,
@@ -378,7 +390,7 @@ impl<K: Copy + PartialEq> Router<K> {
             };
             let r = deliver(k, Event::Pointer(s), now);
             self.note(k, r);
-            out = out.merge(r);
+            out = out.merge(r.map_damage(|d| placement.map_or(d, |pl| pl.damage_to_parent(d))));
         }
         out
     }
@@ -510,6 +522,24 @@ mod tests {
         assert!(matches!(at.clips[0], Clip::Rect(_, Rect(0., 0., 50., 50.))));
         assert!(matches!(at.clips[1], Clip::Rect(_, Rect(0., 0., 20., 20.))));
         assert_eq!(s.ops.last(), Some(&Op::Restore));
+    }
+
+    #[test]
+    fn a_childs_damage_reaches_the_parent_in_its_coordinates() {
+        let kids = kids();
+        let mut r = Router::new();
+        let mut click = |damage: Damage| {
+            let e = Event::Click(Point(90., 90.));
+            let o = r.route(e, &kids, Duration::ZERO, |_, _, _| Reply::repaint(damage));
+            assert_eq!(o.child, Some(Kid::Front));
+            o.reply.damage
+        };
+        let at = |x, y, w, h| Damage::rect(Rect(x, y, w, h), 0.);
+        // Scale 2, + 80; what sticks out of the child is clipped.
+        assert_eq!(click(at(5., 5., 5., 5.)), at(90., 90., 10., 10.));
+        assert_eq!(click(at(15., -5., 90., 10.)), at(110., 80., 10., 10.));
+        assert!(click(at(30., 30., 5., 5.)).is_none());
+        assert_eq!(click(Damage::All), Damage::All);
     }
 
     #[test]

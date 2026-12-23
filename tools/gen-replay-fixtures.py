@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the M1 replay fixtures in assets/replay/ (format: demo/src/replay.rs).
+"""Write the M1 replay fixtures in assets/replay/ (format: chart/src/replay.rs).
 
 Coordinates are view units for an 816 x 640 view showing the chart laid out
 768 wide at 100% (page origin at 24, 24). Times are milliseconds. Samples

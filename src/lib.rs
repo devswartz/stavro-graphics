@@ -23,6 +23,7 @@ use std::time::Duration;
 pub mod access;
 pub mod anim;
 pub mod cache;
+mod damage;
 pub mod image;
 pub mod mesh;
 pub mod nest;
@@ -35,6 +36,7 @@ mod text;
 pub mod text_input;
 pub mod viewport;
 
+pub use damage::Damage;
 pub use image::{
     Blend, CountingPainter, Image, ImageId, Layer, Mask, Offscreen, OffscreenError, PaintCounts,
     Shadow,
@@ -192,10 +194,13 @@ pub trait Painter {
 /// Each true flag requests work. False never cancels a pending request.
 /// Hosts can coalesce redraw requests while preserving ordered input samples.
 /// A final paint can leave next_frame false.
-#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Default, Debug, Clone, Copy, PartialEq)]
 pub struct Reply {
     pub handled: bool,
     pub redraw: bool,
+    /// What `redraw` repaints; meaningless without it. A view that does not
+    /// say (the default) asks for all of itself.
+    pub damage: Damage,
     pub next_frame: bool,
     /// Meaningful on a [PointerPhase::Down]: the view claims this contact.
     /// The host keeps delivering its samples, also outside the drawing
@@ -206,9 +211,34 @@ pub struct Reply {
 }
 
 impl Reply {
-    /// Combine two replies: each requested flag survives.
+    /// A repaint of `damage` only, not handled and without another frame.
+    pub fn repaint(damage: Damage) -> Reply {
+        Reply {
+            redraw: true,
+            damage,
+            ..Reply::default()
+        }
+    }
+
+    /// The same reply with its damage changed by `f`, if it redraws.
+    pub fn map_damage(self, f: impl FnOnce(Damage) -> Damage) -> Reply {
+        let damage = if self.redraw {
+            f(self.damage)
+        } else {
+            self.damage
+        };
+        Reply { damage, ..self }
+    }
+
+    /// Combine two replies: each requested flag survives, and the damage
+    /// covers what both repaint.
     pub fn merge(self, other: Reply) -> Reply {
         Reply {
+            damage: match (self.redraw, other.redraw) {
+                (true, true) => self.damage.union(other.damage),
+                (false, true) => other.damage,
+                _ => self.damage,
+            },
             handled: self.handled || other.handled,
             redraw: self.redraw || other.redraw,
             next_frame: self.next_frame || other.next_frame,

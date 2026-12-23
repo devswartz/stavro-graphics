@@ -6,8 +6,8 @@ The M0 demo chart runs in a browser. The page draws the same `FixtureChart`, fro
 
 **Chosen: skia-safe 0.159 on `wasm32-unknown-emscripten`, with Skia built from source.** Every crate above the browser glue is unchanged:
 
-- `stavro-graphics`, `stavro-graphics-skia` and `stavro-graphics-demo` compile for wasm as they are.
-- The demo needed no `cfg` at all.
+- `stavro-graphics`, `stavro-graphics-skia`, `stavro-graphics-host` and `stavro-graphics-chart` (the demo's chart, which `web/` links without the demo binary) compile for wasm as they are.
+- The chart and host crates need no wasm-specific `cfg`.
 
 As a result, line breaking, shaping (HarfBuzz through SkParagraph), chord anchoring and notehead and stem geometry are the same code, not a port.
 
@@ -35,9 +35,9 @@ The page draws with **WebGL 2** when the browser has it, and falls back to the M
 
 | | WebGL 2 (preferred) | CPU (fallback) |
 |---|---|---|
-| Surface | `GlSurface` (`stavro-graphics-skia`, feature `gl`): a Skia Ganesh `DirectContext` over the current WebGL 2 context, wrapping its default framebuffer (framebuffer 0, `GL_RGBA8`, 8 stencil bits, bottom-left origin) | `RasterSurface`: CPU Skia raster in wasm memory |
+| Surface | `GlSurface` (`stavro-graphics-skia`, feature `gl`): a Skia Ganesh `DirectContext` over the current WebGL 2 context, wrapping its default framebuffer (framebuffer 0, `GL_RGBA8`, 8 stencil bits, bottom-left origin) | the area's `RetainedFrame`: CPU Skia raster in wasm memory |
 | Size | the canvas backing store, `ceil(css × devicePixelRatio)`, set before the frame is drawn | the same |
-| Presenting | `flush_and_submit`, then the browser composites the drawing buffer when the frame callback returns. **No pixels are read back.** | the RGBA pixels are copied to a 2D canvas with `putImageData` |
+| Presenting | `flush_and_submit`, then the browser composites the drawing buffer when the frame callback returns. **No pixels are read back.** | the area keeps its last frame and repaints only the replies' damage; those pixels are copied to a 2D canvas with `putImageData` |
 | Chosen when | WebGL 2 is available, and the URL has no `?renderer=cpu` | `?renderer=cpu`, no WebGL 2, or Skia could not use the context |
 
 How it fits together:

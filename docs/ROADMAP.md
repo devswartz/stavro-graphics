@@ -150,3 +150,19 @@ The budgets were committed before measuring ([M11-BUDGETS.md](M11-BUDGETS.md)).
 **M11 dependencies.** All are host-only; the portable crates do not use them.
 - **Windows:** `accesskit` 0.25 (MIT or Apache-2.0), `accesskit_winit` 0.34 (Apache-2.0), `muda` 0.22 (Apache-2.0 or MIT) and `rfd` 0.18 (MIT). `accesskit` itself is plain data and builds on every target, so the tree mapping is tested everywhere.
 - **Linux:** `gtk4` 0.11 (MIT) with the `gnome_46` feature, in the separate `stavro-graphics-gtk` package, with `memory-stats` 1.2 for its growth row.
+
+### Repaint less, in one paragraph
+
+After M11, a `Reply` that asks for a redraw also says where: `Reply::damage` is a `Damage`, either `All` (the default) or up to two rectangles in view units. A view that knows what an input changed returns `Reply::repaint(damage)`; one that does not sets `redraw` alone, as before, and stays correct. Merged replies join their damage, and `nest` maps a child's damage to its parent, clipped to the child's frame. The two rectangles exist because an edit often changes something far away too, such as a status line, and one rectangle would cover everything between. The Skia backend's `RetainedFrame` keeps the last raster frame, clears the damaged pixels and draws the view again, skipping operations that miss the damage. It does not clip, because Skia's anti-aliasing is not bit-exact under a clip; the operations that touch the damage are drawn whole and only the damaged pixels are taken from them. A partial frame is therefore the same as a whole one, pixel for pixel, which `chart/tests/damage.rs` checks after every step of the replay fixtures, of text edits and of random input, at several scales.
+
+A frame is repainted whole when the damage is `All`, at the first frame, at a new size or scale, when an offscreen cache was refreshed, after an error, and when the host paints without a pending redraw. What each host does:
+
+| Host | Repaint | Present |
+| --- | --- | --- |
+| winit windows, CPU (Linux, Windows, macOS) | the damage, and the toolbar strip when a button looks different | softbuffer's buffer gets only the pixels it lacks by its age. Wayland is told the changed rectangles. X11 and Windows present the whole buffer, because an expose can be merged into our redraw. macOS gives a new buffer each time, so all of it is copied (`demo/src/present.rs`). |
+| GTK 4 | the damage | only the 256-pixel tiles whose pixels changed are uploaded, as before |
+| Web, CPU | the damage | `putImageData` for the damaged rectangles |
+| winit windows and web, GPU | the whole view | the whole frame |
+| AppKit, iPad and the FFI | the whole view | the whole frame |
+
+In the chart, ink, selection, highlight fades, the moving tile and text edits report their damage. Zoom, scroll, page moves and the other cards ask for the whole view.

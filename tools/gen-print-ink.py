@@ -2,7 +2,7 @@
 """Write assets/print/annotations.txt: the M9 page's committed ink.
 
 The strokes are replay lines in the page's content points (see
-demo/src/page.rs): a highlighter over "kitchen floor", a red circle around
+chart/src/page.rs): a highlighter over "kitchen floor", a red circle around
 the D7 chord, a wavy underline under "official", a check mark by the title
 and a handwritten "ok" with an arrow at the half note. Coordinates are
 rounded to 1/1000 so the file is the same text on every machine; the demo
