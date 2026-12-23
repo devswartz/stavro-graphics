@@ -13,7 +13,7 @@
 use std::time::Duration;
 
 use stavro_graphics::{Affine, Painter, Rect, View};
-use stavro_graphics_demo::chart::{ChartConfig, ChartError, FixtureChart};
+use stavro_graphics_chart::chart::{ChartConfig, ChartError, FixtureChart};
 use stavro_graphics_skia::FontBook;
 
 /// The chart's own keys that bring each card into view, top to bottom:

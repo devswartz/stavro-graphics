@@ -9,8 +9,9 @@ description = "Web host for Stavro Graphics: the demo chart on wasm32-unknown-em
 [dependencies]
 stavro-graphics = { path = ".." }
 stavro-graphics-skia = { path = "../skia" }
-# No window host on the web: the canvas is the window.
-stavro-graphics-demo = { path = "../demo", default-features = false }
+# The chart without a window: the canvas is the window.
+stavro-graphics-chart = { path = "../chart" }
+stavro-graphics-host = { path = "../host" }
 serde_json = "1.0.157"
 
 [[bin]]

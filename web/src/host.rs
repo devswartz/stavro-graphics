@@ -1,36 +1,37 @@
 //! The web host's portable half. The page reports sizes and input as short
 //! text lines (CSS pixels, which are the view's logical units, and the
 //! `performance.now()` time of each event); this module turns them into
-//! calls on the shared [DrawingArea] (M11): pointer samples, keys (the area
+//! calls on the shared [ChartArea] (M11): pointer samples, keys (the area
 //! routes them to the text card, the catalog shortcuts or the chart),
 //! catalog commands, focus and accessibility actions.
 //! `devicePixelRatio` only scales the raster surface, so the logical layout
 //! never depends on it.
 
 use stavro_graphics::access::{AccessAction, AccessId, AccessRole};
-use stavro_graphics::{Event, Modifiers, Reply};
-use stavro_graphics_demo::area::DrawingArea;
-use stavro_graphics_demo::chart::FixtureChart;
-use stavro_graphics_demo::commands::{Command, CATALOG};
-use stavro_graphics_demo::replay::{self, Line};
+use stavro_graphics::{Event, Modifiers, Reply, View};
+use stavro_graphics_chart::area::ChartArea;
+use stavro_graphics_chart::chart::FixtureChart;
+use stavro_graphics_chart::commands::{Command, CATALOG};
+use stavro_graphics_chart::replay::{self, Line};
+use stavro_graphics_host::DrawingArea;
 use stavro_graphics_skia::{fonts::bundled, FontBook};
 use std::time::Duration;
 
-pub use stavro_graphics_demo::area::LYRIC_SIZE;
+pub use stavro_graphics_chart::area::LYRIC_SIZE;
 
 /// A chart configuration for the parity checks.
-pub fn config(width: f64, lyric_size: f64) -> stavro_graphics_demo::chart::ChartConfig<'static> {
-    stavro_graphics_demo::chart::ChartConfig::bundled(width, lyric_size)
+pub fn config(width: f64, lyric_size: f64) -> stavro_graphics_chart::chart::ChartConfig<'static> {
+    stavro_graphics_chart::chart::ChartConfig::bundled(width, lyric_size)
 }
 
 /// The largest device pixel ratio honoured (bounds the raster surface).
 pub const MAX_DPR: f64 = 4.;
 
 /// One input line from the page: the shared replay format
-/// ([stavro_graphics_demo::replay]), so a recorded page session replays on
+/// ([stavro_graphics_chart::replay]), so a recorded page session replays on
 /// every target. `resize` and the M11 lines (`command`, `focus`, `access`)
 /// are handled here.
-pub use stavro_graphics_demo::replay::Line as Input;
+pub use stavro_graphics_chart::replay::Line as Input;
 
 fn time(ms: f64) -> Duration {
     replay::time(ms)
@@ -39,7 +40,7 @@ fn time(ms: f64) -> Duration {
 /// The drawing area, its fonts and the canvas geometry.
 pub struct Host {
     pub book: FontBook,
-    pub area: DrawingArea,
+    pub area: ChartArea,
     /// Canvas size in CSS pixels.
     pub css: (f64, f64),
     pub dpr: f64,
@@ -68,8 +69,7 @@ impl Host {
         check(width, height, dpr)?;
         let book = bundled::book().map_err(|e| format!("bundled fonts: {e}"))?;
         let dpr = dpr.min(MAX_DPR);
-        let area =
-            DrawingArea::new((width, height), dpr, book.clone()).map_err(|e| e.to_string())?;
+        let area = ChartArea::new((width, height), dpr, book.clone()).map_err(|e| e.to_string())?;
         Ok(Self {
             book,
             area,
@@ -157,7 +157,7 @@ impl Host {
                 Line::Control(c, ms) => {
                     // Replay files keep their `control` lines; each is the
                     // matching catalog command.
-                    use stavro_graphics_demo::ink::{Control, PALETTE, WIDTHS};
+                    use stavro_graphics_chart::ink::{Control, PALETTE, WIDTHS};
                     let cmd = match c {
                         Control::Tool(t) => Some(Command::Tool(t)),
                         Control::Color(rgba) => {
@@ -187,10 +187,10 @@ impl Host {
     }
 
     /// The controls' state for the page (JSON): the older ink fields the
-    /// tests read, the M11 [ControlState](stavro_graphics_demo::area::ControlState)
+    /// tests read, the M11 [ControlState](stavro_graphics_chart::area::ControlState)
     /// and every catalog command's enabled and checked state.
     pub fn ink_state(&self) -> String {
-        use stavro_graphics_demo::area::FocusedChild;
+        use stavro_graphics_chart::area::FocusedChild;
         let c = self.area.controls();
         let chart = self.chart();
         let ink = chart.ink();
@@ -246,8 +246,8 @@ impl Host {
 /// The command catalog as JSON for the page's toolbar (ids exactly as the
 /// core names them).
 pub fn catalog_json() -> String {
-    use stavro_graphics_demo::commands::{Kind, Shortcut};
-    use stavro_graphics_demo::ink::PALETTE;
+    use stavro_graphics_chart::commands::{Kind, Shortcut};
+    use stavro_graphics_chart::ink::PALETTE;
     let key = |s: Option<Shortcut>| {
         s.map(|s| {
             serde_json::json!({"key": s.key, "shift": s.modifiers.shift, "alt": s.modifiers.alt, "command": s.modifiers.command})
@@ -270,7 +270,7 @@ pub fn catalog_json() -> String {
             v
         })
         .collect();
-    let alt: Vec<_> = stavro_graphics_demo::commands::ALTERNATE_SHORTCUTS
+    let alt: Vec<_> = stavro_graphics_chart::commands::ALTERNATE_SHORTCUTS
         .iter()
         .map(|(s, id)| serde_json::json!({"id": id, "shortcut": key(Some(*s))}))
         .collect();
@@ -278,7 +278,7 @@ pub fn catalog_json() -> String {
 }
 
 /// The accessibility tree as JSON for the page's ARIA mirror.
-pub fn access_json(area: &DrawingArea) -> String {
+pub fn access_json<V: View>(area: &DrawingArea<V>) -> String {
     let tree = area.access_tree();
     let nodes: Vec<_> = tree
         .nodes

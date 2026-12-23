@@ -2851,7 +2851,8 @@ dependencies = [
  "emscripten-functions",
  "serde_json",
  "stavro-graphics",
- "stavro-graphics-demo",
+ "stavro-graphics-chart",
+ "stavro-graphics-host",
  "stavro-graphics-skia",
 ]
 

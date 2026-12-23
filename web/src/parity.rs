@@ -22,11 +22,11 @@ use stavro_graphics::{
     dispatch, Event, GradientStop, Layer, Mask, Paint, Path, Point, Rect, Stroke, Verb, View,
 };
 use stavro_graphics::{PointerId, PointerKind, PointerPhase, PointerSample};
-use stavro_graphics_demo::chart::{
+use stavro_graphics_chart::chart::{
     FixtureChart, IPAD_PORTRAIT, MAC_WINDOW, PRINT, PRINT_LYRIC_SIZE,
 };
-use stavro_graphics_demo::desk::Kid;
-use stavro_graphics_demo::replay;
+use stavro_graphics_chart::desk::Kid;
+use stavro_graphics_chart::replay;
 use stavro_graphics_skia::FontBook;
 use std::time::Duration;
 
@@ -193,7 +193,7 @@ fn stroke_json(s: &Stroke) -> Value {
 /// Geometry and one recorded render pass of `chart`.
 pub fn snapshot(chart: &FixtureChart) -> Value {
     let staff = chart.staff();
-    let note = |n: &stavro_graphics_demo::chart::Note| json!({"codepoint": n.codepoint as u32, "origin": point(n.origin), "stem": rect(n.stem)});
+    let note = |n: &stavro_graphics_chart::chart::Note| json!({"codepoint": n.codepoint as u32, "origin": point(n.origin), "stem": rect(n.stem)});
     let mut surface = Surface::default();
     chart.render(&mut surface.painter());
     let t = chart.transform();
@@ -251,7 +251,7 @@ fn desk_case(book: &FontBook) -> Result<Value, String> {
     let desk = chart.desk_mut().ok_or("no desk")?;
     let mut now = Duration::from_secs(1);
     let step = Duration::from_millis(16);
-    let drag = |desk: &mut stavro_graphics_demo::desk::Desk,
+    let drag = |desk: &mut stavro_graphics_chart::desk::Desk,
                 k: Kid,
                 from: Point,
                 by: Point,
@@ -311,7 +311,7 @@ fn desk_case(book: &FontBook) -> Result<Value, String> {
 /// samples, in first-use order.
 fn book_case(book: &FontBook) -> Result<Value, String> {
     use stavro_graphics::recording::{picture, Offscreen};
-    use stavro_graphics_demo::board::PAGE;
+    use stavro_graphics_chart::board::PAGE;
     let (_, width, lyric) = WIDTHS[1];
     let mut chart = FixtureChart::new(&config(width, lyric), book).map_err(|e| e.to_string())?;
     let card = chart.book_mut().ok_or("no book")?;
@@ -380,10 +380,10 @@ fn paragraph_case(book: &FontBook) -> Result<Value, String> {
     let (_, width, lyric) = WIDTHS[1];
     let mut chart = FixtureChart::new(&config(width, lyric), book).map_err(|e| e.to_string())?;
     chart.set_text_measure(std::rc::Rc::new(book.clone()));
-    let probes = stavro_graphics_demo::text_check::probes(&chart)?;
+    let probes = stavro_graphics_chart::text_check::probes(&chart)?;
     let card = chart.text_mut().ok_or("no text card")?;
     let mut passes = Vec::new();
-    let mut record = |card: &stavro_graphics_demo::text::TextCard, what: &str| {
+    let mut record = |card: &stavro_graphics_chart::text::TextCard, what: &str| {
         let mut surface = Surface::default();
         card.render(&mut surface.painter());
         passes.push(json!({
@@ -400,7 +400,7 @@ fn paragraph_case(book: &FontBook) -> Result<Value, String> {
     record(card, "rtl selection");
     Ok(json!({
         "case": "m8-paragraph",
-        "geometry": stavro_graphics_demo::text_check::geometry(book)?,
+        "geometry": stavro_graphics_chart::text_check::geometry(book)?,
         "passes": passes,
     }))
 }

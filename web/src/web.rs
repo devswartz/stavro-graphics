@@ -28,9 +28,9 @@ use emscripten_functions::emscripten::{
     get_now, pause_main_loop, run_script, run_script_string, set_main_loop,
 };
 use stavro_graphics::View;
-use stavro_graphics_demo::area::DrawingArea;
-use stavro_graphics_demo::chart::FixtureChart;
-use stavro_graphics_demo::perf_check::{self, Loss, Memory, PerfHost, PerfRun, Progress, Target};
+use stavro_graphics_chart::area::ChartArea;
+use stavro_graphics_chart::chart::FixtureChart;
+use stavro_graphics_chart::perf_check::{self, Loss, Memory, PerfHost, PerfRun, Progress, Target};
 use stavro_graphics_skia::{
     FontBook, GlSurface, OffscreenPool, OffscreenStats, PaintError, Pixels, RasterSurface,
 };
@@ -85,7 +85,7 @@ impl Renderer {
 /// Everything else (the M5 board, M6 desk, M7 book) keeps GPU offscreens.
 /// What `refresh_gl` needs of the thing that owns the chart: the M10 suite
 /// refreshes a [FixtureChart] directly, the page's own area through
-/// [DrawingArea::refresh_caches].
+/// [ChartArea::refresh_caches].
 trait Caches {
     fn chart(&self) -> &FixtureChart;
     fn refresh(&mut self, offscreen: &mut dyn stavro_graphics::Offscreen) -> Result<(), String>;
@@ -105,9 +105,9 @@ impl Caches for Direct<'_> {
     }
 }
 
-impl Caches for DrawingArea {
+impl Caches for ChartArea {
     fn chart(&self) -> &FixtureChart {
-        DrawingArea::chart(self)
+        ChartArea::chart(self)
     }
     fn refresh(&mut self, o: &mut dyn stavro_graphics::Offscreen) -> Result<(), String> {
         self.refresh_caches(o)
@@ -380,7 +380,7 @@ impl Instance {
         for line in lines.lines().filter(|l| !l.is_empty()) {
             if line == "ink-summary" {
                 // Test hook: the committed ink, as every target compares it.
-                let v = stavro_graphics_demo::replay::ink_summary(self.host.chart());
+                let v = stavro_graphics_chart::replay::ink_summary(self.host.chart());
                 run_script(format!("stavro.summary({v})"));
                 continue;
             }
@@ -402,9 +402,9 @@ impl Instance {
                 let m = chart.motion();
                 let t = chart.transform();
                 let v = serde_json::json!({
-                    "motion": stavro_graphics_demo::replay::motion_summary(m),
+                    "motion": stavro_graphics_chart::replay::motion_summary(m),
                     "home": [m.home().0, m.home().1],
-                    "size": stavro_graphics_demo::motion::SIZE,
+                    "size": stavro_graphics_chart::motion::SIZE,
                     "transform": [t.offset.0, t.offset.1, t.scale],
                     "animating": chart.animating(),
                 });
@@ -417,7 +417,7 @@ impl Instance {
                 // transform is reported unrounded (the fixture summary rounds
                 // it), so the browser checks can test exactness.
                 let chart = self.host.chart();
-                let mut v = stavro_graphics_demo::replay::viewport_summary(chart);
+                let mut v = stavro_graphics_chart::replay::viewport_summary(chart);
                 let t = chart.viewport().transform();
                 v["scale"] = serde_json::json!(t.scale);
                 v["offset"] = serde_json::json!([t.offset.0, t.offset.1]);
@@ -429,7 +429,7 @@ impl Instance {
                 // Test hook (M4): the shared vector path suite (joins, holes,
                 // nested restore, scaling, M0 glyphs, reference capture),
                 // run inside this wasm build with its CPU raster.
-                let v = match stavro_graphics_demo::paths_check::run(&self.host.book) {
+                let v = match stavro_graphics_chart::paths_check::run(&self.host.book) {
                     Ok(v) => v,
                     Err(e) => serde_json::json!({ "pass": false, "error": e }),
                 };
@@ -440,7 +440,7 @@ impl Instance {
                 // Test hook (M5): the shared image and offscreen suite
                 // (cached vs direct, moving, edit, zoom, layers, reference),
                 // run inside this wasm build with its CPU raster.
-                let v = match stavro_graphics_demo::images_check::run(&self.host.book) {
+                let v = match stavro_graphics_chart::images_check::run(&self.host.book) {
                     Ok(v) => v,
                     Err(e) => serde_json::json!({ "pass": false, "error": e }),
                 };
@@ -497,7 +497,7 @@ impl Instance {
                 // Test hook (M6): the shared nested-view suite (parent move,
                 // clips, routing, capture, cache reuse, agreement, idle,
                 // reference), run inside this wasm build with its CPU raster.
-                let v = match stavro_graphics_demo::nested_check::run(&self.host.book) {
+                let v = match stavro_graphics_chart::nested_check::run(&self.host.book) {
                     Ok(v) => v,
                     Err(e) => serde_json::json!({ "pass": false, "error": e }),
                 };
@@ -508,7 +508,7 @@ impl Instance {
                 // Test hook (M6): the desk's counters, focus and captures,
                 // where its children are on the canvas (CSS px) for real
                 // browser input, and this renderer's offscreen counters.
-                use stavro_graphics_demo::desk::Kid;
+                use stavro_graphics_chart::desk::Kid;
                 let chart = self.host.chart();
                 let desk = chart.desk().map(|d| {
                     let c = d.counters();
@@ -587,7 +587,7 @@ impl Instance {
                     run_script_string("String(HEAPU8.buffer.byteLength)")
                         .and_then(|s| s.parse::<u64>().ok())
                 };
-                let v = stavro_graphics_demo::integration_check::run(&self.host.book, &mut heap);
+                let v = stavro_graphics_chart::integration_check::run(&self.host.book, &mut heap);
                 run_script(format!("stavro.summary({v})"));
                 continue;
             }
@@ -596,7 +596,7 @@ impl Instance {
                 // reversal, release, re-grab, orientation, order, shadows,
                 // ink at several scales, reuse, idle, reference), run inside
                 // this wasm build with its CPU raster.
-                let v = match stavro_graphics_demo::curl_check::run(&self.host.book) {
+                let v = match stavro_graphics_chart::curl_check::run(&self.host.book) {
                     Ok(v) => v,
                     Err(e) => serde_json::json!({ "pass": false, "error": e }),
                 };
@@ -608,8 +608,8 @@ impl Instance {
                 // the grab points and the turning page's grabbed point are
                 // on the canvas (CSS px) for real browser input, and this
                 // renderer's offscreen counters.
-                use stavro_graphics_demo::board::PAGE;
-                use stavro_graphics_demo::book::{mirror, Rest};
+                use stavro_graphics_chart::board::PAGE;
+                use stavro_graphics_chart::book::{mirror, Rest};
                 let chart = self.host.chart();
                 let book = chart.book().map(|card| {
                     let c = card.counters();
@@ -679,7 +679,7 @@ impl Instance {
                 // round trip, affinity, motion, selection, graphemes, zoom
                 // and device scale, chords, editing, idle, reference), run
                 // inside this wasm build with its CPU raster.
-                let v = match stavro_graphics_demo::text_check::run(&self.host.book) {
+                let v = match stavro_graphics_chart::text_check::run(&self.host.book) {
                     Ok(v) => v,
                     Err(e) => serde_json::json!({ "pass": false, "error": e }),
                 };
@@ -691,7 +691,7 @@ impl Instance {
                 // graphemes, carets, chords) for the exact cross-target diff.
                 // Sent as the exact text (a JSON string) so the saved file
                 // is byte-identical to the native targets' m8-geometry.json.
-                let v = match stavro_graphics_demo::text_check::geometry_text(&self.host.book) {
+                let v = match stavro_graphics_chart::text_check::geometry_text(&self.host.book) {
                     Ok(text) => serde_json::Value::String(text),
                     Err(e) => serde_json::json!({ "pass": false, "error": e }),
                 };
@@ -702,7 +702,7 @@ impl Instance {
                 // Test hook (M8): the text card's focus, caret, selection,
                 // text and boxes on the canvas, and the probe points (CSS
                 // px) for real browser input.
-                let mut v = stavro_graphics_demo::text_check::summary(self.host.chart());
+                let mut v = stavro_graphics_chart::text_check::summary(self.host.chart());
                 v["renderer"] = serde_json::json!(if matches!(self.renderer, Renderer::Gl(_)) {
                     "gl"
                 } else {
@@ -717,12 +717,12 @@ impl Instance {
                 // 100 mm rule, the preview capture and flow, idle), run
                 // inside this wasm build with its CPU raster and SkPDF.
                 // Every file goes to the page first, then the report.
-                let v = match stavro_graphics_demo::print_check::exports(&self.host.book) {
+                let v = match stavro_graphics_chart::print_check::exports(&self.host.book) {
                     Ok(ex) => {
                         for (name, bytes) in &ex.files {
                             send_file(name, bytes);
                         }
-                        match stavro_graphics_demo::print_check::run(&self.host.book, &ex) {
+                        match stavro_graphics_chart::print_check::run(&self.host.book, &ex) {
                             Ok(v) => v,
                             Err(e) => serde_json::json!({ "pass": false, "error": e }),
                         }
@@ -750,7 +750,7 @@ impl Instance {
             if line == "viewport-check" {
                 // Test hook (M3): the shared headless acceptance suite, run
                 // inside this wasm build on the controlled clock.
-                let v = match stavro_graphics_demo::viewport_check::run(&self.host.book) {
+                let v = match stavro_graphics_chart::viewport_check::run(&self.host.book) {
                     Ok(v) => v,
                     Err(e) => serde_json::json!({ "pass": false, "error": e }),
                 };
@@ -962,12 +962,12 @@ impl Instance {
     /// The annotated page in the preview's paper as `pdf` or `png`
     /// (300 dpi): the file name and its bytes.
     fn export_page(&self, what: &str) -> Result<(String, Vec<u8>), String> {
-        use stavro_graphics_demo::print_check;
+        use stavro_graphics_chart::print_check;
         let paper = self
             .host
             .chart()
             .page()
-            .map_or(stavro_graphics_demo::page::Paper::Letter, |p| p.paper());
+            .map_or(stavro_graphics_chart::page::Paper::Letter, |p| p.paper());
         let page = print_check::page(paper, &self.host.book)?;
         let stem = format!("Stavro-Graphics-M9-{}-web", paper.name());
         match what {
