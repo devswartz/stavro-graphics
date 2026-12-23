@@ -352,6 +352,7 @@ Numbering continues from [M10-ACCEPTANCE.md](M10-ACCEPTANCE.md).
 31. **GTK frame time starts at the frame clock's before-paint** (`d3b6739`). It started at the first of update, layout or paint that the area saw. Those handlers ran after GDK's own, so a plain redraw counted almost nothing. The new start is earlier, so the row is stricter, not looser.
 32. **The area's frame is read back premultiplied** (`1397b46`, `RasterSurface::read_premul_rgba_into`). The frame is opaque, so the bytes equal the unpremultiplied ones; a test checks it. The GTK host uploads them as premultiplied textures, as before.
 33. **Bundled chart assets are made once per thread, and the GTK primary menu's popover is built on first open** (`6c9052d`). The bundled Bravura metadata parse, the lake photo and its mask are cached per thread (`demo/src/chart.rs`). The menu button gets a create-popup function instead of a model at build. The smoke judges that the menu opens and holds every command.
+34. **WebGL compiles the cards' shader programs in idle ticks** (`web/src/warm.rs`, `Loop::warm_up` in `web/src/web.rs`). Skia compiles a program inside the first frame that needs it, once per WebGL context. After the first frame the web host now draws a scratch chart's cards, one slice per idle tick, and the area's own view over each slice in the same callback, so the canvas never shows it. The slices are each card at rest in two halves, then each card cut by the bottom and the top edge of the view, off the pixel grid, because Skia uses other programs there. Each slice waits on a fence until the GPU has finished the one before. The user's chart is never touched. A slice is not a page frame and is not in the frame percentiles; its time is recorded apart. Section 14 checks that the canvas is unchanged and that the first ease past the cards links at most 5 programs. No budget changed. The CPU renderer does no warm-up.
 
 ## Gaps
 
@@ -363,6 +364,27 @@ These are recorded in [KNOWN-GAPS.md](KNOWN-GAPS.md):
 - **Windows has no toolbar with native menus on.** The drawn strip appears only in a build without them. Every toolbar command is in the menus.
 - **Fonts and the HarfBuzz face cache.** Skia keeps up to 100 HarfBuzz faces alive past `purge_all_caches`, so hosts must share the `FontBook` (now one per thread). The Apple FFI loads one book per window, which passes its growth row.
 - **GTK under llvmpipe.** On `b0c925c` (AMD EPYC 7763) the GTK host at `GDK_SCALE=2` missed four figures. It passes on `6c9052d` (AMD EPYC 9V45): frame 16.71 / 26.36, first-input max 50.51, warm create 95.26. GTK and GSK are still most of the frame (13.96 ms of the median). The fix has not run on a 7763. A real GPU is pending.
-- **Web GL frame p99 depends on the runner.** Web run 50153204674 (`d3b6739`, a commit that changed no web code) failed the GL area's frame p99 at 129.6 ms (≤ 100). Every other web run here passed, at 87.6 on `6c9052d` and 87.7 on `b0c925c`.
+- **Web GL frame p99 failed twice on shader compiles; fixed, not yet run in CI.** Web runs 50153204674 (`d3b6739`) and 51321169047 (`c461296`), both on commits that changed no web code, failed the GL area's frame p99 at 129.6 and 134.4 ms (≤ 100). An earlier version of this gap put it down to the runner. The cause is in the web host: the first ease to the cards below the page compiled 10 to 20 or more shader programs, most of them inside one frame. With 111 to 119 frames the p99 is the second-slowest frame, so that one frame decides it. The table below gives every run. Departure 34 is the fix. Two costs remain:
+  - The compile work has moved, not gone. It runs in idle ticks after the first frame, is not counted as page frames, and has no budget. The page records it (`metrics().warmUpMs`) and section 14 prints it: 24 slices, the longest 80 to 95 ms on the page on this SwiftShader box (load average about 17).
+  - Input that arrives in that window waits for the slice in progress. With SwiftShader the GPU process took up to about 0.5 s to finish the heaviest slice, measured on that loaded box with an earlier 12-slice version.
+
+  | Web run | Commit | GL area median / p95 / p99 (max), frames | Runner CPU | p99 |
+  | --- | --- | --- | --- | --- |
+  | 49966130707 | `a17b278` | 3 / 10.2 / 74 (153.9), 119 | AMD EPYC 7763 | pass |
+  | 49971219718 | `b0c925c` | 3.5 / 8.4 / 87.7 (163.9), 118 | AMD EPYC 9V74 | pass |
+  | 50050182573 | `9d7504b` | 3 / 7.7 / 69.6 (128.9), 117 | AMD EPYC 9V45 | pass |
+  | 50098035147 | `9d7504b` | 2.8 / 7.8 / 92.2 (148.2), 117 | Intel Xeon 6975P-C | pass |
+  | 50102536117 | `1a92265` | 2.8 / 10.2 / 81.2 (142.3), 116 | Intel Xeon 6975P-C | pass |
+  | 50112336454 | `6be8a0a` | 5 / 15.1 / 87.2 (205.6), 114 | AMD EPYC 7763 | pass |
+  | 50151885562 | `008b7c2` | 3.8 / 9.8 / 95.2 (178.7), 114 | AMD EPYC 9V45 | pass |
+  | 50153204674 | `d3b6739` | 5.1 / 15.1 / **129.6** (201.1), 111 | AMD EPYC 7763 | **FAIL** |
+  | 50164047088 | `6c9052d` | 4.1 / 14.6 / 87.6 (180.6), 116 | AMD EPYC 9V74 | pass |
+  | 50168330258 | `8f92b5f` | 4 / 12.8 / 99.2 (206.9), 114 | AMD EPYC 7763 | pass |
+  | 50168507173 | `0c09c73` | 2.7 / 6.9 / 53.2 (145.8), 118 | AMD EPYC 9V45 | pass |
+  | 51321169047 | `c461296` | 2.9 / 10.4 / **134.4** (189.2), 113 | Intel Xeon 6973P-C | **FAIL** |
+
+  Every run used the same runner image (ubuntu-24.04 20261129.29.1) and Chrome 159.0.8154.6. The CPU model does not separate the failures: the EPYC 7763 passed three times and failed once.
+
+  Local runs on CT105 (software WebGL, not a judged runner): the old build's first ease past the cards linked 25 programs, the new build's 0 or 1. The full GL suite on the new build passed with the area at 2.4 / 4.9 / **6.9** ms (122 frames), and the M10 GL suite at 13.4 / 21.5 / 25.3. An earlier full run stopped at the M10 median, 19 ms (≤ 16), under heavy host load. Old and new builds run at the same moment had equal M10 medians in four pairs (22.4 and 22.1, 25.1 and 25.5, 26.1 and 26.2, 22.1 and 20.9), so the warm-up does not slow that suite.
 - **Web GL on SwiftShader depends on the runner CPU.** The M10 GL median measured 11.6 to 16.7 ms across the combined-tree runs and failed twice on an AMD EPYC 7763.
 - **Web page landmarks.** axe-core reports two moderate findings on the page around the area: `landmark-one-main` and `region`.

@@ -71,6 +71,8 @@
       this.coalescedExtra = 0;
       this.predictedLines = 0;
       this.frameMs = [];
+      this.warmUpMs = [];
+      this.fence = null; // the GPU work a warm-up slice waits for
       this.wasmHeapBytes = 0;
       this.perfLoss = null;
       this.inkState = null; // the engine's control state (JSON)
@@ -118,6 +120,7 @@
       this.pendingInputs.length = 0;
       if (this.pendingInk !== null) this.inkLatencyMs.push(done - this.pendingInk);
       this.pendingInk = null;
+      this.fence = null; // it covers less than what is drawn now
       this.frames += 1;
       this.wasmHeapBytes = HEAPU8.buffer.byteLength; // eslint-disable-line no-undef
       if (this.id === 0) document.body.dataset.frames = String(this.frames);
@@ -598,6 +601,27 @@
       }
       return JSON.stringify(m);
     },
+    // WebGL: an idle tick drew a card ahead of time to compile its shader
+    // programs, and the page again over it. Not a page frame.
+    warmedUp() { A().warmUpMs.push(performance.now() - tickAt); },
+    // "1" once the GPU has finished all that this area drew. Asked before
+    // each warm-up slice: a flush returns long before the work is done, and
+    // input would wait behind the slices queued up. A lost context has
+    // nothing to wait for.
+    gpuIdle() {
+      const a = A();
+      const gl = a.canvas.getContext("webgl2");
+      if (!gl || gl.isContextLost()) return "1";
+      if (!a.fence) {
+        a.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl.flush();
+        return "0";
+      }
+      if (gl.clientWaitSync(a.fence, 0, 0) === gl.TIMEOUT_EXPIRED) return "0";
+      gl.deleteSync(a.fence);
+      a.fence = null;
+      return "1";
+    },
     // The Rust loop consumed input this tick and drew nothing for it.
     noFrame() {
       const a = A();
@@ -666,6 +690,7 @@
         renderer: a.renderer,
         frames: a.frames,
         frameMs: a.frameMs.slice(),
+        warmUpMs: a.warmUpMs.slice(),
         latencyMs: a.latencyMs.slice(),
         latencyKinds: a.latencyKinds.slice(),
         inkLatencyMs: a.inkLatencyMs.slice(),

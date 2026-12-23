@@ -1638,6 +1638,41 @@ try {
     };
     const m11 = { renderer };
 
+    // WebGL compiles the shader programs of the cards below the page in idle
+    // ticks after the first frame, so the first ease to them does not. On a
+    // page of its own: the capture below reads pixels back, which must not
+    // count among the frame times judged at the end of this section.
+    {
+      const own = await context.newPage();
+      own.on("pageerror", (e) => errors.push(e.message));
+      await own.addInitScript(() => {
+        window.__links = 0;
+        const P = WebGL2RenderingContext.prototype;
+        const link = P.linkProgram;
+        P.linkProgram = function (p) { window.__links += 1; return link.call(this, p); };
+      });
+      await own.goto(`${base}/index.html?renderer=${renderer}`);
+      await ready(own);
+      const ahead = await own.evaluate(() => window.stavro.metrics().warmUpMs);
+      m11.warm_up_ms = { n: ahead.length, max: Math.max(0, ...ahead), total: ahead.reduce((a, b) => a + b, 0) };
+      check(renderer === "gl" ? ahead.length > 0 : ahead.length === 0, `shader warm-up in idle ticks: ${ahead.length} slices (${ahead.map((v) => v.toFixed(1)).join(", ") || "none"} ms; reported, not budgeted)`);
+      // The warm-up ticks must leave the canvas as a page frame draws it.
+      const canvas = own.locator("#primary canvas");
+      const warmed = await canvas.screenshot();
+      await own.evaluate(async () => { await window.stavro.requestCapture(); });
+      check(warmed.equals(await canvas.screenshot()), "after the warm-up the canvas shows exactly what a page frame draws");
+      // The first ease past every card. Without the warm-up it links 20 or
+      // more programs; which frames it hits varies, so allow a few.
+      const links0 = await own.evaluate(() => window.__links);
+      const frames0 = await own.evaluate(() => Number(document.body.dataset.frames));
+      await own.focus("#primary");
+      await own.keyboard.press("9");
+      await own.waitForFunction((n) => Number(document.body.dataset.frames) > n + 3 && document.body.dataset.idle, frames0, { timeout: 60000 });
+      m11.first_ease_programs = (await own.evaluate(() => window.__links)) - links0;
+      check(m11.first_ease_programs <= 5, `the first ease past the cards links at most 5 shader programs (${m11.first_ease_programs}; ${links0} before it)`);
+      await own.close();
+    }
+
     // The shared integration check, headless in wasm.
     const t0 = Date.now();
     const suite = await page.evaluate(() => window.stavro.requestIntegrationCheck());

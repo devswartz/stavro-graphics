@@ -35,6 +35,7 @@ use stavro_graphics_skia::{
     FontBook, GlSurface, OffscreenPool, OffscreenStats, PaintError, Pixels, RasterSurface,
 };
 use stavro_graphics_web::host::{access_json, catalog_json, Host};
+use stavro_graphics_web::warm::{Cards, SLICES};
 
 /// Canvas colour outside the page (the native apps use the same).
 /// Skia's GPU resource cache cap on the web (its default is about 256 MB).
@@ -157,6 +158,8 @@ struct Instance {
     pages: OffscreenPool,
     /// The document's shader programs are compiled on this GL context.
     warmed: bool,
+    /// Slices of [Cards] whose programs are compiled on this context.
+    cards_warmed: usize,
     dirty: bool,
     /// The page asked for this frame's pixels (parity test only).
     capture: bool,
@@ -837,8 +840,53 @@ impl Instance {
                 Err(e) => fail(&e),
             }
         }
+        // The suite lost the context on purpose, and the programs with it.
+        self.cards_warmed = 0;
         self.dirty = true;
         reply(done);
+    }
+
+    /// True while a card's shader programs are still to compile and the
+    /// area is at rest, so a warm-up slice delays no frame.
+    fn needs_warm_up(&self) -> bool {
+        matches!(self.renderer, Renderer::Gl(_))
+            && self.cards_warmed < SLICES
+            && !self.dirty
+            && self.perf.is_none()
+            && !self.host.area.wants_frame()
+            // An open document or preview covers the cards: later, then.
+            && self.host.chart().document().is_none()
+            && self.host.chart().preview().is_none()
+    }
+
+    /// Draw the next slice of a card so Skia compiles its programs now, then this
+    /// area's own view over it in the same callback, so the canvas shows
+    /// what it showed before. Not a page frame: the page records its time
+    /// apart (`metrics().warmUpMs`).
+    fn warm_up(&mut self, cards: &mut Option<Cards>) -> Result<(), String> {
+        let Renderer::Gl(surface) = &mut self.renderer else {
+            return Ok(());
+        };
+        let size = (self.host.css.0, self.host.css.1);
+        if cards.as_ref().is_none_or(|c| c.size() != size) {
+            let width = self.host.chart().page_size().0;
+            *cards = Some(Cards::new(width, size, &self.host.book).map_err(|e| e.to_string())?);
+        }
+        let cards = cards.as_mut().expect("the scratch chart was just made");
+        cards.render(self.cards_warmed, &mut surface.painter(&self.host.book));
+        self.cards_warmed += 1;
+        check(surface.take_errors())?;
+        if !surface.flush() {
+            return Err("Skia could not flush the warm-up to WebGL".into());
+        }
+        surface.clear(BACKGROUND);
+        self.host.area.render(&mut surface.painter(&self.host.book));
+        check(surface.take_errors())?;
+        if !surface.flush() {
+            return Err("Skia could not flush the frame to WebGL".into());
+        }
+        run_script("stavro.warmedUp()");
+        Ok(())
     }
 
     fn draw(&mut self) -> Result<(), String> {
@@ -1002,6 +1050,7 @@ impl Instance {
             renderer,
             pages: OffscreenPool::new(),
             warmed: false,
+            cards_warmed: 0,
             dirty: true,
             capture: false,
             ink_state: String::new(),
@@ -1015,6 +1064,8 @@ impl Instance {
 /// prefixes each input line with `@id` and announces `@new id` / `@close id`.
 struct Loop {
     areas: BTreeMap<u32, Instance>,
+    /// The scratch chart the shader warm-up draws, shared by the areas.
+    cards: Option<Cards>,
 }
 
 impl Loop {
@@ -1041,6 +1092,7 @@ impl Loop {
             }
         }
         let mut animating = false;
+        let mut worked = false;
         let ids: Vec<u32> = self.areas.keys().copied().collect();
         for id in ids {
             let lines = per.remove(&id).unwrap_or_default();
@@ -1051,16 +1103,43 @@ impl Loop {
             if lines.is_empty() && !busy {
                 continue;
             }
+            worked = true;
             run_script(format!("stavro.use({id})"));
             if let Some(area) = self.areas.get_mut(&id) {
                 animating |= area.tick(&lines);
             }
+        }
+        if !animating && self.warm_up(!worked) {
+            return; // more cards to warm: come back next tick
         }
         if !animating {
             // Idle until the page queues more input (stavro.push resumes).
             pause_main_loop();
             run_script("stavro.paused(() => MainLoop.resume())");
         }
+    }
+
+    /// Compile the shader programs of the cards below the page while
+    /// nothing else happens: one slice of one area per tick, each only when
+    /// the GPU has finished the one before, so input waits for one slice at
+    /// most. `idle` is false in a tick that handled input or drew. True
+    /// while there is more to do.
+    fn warm_up(&mut self, idle: bool) -> bool {
+        let next = self.areas.iter().find(|(_, a)| a.needs_warm_up());
+        let Some(id) = next.map(|(id, _)| *id) else {
+            return false;
+        };
+        if idle {
+            run_script(format!("stavro.use({id})"));
+            if run_script_string("stavro.gpuIdle()").as_deref() != Some("1") {
+                return true;
+            }
+            if let Some(Err(e)) = self.areas.get_mut(&id).map(|a| a.warm_up(&mut self.cards)) {
+                fail(&e);
+                return false;
+            }
+        }
+        true
     }
 
     fn open(&mut self, id: u32) {
@@ -1100,6 +1179,6 @@ pub fn run() {
     };
     let mut areas = BTreeMap::new();
     areas.insert(0, first);
-    let mut state = Loop { areas };
+    let mut state = Loop { areas, cards: None };
     set_main_loop(move || state.tick(), 0, true);
 }
