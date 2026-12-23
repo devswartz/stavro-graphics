@@ -9,4 +9,6 @@ pub use stavro_graphics_chart::*;
 #[cfg(feature = "window")]
 pub mod perf_window;
 #[cfg(feature = "window")]
+pub mod present;
+#[cfg(feature = "window")]
 pub mod window;

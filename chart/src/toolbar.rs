@@ -110,20 +110,16 @@ impl Toolbar {
         })
     }
 
-    pub fn render(&self, p: &mut dyn Painter, width: f64, ink: &Ink) {
-        p.fill(Rect(0., 0., width, HEIGHT), STRIP);
-        p.line(
-            Point(0., HEIGHT - 0.5),
-            Point(width, HEIGHT - 0.5),
-            1.,
-            EDGE,
-        );
+    /// Each button's look: active (the current choice) and enabled. The
+    /// strip draws nothing else that changes, so a host repaints it when
+    /// this or its width did.
+    pub fn look(&self, ink: &Ink) -> Vec<(bool, bool)> {
         let current_width = if ink.tool == Tool::Highlighter {
             ink.highlighter_width
         } else {
             ink.width
         };
-        for (r, item, runs) in &self.items {
+        let look = |(_, item, _): &(Rect, Item, Vec<PlacedRun>)| {
             let active = match item {
                 Item::Tool(t) => *t == ink.tool,
                 Item::Color(c) => *c == ink.color,
@@ -137,6 +133,20 @@ impl Toolbar {
                 Item::Clear => !ink.strokes().is_empty(),
                 _ => true,
             };
+            (active, enabled)
+        };
+        self.items.iter().map(look).collect()
+    }
+
+    pub fn render(&self, p: &mut dyn Painter, width: f64, ink: &Ink) {
+        p.fill(Rect(0., 0., width, HEIGHT), STRIP);
+        p.line(
+            Point(0., HEIGHT - 0.5),
+            Point(width, HEIGHT - 0.5),
+            1.,
+            EDGE,
+        );
+        for ((r, item, runs), (active, enabled)) in self.items.iter().zip(self.look(ink)) {
             p.fill(
                 Rect(r.0 - 1., r.1 - 1., r.2 + 2., r.3 + 2.),
                 if active { [70, 120, 200, 255] } else { EDGE },

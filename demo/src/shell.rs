@@ -35,18 +35,19 @@ mod smoke;
 
 use commands::{Item, WindowCommand};
 use stavro_graphics::{
-    Event, Modifiers, Point, PointerId, PointerKind, PointerPhase, PointerSample, Reply,
+    Damage, Event, Modifiers, Point, PointerId, PointerKind, PointerPhase, PointerSample, Reply,
 };
 #[cfg(any(windows, target_os = "linux"))]
 use stavro_graphics::{Painter, Rect, Transform};
 use stavro_graphics_demo::area::{ChartArea, DisposeReport, BACKDROP};
 use stavro_graphics_demo::commands::{Command, CommandInfo};
 use stavro_graphics_demo::ink::{PALETTE, WIDTHS};
+use stavro_graphics_demo::present::{Contents, Part, Presenter};
 use stavro_graphics_demo::toolbar::{self, Toolbar};
 use stavro_graphics_demo::window::Renderer;
 #[cfg(any(windows, target_os = "linux"))]
 use stavro_graphics_skia::GlWindow;
-use stavro_graphics_skia::{fonts::bundled, FontBook, RasterSurface};
+use stavro_graphics_skia::{fonts::bundled, FontBook, PixelRect, RetainedFrame};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -154,11 +155,14 @@ enum Target {
     Gpu(Box<GlWindow>),
     /// Skia CPU raster: the strip and the area's frame are copied into a
     /// softbuffer buffer.
-    Cpu {
-        surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
-        strip_px: Option<RasterSurface>,
-        strip_rgba: Vec<u8>,
-    },
+    Cpu(Box<CpuPane>),
+}
+
+struct CpuPane {
+    presenter: Presenter,
+    /// The strip as last drawn: its frame and its buttons' look.
+    strip: RetainedFrame,
+    look: Vec<(bool, bool)>,
 }
 
 impl Target {
@@ -166,7 +170,7 @@ impl Target {
         match self {
             #[cfg(any(windows, target_os = "linux"))]
             Target::Gpu(_) => "gpu",
-            Target::Cpu { .. } => "cpu",
+            Target::Cpu(_) => "cpu",
         }
     }
 
@@ -176,7 +180,7 @@ impl Target {
         match self {
             #[cfg(any(windows, target_os = "linux"))]
             Target::Gpu(gl) => gl.make_current(),
-            Target::Cpu { .. } => Ok(()),
+            Target::Cpu(_) => Ok(()),
         }
     }
 }
@@ -481,14 +485,11 @@ impl App {
             el.create_window(attrs)
                 .map_err(|e| format!("create window: {e}"))?,
         );
-        let surface = softbuffer::Context::new(window.clone())
-            .and_then(|ctx| softbuffer::Surface::new(&ctx, window.clone()))
-            .map_err(|e| format!("softbuffer: {e}"))?;
-        let target = Target::Cpu {
-            surface,
-            strip_px: None,
-            strip_rgba: Vec::new(),
-        };
+        let target = Target::Cpu(Box::new(CpuPane {
+            presenter: Presenter::new(&window)?,
+            strip: RetainedFrame::default(),
+            look: Vec::new(),
+        }));
         Ok((window, target))
     }
 
@@ -778,7 +779,6 @@ impl App {
         };
         let scale = pane.scale();
         let top = pane.top();
-        let (w, h) = (w.get(), h.get());
         let Pane {
             target,
             area,
@@ -788,25 +788,14 @@ impl App {
         let area = area.as_mut().expect("live pane");
         match target {
             #[cfg(any(windows, target_os = "linux"))]
-            Target::Gpu(gl) => paint_gpu(gl, book, toolbar, area, *strip, top, (w, h), scale)?,
-            Target::Cpu {
-                surface,
-                strip_px,
-                strip_rgba,
-            } => {
-                let top_px = ((top * scale).round() as u32).min(h);
-                paint_cpu(
-                    surface,
-                    strip_px,
-                    strip_rgba,
-                    book,
-                    toolbar,
-                    area,
-                    *strip,
-                    top_px,
-                    (w, h),
-                    scale,
-                )?
+            Target::Gpu(gl) => {
+                let size = (w.get(), h.get());
+                paint_gpu(gl, book, toolbar, area, *strip, top, size, scale)?
+            }
+            Target::Cpu(cpu) => {
+                // No strip: nothing above the area.
+                let top_px = ((top * scale).round() as u32).min(h.get());
+                paint_cpu(cpu, book, toolbar, area, top_px, (w, h), scale)?
             }
         }
         pane.paints += 1;
@@ -1098,71 +1087,59 @@ fn paint_gpu(
     gl.present()
 }
 
-/// One frame on the CPU: the strip and the area's frame rasterised and
-/// copied into the window's softbuffer.
-#[allow(clippy::too_many_arguments)]
+/// One frame on the CPU: the strip (`top_px` high, redrawn when a button
+/// looks different) and what the area changed, copied into the window's
+/// softbuffer.
 fn paint_cpu(
-    surface: &mut softbuffer::Surface<Rc<Window>, Rc<Window>>,
-    strip_px: &mut Option<RasterSurface>,
-    strip_rgba: &mut Vec<u8>,
+    cpu: &mut CpuPane,
     book: &FontBook,
     toolbar: &Toolbar,
     area: &mut ChartArea,
-    strip: bool,
     top_px: u32,
-    (w, h): (u32, u32),
+    size: (NonZeroU32, NonZeroU32),
     scale: f64,
 ) -> Result<(), String> {
-    if strip && top_px > 0 {
-        if strip_px
-            .as_ref()
-            .is_none_or(|s| (s.width(), s.height()) != (w, top_px))
-        {
-            *strip_px = RasterSurface::new(w, top_px, scale);
-        }
-        if let Some(s) = strip_px.as_mut() {
-            s.clear(BACKDROP);
-            {
-                let mut p = s.painter(book);
-                toolbar.render(&mut p, f64::from(w) / scale, area.chart().ink());
-            }
-            s.take_errors();
-            s.read_rgba_into(strip_rgba);
-        }
+    let w = size.0.get();
+    let mut changed = Vec::new();
+    let look = toolbar.look(area.chart().ink());
+    if top_px > 0 {
+        // Forgotten until the frame was presented.
+        let same = std::mem::take(&mut cpu.look) == look;
+        let damage = if same { Damage::NONE } else { Damage::All };
+        let ink = area.chart().ink();
+        let painted = cpu
+            .strip
+            .paint((w, top_px), scale, BACKDROP, book, damage, |p| {
+                toolbar.render(p, f64::from(w) / scale, ink)
+            })
+            .map_err(|e| format!("strip: {e}"))?;
+        changed.extend(painted);
     }
     let frame = area.render_rgba()?;
-    surface
-        .resize(NonZeroU32::new(w).unwrap(), NonZeroU32::new(h).unwrap())
-        .map_err(|e| format!("softbuffer resize: {e}"))?;
-    let mut buf = surface
-        .buffer_mut()
-        .map_err(|e| format!("softbuffer buffer: {e}"))?;
-    let [br, bg, bb, _] = BACKDROP;
-    buf.fill((u32::from(br) << 16) | (u32::from(bg) << 8) | u32::from(bb));
-    let pack = |px: &[u8; 4]| (u32::from(px[0]) << 16) | (u32::from(px[1]) << 8) | u32::from(px[2]);
-    let (wu, hu) = (w as usize, h as usize);
-    if strip && strip_rgba.len() >= wu * top_px as usize * 4 {
-        for y in 0..top_px as usize {
-            let src = &strip_rgba[y * wu * 4..(y + 1) * wu * 4];
-            for (d, s) in buf[y * wu..(y + 1) * wu]
-                .iter_mut()
-                .zip(src.as_chunks::<4>().0)
-            {
-                *d = pack(s);
-            }
-        }
-    }
-    let (fw, fh) = (frame.width as usize, frame.height as usize);
-    let top = top_px as usize;
-    let cols = fw.min(wu);
-    for y in 0..fh.min(hu.saturating_sub(top)) {
-        let src = &frame.data[y * fw * 4..y * fw * 4 + cols * 4];
-        let row = (y + top) * wu;
-        for (d, s) in buf[row..row + cols].iter_mut().zip(src.as_chunks::<4>().0) {
-            *d = pack(s);
-        }
-    }
-    buf.present().map_err(|e| format!("present: {e}"))
+    changed.extend(frame.painted.map(|r| PixelRect {
+        y: r.y + top_px,
+        ..r
+    }));
+    cpu.presenter.present(&Contents {
+        size,
+        backdrop: BACKDROP,
+        parts: &[
+            Part {
+                data: cpu.strip.data(),
+                size: (w, top_px),
+                at: (0, 0),
+            },
+            Part {
+                data: frame.data,
+                size: (frame.width, frame.height),
+                at: (0, top_px),
+            },
+        ],
+        changed: &changed,
+        serial: frame.serial,
+    })?;
+    cpu.look = look;
+    Ok(())
 }
 
 fn mouse(phase: PointerPhase, at: Point) -> PointerSample {
