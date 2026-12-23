@@ -1,0 +1,67 @@
+# Dependency audit (cargo-deny, deny.toml) and secret scan (gitleaks, the full
+# history of every branch and tag). Both tools are release binaries pinned by
+# version and SHA-256. The advisory database is fetched fresh on each run, so
+# this can start failing without a change here when an advisory is published.
+name: Scans
+
+"on":
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependencies:
+    name: Dependency audit (cargo-deny)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      VERSION: "0.22.3"
+      SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install cargo-deny
+        run: |
+          set -euo pipefail
+          name="cargo-deny-$VERSION-x86_64-unknown-linux-musl"
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/$name.tar.gz" \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/$VERSION/$name.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+
+      - name: Audit advisories, bans and sources
+        run: cargo deny --workspace --locked check advisories bans sources
+
+  secrets:
+    name: Secret scan (gitleaks, full history)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      VERSION: "8.30.1"
+      SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install gitleaks
+        run: |
+          set -euo pipefail
+          name="gitleaks_${VERSION}_linux_x64.tar.gz"
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/$name" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v$VERSION/$name"
+          echo "$SHA256  $RUNNER_TEMP/$name" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/$name" -C "$RUNNER_TEMP" gitleaks
+
+      - name: Scan every commit
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse --is-shallow-repository)" = false
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts=--all .

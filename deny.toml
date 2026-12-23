@@ -1,0 +1,37 @@
+# cargo-deny, run by .github/workflows/scans.yml:
+#   cargo deny --workspace --locked check advisories bans sources
+# --workspace matters: the root manifest is also a package, and without it only
+# that package's own tree is checked.
+# Dependency licences are not checked here.
+
+[graph]
+# Every target and feature, so platform-only crates (objc2, muda, gtk4,
+# emscripten) are audited too.
+all-features = true
+
+[advisories]
+# Vulnerability and unsound advisories always fail. These also fail on an
+# unmaintained or yanked crate anywhere in the tree.
+unmaintained = "all"
+yanked = "deny"
+# Each ignore needs a reason saying why it cannot be fixed here.
+ignore = [
+    # ttf-parser is unmaintained, with no safe upgrade. Linux only, through
+    # winit 0.30 -> sctk-adwaita (Wayland window titles) -> ab_glyph. It parses
+    # system fonts for the title bar, never document content. Drop this when
+    # winit's decorations move off it.
+    { id = "RUSTSEC-2026-0192", reason = "transitive via winit -> sctk-adwaita -> ab_glyph; no upgrade" },
+    # basic-toml is unmaintained, with no safe upgrade. Build-time only,
+    # through the pinned uniffi 0.33.0 bindings generator (askama).
+    # It is askama's config reader and never sees user input. Drop this when
+    # uniffi is upgraded past it.
+    { id = "RUSTSEC-2026-0374", reason = "transitive via uniffi 0.33.0 -> askama; no upgrade" },
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
