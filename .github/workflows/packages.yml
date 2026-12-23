@@ -1,0 +1,130 @@
+# The Rust packages (docs/PACKAGING.md): the .crate files crates.io would get,
+# the API reference, the API compatibility check, and a clean project that
+# uses only the .crate files on Windows, macOS and Linux. The Swift package is
+# built and tried in apple.yml, the npm package in web.yml, beside the builds
+# they need. Nothing here publishes anything.
+name: Packages
+
+"on":
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  crates:
+    name: Crates and API reference
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check the consumer's formatting (outside the workspace)
+        run: |
+          rustup component add rustfmt
+          rustfmt --check --edition 2021 packaging/consumers/rust/src/main.rs
+
+      - name: Package the crates (cargo publish --dry-run)
+        run: packaging/crates.sh
+
+      - name: Upload the crates with their checksums and identity files
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-crates
+          path: dist/packages/crates
+          if-no-files-found: error
+          overwrite: true
+
+      - name: API reference, warnings are errors
+        run: packaging/docs.sh
+
+      - name: Upload the API reference
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-docs
+          path: dist/packages/docs
+          if-no-files-found: error
+          overwrite: true
+
+  api:
+    name: API compatibility
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # The check reads rustdoc's JSON, whose format follows the compiler, so
+      # these two versions move together.
+      RUSTUP_TOOLCHAIN: "1.100.1"
+      VERSION: "0.52.0"
+      SHA256: 3240d156a489369b42e17dddced9cb4bb3e976dc4a84ab1d93e46e47115e0e4b
+    steps:
+      # The baseline is a commit, so the whole history is needed.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install the pinned Rust and cargo-semver-checks
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          name=cargo-semver-checks-x86_64-unknown-linux-gnu.tar.gz
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/$name" \
+            "https://github.com/obi1kenobi/cargo-semver-checks/releases/download/v$VERSION/$name"
+          echo "$SHA256  $RUNNER_TEMP/$name" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/semver"
+          tar xzf "$RUNNER_TEMP/$name" -C "$RUNNER_TEMP/semver"
+          echo "$RUNNER_TEMP/semver" >> "$GITHUB_PATH"
+
+      - name: Compare with packaging/api-baseline
+        run: packaging/check-api.sh
+
+  consumer:
+    name: Clean Rust project / ${{ matrix.platform }}
+    needs: crates
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+            python: python3
+          - platform: windows-x86_64
+            runner: windows-2025
+            python: python
+          - platform: macos-arm64
+            runner: macos-15
+            python: python3
+    steps:
+      # For the consumer's own files; the crates come from the artifact.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install the libraries Skia links to
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential libfontconfig1-dev libfreetype-dev
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages-crates
+          path: packages
+
+      - name: Build and run a view that uses only the packages
+        shell: bash
+        run: ${{ matrix.python }} -I packaging/rust-consumer.py packages "$RUNNER_TEMP/clean"

@@ -1,0 +1,6 @@
+{
+  "name": "stavro-graphics-web-consumer",
+  "private": true,
+  "description": "A clean page that uses the npm tarball. packaging/npm-consumer.sh installs the tarball and Playwright, then runs run.mjs.",
+  "type": "module"
+}

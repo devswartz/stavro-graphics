@@ -26,6 +26,7 @@ stavro-graphics-skia = { path = "skia", version = "0.2.0" }
 
 [workspace]
 resolver = "2"
+exclude = ["packaging/consumers"]
 members = ["host", "chart", "demo", "skia", "ffi", "ffi/uniffi-bindgen", "web", "gtk", "edge/win-menu"]
 default-members = [".", "host", "chart", "demo", "skia", "ffi"]
 

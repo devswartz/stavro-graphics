@@ -2,7 +2,7 @@
 
 A shared Rust drawing library (View / Painter / Surface on Skia) for Stavro's apps. The first user is Revive Song, a worship chord-chart and score app.
 
-**Status:** the roadmap's milestones M0 to M11 are implemented and checked in CI on Windows, macOS, Linux and web, plus iPad builds ([docs/ROADMAP.md](docs/ROADMAP.md)). Hands-on checks on real hardware are still pending; each `docs/M<n>-ACCEPTANCE.md` lists them. M11 (native integration) passes every judged CI row ([docs/M11-ACCEPTANCE.md](docs/M11-ACCEPTANCE.md)) and shipped to TestFlight as build 149. GPU rendering on Windows and Linux came after it ([docs/DESKTOP-GPU.md](docs/DESKTOP-GPU.md)). The first version is 0.1.0 ([CHANGELOG.md](CHANGELOG.md)). Logged limitations: [docs/KNOWN-GAPS.md](docs/KNOWN-GAPS.md).
+**Status:** the roadmap's milestones M0 to M11 are implemented and checked in CI on Windows, macOS, Linux and web, plus iPad builds ([docs/ROADMAP.md](docs/ROADMAP.md)). Hands-on checks on real hardware are still pending; each `docs/M<n>-ACCEPTANCE.md` lists them. M11 (native integration) passes every judged CI row ([docs/M11-ACCEPTANCE.md](docs/M11-ACCEPTANCE.md)) and shipped to TestFlight as build 149. GPU rendering on Windows and Linux came after it ([docs/DESKTOP-GPU.md](docs/DESKTOP-GPU.md)). The current version is 0.2.0, not yet released; 0.1.0 is the last release ([CHANGELOG.md](CHANGELOG.md)). To use the library in another project: [docs/PACKAGING.md](docs/PACKAGING.md). Logged limitations: [docs/KNOWN-GAPS.md](docs/KNOWN-GAPS.md).
 
 | Host | Where | Rendering |
 |---|---|---|
@@ -93,7 +93,7 @@ The iPad app is uploaded to TestFlight only by starting the Apple workflow by ha
 
 ### CI
 
-`.github/workflows/scans.yml` runs the dependency audit and secret scan on every push and pull request. `.github/workflows/web.yml` (the web ZIP and the parity test on every push and pull request), `.github/workflows/m0-desktop.yml` (Linux and Windows on every push and pull request) and `.github/workflows/apple.yml` (the macOS app, demo PDF and iPad builds on every push).
+`.github/workflows/scans.yml` runs the dependency audit and secret scan on every push and pull request. `.github/workflows/packages.yml` packages the library crates, checks their API and documentation, and builds a clean project from the packages ([docs/PACKAGING.md](docs/PACKAGING.md)). `.github/workflows/web.yml` (the web ZIP and the parity test on every push and pull request), `.github/workflows/m0-desktop.yml` (Linux and Windows on every push and pull request) and `.github/workflows/apple.yml` (the macOS app, demo PDF and iPad builds on every push).
 
 The fixture chart is `assets/fixture/chart.cho` (original ChordPro, parsed with `chordsketch-chordpro` 0.10.0, parser crate only). The print sheet puts the chart at 100% in the upper region and at 125% with the word "lamp" selected below it on US Letter; the placement is `print_placements` in `chart/src/chart.rs`.
 
