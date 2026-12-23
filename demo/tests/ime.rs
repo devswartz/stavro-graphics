@@ -66,6 +66,31 @@ fn the_input_method_is_on_only_while_text_has_focus() {
     assert_eq!(h.tell(), [Tell::Allow(false)]);
 }
 
+/// The steps of `scripts/windows-uia.ps1` before its real "=".
+#[test]
+fn a_word_selected_by_a_screen_reader_leaves_zoom_keys_to_the_chart() {
+    let area = ChartArea::new((820., 1000.), 1., bundled::book().unwrap()).unwrap();
+    let mut h = Host(area, WindowIme::default());
+    let word = |a: &ChartArea| {
+        let tree = a.access_tree();
+        let n = tree.nodes.iter().find(|n| n.label == "light").unwrap();
+        (n.id, n.selected, n.bounds.2)
+    };
+    let (id, _, before) = word(&h.0);
+    h.0.access_action(id, AccessAction::Click, NOW);
+    assert!(word(&h.0).1, "selected");
+    assert_eq!(h.tell(), [], "a selected word is not a text target");
+    h.0.focus(false, NOW);
+    h.0.focus(true, NOW);
+    assert_eq!(h.tell(), [], "nor is it after the window regains focus");
+    assert!(h.0.key("=", Modifiers::NONE, NOW).handled);
+    for ms in (0..1200).step_by(100) {
+        h.0.frame(NOW + Duration::from_millis(ms));
+    }
+    let after = word(&h.0).2;
+    assert!(after > before * 1.05, "{before} -> {after}");
+}
+
 #[test]
 fn hangul_composes_and_commits_in_winit_order() {
     let mut h = Host::new();

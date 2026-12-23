@@ -31,6 +31,23 @@ public static class StavroUser32 {
   [DllImport("user32.dll")] public static extern IntPtr GetSubMenu(IntPtr m, int pos);
   [DllImport("user32.dll")] public static extern uint GetMenuState(IntPtr m, uint id, uint flags);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetMenuString(IntPtr m, uint id, StringBuilder s, int max, uint flags);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
+  [StructLayout(LayoutKind.Sequential)] struct GuiThreadInfo {
+    public int size; public uint flags;
+    public IntPtr active, focus, capture, menuOwner, moveSize, caret;
+    public int left, top, right, bottom;
+  }
+  // Whether the thread of window h is in a menu's modal loop, which takes
+  // the next keys instead of the window: 1 yes, 0 no, -1 unknown.
+  public static int MenuMode(IntPtr h) {
+    uint pid;
+    var info = new GuiThreadInfo();
+    info.size = Marshal.SizeOf(typeof(GuiThreadInfo));
+    uint thread = GetWindowThreadProcessId(h, out pid);
+    if (thread == 0 || !GetGUIThreadInfo(thread, ref info)) return -1;
+    return (info.flags & (0x4 | 0x8 | 0x10)) != 0 ? 1 : 0; // GUI_INMENUMODE, SYSTEMMENUMODE, POPUPMENUMODE
+  }
   const uint MF_BYPOSITION = 0x400, MF_CHECKED = 0x8;
   static string Text(IntPtr m, int i) {
     var sb = new StringBuilder(256);
@@ -134,6 +151,7 @@ $TS = [System.Windows.Automation.TreeScope]
 $PC = [System.Windows.Automation.PropertyCondition]
 $Title = 'Stavro Graphics M0'
 $checks = New-Object System.Collections.Generic.List[object]
+$script:menuModeDismissed = 0   # times Focus-Handle had to leave menu mode
 
 function Add-Check([string]$name, [bool]$pass, $detail) {
   $checks.Add([ordered]@{ name = $name; pass = $pass; detail = $detail })
@@ -164,13 +182,30 @@ function Focus-Handle([IntPtr]$h) {
   # swallow the next keys.
   if ([StavroUser32]::GetForegroundWindow() -eq $h) { return $true }
   for ($i = 0; $i -lt 20; $i++) {
-    # A tapped Alt lets a background process take the foreground.
+    # A tapped Alt lets a background process take the foreground. The check
+    # above does not make it safe: when the window in front is closing,
+    # Windows can bring $h forward before the tap is delivered, and $h gets
+    # it. A bare tap then opens menu mode, and winit's WM_MENUCHAR answer
+    # (MNC_CLOSE) swallows exactly one key. An unassigned key (0xE8) between
+    # Alt down and up keeps the tap from opening the menu; the app ignores it.
     [StavroUser32]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
+    [StavroUser32]::keybd_event(0xE8, 0, 0, [UIntPtr]::Zero)
+    [StavroUser32]::keybd_event(0xE8, 0, 2, [UIntPtr]::Zero)
     [StavroUser32]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
     [StavroUser32]::ShowWindow($h, 9) | Out-Null
     [StavroUser32]::SetForegroundWindow($h) | Out-Null
     Start-Sleep -Milliseconds 150
-    if ([StavroUser32]::GetForegroundWindow() -eq $h) { Start-Sleep -Milliseconds 200; return $true }
+    if ([StavroUser32]::GetForegroundWindow() -eq $h) {
+      Start-Sleep -Milliseconds 200
+      # Ready for keys means in front and not in menu mode. Should this
+      # script's own tap still have opened it, close it and count that.
+      if ([StavroUser32]::MenuMode($h) -eq 1) {
+        $script:menuModeDismissed++
+        [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+        if (-not (Wait-For { [StavroUser32]::MenuMode($h) -eq 0 } 2000)) { return $false }
+      }
+      return $true
+    }
   }
   return $false
 }
@@ -332,10 +367,12 @@ try {
   Stop-Process -Id $decoy.Id -Force -ErrorAction SilentlyContinue; $decoy = $null
 
   $front = Focus-Window $win
+  $menuMode = [StavroUser32]::MenuMode($hwnd)
   Send '='
   $w2 = Wait-For { $x = Width (Get-Word $win $wordName); if ($x -gt $w0 * 1.05) { $x } } 3000
   Add-Check 'a real "=" (zoom in) reaches the focused area' ($front -and $null -ne $w2) @{
-    foreground = $front; width_before = $w0; width_after = $(Width (Get-Word $win $wordName)) }
+    foreground = $front; width_before = $w0; width_after = $(Width (Get-Word $win $wordName))
+    menu_mode_before_key = $menuMode; menu_mode_dismissed = $script:menuModeDismissed }
   Send 'p'
   $pen = [StavroUser32]::Checked($hwnd, 'Pen', 'Pen')
   Add-Check 'a real "p" picks the pen and the native menu follows' ($pen -eq 1) @{ pen_checked = $pen }
