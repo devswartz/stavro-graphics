@@ -4,17 +4,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-### Added
-
-- Dual licence, MIT OR Apache-2.0 ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)), declared in every package manifest.
-- A `Scans` workflow on every push and pull request: a dependency audit (cargo-deny, [deny.toml](deny.toml)) and a gitleaks secret scan of the full history.
-- This changelog and [docs/RELEASING.md](docs/RELEASING.md).
-
-### Changed
-
-- The README describes the project as of M11.
-
-## [0.1.0] - not yet tagged
+## [0.1.0] - 2026-12-23
 
 The first version: roadmap milestones M0 to M11 ([docs/ROADMAP.md](docs/ROADMAP.md)) for Windows, macOS, Linux and web, with an iPad app. Each milestone's evidence, departures and pending hands-on checks are in its `docs/M<n>-ACCEPTANCE.md` file; known limitations are in [docs/KNOWN-GAPS.md](docs/KNOWN-GAPS.md).
 
@@ -33,6 +23,17 @@ The first version: roadmap milestones M0 to M11 ([docs/ROADMAP.md](docs/ROADMAP.
 - **M10, performance:** budgets fixed before measuring, a byte-budget cache, WebGL 2 rendering on the web, and a performance suite on every target.
 - **M11, native integration:** the embeddable `DrawingArea` in the demo, native hosts (Win32 menus and UI Automation, GTK 4, AppKit, iPad toolbar, HTML toolbar with an ARIA mirror), and the `access` module. Shipped to TestFlight as build 149.
 - **After M11:** GPU rendering for the Windows and Linux windows (Skia Ganesh over OpenGL, with a CPU fallback); see [docs/DESKTOP-GPU.md](docs/DESKTOP-GPU.md). Not in TestFlight build 149.
+- Dual licence, MIT OR Apache-2.0 ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)), declared in every package manifest.
+- A `Scans` workflow on every push and pull request: a dependency audit (cargo-deny, [deny.toml](deny.toml)) and a gitleaks secret scan of the full history.
+- This changelog and [docs/RELEASING.md](docs/RELEASING.md).
+
+### Changed
+
+- The README describes the project as of M11.
+
+### Fixed
+
+- Web (WebGL 2): the first ease to the cards below the page could compile most of their shader programs in one frame, missing the frame p99 budget. The host now compiles them in idle ticks after the first frame.
 
 ### Known limitations
 
