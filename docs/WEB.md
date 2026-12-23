@@ -68,7 +68,7 @@ Costs: the wasm grows from 11.8 MB to 13.7 MB (4.7 MB gzipped), for Ganesh and i
 |---|---|---|
 | Click or tap (≤ 4 px movement) | `click x y t` | `Click` |
 | Ctrl-wheel, or trackpad pinch (which browsers report as ctrl-wheel with fractional deltas) | `zoom ax ay f t`, with `f = exp(-deltaY/100)` | `Zoom`, with the exact fractional factor and pointer anchor of each sample |
-| Touch, pen and mouse pointers | `pointer …` lines | `Pointer`; the demo's shared router (`demo/src/pointers.rs`) turns an unclaimed drag into `Pan` and its release into `PanEnd`, and two unclaimed contacts into a pinch (`Pan` by the midpoint motion, then `Zoom` about the midpoint) |
+| Touch, pen and mouse pointers | `pointer …` lines | `Pointer`; the shared router (`host/src/pointers.rs`) turns an unclaimed drag into `Pan` and its release into `PanEnd`, and two unclaimed contacts into a pinch (`Pan` by the midpoint motion, then `Zoom` about the midpoint) |
 | Line or page wheel (a mouse notch, `deltaMode` 1 or 2) | `scroll dx dy t` (40/3 CSS px per line, so a 3-line notch is one 40 px arrow step; Shift turns vertical horizontal) | `Scroll`, eased by the demo |
 | Pixel wheel (trackpad two-finger scroll, smooth-scrolling mice) | `pan dx dy t` | `Pan`, immediate. Browsers expose no momentum phase, so a trackpad's own momentum arrives as more pixel pans |
 | Arrow keys (repeats allowed) | `key ArrowDown t` | `Key`, a 40 px eased scroll |
@@ -81,7 +81,7 @@ The web has no stylus samples yet. A `pointerType == "pen"` mapping to `Event::S
 
 ### The M11 host: drawing areas, toolbar and ARIA mirror
 
-Since M11 the page hosts the demo's shared `DrawingArea` (`demo/src/area.rs`), the same unit the Windows, GTK and Apple hosts embed. `web/src/host.rs` turns input lines into calls on it (pointer samples, keys, catalog commands, focus and accessibility actions), and the area routes each key to the text card, a catalog shortcut or the chart.
+Since M11 the page hosts the demo's shared `ChartArea` (`chart/src/area.rs`), the same unit the Windows, GTK and Apple hosts embed. `web/src/host.rs` turns input lines into calls on it (pointer samples, keys, catalog commands, focus and accessibility actions), and the area routes each key to the text card, a catalog shortcut or the chart.
 
 - **Several areas.** The page starts with one area and can add more ("New drawing area", "Close drawing area"). Each area has its own canvas, context, input queue and engine in the wasm build. `app.js` sends `@new` and `@close` lines, and once Rust has dropped the area's engine and surface, `disposed()` releases the WebGL context (`WEBGL_lose_context`), the canvas and every listener. All areas share one `FontBook` per thread (`bundled::book()`), because Skia's HarfBuzz face cache would otherwise keep every closed area's fonts alive ([KNOWN-GAPS.md](KNOWN-GAPS.md)).
 - **Toolbar.** The HTML toolbar (`#toolbar`) is built from the engine's command catalog (33 commands), not written by hand. Navigation buttons and a card select, zoom buttons with a zoom `output`, tool and colour radio groups, a width select, toggles, undo and redo. The engine's control state is reflected back after every change (checked, enabled, zoom percent). The toolbar acts on the area that last had focus.
@@ -164,7 +164,7 @@ Keys reach the text card only while the engine reports `text_focused` in its ink
 
 The browser's own print (`window.print()`, Ctrl+P's default) is deliberately not used: it would print the canvas at the browser's scaling, with its headers and margins, not the library's page. The downloads are the same PDF and PNG every other target writes.
 
-**Performance (M10, section 13)** runs the shared `--perf-check` suite (`demo/src/perf_check.rs`, see [M10-ACCEPTANCE.md](M10-ACCEPTANCE.md)) on each renderer, in a 1100 × 900 CSS px page at devicePixelRatio 1:
+**Performance (M10, section 13)** runs the shared `--perf-check` suite (`chart/src/perf_check.rs`, see [M10-ACCEPTANCE.md](M10-ACCEPTANCE.md)) on each renderer, in a 1100 × 900 CSS px page at devicePixelRatio 1:
 
 - `stavro.requestPerfCheck()` pushes the `perf-check` hook. The wasm host (`web/src/web.rs`, `WebPerfHost`) then drives the 100-page document on a controlled 60 Hz clock and presents every frame on the page's real canvas. WebGL 2 sizes the canvas, renders through Ganesh, and waits for the GPU at the end of each frame (`GlSurface::finish`) so the GPU work is counted in the frame. The CPU renderer rasterises in wasm and blits through `stavro.perfBlit` (`putImageData`). The browser's own animation loop is held off while the suite runs.
 - **Resource loss.** WebGL 2 really loses its context: `stavro.loseContext()` calls `WEBGL_lose_context.loseContext()`, and the `webglcontextlost` handler calls `restoreContext()` on the next task. `webglcontextrestored` pushes `perf-resume`. The host abandons the old Skia context, builds a new `GlSurface` on the restored context and continues the suite. The frame after recovery must record the same draw ops and read back the same pixels as the frame before the loss. The CPU renderer has no context to lose, so it drops its raster target and offscreen pool and recreates them.

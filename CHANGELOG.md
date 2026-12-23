@@ -4,6 +4,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- `stavro-graphics-host`, a library crate that embeds any `View` in a native host: `DrawingArea`, `Session` and `PointerRouter`, taken out of the demo and made generic over the view. Its `embed` example is a complete host for a small view.
+- `stavro-graphics-chart`, the demo application's chart, cards, command catalog, `ChartArea` and check suites, taken out of the `demo` crate so every demo host can use them.
+
+### Changed
+
+- The `ffi`, `web` and `gtk` hosts depend on `stavro-graphics-host` and `stavro-graphics-chart` and no longer on the `demo` crate. Behaviour is unchanged.
+- The `demo` crate keeps the winit window and the command line, and re-exports the chart crate. The chart's drawing area is now `area::ChartArea`; `DrawingArea` is the generic type from `stavro-graphics-host`.
+
 ## [0.1.0] - 2026-12-23
 
 The first version: roadmap milestones M0 to M11 ([docs/ROADMAP.md](docs/ROADMAP.md)) for Windows, macOS, Linux and web, with an iPad app. Each milestone's evidence, departures and pending hands-on checks are in its `docs/M<n>-ACCEPTANCE.md` file; known limitations are in [docs/KNOWN-GAPS.md](docs/KNOWN-GAPS.md).

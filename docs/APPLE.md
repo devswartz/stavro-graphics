@@ -44,7 +44,7 @@ match the scaffolding checksum for checksum.
 | `Reply` | `handled`, `repaint`, `wantsFrame`. The host runs a display link only while `wantsFrame` is true. |
 | `textElements() -> [TextElement]` | Accessibility hook: title, sections, chords, lyric lines and the staff in reading order, with bounds in view points and a `visible` flag. |
 | `state() throws -> EngineState` | Zoom, offset, selected word, page size (tests and UI). |
-| `exportPdf(path:) throws -> PdfExport` | The shared M0 print sheet (`stavro_graphics_demo::export`), the same view the Linux and Windows PDFs use. |
+| `exportPdf(path:) throws -> PdfExport` | The shared M0 print sheet (`stavro_graphics_chart::export`), the same view the Linux and Windows PDFs use. |
 | `bundledFonts()`, `libraryVersion()` | Diagnostics. |
 
 Errors are `EngineError` (`Fonts`, `Layout`, `Render`, `Pdf`, `InvalidInput`,
@@ -150,7 +150,7 @@ the plist and drop hand-written keys. The iOS plist has `UILaunchScreen`
 
 ### M11: native menus, toolbars, accessibility and windows
 
-Since M11 both apps host the demo's shared `DrawingArea` through the FFI and
+Since M11 both apps host the demo's shared `ChartArea` through the FFI and
 build their controls from its command catalog (33 commands with ids, labels,
 groups, shortcuts and check or radio state, `ChartCommands.swift`), so a menu
 item, a toolbar control and a shortcut give identical state and ops.

@@ -15,12 +15,16 @@ A shared Rust drawing library (View / Painter / Surface on Skia) for Stavro's ap
 |---|---|---|
 | `stavro-graphics` | `.` | Portable traits (`View`, `Painter`, `TextMeasure`), geometry/events, recorder `Surface`. No GPU, no window, `forbid(unsafe_code)`. |
 | `stavro-graphics-skia` | `skia/` | Skia raster and SkPDF `Surface`s, `SkiaPainter`, SkParagraph-backed `TextMeasure`, bundled fonts. |
-| `stavro-graphics-demo` | `demo/` | The demo views (`ChartView`, the monospace unit-test fixture; `FixtureChart`, the real ChordPro chart), the `stavro-graphics-demo` binary and its tests (public APIs only). |
+| `stavro-graphics-host` | `host/` | Host support for any `View`, with no window system: `DrawingArea` (a view as one embeddable control), `Session` (scheduling) and `PointerRouter`. `forbid(unsafe_code)`. Smallest use: `cargo run -p stavro-graphics-host --example embed`. |
+| `stavro-graphics-chart` | `chart/` | Part of the demo application, not of the library: the demo views (`ChartView`, the monospace unit-test fixture; `FixtureChart`, the real ChordPro chart), the cards, the command catalog, `ChartArea` and the check suites. Every demo host shows it. `forbid(unsafe_code)`. |
+| `stavro-graphics-demo` | `demo/` | The `stavro-graphics-demo` binary (the winit window and the headless command line) and its tests (public APIs only). |
 | `stavro-graphics-ffi` | `ffi/` | UniFFI 0.33 edge crate: `ChartEngine` for Swift hosts. Its generated scaffolding contains unsafe code; `deny(unsafe_code)`. The only handwritten unsafe code is in `edge/win-menu` and `skia/src/desktop_gl.rs`. |
 | `stavro-graphics-gtk` | `gtk/` | The GTK 4 host (Linux). Not a default workspace member; needs `libgtk-4-dev`. `forbid(unsafe_code)`. |
 | `stavro-win-menu` | `edge/win-menu/` | Attaches the native Windows menus; holds the `unsafe` calls that needs. |
 | `stavro-graphics-web` | `web/` | Web host: the same `FixtureChart` compiled to `wasm32-unknown-emscripten`, a canvas page, and the desktop/web layout parity test ([docs/WEB.md](docs/WEB.md)). `forbid(unsafe_code)`. |
 | Swift package and apps | `apple/` | `StavroGraphicsKit` (`ChartNSView`, `ChartUIView`, SwiftUI wrapper), the macOS and iPad apps "Stavro Graphics M0" ([apple/README.md](apple/README.md)). |
+
+Ownership: the library is the core crate, its Skia backend and `stavro-graphics-host`; the demo application is `stavro-graphics-demo` and `stavro-graphics-chart`. The library never depends on the demo application, and the core and host crates contain no music or chart code. The `ffi`, `web` and `gtk` hosts use the library and the chart crate, not the `demo` crate.
 
 ```sh
 cargo test --workspace --locked   # PDF test needs poppler-utils (pdfinfo, pdffonts, pdftotext, pdftoppm)
@@ -91,7 +95,7 @@ The iPad app is uploaded to TestFlight only by starting the Apple workflow by ha
 
 `.github/workflows/scans.yml` runs the dependency audit and secret scan on every push and pull request. `.github/workflows/web.yml` (the web ZIP and the parity test on every push and pull request), `.github/workflows/m0-desktop.yml` (Linux and Windows on every push and pull request) and `.github/workflows/apple.yml` (the macOS app, demo PDF and iPad builds on every push).
 
-The fixture chart is `assets/fixture/chart.cho` (original ChordPro, parsed with `chordsketch-chordpro` 0.10.0, parser crate only). The print sheet puts the chart at 100% in the upper region and at 125% with the word "lamp" selected below it on US Letter; the placement is `print_placements` in `demo/src/chart.rs`.
+The fixture chart is `assets/fixture/chart.cho` (original ChordPro, parsed with `chordsketch-chordpro` 0.10.0, parser crate only). The print sheet puts the chart at 100% in the upper region and at 125% with the word "lamp" selected below it on US Letter; the placement is `print_placements` in `chart/src/chart.rs`.
 
 Test images and PDFs are written to `target/test-output/`. Fonts and their licenses are in [assets/fonts](assets/fonts/README.md).
 
