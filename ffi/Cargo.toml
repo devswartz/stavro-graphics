@@ -3,6 +3,7 @@ name = "stavro-graphics-ffi"
 version = "0.1.0"
 edition = "2021"
 publish = false
+license = "MIT OR Apache-2.0"
 description = "UniFFI edge crate: the demo chart view for native Swift hosts (AppKit, UIKit/SwiftUI)."
 
 [lib]

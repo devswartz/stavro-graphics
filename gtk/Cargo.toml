@@ -3,6 +3,7 @@ name = "stavro-graphics-gtk"
 version = "0.1.0"
 edition = "2021"
 publish = false
+license = "MIT OR Apache-2.0"
 description = "Stavro Graphics M11: the drawing area embedded in a native GTK 4 application (Linux)"
 
 # Not in the workspace's default-members: it needs the GTK 4 development

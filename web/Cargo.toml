@@ -3,6 +3,7 @@ name = "stavro-graphics-web"
 version = "0.1.0"
 edition = "2021"
 publish = false
+license = "MIT OR Apache-2.0"
 description = "Web host for Stavro Graphics: the demo chart on wasm32-unknown-emscripten."
 
 [dependencies]

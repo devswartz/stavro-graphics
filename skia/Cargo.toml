@@ -3,6 +3,7 @@ name = "stavro-graphics-skia"
 version = "0.1.0"
 edition = "2021"
 publish = false
+license = "MIT OR Apache-2.0"
 description = "Skia backend for Stavro Graphics: raster and PDF surfaces, HarfBuzz shaping."
 
 [dependencies]

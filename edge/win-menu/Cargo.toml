@@ -3,6 +3,7 @@ name = "stavro-win-menu"
 version = "0.1.0"
 edition = "2021"
 publish = false
+license = "MIT OR Apache-2.0"
 description = "The one place the Windows demo host attaches a native (muda) menu bar and context menu to its winit window. Windows only; empty elsewhere."
 
 # muda's Win32 attachment calls are `unsafe fn` (the HWND must be valid).

@@ -3,6 +3,7 @@ name = "stavro-graphics-uniffi-bindgen"
 version = "0.1.0"
 edition = "2021"
 publish = false
+license = "MIT OR Apache-2.0"
 description = "The uniffi-bindgen CLI at the exact UniFFI version of stavro-graphics-ffi."
 
 [[bin]]
