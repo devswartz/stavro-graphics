@@ -2,14 +2,23 @@
 
 A shared Rust drawing library (View / Painter / Surface on Skia) for Stavro's apps. The first user is Revive Song, a worship chord-chart and score app.
 
-**Status:** M0 (visual and typographic parity, see [docs/ROADMAP.md](docs/ROADMAP.md)) is in acceptance. The portable core, Skia backend, ChordPro fixture chart, headless PDF export, Windows and Linux window hosts (winit; Skia on the GPU over OpenGL, with a CPU fallback, see [docs/DESKTOP-GPU.md](docs/DESKTOP-GPU.md)) and the native Apple hosts are written; [docs/M0-ACCEPTANCE.md](docs/M0-ACCEPTANCE.md) lists every roadmap item per target (Windows, macOS, Linux, web) with its evidence. A milestone is complete only when all four targets pass. Native Apple hosts (M0 hosting): an AppKit app and a SwiftUI/UIKit iPad app over a UniFFI crate, verified on an Intel Mac and awaiting the first arm64 CI run ([docs/APPLE.md](docs/APPLE.md)). Logged limitations: [docs/KNOWN-GAPS.md](docs/KNOWN-GAPS.md).
+**Status:** the roadmap's milestones M0 to M11 are implemented and checked in CI on Windows, macOS, Linux and web, plus iPad builds ([docs/ROADMAP.md](docs/ROADMAP.md)). Hands-on checks on real hardware are still pending; each `docs/M<n>-ACCEPTANCE.md` lists them. M11 (native integration) passes every judged CI row ([docs/M11-ACCEPTANCE.md](docs/M11-ACCEPTANCE.md)) and shipped to TestFlight as build 149. GPU rendering on Windows and Linux came after it ([docs/DESKTOP-GPU.md](docs/DESKTOP-GPU.md)). No version has been tagged yet ([CHANGELOG.md](CHANGELOG.md)). Logged limitations: [docs/KNOWN-GAPS.md](docs/KNOWN-GAPS.md).
+
+| Host | Where | Rendering |
+|---|---|---|
+| Windows | `demo/` (winit window, native Win32 menus, UI Automation) | Skia on OpenGL with a CPU fallback |
+| Linux | `gtk/` (GTK 4 application); also the `demo/` winit window | GTK host: Skia CPU raster shown through GSK. winit: Skia on OpenGL with a CPU fallback |
+| macOS and iPad | `apple/` (AppKit app, SwiftUI/UIKit app) | Skia CPU raster |
+| Web | `web/` (wasm) | Skia on WebGL 2 with a CPU fallback |
 
 | Crate | Path | Role |
 |---|---|---|
 | `stavro-graphics` | `.` | Portable traits (`View`, `Painter`, `TextMeasure`), geometry/events, recorder `Surface`. No GPU, no window, `forbid(unsafe_code)`. |
 | `stavro-graphics-skia` | `skia/` | Skia raster and SkPDF `Surface`s, `SkiaPainter`, SkParagraph-backed `TextMeasure`, bundled fonts. |
 | `stavro-graphics-demo` | `demo/` | The demo views (`ChartView`, the monospace unit-test fixture; `FixtureChart`, the real ChordPro chart), the `stavro-graphics-demo` binary and its tests (public APIs only). |
-| `stavro-graphics-ffi` | `ffi/` | UniFFI 0.33 edge crate: `ChartEngine` for Swift hosts. The only crate with (generated) unsafe code; `deny(unsafe_code)`. |
+| `stavro-graphics-ffi` | `ffi/` | UniFFI 0.33 edge crate: `ChartEngine` for Swift hosts. Its generated scaffolding contains unsafe code; `deny(unsafe_code)`. The only handwritten unsafe code is in `edge/win-menu` and `skia/src/desktop_gl.rs`. |
+| `stavro-graphics-gtk` | `gtk/` | The GTK 4 host (Linux). Not a default workspace member; needs `libgtk-4-dev`. `forbid(unsafe_code)`. |
+| `stavro-win-menu` | `edge/win-menu/` | Attaches the native Windows menus; holds the `unsafe` calls that needs. |
 | `stavro-graphics-web` | `web/` | Web host: the same `FixtureChart` compiled to `wasm32-unknown-emscripten`, a canvas page, and the desktop/web layout parity test ([docs/WEB.md](docs/WEB.md)). `forbid(unsafe_code)`. |
 | Swift package and apps | `apple/` | `StavroGraphicsKit` (`ChartNSView`, `ChartUIView`, SwiftUI wrapper), the macOS and iPad apps "Stavro Graphics M0" ([apple/README.md](apple/README.md)). |
 
@@ -36,15 +45,15 @@ stavro-graphics-demo --export-pdf out.pdf   # headless, no display or GPU
 ./scripts/windows.ps1 export   # dist/windows/Stavro-Graphics-M0-windows.pdf, validated with poppler
 ```
 
-## Trying the M0 builds
+## Trying the builds
 
-Every push runs CI on GitHub-hosted runners (free for this public repository). Open the run under the **Actions** tab, then the run's **Summary**: each platform links its app and its print PDF as separate downloads (artifact names carry the platform, commit SHA and run attempt). To re-run, open the run and choose **Re-run all jobs** (or **Run workflow** on the workflow page for a fresh one).
+Every push runs CI on GitHub-hosted runners (free for this public repository). The artifacts hang off each run, not a release, and GitHub deletes them after 90 days. Open the run under the **Actions** tab, then the run's **Summary**: each platform links its app and its print PDF as separate downloads (artifact names carry the platform, commit SHA and run attempt). To re-run, open the run and choose **Re-run all jobs** (or **Run workflow** on the workflow page for a fresh one).
 
 The PDFs from one verified source commit are committed under [proofs/](proofs/README.md) with their checksums and printing guide.
 
 ### Windows
 
-The demo opens a winit window drawn by Skia on the GPU over OpenGL, falling back to the CPU when no usable GL driver is present (`--renderer=cpu` forces the CPU, `--renderer=gpu` refuses the fallback; [docs/DESKTOP-GPU.md](docs/DESKTOP-GPU.md)); WinUI embedding is M11 (native integration). The zip holds the demo exe and the bundled fonts' licences.
+The demo opens a winit window drawn by Skia on the GPU over OpenGL, falling back to the CPU when no usable GL driver is present (`--renderer=cpu` forces the CPU, `--renderer=gpu` refuses the fallback; [docs/DESKTOP-GPU.md](docs/DESKTOP-GPU.md)); From M11 the window has native Win32 menus and a UI Automation tree. The zip holds the demo exe and the bundled fonts' licences.
 
 1. Download `stavro-graphics-demo-windows-x86_64-<sha>-r<n>.zip` from the run summary and extract it (right-click, **Extract All**) to a folder outside any checkout.
 2. Open PowerShell in that folder: `cd stavro-graphics-demo`.
@@ -55,7 +64,7 @@ Print the PDF on US Letter, portrait, **Actual size (100%)**; the upper staff is
 
 ### Linux (x86_64)
 
-Download `stavro-graphics-demo-linux-x86_64-<sha>-r<n>.tar.gz` from the run summary and extract it anywhere. Run `./stavro-graphics-demo` in an X11 or Wayland session; no Rust and no font installation are needed (the fonts are embedded and also shipped under `fonts/`). `README.txt` in the archive lists the input and the few shared libraries it uses. `./stavro-graphics-demo --smoke` replays a scripted session and prints the active renderer (GPU over OpenGL, or the CPU fallback), frame times, memory and the idle-frame count (run it under `xvfb-run -a` on a headless machine; `--renderer=cpu` or `--renderer=gpu` picks the renderer).
+Download `stavro-graphics-demo-linux-x86_64-<sha>-r<n>.tar.gz` from the **Stavro Graphics M0** run summary and extract it anywhere. Run `./stavro-graphics-demo` in an X11 or Wayland session; no Rust and no font installation are needed (the fonts are embedded and also shipped under `fonts/`). `README.txt` in the archive lists the input and the few shared libraries it uses. `./stavro-graphics-gtk` in the same folder opens the GTK 4 application (GTK 4.14 or later). `./stavro-graphics-demo --smoke` replays a scripted session and prints the active renderer (GPU over OpenGL, or the CPU fallback), frame times, memory and the idle-frame count (run it under `xvfb-run -a` on a headless machine; `--renderer=cpu` or `--renderer=gpu` picks the renderer).
 
 ### macOS app (unsigned)
 
@@ -74,7 +83,13 @@ The chart runs in the browser from the same Rust source (View, layout, fonts and
 2. Serve the folder over HTTP (browsers do not load WebAssembly from `file://`): `python3 -m http.server 8000` in that folder, then open <http://localhost:8000/>.
 3. Click or tap a word to select it (200 ms fade), ctrl-wheel or pinch to zoom about the pointer (eased over 200 ms), wheel notches and arrow keys scroll, trackpad scroll or a drag pans (a flick glides; a touch catches it), + / - zoom, 0 goes home, I switches eased / immediate, G eases down to the M4 vector path gallery under the page, J on to the M5 image board (Y slides the cached page, W edits its annotation, U turns the cache off and on), Z toggles 100%/125%. Resizing the window re-wraps the chart; browser zoom and high-density displays change only the pixel density, never the layout.
 
-CI: `.github/workflows/web.yml` (the web ZIP and the parity test on every push and pull request), `.github/workflows/m0-desktop.yml` (Linux and Windows on every push and pull request) and `.github/workflows/apple.yml` (the macOS app, demo PDF and iPad builds on every push).
+### iPad (TestFlight)
+
+The iPad app is uploaded to TestFlight only by starting the Apple workflow by hand ([docs/APPLE.md](docs/APPLE.md)). Build 149 is the M11 build.
+
+### CI
+
+`.github/workflows/scans.yml` runs the dependency audit and secret scan on every push and pull request. `.github/workflows/web.yml` (the web ZIP and the parity test on every push and pull request), `.github/workflows/m0-desktop.yml` (Linux and Windows on every push and pull request) and `.github/workflows/apple.yml` (the macOS app, demo PDF and iPad builds on every push).
 
 The fixture chart is `assets/fixture/chart.cho` (original ChordPro, parsed with `chordsketch-chordpro` 0.10.0, parser crate only). The print sheet puts the chart at 100% in the upper region and at 125% with the word "lamp" selected below it on US Letter; the placement is `print_placements` in `demo/src/chart.rs`.
 
@@ -82,8 +97,17 @@ Test images and PDFs are written to `target/test-output/`. Fonts and their licen
 
 See [CLAUDE.md](CLAUDE.md), [M0.md](M0.md) and [docs/REVISIONS.md](docs/REVISIONS.md) (REVISIONS wins on conflict).
 
-## Copyright
+## Licence
 
-Copyright Stavro. All rights reserved.
+Licensed under either of
 
-The bundled fonts keep their own SIL OFL licences (see [assets/fonts](assets/fonts/README.md)).
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or <http://www.apache.org/licenses/LICENSE-2.0>)
+- MIT license ([LICENSE-MIT](LICENSE-MIT) or <http://opensource.org/licenses/MIT>)
+
+at your option.
+
+The bundled fonts keep their own SIL OFL 1.1 licences (see [assets/fonts](assets/fonts/README.md)). Dependencies keep their own licences.
+
+### Contribution
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

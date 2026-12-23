@@ -1,0 +1,42 @@
+# Changelog
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). While the version is 0.x, the public API may change in any release. How a release is cut: [docs/RELEASING.md](docs/RELEASING.md).
+
+## [Unreleased]
+
+### Added
+
+- Dual licence, MIT OR Apache-2.0 ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)), declared in every package manifest.
+- A `Scans` workflow on every push and pull request: a dependency audit (cargo-deny, [deny.toml](deny.toml)) and a gitleaks secret scan of the full history.
+- This changelog and [docs/RELEASING.md](docs/RELEASING.md).
+
+### Changed
+
+- The README describes the project as of M11.
+
+## [0.1.0] - not yet tagged
+
+The first version: roadmap milestones M0 to M11 ([docs/ROADMAP.md](docs/ROADMAP.md)) for Windows, macOS, Linux and web, with an iPad app. Each milestone's evidence, departures and pending hands-on checks are in its `docs/M<n>-ACCEPTANCE.md` file; known limitations are in [docs/KNOWN-GAPS.md](docs/KNOWN-GAPS.md).
+
+### Added
+
+- **M0, visual and typographic parity:** the portable `View`, `Painter` and `TextMeasure` traits, the recorder `Surface`, the Skia backend with raster and PDF surfaces, bundled fonts, the ChordPro fixture chart, headless PDF export, the window hosts, the AppKit and iPad apps over UniFFI, and the web build with a desktop/web layout parity test.
+- **M1, stylus and ink:** pointer samples with pressure, tilt, timestamps and capture; ink tools in the demo; replayable input recordings.
+- **M2, animation:** the `anim` module (easing, additive tracks, fling).
+- **M3, viewport:** the `viewport` module (zoom, pan and scroll with a stable focal point) and the `Scroll` and `PanEnd` events.
+- **M4, vector paths:** the `path` module; filled and stroked paths, clip paths, gradients and general transforms.
+- **M5, images and offscreen:** the `image` module, layers with opacity, blend, mask and shadow, and the `Offscreen` trait.
+- **M6, nested views:** the `nest` module (placement, inherited clip and transform, event routing and capture).
+- **M7, page curl:** textured meshes (`Painter::draw_mesh`) and the demo's page-turning book.
+- **M8, typography:** the `paragraph` module (rich text, bidirectional and complex scripts, carets, selection and editing support).
+- **M9, printing:** the `print` module (physical units, page sizes, margins), page PDF and PNG export, print preview, and native print on Apple hosts.
+- **M10, performance:** budgets fixed before measuring, a byte-budget cache, WebGL 2 rendering on the web, and a performance suite on every target.
+- **M11, native integration:** the embeddable `DrawingArea` in the demo, native hosts (Win32 menus and UI Automation, GTK 4, AppKit, iPad toolbar, HTML toolbar with an ARIA mirror), and the `access` module. Shipped to TestFlight as build 149.
+- **After M11:** GPU rendering for the Windows and Linux windows (Skia Ganesh over OpenGL, with a CPU fallback); see [docs/DESKTOP-GPU.md](docs/DESKTOP-GPU.md). Not in TestFlight build 149.
+
+### Known limitations
+
+- No hyphenation and no IME composition. Korean text can break inside a word.
+- PDF text extraction drops the `fl` and `ff` ligatures.
+- On Windows, the native menus reach screen readers through MSAA, not UI Automation.
+- Hands-on checks on real hardware are still pending.
