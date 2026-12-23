@@ -56,6 +56,7 @@ pub struct PointerRouter {
 }
 
 impl PointerRouter {
+    /// A router for a drawing area, with the tap and pan fallback on.
     pub fn new(bounds: Rect) -> Self {
         Self {
             bounds,
@@ -76,6 +77,7 @@ impl PointerRouter {
         self.bounds = bounds;
     }
 
+    /// The bounds set last.
     pub fn bounds(&self) -> Rect {
         self.bounds
     }

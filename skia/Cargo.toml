@@ -1,13 +1,22 @@
 [package]
 name = "stavro-graphics-skia"
-version = "0.1.0"
-edition = "2021"
-publish = false
-license = "MIT OR Apache-2.0"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/stavro-graphics-skia"
+readme = "README.md"
+keywords = ["graphics", "skia", "pdf", "text-layout", "2d"]
+categories = ["graphics", "rendering", "text-processing"]
+# The fonts are compiled in (src/fonts.rs) and carry their own OFL.txt.
+include = ["/src/**", "/assets/**", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+license.workspace = true
 description = "Skia backend for Stavro Graphics: raster and PDF surfaces, HarfBuzz shaping."
 
+[package.metadata.docs.rs]
+all-features = true
+
 [dependencies]
-stavro-graphics = { path = ".." }
+stavro-graphics.workspace = true
 # Feature pin (docs/APPLE.md "Skia feature pin"). These features give the
 # skia-binaries key `jpegd-jpege-pdf-textlayout`, which the 0.159.0 release
 # publishes for x86_64-unknown-linux-gnu, aarch64-apple-darwin,
@@ -51,5 +60,4 @@ gl = ["skia-safe/gl"]
 desktop-gl = ["dep:glutin", "dep:glutin-winit", "dep:winit", "dep:raw-window-handle"]
 
 [dev-dependencies]
-stavro-graphics-demo = { path = "../demo" }
 sha2 = "0.10"

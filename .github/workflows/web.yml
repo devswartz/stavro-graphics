@@ -105,6 +105,17 @@ jobs:
           archive: false
           if-no-files-found: error
 
+      - name: Pack the npm package with its checksum and identity file
+        run: packaging/npm.py
+
+      - name: Upload the npm package
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-npm
+          path: dist/packages/npm
+          if-no-files-found: error
+          overwrite: true
+
       - name: Upload the parity report and screenshots
         id: report
         if: always()
@@ -198,3 +209,24 @@ jobs:
               echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # A clean project that has only the npm tarball (docs/PACKAGING.md).
+  npm-consumer:
+    name: Clean web project / npm package
+    needs: web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages-npm
+          path: packages
+
+      - name: Install the tarball, type-check and run it in headless Chromium
+        env:
+          STAVRO_INSTALL_BROWSER: "1"
+        run: packaging/npm-consumer.sh packages "$RUNNER_TEMP/clean"

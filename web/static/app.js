@@ -16,6 +16,8 @@
 "use strict";
 (function () {
   const params = new URLSearchParams(location.search);
+  // An embedding page's choice (packaging/npm/index.js); the address wins.
+  if (window.stavroRenderer && !params.has("renderer")) params.set("renderer", window.stavroRenderer);
   const APPLE = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
   const status = document.getElementById("status");
   const toolbar = document.getElementById("toolbar");

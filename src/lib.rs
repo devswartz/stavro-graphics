@@ -5,7 +5,7 @@
 //! painter fills, strokes and clips with, and [image] holds images, layers
 //! and offscreen rendering, [mesh] holds textured triangle meshes that
 //! deform an image, and [nest] places child views in a parent and
-//! routes input to them, and [print] holds physical page geometry (paper
+//! routes input to them, and [mod@print] holds physical page geometry (paper
 //! sizes in points, margins, pixels at a dpi) for print and export surfaces,
 //! and [cache] holds a byte-budget LRU cache with hit, miss and eviction
 //! counters for rebuildable resources (rendered pages, layouts), and
@@ -120,10 +120,55 @@ pub struct Glyph {
     pub baseline: Point,
 }
 
+/// A [Painter] operation that a backend may not have: one per method that
+/// has a default and draws something else, or nothing, without an override.
+/// [Painter::glyphs_with_text] is not listed; its default draws the glyphs.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Capability {
+    /// [Painter::polyline]
+    Polyline,
+    /// [Painter::concat] with rotation, skew or a non-uniform scale
+    Concat,
+    /// [Painter::clip_path]
+    ClipPath,
+    /// [Painter::fill_path]
+    FillPath,
+    /// [Painter::stroke_path]
+    StrokePath,
+    /// [Painter::draw_image]
+    DrawImage,
+    /// [Painter::save_layer] with opacity, blend, mask or shadow
+    SaveLayer,
+    /// [Painter::draw_mesh]
+    DrawMesh,
+}
+
+impl Capability {
+    /// Every capability this version knows, for a test of a complete backend.
+    pub const ALL: &'static [Capability] = &[
+        Capability::Polyline,
+        Capability::Concat,
+        Capability::ClipPath,
+        Capability::FillPath,
+        Capability::StrokePath,
+        Capability::DrawImage,
+        Capability::SaveLayer,
+        Capability::DrawMesh,
+    ];
+}
+
 /// Draw into the current target. A backend can supply this through its
 /// concrete Surface without exposing that type to a [View].
 /// All coordinates are logical, top-left origin, x right and y down.
 /// Save and restore cover both transform and clip.
+///
+/// Only the methods without a default are required: `save` through `glyphs`,
+/// the first published set. Every method added since has a default, and so
+/// will every later one, so a painter written against an older version keeps
+/// compiling. A default that cannot do the whole operation says so through
+/// [Painter::unsupported], and [Painter::supports] answers beforehand. A
+/// painter that forwards to another forwards those two as well.
 pub trait Painter {
     fn save(&mut self);
     fn restore(&mut self);
@@ -152,43 +197,117 @@ pub trait Painter {
     ) {
         self.glyphs(font, size, glyphs, color);
     }
+    /// Whether this painter draws `capability` as documented. The default is
+    /// no, which matches the default methods: a painter that overrides one
+    /// overrides this too. A view asks when it has another way to draw.
+    fn supports(&self, _capability: Capability) -> bool {
+        false
+    }
+    /// A default method could not do what it was asked. A backend with an
+    /// error list records this there, so the missing drawing is visible;
+    /// the default ignores it, because the trait has nowhere to put it.
+    fn unsupported(&mut self, _capability: Capability) {}
     /// A stroked polyline with round caps and round joins, drawn as one
     /// shape: a translucent color covers each pixel once. A single point
     /// draws a round dot of diameter `width`. An empty slice draws nothing.
-    fn polyline(&mut self, points: &[Point], width: f64, color: Rgba);
+    ///
+    /// Default: draws nothing and reports [Capability::Polyline].
+    fn polyline(&mut self, points: &[Point], width: f64, color: Rgba) {
+        let _ = (width, color);
+        if !points.is_empty() {
+            self.unsupported(Capability::Polyline);
+        }
+    }
     /// Compose a general affine map (rotation, skew, non-uniform scale)
     /// with the current mapping, like [Painter::transform]: a child point p
     /// maps to parent(m(p)). The existing clip stays fixed in the target.
     /// A singular or non-finite map is reported by the backend and ignored.
-    fn concat(&mut self, m: Affine);
+    ///
+    /// Default: a translation with a uniform scale is a
+    /// [Painter::transform]; any other map is ignored and reported as
+    /// [Capability::Concat].
+    fn concat(&mut self, m: Affine) {
+        if m.b == 0. && m.c == 0. && m.a == m.d && m.a > 0. && m.is_finite() {
+            self.transform(Transform {
+                offset: Point(m.e, m.f),
+                scale: m.a,
+            });
+        } else {
+            self.unsupported(Capability::Concat);
+        }
+    }
     /// Intersect the existing clip with the path's interior (by its fill
     /// rule) under the current transform, anti-aliased like a fill.
-    fn clip_path(&mut self, path: &Path);
+    ///
+    /// Default: clips to the path's bounds, which hold all of its interior,
+    /// and reports [Capability::ClipPath].
+    fn clip_path(&mut self, path: &Path) {
+        self.clip(path.control_bounds().unwrap_or(Rect(0., 0., 0., 0.)));
+        self.unsupported(Capability::ClipPath);
+    }
     /// Fill the path's interior by its fill rule. Open subpaths are closed
     /// implicitly. One call draws the whole compound path as one shape.
-    fn fill_path(&mut self, path: &Path, paint: &Paint);
+    ///
+    /// Default: draws nothing and reports [Capability::FillPath].
+    fn fill_path(&mut self, path: &Path, paint: &Paint) {
+        let _ = paint;
+        if !path.is_empty() {
+            self.unsupported(Capability::FillPath);
+        }
+    }
     /// Outline the path with `stroke` (width, joins, caps, dashes), drawn
     /// as one shape: overlaps and joins cover each pixel once.
-    fn stroke_path(&mut self, path: &Path, stroke: &Stroke, paint: &Paint);
+    ///
+    /// Default: draws nothing and reports [Capability::StrokePath].
+    fn stroke_path(&mut self, path: &Path, stroke: &Stroke, paint: &Paint) {
+        let _ = (stroke, paint);
+        if !path.is_empty() {
+            self.unsupported(Capability::StrokePath);
+        }
+    }
     /// Draw the `src` region of `image` (in the image's logical units, see
     /// [Image::size]) scaled into `dst`, with `opacity` from 0 through 1,
     /// sampled bilinearly. `src` is clamped to the image; an empty `src` or
     /// `dst` draws nothing. An image the backend did not make (another
     /// backend's handle) is reported by the backend and not drawn.
-    fn draw_image(&mut self, image: &Image, src: Rect, dst: Rect, opacity: f64);
+    ///
+    /// Default: draws nothing and reports [Capability::DrawImage].
+    fn draw_image(&mut self, image: &Image, src: Rect, dst: Rect, opacity: f64) {
+        let _ = (image, src, dst, opacity);
+        self.unsupported(Capability::DrawImage);
+    }
     /// Start a group that the matching [Painter::restore] composites once
     /// with the layer's opacity, blend mode, mask and shadow. It also saves
     /// the transform and clip like [Painter::save].
-    fn save_layer(&mut self, layer: &Layer);
+    ///
+    /// Default: [Painter::save], so the matching restore still balances.
+    /// The content is drawn without the layer's effects, and a layer that
+    /// has any is reported as [Capability::SaveLayer].
+    fn save_layer(&mut self, layer: &Layer) {
+        self.save();
+        let plain = Layer {
+            bounds: layer.bounds,
+            ..Layer::default()
+        };
+        if *layer != plain {
+            self.unsupported(Capability::SaveLayer);
+        }
+    }
     /// Draw `image` through the triangles of `mesh` (see [mesh]): each
     /// triangle shows the image region under its texture coordinates,
     /// mapped linearly onto its positions, multiplied by the interpolated
     /// vertex colours if any, with `opacity` from 0 through 1. Sampling is
     /// bilinear like [Painter::draw_image]. An invalid mesh
     /// ([Mesh::validate]) or another backend's image is reported by the
-    /// backend and not drawn. Every painter implements this: a backend that
-    /// cannot draw meshes must report that, never skip silently.
-    fn draw_mesh(&mut self, image: &Image, mesh: &Mesh, opacity: f64);
+    /// backend and not drawn.
+    ///
+    /// Default: draws nothing and reports [Capability::DrawMesh].
+    fn draw_mesh(&mut self, image: &Image, mesh: &Mesh, opacity: f64) {
+        let _ = (image, opacity);
+        if !mesh.is_empty() {
+            self.unsupported(Capability::DrawMesh);
+        }
+    }
 }
 
 /// Each true flag requests work. False never cancels a pending request.

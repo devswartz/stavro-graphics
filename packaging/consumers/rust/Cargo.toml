@@ -1,0 +1,15 @@
+# A clean project that uses the packages the way an application does: by
+# version, with no path into this repository. packaging/rust-consumer.py runs
+# it against the .crate files.
+[package]
+name = "stavro-graphics-consumer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+stavro-graphics = "0.2"
+stavro-graphics-host = "0.2"
+stavro-graphics-skia = "0.2"
+
+[workspace]

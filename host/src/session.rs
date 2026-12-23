@@ -39,6 +39,7 @@ pub struct Session<V> {
     redraw: bool,
     /// What changed since the last [Session::take_damage].
     damage: Option<Damage>,
+    /// Frame and request counters, for instrumentation and tests.
     pub stats: Stats,
 }
 
@@ -54,6 +55,7 @@ impl<V: View> Session<V> {
         }
     }
 
+    /// The view, to read.
     pub fn view(&self) -> &V {
         &self.view
     }

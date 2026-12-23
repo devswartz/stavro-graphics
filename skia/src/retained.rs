@@ -7,9 +7,13 @@ use stavro_graphics::{Damage, Painter, Rect, Rgba};
 /// A rectangle of whole device pixels.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct PixelRect {
+    /// Left edge.
     pub x: u32,
+    /// Top edge.
     pub y: u32,
+    /// Width.
     pub w: u32,
+    /// Height.
     pub h: u32,
 }
 
@@ -19,6 +23,7 @@ impl PixelRect {
         PixelRect { x: 0, y: 0, w, h }
     }
 
+    /// Whether it covers no pixel.
     pub fn is_empty(self) -> bool {
         self.w == 0 || self.h == 0
     }

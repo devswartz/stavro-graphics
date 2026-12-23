@@ -9,8 +9,8 @@ use crate::board::PHOTO_PNG;
 use crate::page::{ops_text, AnnotatedPage, Paper};
 use stavro_graphics::recording::{Op, Surface};
 use stavro_graphics::{
-    Affine, FontId, Glyph, GlyphText, Image, Layer, Mesh, Paint, Painter, Path, Point, Rect, Rgba,
-    Stroke, Transform, View,
+    Affine, Capability, FontId, Glyph, GlyphText, Image, Layer, Mesh, Paint, Painter, Path, Point,
+    Rect, Rgba, Stroke, Transform, View,
 };
 use stavro_graphics_skia::{load_image, FontBook, PdfDocument, RasterSurface};
 
@@ -28,6 +28,13 @@ pub fn page(paper: Paper, book: &FontBook) -> Result<AnnotatedPage, String> {
 pub struct Tee<'a, 'b>(pub &'a mut dyn Painter, pub &'b mut dyn Painter);
 
 impl Painter for Tee<'_, '_> {
+    fn supports(&self, c: Capability) -> bool {
+        self.0.supports(c) && self.1.supports(c)
+    }
+    fn unsupported(&mut self, c: Capability) {
+        self.0.unsupported(c);
+        self.1.unsupported(c);
+    }
     fn save(&mut self) {
         self.0.save();
         self.1.save();

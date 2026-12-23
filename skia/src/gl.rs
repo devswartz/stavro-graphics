@@ -124,14 +124,17 @@ impl GlSurface {
         Ok(())
     }
 
+    /// Width in device pixels.
     pub fn width(&self) -> u32 {
         self.surface.width() as u32
     }
 
+    /// Height in device pixels.
     pub fn height(&self) -> u32 {
         self.surface.height() as u32
     }
 
+    /// Device pixels per logical unit.
     pub fn device_scale(&self) -> f64 {
         self.device_scale
     }
@@ -213,6 +216,7 @@ impl GlSurface {
         SkiaOffscreen::gl(&mut self.pool, fonts, &mut self.context)
     }
 
+    /// Counters of the surface's offscreen renders.
     pub fn offscreen_stats(&self) -> OffscreenStats {
         self.pool.stats()
     }

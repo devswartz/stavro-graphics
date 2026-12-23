@@ -84,6 +84,18 @@ jobs:
         working-directory: apple/StavroGraphicsKit
         run: swift test
 
+      - name: Pack the Swift package with its checksums and identity files
+        run: packaging/swift.py
+
+      - name: Upload the Swift package
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-swift
+          path: dist/packages/swift
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+
       # Builds the unsigned AppKit app, ad-hoc signs it, archives it, runs the
       # app headless with --export-pdf and validates that PDF with poppler.
       - name: Package the macOS app and validate its PDF
@@ -246,6 +258,44 @@ jobs:
           path: dist/macos/m11/
           if-no-files-found: error
 
+  # A clean project that has only the packed Swift package
+  # (docs/PACKAGING.md). Its own job, so the build above is not longer.
+  swift-consumer:
+    name: Clean Swift project / macOS and iPad
+    needs: apple
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Xcode 27 when the image has it, else the newest 26.x; anything older
+      # fails here rather than in a confusing compile error later.
+      - name: Select Xcode 27 (or 26+), fail fast if absent
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app || true
+          pick=""
+          for v in 27 26; do
+            pick="$(ls -d /Applications/Xcode_${v}*.app 2>/dev/null | sort -V | tail -1 || true)"
+            [ -n "$pick" ] && break
+          done
+          if [ -z "$pick" ]; then
+            echo "::error::No Xcode 27 or 26.x on this runner image"; exit 1
+          fi
+          sudo xcode-select -s "$pick/Contents/Developer"
+          xcodebuild -version
+          major="$(xcodebuild -version | awk 'NR==1{split($2,a,"."); print a[1]}')"
+          [ "$major" -ge 26 ] || { echo "::error::Xcode $major < 26"; exit 1; }
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages-swift
+          path: packages
+
+      - name: Run a macOS view from the package and build one for iPad
+        run: packaging/swift-consumer.sh packages "$RUNNER_TEMP/clean"
 
   # ------------------------------------------------------------------------
   # TestFlight upload of the iPad app (App Store Connect record

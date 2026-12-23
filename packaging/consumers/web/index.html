@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Consumer</title>
+<link rel="icon" href="data:,">
+</head>
+<body>
+<div id="chart" style="height: 500px"></div>
+<script type="module">
+  import { mount } from "./node_modules/stavro-graphics-web/index.js";
+  const renderer = new URLSearchParams(location.search).get("want") ?? undefined;
+  window.result = mount(document.getElementById("chart"), { renderer });
+  window.again = mount(document.body).then(() => "mounted twice", (e) => e.message);
+</script>
+</body>
+</html>

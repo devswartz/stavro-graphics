@@ -100,3 +100,25 @@ impl View for LanguageAndMusic {
 pub fn font_ids(runs: &[stavro_graphics::PlacedRun]) -> Vec<FontId> {
     runs.iter().map(|r| r.font).collect()
 }
+
+/// Run a poppler tool and return its output. A missing tool fails the test
+/// unless `STAVRO_ALLOW_NO_POPPLER` is set.
+pub fn tool(name: &str, args: &[&str]) -> Option<Vec<u8>> {
+    match std::process::Command::new(name).args(args).output() {
+        Ok(out) => {
+            assert!(
+                out.status.success(),
+                "{name} failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            Some(out.stdout)
+        }
+        Err(e) if std::env::var_os("STAVRO_ALLOW_NO_POPPLER").is_some() => {
+            eprintln!("SKIPPED poppler check, {name} unavailable: {e}");
+            None
+        }
+        Err(e) => panic!(
+            "{name} not runnable ({e}); install poppler-utils or set STAVRO_ALLOW_NO_POPPLER=1"
+        ),
+    }
+}

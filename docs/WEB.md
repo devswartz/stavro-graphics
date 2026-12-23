@@ -247,7 +247,7 @@ The desktop reference is the native Linux build on the CI runner; the macOS and 
 2. restores the cached Cargo and `target/web` directories;
 3. runs `STAVRO_INSTALL_BROWSER=1 ./scripts/web.sh package`, which builds, runs the parity diff, the smoke and ink tests on both renderers and the renderer pixel parity, then zips and checks the site. Headless Chromium on the runner has no GPU; `run.mjs` launches it with `--use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist` so WebGL 2 runs on SwiftShader (override with `STAVRO_CHROMIUM_ARGS`; `STAVRO_RENDERERS=cpu` skips WebGL).
 
-It uploads two artifacts:
+It uploads these artifacts:
 
 - **`stavro-graphics-web-<sha>-r<attempt>.zip`**, the runnable site: `index.html`, `app.js`, `stavro-graphics-web.js`, `stavro_graphics_web.wasm`, the font licences and a one-line `README.txt` on how to serve it;
 - **`stavro-graphics-web-parity-<sha>-r<attempt>`**: both dumps, `parity-report.json` and the screenshots.
@@ -255,6 +255,7 @@ It uploads two artifacts:
 - **`m9-comparison-web-<sha>-r<attempt>`** (since M9): the print suite's files from inside the wasm build (`m9-*.pdf`, `m9-*.png`, the page ops, `print-check.json`), `poppler-check.json` from `scripts/validate-print.py` and the print preview screenshots.
 - **`m10-comparison-web-<sha>-r<attempt>`** (since M10): `m10-perf-web-gl.json` and `m10-perf-web-cpu.json`, the performance reports with growth per run, recovery and idle. `scripts/perf-summary.py` prints their budget tables in the run summary.
 - **`m11-comparison-web-<sha>-r<attempt>`** (since M11): `m11-web-gl.json` and `m11-web-cpu.json` (section 14 with the in-wasm integration report), the ARIA snapshots, the mirror HTML, the screenshots and `web-metrics.json`. `scripts/regression-summary.py` adds the regression table to the run summary.
+- **`packages-npm`**: the npm tarball. A second job installs it in a clean project and runs it ([PACKAGING.md](PACKAGING.md)).
 
 The run summary links both and prints the parity numbers.
 

@@ -98,8 +98,8 @@ package() {
   rm -rf "$licences"
   mkdir -p "$licences/fonts"
   cp LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES "$licences/"
-  cp assets/fonts/README.md "$licences/fonts/"
-  for f in assets/fonts/*/OFL.txt; do
+  cp skia/assets/fonts/README.md "$licences/fonts/"
+  for f in skia/assets/fonts/*/OFL.txt; do
     face="$(basename "$(dirname "$f")")"
     mkdir -p "$licences/fonts/$face"
     cp "$f" "$licences/fonts/$face/"

@@ -1,0 +1,23 @@
+{
+  "name": "stavro-graphics-web",
+  "version": "0.0.0",
+  "description": "The Stavro Graphics drawing area for the browser: the Skia renderer as WebAssembly, with WebGL 2 and a CPU fallback.",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/devswartz/stavro-graphics.git"
+  },
+  "homepage": "https://github.com/devswartz/stavro-graphics#readme",
+  "keywords": ["graphics", "canvas", "webgl", "wasm", "skia", "typography"],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./dist/*": "./dist/*",
+    "./package.json": "./package.json"
+  },
+  "types": "./index.d.ts",
+  "files": ["index.js", "index.d.ts", "dist", "LICENSE-MIT", "LICENSE-APACHE", "THIRD-PARTY-NOTICES"]
+}

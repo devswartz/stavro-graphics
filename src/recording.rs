@@ -8,8 +8,9 @@ use crate::image::{pixel_size, Image, Layer, OffscreenError};
 use crate::Caret;
 use crate::{validate_spans, Cluster, Direction, Paragraph, ParagraphLine, TextSpan};
 use crate::{
-    Affine, FontId, Glyph, GlyphText, LaidOutLine, Mesh, Paint, Painter, Path, Point, Rect, Rgba,
-    ShapedGlyph, ShapedRun, Stroke, TextError, TextLayout, TextMeasure, TextStyle, Transform,
+    Affine, Capability, FontId, Glyph, GlyphText, LaidOutLine, Mesh, Paint, Painter, Path, Point,
+    Rect, Rgba, ShapedGlyph, ShapedRun, Stroke, TextError, TextLayout, TextMeasure, TextStyle,
+    Transform,
 };
 
 /// One recorded painter call.
@@ -121,6 +122,12 @@ impl Surface {
 struct RecordingPainter<'a>(&'a mut Vec<Op>);
 
 impl Painter for RecordingPainter<'_> {
+    fn supports(&self, _: Capability) -> bool {
+        true
+    }
+    fn unsupported(&mut self, capability: Capability) {
+        panic!("the recorder must record {capability:?}");
+    }
     fn save(&mut self) {
         self.0.push(Op::Save)
     }

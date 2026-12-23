@@ -1,17 +1,17 @@
 [package]
 name = "stavro-graphics-web"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
 publish = false
-license = "MIT OR Apache-2.0"
+license.workspace = true
 description = "Web host for Stavro Graphics: the demo chart on wasm32-unknown-emscripten."
 
 [dependencies]
-stavro-graphics = { path = ".." }
-stavro-graphics-skia = { path = "../skia" }
+stavro-graphics.workspace = true
+stavro-graphics-skia.workspace = true
 # The chart without a window: the canvas is the window.
 stavro-graphics-chart = { path = "../chart" }
-stavro-graphics-host = { path = "../host" }
+stavro-graphics-host.workspace = true
 serde_json = "1.0.157"
 
 [[bin]]
@@ -23,4 +23,4 @@ emscripten-functions = "=0.3.0"
 # The browser draws through WebGL 2 when it can (docs/WEB.md). Target-only,
 # so a native `cargo test --workspace` never unifies `gl` into the desktop
 # Skia build (which would change its prebuilt binary key).
-stavro-graphics-skia = { path = "../skia", features = ["gl"] }
+stavro-graphics-skia = { workspace = true, features = ["gl"] }

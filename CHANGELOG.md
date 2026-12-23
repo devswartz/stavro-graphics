@@ -4,8 +4,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.0] - Unreleased
+
 ### Added
 
+- Packages for use outside this repository, with checksums and identity files: `stavro-graphics`, `stavro-graphics-skia` and `stavro-graphics-host` as crates, `StavroGraphicsKit` for SwiftPM with a binary XCFramework, and `stavro-graphics-web` for npm. CI builds them and tries each in a clean project. None is on a registry yet; see [docs/PACKAGING.md](docs/PACKAGING.md).
+- `Capability`, `Painter::supports` and `Painter::unsupported`. Every `Painter` method added after M0 now has a default, so a painter with only the M0 methods compiles; what a default cannot draw it reports as unsupported.
+- `PaintError::Unsupported`.
+- CI fails when a library crate's public API breaks code written against the baseline, and when the API reference has a warning. Every public item of the host and skia crates is documented.
 - `stavro-graphics-host`, a library crate that embeds any `View` in a native host: `DrawingArea`, `Session` and `PointerRouter`, taken out of the demo and made generic over the view. Its `embed` example is a complete host for a small view.
 - `stavro-graphics-chart`, the demo application's chart, cards, command catalog, `ChartArea` and check suites, taken out of the `demo` crate so every demo host can use them.
 - Input-method composition: `TextEdit` (preedit, commit, finish, select), `Event::Text`, `View::on_text`, and `View::text_target`, which tells a host what is being edited and where the candidate window goes. The winit window, GTK, web, macOS and iPad hosts each translate their native text input to it.
@@ -21,6 +27,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **Breaking:** `PaintError` is `#[non_exhaustive]`: a `match` on it needs a wildcard arm.
+- The bundled fonts are in `skia/assets/fonts` (they were in `assets/fonts`), so that the crate contains them.
 - The CPU renderers of the winit windows, the GTK area and the web canvas repaint and copy only what changed. GPU renderers, the Apple apps and the FFI still draw whole frames.
 - **Breaking:** `Reply` has a new public field `damage`, and `Reply` and `Routed` no longer implement `Eq` (they hold coordinates). `PartialEq` stays.
 - The `ffi`, `web` and `gtk` hosts depend on `stavro-graphics-host` and `stavro-graphics-chart` and no longer on the `demo` crate. Behaviour is unchanged.

@@ -444,7 +444,7 @@ impl Path {
 
     /// Replace every point by `f(point)`, keeping verbs and the fill rule.
     /// Under an affine map this is exact; a non-linear deformation should
-    /// apply it to a [Path::flattened] copy.
+    /// apply it to a flattened copy (see [Path::flatten]).
     pub fn map_points(&self, mut f: impl FnMut(Point) -> Point) -> Path {
         let verbs = self
             .verbs

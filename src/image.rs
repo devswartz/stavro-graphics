@@ -314,6 +314,12 @@ impl<'a> CountingPainter<'a> {
 }
 
 impl Painter for CountingPainter<'_> {
+    fn supports(&self, capability: crate::Capability) -> bool {
+        self.inner.supports(capability)
+    }
+    fn unsupported(&mut self, capability: crate::Capability) {
+        self.inner.unsupported(capability)
+    }
     fn save(&mut self) {
         self.bump(|_| {});
         self.inner.save()
