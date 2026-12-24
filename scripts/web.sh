@@ -42,7 +42,7 @@ build() {
   )
   rm -rf "$site"
   mkdir -p "$site"
-  cp web/static/index.html web/static/app.js web/static/parity.html "$site/"
+  cp web/static/index.html web/static/app.js web/static/device-check.js web/static/parity.html "$site/"
   cp "$out/stavro-graphics-web.js" "$out/stavro_graphics_web.wasm" "$site/"
   # Fonts are embedded in the wasm; ship their licences for redistribution.
   mkdir -p "$site/fonts"
@@ -79,7 +79,7 @@ package() {
   work="$(mktemp -d)"
   trap 'rm -rf "$work"' EXIT
   python3 -I -m zipfile -e "$zip" "$work/x"
-  for f in index.html app.js stavro-graphics-web.js stavro_graphics_web.wasm README.txt \
+  for f in index.html app.js device-check.js stavro-graphics-web.js stavro_graphics_web.wasm README.txt \
     LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES fonts/noto-sans/OFL.txt; do
     test -s "$work/x/$f" || { echo "zip is missing $f" >&2; exit 1; }
   done

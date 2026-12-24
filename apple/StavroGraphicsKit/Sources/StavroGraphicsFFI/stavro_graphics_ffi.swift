@@ -5380,9 +5380,10 @@ public func penWidths() -> [Double]  {
  * CPU renderer at `device_scale`, presenting every frame through
  * `presenter`: the 100-page document scrolled, zoomed, annotated, resized
  * and turned, with sparks, three runs, a resource loss and recovery per
- * run, and idle. On macOS it is judged against the macOS app budget; on
- * other systems (the Rust tests) it is unbudgeted. With `dir`, the report
- * is also saved there as `m10-perf-macos-app.json`. Returns the JSON
+ * run, and idle. On macOS and iPadOS it is judged against the macOS app
+ * budget; on other systems (the Rust tests) it is unbudgeted. With `dir`,
+ * the report is also saved there as `m10-perf-macos-app.json`
+ * (`m10-perf-ipad-app.json` on an iPad). Returns the JSON
  * report, `"pass": false` when a budget or check missed (not an error).
  */
 public func perfCheck(dir: String?, deviceScale: Double, presenter: PerfPresenter)throws  -> String  {
@@ -5616,7 +5617,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_stavro_graphics_ffi_checksum_func_pen_widths() != 37078) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_stavro_graphics_ffi_checksum_func_perf_check() != 8252) {
+    if (uniffi_stavro_graphics_ffi_checksum_func_perf_check() != 35649) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_func_print_check() != 50842) {

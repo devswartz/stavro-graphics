@@ -226,6 +226,30 @@ jobs:
           path: dist/linux/m11-renderers/
           if-no-files-found: warn
 
+      # Informational: the command a tester runs on a named device
+      # (docs/DEVICE-RESULTS.md), M10 and M11 on the GPU and CPU renderers.
+      # The judged runs are above.
+      - name: Device check (informational)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          set -uo pipefail
+          rc=0
+          mkdir -p dist/linux/device-check
+          xvfb-run -a -s "-screen 0 1600x1200x24" ./target/release/stavro-graphics-demo --device-check dist/linux/device-check > dist/linux/device-check/out.txt || rc=$?
+          sed -n '/^|/p' dist/linux/device-check/out.txt >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+
+      - name: Upload the device check
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: device-check-linux-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/linux/device-check/
+          if-no-files-found: warn
+
   desktop:
     name: Demo / ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
@@ -460,4 +484,28 @@ jobs:
         with:
           name: m11-renderers-${{ matrix.folder }}-${{ github.sha }}-r${{ github.run_attempt }}
           path: dist/${{ matrix.folder }}/m11-renderers/
+          if-no-files-found: warn
+
+      # Informational: the command a tester runs on a named device
+      # (docs/DEVICE-RESULTS.md), M10 and M11 on the GPU and CPU renderers.
+      # The judged runs are above.
+      - name: Device check (informational)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          set -uo pipefail
+          rc=0
+          mkdir -p dist/${{ matrix.folder }}/device-check
+          GALLIUM_DRIVER=llvmpipe "$RUNNER_TEMP/mesa/app/stavro-graphics-demo.exe" --device-check dist/${{ matrix.folder }}/device-check > dist/${{ matrix.folder }}/device-check/out.txt || rc=$?
+          sed -n '/^|/p' dist/${{ matrix.folder }}/device-check/out.txt >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+
+      - name: Upload the device check
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: device-check-${{ matrix.folder }}-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/${{ matrix.folder }}/device-check/
           if-no-files-found: warn

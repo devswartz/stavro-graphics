@@ -68,6 +68,10 @@
   Keys act on the drawing area while it has focus; Tab moves to and from the controls.
 </footer>
 <script src="app.js"></script>
+<script>
+  // index.html?device-check: the benchmark for a named device (docs/DEVICE-RESULTS.md).
+  if (new URLSearchParams(location.search).has("device-check")) document.body.append(Object.assign(document.createElement("script"), { src: "device-check.js" }));
+</script>
 <script src="stavro-graphics-web.js"></script>
 </body>
 </html>

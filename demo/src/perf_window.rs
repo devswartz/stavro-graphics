@@ -1,7 +1,8 @@
 //! `--perf-check` in the demo's real window: the M10 suite ([crate::perf_check])
 //! on a winit window presenting through softbuffer: the CPU path, which is
-//! the interactive window's `--renderer=cpu` and fallback path (the GPU path
-//! is not measured here; see docs/DESKTOP-GPU.md). The window is created at the workload's view
+//! the interactive window's `--renderer=cpu` and fallback path. With
+//! `--renderer=gpu` (Windows, Linux) the same suite runs on the window's
+//! shared GL context instead ([GpuHost]), judged against the same row. The window is created at the workload's view
 //! size and every frame the suite asks for is rasterised at the window's
 //! scale factor into a surface kept between frames and copied to the window.
 //!
@@ -19,7 +20,7 @@
 
 use crate::chart::FixtureChart;
 use crate::perf_check::{self, Loss, Memory, PerfHost, Target, BACKDROP, VIEW};
-use crate::window::TITLE;
+use crate::window::{Renderer, TITLE};
 use serde_json::Value;
 use stavro_graphics::View;
 use stavro_graphics_skia::{
@@ -197,7 +198,178 @@ fn commit_to_compositor() {
 #[cfg(not(target_os = "macos"))]
 fn commit_to_compositor() {}
 
+/// The suite on the desktop GL window: the interactive renderer of the shell
+/// and the demo window on Windows and Linux. A frame ends when the GPU has
+/// finished it and the buffers are swapped (no vertical sync), so the time is
+/// the work and not only its submission. Each loss gives up the shared
+/// context ([stavro_graphics_skia::GlShare::lose]) and makes a new one.
+#[cfg(any(windows, target_os = "linux"))]
+mod gpu {
+    use super::*;
+    use stavro_graphics_skia::{GlShare, GlWindow};
+    use std::time::{Duration, Instant};
+
+    pub struct GpuHost<'a> {
+        pub book: FontBook,
+        pub event_loop: &'a ActiveEventLoop,
+        pub share: GlShare,
+        pub window: Rc<Window>,
+        /// Always there except inside [PerfHost::lose].
+        pub gl: Option<GlWindow>,
+        pub size: (f64, f64),
+        pub scale: f64,
+    }
+
+    impl GpuHost<'_> {
+        fn px(&self) -> (u32, u32) {
+            let px = |v: f64| ((v * self.scale).round() as u32).max(1);
+            (px(self.size.0), px(self.size.1))
+        }
+
+        fn draw(&mut self, chart: &mut FixtureChart) -> Result<(), String> {
+            let (w, h) = self.px();
+            let gl = self.gl.as_mut().ok_or("no GL window")?;
+            gl.make_current()?;
+            if (gl.surface_ref().width(), gl.surface_ref().height()) != (w, h) {
+                gl.resize(w, h, self.scale)?;
+            }
+            let surface = gl.surface();
+            chart
+                .refresh_caches(&mut surface.offscreen(&self.book), self.scale)
+                .map_err(|e| format!("offscreen: {e}"))?;
+            surface.clear(BACKDROP);
+            chart.render(&mut surface.painter(&self.book));
+            let errors = surface.take_errors();
+            if !errors.is_empty() {
+                return Err(format!("paint errors: {errors:?}"));
+            }
+            if !surface.finish() {
+                return Err("the GPU did not finish the frame".into());
+            }
+            Ok(())
+        }
+
+        /// The window manager applies a size when it gets to it. Reading
+        /// the framebuffer back needs the window to really be that large.
+        fn wait_for_size(&self) -> Result<(), String> {
+            let want = self.px();
+            let end = Instant::now() + Duration::from_secs(2);
+            loop {
+                let have = self.window.inner_size();
+                if have.width >= want.0 && have.height >= want.1 {
+                    return Ok(());
+                }
+                if Instant::now() > end {
+                    return Err(format!(
+                        "the window is {} x {} pixels and the suite needs {} x {}: use a larger screen or a lower display scale",
+                        have.width, have.height, want.0, want.1
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+
+    impl PerfHost for GpuHost<'_> {
+        fn target(&self) -> Option<Target> {
+            Target::native_demo()
+        }
+        fn description(&self) -> String {
+            let gl = self.gl.as_ref().map(GlWindow::info);
+            format!(
+                "stavro-graphics-demo window (winit + glutin, Skia Ganesh GL, {}, {})",
+                gl.map_or("no context".into(), |i| format!("{} {}", i.api, i.version)),
+                std::env::consts::OS
+            )
+        }
+        fn device_scale(&self) -> f64 {
+            self.scale
+        }
+        fn resize(&mut self, w: f64, h: f64) -> Result<(), String> {
+            if (w, h) != self.size {
+                let _ = self.window.request_inner_size(LogicalSize::new(w, h));
+            }
+            self.size = (w, h);
+            Ok(())
+        }
+        fn present(&mut self, chart: &mut FixtureChart) -> Result<(), String> {
+            self.draw(chart)?;
+            self.gl.as_mut().ok_or("no GL window")?.present()
+        }
+        fn capture(&mut self, chart: &mut FixtureChart) -> Result<Pixels, String> {
+            self.wait_for_size()?;
+            // A frame first: the back buffer takes the window's new size at
+            // a swap.
+            self.present(chart)?;
+            self.draw(chart)?;
+            let pixels = self.gl.as_mut().and_then(|g| g.surface().pixels());
+            pixels.ok_or_else(|| "cannot read the framebuffer back".into())
+        }
+        fn lose(&mut self) -> Result<Loss, String> {
+            self.share.lose();
+            self.gl = None;
+            self.gl = Some(
+                self.share
+                    .attach(self.event_loop, self.window.clone(), false)?,
+            );
+            Ok(Loss::Recovered)
+        }
+        fn memory(&mut self) -> Memory {
+            let s = self.gl.as_ref().map(GlWindow::surface_ref);
+            Memory {
+                process_mb: memory_stats::memory_stats()
+                    .map(|m| m.physical_mem as f64 / 1_048_576.),
+                gpu_bytes: s.map(|s| s.gpu_resource_bytes()),
+                gpu_count: s.map(|s| s.gpu_resource_count()),
+            }
+        }
+        fn offscreen_stats(&self) -> OffscreenStats {
+            self.gl
+                .as_ref()
+                .map(|g| g.surface_ref().offscreen_stats())
+                .unwrap_or_default()
+        }
+    }
+
+    pub fn run(event_loop: &ActiveEventLoop) -> Result<Value, String> {
+        let book = bundled::book().map_err(|e| format!("bundled fonts: {e}"))?;
+        let share = GlShare::new();
+        let gl = share
+            .window(event_loop, super::attributes(), false)
+            .map_err(|e| format!("{}{e}", super::GPU_UNAVAILABLE))?;
+        let window = gl.window().clone();
+        let scale = window.scale_factor();
+        let info = gl.info().clone();
+        let mut host = GpuHost {
+            book: book.clone(),
+            event_loop,
+            share,
+            window,
+            gl: Some(gl),
+            size: VIEW,
+            scale,
+        };
+        let mut v = perf_check::run(&mut host, &book, perf_check::runs_from_env())?;
+        v["gl"] = serde_json::json!({
+            "platform": info.platform, "api": info.api, "version": info.version,
+            "contexts_made": host.share.contexts_made(),
+        });
+        Ok(v)
+    }
+}
+
+/// What a GPU run's error starts with when there is no GPU to run on.
+pub const GPU_UNAVAILABLE: &str = "GPU unavailable: ";
+
+fn attributes() -> winit::window::WindowAttributes {
+    Window::default_attributes()
+        .with_title(format!("{TITLE} (M10 perf check)"))
+        .with_inner_size(LogicalSize::new(VIEW.0, VIEW.1))
+        .with_resizable(true)
+}
+
 struct App {
+    renderer: Renderer,
     report: Option<Result<Value, String>>,
 }
 
@@ -206,15 +378,21 @@ impl ApplicationHandler for App {
         if self.report.is_some() {
             return;
         }
+        let gpu = self.renderer == Renderer::Gpu;
         let run = || -> Result<Value, String> {
+            if gpu {
+                #[cfg(any(windows, target_os = "linux"))]
+                return gpu::run(event_loop);
+                #[cfg(not(any(windows, target_os = "linux")))]
+                return Err(format!(
+                    "{GPU_UNAVAILABLE}this build has no GPU renderer on {}",
+                    std::env::consts::OS
+                ));
+            }
             let book = bundled::book().map_err(|e| format!("bundled fonts: {e}"))?;
-            let attrs = Window::default_attributes()
-                .with_title(format!("{TITLE} (M10 perf check)"))
-                .with_inner_size(LogicalSize::new(VIEW.0, VIEW.1))
-                .with_resizable(true);
             let window = Rc::new(
                 event_loop
-                    .create_window(attrs)
+                    .create_window(attributes())
                     .map_err(|e| format!("create window: {e}"))?,
             );
             let surface = soft_surface(&window)?;
@@ -241,10 +419,14 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, _: WindowEvent) {}
 }
 
-/// Run the suite in a window; the report, or why it could not run.
-pub fn run() -> Result<Value, String> {
+/// Run the suite in a window, on the GPU for [Renderer::Gpu] and on the CPU
+/// otherwise; the report, or why it could not run.
+pub fn run(renderer: Renderer) -> Result<Value, String> {
     let event_loop = EventLoop::new().map_err(|e| format!("event loop: {e}"))?;
-    let mut app = App { report: None };
+    let mut app = App {
+        renderer,
+        report: None,
+    };
     event_loop
         .run_app(&mut app)
         .map_err(|e| format!("event loop: {e}"))?;

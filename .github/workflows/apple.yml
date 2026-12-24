@@ -258,6 +258,24 @@ jobs:
           path: dist/macos/m11/
           if-no-files-found: error
 
+      # Informational: the command a tester runs on a named Mac
+      # (docs/DEVICE-RESULTS.md). It runs the app's two suites again, each in
+      # its own process. The judged runs are above.
+      - name: Device check (informational)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          "target/xcode/Build/Products/Release/Stavro Graphics M0.app/Contents/MacOS/Stavro Graphics M0" --device-check dist/macos/device-check >/dev/null
+
+      - name: Upload the device check
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: device-check-macos-${{ github.sha }}-r${{ github.run_attempt }}
+          path: dist/macos/device-check/
+          if-no-files-found: warn
+
   # A clean project that has only the packed Swift package
   # (docs/PACKAGING.md). Its own job, so the build above is not longer.
   swift-consumer:

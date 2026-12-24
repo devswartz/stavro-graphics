@@ -76,6 +76,9 @@ pub enum Target {
     Linux,
     MacosDemo,
     MacosApp,
+    /// The iPad app on a device: the macOS app's numbers (the nearest CI
+    /// target), with RSS for growth because `vmmap` does not exist there.
+    IpadApp,
     WebGl,
     WebCpu,
 }
@@ -100,6 +103,7 @@ impl Target {
             Target::Linux => "linux",
             Target::MacosDemo => "macos-demo",
             Target::MacosApp => "macos-app",
+            Target::IpadApp => "ipad-app",
             Target::WebGl => "web-gl",
             Target::WebCpu => "web-cpu",
         }
@@ -148,7 +152,9 @@ impl Target {
         };
         match self {
             Target::Windows | Target::Linux => b(25., 50., 100., 100., 33., 192., None),
-            Target::MacosDemo | Target::MacosApp => b(33., 66., 120., 120., 50., 320., None),
+            Target::MacosDemo | Target::MacosApp | Target::IpadApp => {
+                b(33., 66., 120., 120., 50., 320., None)
+            }
             Target::WebGl => b(16., 50., 100., 150., 33., 256., Some(160.)),
             Target::WebCpu => b(120., 200., 300., 300., 150., 288., None),
         }

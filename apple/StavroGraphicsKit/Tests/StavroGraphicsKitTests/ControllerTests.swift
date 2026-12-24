@@ -575,4 +575,15 @@ final class ControllerTests: XCTestCase {
         // Throws unless the report says every check passed.
         XCTAssertFalse(try PrintCheck.run().isEmpty)
     }
+
+    /// The device benchmark's report is shared: hardware and OS only.
+    func testDeviceIdentityNamesNoPersonOrHost() throws {
+        let identity = DeviceIdentity.current()
+        XCTAssertTrue(JSONSerialization.isValidJSONObject(identity))
+        XCTAssertNotNil(identity["model"] as? String)
+        XCTAssertNotNil(identity["os_version"] as? String)
+        XCTAssertNotNil(identity["gpus"] as? [String])
+        let allowed: Set = ["os", "os_version", "model", "cpu", "logical_cores", "ram_gb", "gpus"]
+        XCTAssertEqual(Set(identity.keys), allowed)
+    }
 }

@@ -40,6 +40,12 @@
 // with live counts and memory, frame time, latency and idle; prints the
 // JSON report and with a directory writes m11-integration-macos-app.json
 // there; exit 1 on a miss.
+//   ... --device-check [dir]
+// measures this Mac for docs/DEVICE-RESULTS.md: runs --perf-check and
+// --integration-check in turn and prints both reports with the machine's
+// identity (GPU, CPU, OS; no user or host name) as one JSON, also written to
+// device-check-macos.json in the directory (default stavro-device-check);
+// exit 1 on a miss.
 //
 // In the window, Cmd+P opens the in-app print preview (zoom + - 0, A toggles
 // Letter/A4, Escape closes); File > Print... (Option-Cmd-P) hands the page
@@ -162,6 +168,11 @@ if args.contains("--motion-check") {
         FileHandle.standardError.write(Data("motion check failed: \(error)\n".utf8))
         exit(1)
     }
+}
+
+if let i = args.firstIndex(of: "--device-check") {
+    let dir = i + 1 < args.count && !args[i + 1].hasPrefix("--") ? args[i + 1] : "stavro-device-check"
+    exit(DeviceCheckCommand.run(dir: dir))
 }
 
 if let i = args.firstIndex(of: "--perf-check") {

@@ -439,11 +439,11 @@ public enum PrintCheck {
 /// document scrolled, zoomed, annotated, resized and turned with sparks,
 /// three runs, a resource loss and recovery per run and idle, on the
 /// engine's CPU renderer. Every frame is handed to `presenter` inside its
-/// timing. On macOS it is judged against the macOS app budget.
+/// timing. On macOS and iPadOS it is judged against the macOS app budget.
 public enum PerfCheck {
     /// The JSON report (it says `"pass": false` when a budget or check
     /// missed; that is not thrown). With `dir`, it is also saved there as
-    /// `m10-perf-macos-app.json`.
+    /// `m10-perf-macos-app.json` (`m10-perf-ipad-app.json` on an iPad).
     public static func run(dir: String? = nil, scale: Double, presenter: PerfPresenter) throws -> String {
         try perfCheck(dir: dir, deviceScale: scale, presenter: presenter)
     }

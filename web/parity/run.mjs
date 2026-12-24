@@ -75,6 +75,10 @@
 //    key routing, the ARIA mirror (accessibility snapshot, axe-core), the
 //    create/dispose loop, a device pixel ratio change, frame times, input
 //    latency and no animation frame in 2 idle seconds.
+// Beside 2: a browser without WebGL 2 falls back to the CPU, and a WebGL
+//    context the browser takes away (WEBGL_lose_context, on five states
+//    and during a stroke) comes back with the same pixels, ink and zoom, while a second
+//    area keeps drawing.
 //
 // STAVRO_RENDERERS (default "gl cpu") picks the renderers; "gl" fails if the
 // page fell back to the CPU. Chromium gets SwiftShader for WebGL 2 unless
@@ -584,6 +588,91 @@ try {
     await checkRenderer(page, "cpu");
     const f = await page.evaluate(() => [Number(document.body.dataset.frames || 0), document.body.dataset.error || null]);
     check(f[0] >= 1 && !f[1] && errors.length === 0, `the CPU fallback drew ${f[0]} frame(s) without errors`);
+    await context.close();
+  }
+  // Context loss: the browser takes the WebGL context away without being
+  // asked by the page (a driver reset, too many contexts, sleep) and gives
+  // it back. Each state must return with exactly the pixels it had.
+  if (RENDERERS.includes("gl")) {
+    console.log("WebGL context loss and recovery");
+    const context = await browser.newContext({ viewport: { width: 816, height: 900 } });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    // Chromium itself logs the loss at warning level; an error is ours.
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    await page.goto(`${base}/index.html?renderer=gl`);
+    await ready(page);
+    await checkRenderer(page, "gl");
+    const settle = () => page.waitForFunction(() => document.body.dataset.idle || document.body.dataset.error, null, { timeout: 30000 });
+    const state = async () => { await settle(); return page.evaluate(async () => JSON.stringify([await window.stavro.requestSummary(), await window.stavro.requestViewport()])); };
+    const lose = async () => {
+      await page.evaluate(() => {
+        window.__lose = document.getElementById("chart").getContext("webgl2").getExtension("WEBGL_lose_context");
+        window.__lose.loseContext();
+      });
+      await page.waitForFunction(() => document.querySelector(".area").dataset.gl === "lost", null, { timeout: 10000 });
+    };
+    const restore = async () => {
+      const n = await page.evaluate(() => { const r = window.stavro.stats().glRecoveries; window.__lose.restoreContext(); return r; });
+      await page.waitForFunction((r) => window.stavro.stats().glRecoveries > r || document.body.dataset.error, n, { timeout: 10000 });
+      await settle();
+    };
+    const stroke = (id, y) => page.evaluate(([i, y0]) => {
+      const l = ["control pen 1"];
+      for (let k = 0; k <= 10; k++) l.push(`pointer ${i} pen ${k ? (k === 10 ? "up" : "move") : "down"} ${200 + 24 * k} ${y0 + 9 * Math.sin(k)} ${2 + k * 8}${k === 10 ? "" : ` p=${(0.1 + 0.08 * k).toFixed(2)}`}`);
+      window.stavro.replay(l.join("\n"));
+    }, [id, y]);
+    // A second area with its own context, which must not notice.
+    const other = await page.evaluate(() => window.stavro.createArea());
+    await page.waitForFunction((i) => window.stavro.metrics(i).frames > 0, other, { timeout: 30000 });
+    await settle();
+    const otherPixels = () => page.evaluate(async (i) => {
+      const c = await window.stavro.requestCapture(i);
+      return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", c.data)), (b) => b.toString(16).padStart(2, "0")).join("");
+    }, other);
+    const other0 = await otherPixels();
+
+    await stroke(21, 260);
+    await settle();
+    const press = async (key) => { await page.evaluate(() => document.getElementById("chart").focus()); await page.keyboard.press(key); };
+    await press("z");
+    await settle();
+    // Input while the context is gone is kept and drawn when it returns.
+    const f0 = await capture(page);
+    const n0 = JSON.parse(await state())[0].strokes.length;
+    await lose();
+    await stroke(22, 330);
+    const text = await page.evaluate(() => document.getElementById("status").textContent);
+    check(/lost the WebGL context/.test(text), `the page says so while it waits ("${text}")`);
+    await restore();
+    const n1 = JSON.parse(await state())[0].strokes.length;
+    const f1 = await capture(page);
+    check(n1 === n0 + 1 && !f1.data.equals(f0.data), `a stroke made during the loss is there after it (${n0} -> ${n1} strokes)`);
+    const keys = [["ink at 125%", null], ["gallery", "g"], ["image board", "j"], ["desk", "d"], ["document", "7"]];
+    const rows = [];
+    for (const [name, key] of keys) {
+      if (key) {
+        await press(key);
+        await page.waitForFunction(() => !document.body.dataset.idle || document.body.dataset.error, null, { timeout: 5000 }).catch(() => {});
+      }
+      const s0 = await state();
+      const before = await capture(page);
+      await lose();
+      await restore();
+      const after = await capture(page);
+      const s1 = await state();
+      const same = before.width === after.width && before.height === after.height && before.data.equals(after.data);
+      const blank = before.data.every((b, i) => b === before.data[i % 4]);
+      rows.push({ state: name, identical: same });
+      check(same && !blank, `${name}: the frame after the loss is the frame before it (${before.width}x${before.height}, byte for byte${blank ? ", but blank" : ""})`);
+      check(s0 === s1, `${name}: the ink and the viewport survive the loss`);
+    }
+    check((await otherPixels()) === other0, "the second area's context and pixels are untouched");
+    const st = await page.evaluate(() => window.stavro.stats());
+    check(st.glLosses === keys.length + 1 && st.glRecoveries === st.glLosses, `${st.glLosses} losses, ${st.glRecoveries} recoveries`);
+    metrics["context-loss-gl"] = { losses: st.glLosses, recoveries: st.glRecoveries, states: rows };
+    check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
     await context.close();
   }
   // 4. Renderer parity: WebGL 2 against the CPU raster, pixel by pixel.
@@ -1655,6 +1744,26 @@ try {
     };
     check(i1.raf === i0.raf && i1.frames === i0.frames, `idle after the suite: ${i1.raf - i0.raf} requestAnimationFrame requests and ${i1.frames - i0.frames} frames in ${IDLE_MS / 1000} s`);
     check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
+    await context.close();
+  }
+  // Beside 13: the page's own benchmark for a named device (?device-check,
+  // docs/DEVICE-RESULTS.md) runs to its end and reports. Its figures are
+  // the ones 13 and 14 judge, so here they are only shown.
+  if (RENDERERS.includes("gl")) {
+    console.log("device check (gl)");
+    const context = await browser.newContext({ viewport: { width: 1100, height: 900 } });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(`${base}/index.html?renderer=gl&device-check`);
+    await page.waitForFunction(() => document.body.dataset.deviceCheck, null, { timeout: 240000 });
+    const r = await page.evaluate(() => window.stavroDeviceCheck);
+    if (shots) fs.writeFileSync(path.join(shots, "device-check-web-gl.json"), JSON.stringify(r, null, 2) + "\n");
+    check(!r.error && errors.length === 0, `the device check ran to its end (${[r.error, ...errors].filter(Boolean).join("; ") || "no errors"})`);
+    check(r.m10.checks.length >= 10 && r.m11.checks.length === 6 && r.identity.renderer === "gl" && !!r.identity.gpu, `it reports ${r.m10.checks.length} M10 checks, ${r.m11.checks.length} M11 checks and the GPU "${r.identity.gpu}"`);
+    const rows = await page.locator("#device-check table tr").count();
+    check(rows > r.m10.checks.length + r.m11.checks.length && await page.locator("#device-check a[download]").count() === 1, `the page shows them (${rows} rows) with a report to save`);
+    console.log(`  figures (not judged here): ${r.pass ? "every budget met" : "missed " + [...r.m10.checks, ...r.m11.checks].filter((c) => !c.pass).map((c) => c.check).join(", ")}`);
     await context.close();
   }
   // 14. Native application integration (M11) on each renderer: the shared

@@ -33,7 +33,7 @@ usage: stavro-graphics-demo                  open the window (on Windows the
        stavro-graphics-demo --smoke          scripted window run: replay input,
                                              two idle seconds, print timings
        stavro-graphics-demo --export-pdf <path>
-       stavro-graphics-demo --renderer=gpu|cpu|auto [<window, --shell, --shell-smoke, --smoke or --record>]
+       stavro-graphics-demo --renderer=gpu|cpu|auto [<window, --shell, --shell-smoke, --perf-check, --smoke or --record>]
                                              pick the window's renderer (default
                                              auto: GPU, else the CPU)
        stavro-graphics-demo --record <path>   open the window and append every
@@ -136,7 +136,17 @@ usage: stavro-graphics-demo                  open the window (on Windows the
                                              loss and recovery, idle), judge it
                                              against docs/M10-BUDGETS.md and print
                                              the report (exit 1 on a miss); with
-                                             a dir, also save m10-perf-<os>.json
+                                             a dir, also save m10-perf-<os>.json;
+                                             on the CPU, or on the GPU with
+                                             --renderer=gpu (m10-perf-<os>-gpu.json)
+       stavro-graphics-demo --device-check [dir]
+                                             the benchmark for a named machine
+                                             (docs/DEVICE-RESULTS.md): --perf-check
+                                             and --shell-smoke on the GPU and the
+                                             CPU, one after the other, then what
+                                             the machine is and a results table;
+                                             reports go to dir (default
+                                             stavro-device-check)
        stavro-graphics-demo --integration-check [dir]
                                              run the M11 embedding checks headless
                                              (the ChartArea every native host
@@ -261,16 +271,16 @@ fn main() -> ExitCode {
         [flag] if flag == "--shell-smoke" => shell_exit(Some(None), renderer),
         #[cfg(feature = "window")]
         [flag, dir] if flag == "--shell-smoke" => shell_exit(Some(Some(dir.into())), renderer),
-        // M10's window suite measures the CPU path only (docs/DESKTOP-GPU.md).
         #[cfg(feature = "window")]
-        [flag, ..] if flag == "--perf-check" && renderer != Renderer::Auto => {
-            eprintln!("stavro-graphics-demo: --perf-check runs on the CPU renderer only");
-            ExitCode::from(2)
+        [flag] if flag == "--perf-check" => perf_check(None, renderer),
+        #[cfg(feature = "window")]
+        [flag, dir] if flag == "--perf-check" => perf_check(Some(dir), renderer),
+        #[cfg(feature = "window")]
+        [flag] if flag == "--device-check" => stavro_graphics_demo::device_check::main(None),
+        #[cfg(feature = "window")]
+        [flag, dir] if flag == "--device-check" => {
+            stavro_graphics_demo::device_check::main(Some(dir.as_ref()))
         }
-        #[cfg(feature = "window")]
-        [flag] if flag == "--perf-check" => perf_check(None),
-        #[cfg(feature = "window")]
-        [flag, dir] if flag == "--perf-check" => perf_check(Some(dir)),
         #[cfg(feature = "window")]
         [flag] if flag == "--smoke" => window_exit(true, None, renderer),
         #[cfg(feature = "window")]
@@ -703,8 +713,8 @@ fn window_exit(smoke: bool, record: Option<std::path::PathBuf>, renderer: Render
 }
 
 #[cfg(feature = "window")]
-fn perf_check(dir: Option<&str>) -> ExitCode {
-    let report = match stavro_graphics_demo::perf_window::run() {
+fn perf_check(dir: Option<&str>, renderer: Renderer) -> ExitCode {
+    let report = match stavro_graphics_demo::perf_window::run(renderer) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("stavro-graphics-demo: perf check failed: {e}");
@@ -713,7 +723,14 @@ fn perf_check(dir: Option<&str>) -> ExitCode {
     };
     let text = serde_json::to_string_pretty(&report).unwrap_or_default();
     if let Some(dir) = dir {
-        let name = format!("m10-perf-{}.json", std::env::consts::OS);
+        // The CPU path is the budgeted CI row and the default; the GPU's
+        // report has a name of its own so that neither replaces the other.
+        let gpu = if renderer == Renderer::Gpu {
+            "-gpu"
+        } else {
+            ""
+        };
+        let name = format!("m10-perf-{}{gpu}.json", std::env::consts::OS);
         let path = std::path::Path::new(dir).join(name);
         if let Err(e) =
             stavro_graphics_demo::export::write_file(&path, format!("{text}\n").as_bytes())

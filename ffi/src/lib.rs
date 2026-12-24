@@ -1390,9 +1390,10 @@ pub trait PerfPresenter: Send + Sync {
 /// CPU renderer at `device_scale`, presenting every frame through
 /// `presenter`: the 100-page document scrolled, zoomed, annotated, resized
 /// and turned, with sparks, three runs, a resource loss and recovery per
-/// run, and idle. On macOS it is judged against the macOS app budget; on
-/// other systems (the Rust tests) it is unbudgeted. With `dir`, the report
-/// is also saved there as `m10-perf-macos-app.json`. Returns the JSON
+/// run, and idle. On macOS and iPadOS it is judged against the macOS app
+/// budget; on other systems (the Rust tests) it is unbudgeted. With `dir`,
+/// the report is also saved there as `m10-perf-macos-app.json`
+/// (`m10-perf-ipad-app.json` on an iPad). Returns the JSON
 /// report, `"pass": false` when a budget or check missed (not an error).
 #[uniffi::export]
 pub fn perf_check(
@@ -1404,7 +1405,12 @@ pub fn perf_check(
     let book = fonts()?;
     let skip = perf_check::skip_present();
     let budgeted = perf_check::present_override().is_none();
-    let target = (cfg!(target_os = "macos") && budgeted).then_some(Target::MacosApp);
+    let target = match std::env::consts::OS {
+        "macos" => Some(Target::MacosApp),
+        "ios" => Some(Target::IpadApp),
+        _ => None,
+    };
+    let target = target.filter(|_| budgeted);
     let memory = || memory_stats::memory_stats().map(|m| m.physical_mem as f64 / 1_048_576.);
     let mut host = CpuHost::new(
         &book,
@@ -1436,7 +1442,12 @@ pub fn perf_check(
         .map_err(|message| EngineError::Layout { message })?;
     let text = serde_json::to_string_pretty(&report).unwrap_or_default();
     if let Some(dir) = dir {
-        let path = std::path::Path::new(&dir).join("m10-perf-macos-app.json");
+        let app = if cfg!(target_os = "ios") {
+            "ipad"
+        } else {
+            "macos"
+        };
+        let path = std::path::Path::new(&dir).join(format!("m10-perf-{app}-app.json"));
         export::write_file(&path, format!("{text}\n").as_bytes())
             .map_err(|message| EngineError::Export { message })?;
     }

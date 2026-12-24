@@ -84,7 +84,10 @@ extension ChartController {
 #if os(macOS)
 import AppKit
 
-extension ChartNSView: NSTextInputClient {
+// AppKit declares the protocol without an actor but calls it on the main
+// thread only, where the view lives; @preconcurrency says so (an error without
+// it in the Swift 6 language mode) and traps if that were ever broken.
+extension ChartNSView: @preconcurrency NSTextInputClient {
     private func plain(_ string: Any) -> String {
         (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
     }

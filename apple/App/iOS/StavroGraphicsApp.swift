@@ -69,6 +69,7 @@ struct ContentView: View {
                             if let page = model.pagePDF() { printPage(page.data, paper: page.paper) }
                         } label: { Label("Print", systemImage: "printer") }
                     }
+                    ToolbarItem(placement: .secondaryAction) { DeviceCheckButton() }
                 }
                 .overlay(alignment: .bottom) {
                     if let error = model.error {
