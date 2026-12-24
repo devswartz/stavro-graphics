@@ -94,14 +94,7 @@ impl GlSurface {
         device_scale: f64,
     ) -> Result<Self, GlError> {
         let context = direct_contexts::make_gl(interface, None).ok_or(GlError::NoContext)?;
-        Self::with_context(
-            context,
-            width,
-            height,
-            samples,
-            stencil_bits,
-            device_scale,
-        )
+        Self::with_context(context, width, height, samples, stencil_bits, device_scale)
     }
 
     /// Like [GlSurface::with_interface], on a Skia context the host already

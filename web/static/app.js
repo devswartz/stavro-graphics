@@ -26,7 +26,7 @@
   const summaryWaiters = [];
   const exportWaiters = [];
   const files = {};
-  const stats = { created: 1, disposed: 0, webglContexts: 0, lostOnDispose: 0, warnings: [] };
+  const stats = { created: 1, disposed: 0, webglContexts: 0, lostOnDispose: 0, glLosses: 0, glRecoveries: 0, warnings: [] };
   let resume = null; // set while the Rust loop is paused
   let cur = -1; // the area the Rust loop is working on (-1: the first)
   let nextId = 1;
@@ -45,7 +45,7 @@
     warn(...a);
   };
 
-  const HOOKS = new Set(["capture", "ink-summary", "motion-summary", "viewport-summary", "viewport-check", "curl-check", "curl-summary", "text-check", "text-geometry", "text-summary", "print-check", "perf-check", "perf-resume", "integration-check", "regression-check", "access-summary"]);
+  const HOOKS = new Set(["capture", "ink-summary", "motion-summary", "viewport-summary", "viewport-check", "curl-check", "curl-summary", "text-check", "text-geometry", "text-summary", "print-check", "perf-check", "perf-resume", "gl-lost", "gl-restored", "integration-check", "regression-check", "access-summary"]);
   const num = (v) => Math.round(v * 1000) / 1000;
 
   class Area {
@@ -79,6 +79,7 @@
       this.fence = null; // the GPU work a warm-up slice waits for
       this.wasmHeapBytes = 0;
       this.perfLoss = null;
+      this.glLost = false; // between webglcontextlost and -restored
       this.inkState = null; // the engine's control state (JSON)
       this.nodes = new Map(); // access tree id -> { el, json }
       this.lastTree = "";
@@ -542,15 +543,34 @@
           setTimeout(() => a.perfLoss.restoreContext(), 0);
           return;
         }
-        cur = a.id;
-        api.fail("the WebGL context was lost; reload the page (or open it with ?renderer=cpu)");
+        // A real loss (a driver reset, too many contexts, sleep). The
+        // engine stops drawing and keeps the page, the ink and the zoom;
+        // the browser gives the context back when it can.
+        a.glLost = true;
+        a.el.dataset.gl = "lost";
+        if (a.fence) a.fence = null;
+        stats.glLosses += 1;
+        status.textContent = "The browser lost the WebGL context; waiting for it to come back. Nothing is lost: the drawing returns with it.";
+        a.push("gl-lost");
       });
       a.canvas.addEventListener("webglcontextrestored", () => {
+        if (a.closing) return;
+        if (a.glLost) {
+          a.glLost = false;
+          a.push("gl-restored");
+          return;
+        }
         if (!a.perfLoss) return;
         a.perfLoss = null;
         a.push("perf-resume");
       });
       return use("gl", "");
+    },
+    // Skia draws on the restored WebGL context.
+    glRecovered() {
+      const a = A();
+      delete a.el.dataset.gl;
+      stats.glRecoveries += 1;
     },
     // Skia could not use the WebGL context: reload on the CPU renderer.
     glFailed(message) {

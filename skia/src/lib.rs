@@ -13,9 +13,9 @@
 //!   WebGL 2 context (Skia Ganesh). It exists on Windows and Linux (whose
 //!   Skia build always has GL) and with the `gl` feature (the web host).
 //!   Apple builds keep the prebuilt CPU-only Skia.
-//! - With the `desktop-gl` feature on Windows and Linux, [GlWindow] creates a
-//!   winit window with a glutin OpenGL context around a [GlSurface]: the
-//!   desktop demo's GPU renderer.
+//! - With the `desktop-gl` feature on Windows and Linux, [GlShare] makes
+//!   winit windows that all draw with one glutin OpenGL context, each a
+//!   [GlWindow] around a [GlSurface]: the desktop demo's GPU renderer.
 //!
 //! - [load_image] makes a portable [Image](stavro_graphics::Image) from PNG
 //!   or JPEG bytes; [OffscreenPool] lends a [SkiaOffscreen] that renders a

@@ -181,6 +181,9 @@ struct Instance {
     access: String,
     /// The M10 suite, while it waits for the WebGL context to come back.
     perf: Option<Perf>,
+    /// The browser took the WebGL context away: nothing is drawn until it
+    /// gives it back ([Instance::gl_restored]).
+    gl_lost: bool,
 }
 
 /// The M10 suite between ticks and the size it has set the canvas to.
@@ -414,6 +417,20 @@ impl Instance {
                 // Test hook: redraw and hand the pixels to the page.
                 self.capture = true;
                 self.dirty = true;
+                continue;
+            }
+            if line == "gl-lost" {
+                self.gl_lost();
+                continue;
+            }
+            if line == "gl-restored" {
+                if let Err(e) = self.gl_restored() {
+                    // Reloading on the CPU renderer would lose the ink:
+                    // say so and let the person choose.
+                    fail(&format!(
+                        "WebGL did not come back ({e}); open the page with ?renderer=cpu"
+                    ));
+                }
                 continue;
             }
             if line == "motion-summary" {
@@ -798,9 +815,10 @@ impl Instance {
             run_script(format!("stavro.access({tree})"));
             self.access = tree;
         }
-        if self.dirty && self.perf.is_none() {
+        if self.dirty && self.perf.is_none() && !self.gl_lost {
             // (While the suite waits for a restored WebGL context the page
-            // draws nothing: the old context is gone.)
+            // draws nothing: the old context is gone. The same holds after
+            // a loss nobody asked for.)
             self.dirty = false;
             if let Err(e) = self.draw() {
                 fail(&e);
@@ -812,6 +830,37 @@ impl Instance {
             run_script("stavro.noFrame()");
         }
         self.host.area.wants_frame()
+    }
+
+    /// The WebGL context is gone. Drop Skia's objects without GL calls and
+    /// every cached image, which the next context could not draw. The page,
+    /// the ink, the zoom and the open document stay.
+    fn gl_lost(&mut self) {
+        if let Renderer::Gl(surface) = &mut self.renderer {
+            surface.abandon();
+            self.host.area.chart_mut().drop_caches();
+            self.gl_lost = true;
+        }
+    }
+
+    /// The browser gave the context back, empty: build Skia's context on it
+    /// again and draw the area as it is now.
+    fn gl_restored(&mut self) -> Result<(), String> {
+        let (w, h) = self.host.pixel_size();
+        let Renderer::Gl(surface) = &mut self.renderer else {
+            return Ok(());
+        };
+        run_script(format!("stavro.sizeCanvas({w}, {h})"));
+        *surface =
+            GlSurface::new_current(w, h, STENCIL_BITS, self.host.dpr).map_err(|e| e.to_string())?;
+        surface.set_resource_cache_limit(GPU_CACHE_LIMIT);
+        // Its shader programs went with the old context.
+        self.warmed = false;
+        self.cards_warmed = 0;
+        self.gl_lost = false;
+        self.dirty = true;
+        run_script("stavro.glRecovered()");
+        Ok(())
     }
 
     fn perf_step(&mut self, start: bool) {
@@ -874,6 +923,7 @@ impl Instance {
             && self.cards_warmed < SLICES
             && !self.dirty
             && self.perf.is_none()
+            && !self.gl_lost
             && !self.host.area.wants_frame()
             // An open document or preview covers the cards: later, then.
             && self.host.chart().document().is_none()
@@ -1080,6 +1130,7 @@ impl Instance {
             ink_state: String::new(),
             access: String::new(),
             perf: None,
+            gl_lost: false,
         })
     }
 }
