@@ -10,39 +10,58 @@ Times are in ms. "Frame" is median / p95 / p99. "Latency" is the first input's p
 
 ### CI runners
 
-Desktop run 51458804737, web run 51458804782 and Apple run 51458804784, all on commit `afa65e6`. They predate the shared desktop GL context, which changes the two GPU shell rows.
+Desktop run 51474258776, web run 51474258738 and Apple run 51474258678, all on commit `46ac6db`. Every judged step passed. The hosted runners differ from run to run by a factor of 1.3 or more, so compare rows of one run and not of two.
 
 **M10, the 100-page document**
 
 | Machine | Renderer | Frame | Latency | Peak memory | Growth | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Windows Server 2025, Xeon Platinum 8573C, 4 cores, 16 GB | CPU | 12.97 / 19.59 / 22.92 | 23.75 / 10.44 | 144.43 | 0.0 | pass |
-| Ubuntu 24.04, Xeon 6975P-C, 4 cores, 15.33 GB | CPU | 9.09 / 12.68 / 14.30 | 14.64 / 7.52 | 153.01 | 0.47 | pass |
-| macOS 15, Apple M1 (virtual), 3 cores, 7 GB, the app | CPU | 10.97 / 14.51 / 16.78 | 16.32 / 9.99 | 263.63 | 0.4 | pass |
-| the same, the winit demo | CPU | 9.04 / 13.42 / 16.26 | 19.38 / 7.87 | 263.92 | 0.51 | pass |
-| Headless Chrome 159 on Ubuntu, Xeon Platinum 8573C | WebGL 2 on SwiftShader | 11.3 / 23.1 / 29.6 | 33.4 / 8.7 | heap 160.06, GPU 95.97 | 0 | pass |
-| the same | CPU (wasm) | 90.6 / 124.9 / 153.6 | 143.5 / 83 | heap 160.06 | 0 | pass |
+| Windows Server 2025, EPYC 9V45, 4 cores, 16 GB | CPU | 7.11 / 10.96 / 13.18 | 13.22 / 5.86 | 147.60 | 0.31 | pass |
+| Ubuntu 24.04, Xeon Platinum 8573C, 4 cores, 15.61 GB | CPU | 11.54 / 16.79 / 18.77 | 18.14 / 9.44 | 153.42 | 0.44 | pass |
+| macOS 15, Apple M1 (virtual), 3 cores, 7 GB, the app | CPU | 12.55 / 17.90 / 22.53 | 22.80 / 11.49 | 279.72 | 1.01 | pass |
+| the same, the winit demo | CPU | 11.50 / 19.44 / 23.82 | 23.38 / 10.41 | 264.52 | 0.37 | pass |
+| Headless Chrome 159 on Ubuntu, EPYC 9V74 | WebGL 2 on SwiftShader | 9.4 / 18.7 / 23.6 | 29.0 / 7.3 | heap 160.06, GPU 95.97 | 0 | pass |
+| the same | CPU (wasm) | 65.0 / 94.9 / 125.2 | 105.4 / 58.4 | heap 160.06 | 0 | pass |
 
 **M11, windows and areas opened and closed**
 
 | Machine | Renderer | Frame | Create | Dispose median / p95 | Growth | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Windows shell | CPU (`auto`: no usable GL) | 1.93 / 6.39 / 7.61 | 117.1 / 44.3 / 48.3 | 1.1 / 4.1 | 2.9 | pass |
-| Windows shell | GL on llvmpipe | 4.97 / 355.8 / 361.9 | 608.1 / 431.9 / 439.8 | 6.6 / 7.7 | 4.5 | **FAIL**: frame p95 and p99, create cold and warm (not a judged CI step) |
-| Linux winit shell | CPU | 1.11 / 2.87 / 3.18 | 26.6 / 12.9 / 13.3 | — | 0.0 | pass |
-| Linux winit shell | GL on llvmpipe | 2.79 / 21.17 / 21.79 | 82.6 / 40.5 / 41.8 | 0.4 / 0.5 | 9.34 | **FAIL**: growth (not a judged CI step) |
-| Linux GTK, scale 1 | CPU raster, shown by GSK on llvmpipe | 5.37 / 10.72 / 49.03 | — / 83.7 / 86.0 | 3.1 / 3.4 | 0.01 | pass |
-| Linux GTK, scale 2 | the same | 16.56 / 30.89 / 54.05 | — / 106.1 / 111.0 | 4.0 / 4.3 | 0.0 | pass |
-| macOS app | CPU | 14.29 / 18.62 / 25.08 | 210.7 / 77.9 / 104.0 | 15.1 / 18.6 | −0.19 | pass |
-| Web | WebGL 2 on SwiftShader | median 5.9 | warm median 83 | 57 / — (max 85) | 0 | pass, but see below |
-| Web | CPU (wasm) | median 7.1 | warm median 58 | 20 / — (max 40) | 0 | pass |
+| Windows shell | CPU (`auto`: no usable GL) | 0.80 / 3.12 / 3.74 | 77.9 / 27.0 / 29.3 | 0.6 / 1.8 | 0.55 | pass |
+| Windows shell | GL on llvmpipe | 2.66 / 4.55 / 22.96 | 379.3 / 28.6 / 30.5 | 0.6 / 2.1 | 1.11 | pass (not a judged CI step) |
+| Linux winit shell | CPU | 1.12 / 3.02 / 3.22 | 33.3 / 16.0 / 16.7 | 0.2 / 0.4 | 0.0 | pass |
+| Linux winit shell | GL on llvmpipe | 3.25 / 6.63 / 7.05 | 102.6 / 21.3 / 21.9 | 0.1 / 0.2 | 0.0 | pass (not a judged CI step) |
+| Linux GTK, scale 1 | CPU raster, shown by GSK on llvmpipe | 6.76 / 13.55 / 64.38 | 271.6 / 110.3 / 115.2 | 3.7 / 4.0 | 0.0 | pass |
+| Linux GTK, scale 2 | the same | 23.37 / 41.24 / 75.87 | 300.1 / 140.4 / 145.1 | 4.6 / 5.0 | 0.0 | pass, but see below |
+| macOS app | CPU | 13.93 / 18.75 / 25.79 | 434.6 / 105.2 / 160.3 | 17.0 / 29.0 | 0.46 | pass |
+| Web | WebGL 2 on SwiftShader | 3.9 / 9.5 / 12.1 | warm median 69 | 48 / — (max 70) | 0 | pass, but see below |
+| Web | CPU (wasm) | 4.9 / 27.3 / 149.5 | warm median 44 | 17 / — (max 28) | 0 | pass |
 
-- A dash is a figure not copied here; the run's reports have it.
-- **The web dispose median on WebGL, 57 ms, is over its 50 ms budget, and the web test did not say so.** `web/parity/run.mjs` records the dispose and create times without judging them. Its clock also includes the test driver's round trips to the browser. The device check measures inside the page and does judge them.
+- A dash is a figure the report does not have. The GTK cold create runs on the Mesa shader cache that an earlier launch filled; on an empty cache it took 1472 ms.
+- **GTK at scale 2 has little room under its 25 ms frame median.** On the commit before, `e97f51f` (run 51471224320), it was 25.84 ms and that step failed. The runner was slow, not the code: five alternating local runs of each gave a median of 14.41 ms on `afa65e6` and 14.38 ms on `e97f51f`. Most of a frame is GSK showing the picture on a software driver. A slow runner can fail this step again.
+- **The Windows GL shell can miss the 500 ms cold create.** It took 581 ms on `e97f51f`, on a Xeon Platinum 8573C runner, and 379 ms here.
+- **The web dispose time on WebGL is close to its 50 ms median budget.** It was 57 ms on `afa65e6`, 41 ms on `e97f51f` and 48 ms here. `web/parity/run.mjs` records the dispose and create times without judging them, and its clock includes the test driver's round trips to the browser. The device check below measures inside the page and does judge them.
 
-### With the shared GL context
+**`--device-check` in the same runs** (informational: it does not decide whether CI passes)
 
-One local run of `--device-check` on the development machine (Debian 13, Core i9-13900T limited to 8 threads, 24 GB, Xvfb, Mesa llvmpipe). Other work can share this machine, so read the pattern and not the exact times.
+| Machine | Suite and renderer | Frame | Latency | Create | Peak memory / growth | Result |
+| --- | --- | --- | --- | --- | --- | --- |
+| Windows | M10, GL on llvmpipe | 3.34 / 13.40 / 27.43 | 46.16 / 2.94 | — | 342.11 (GPU cache 191.39) / −7.27 | **FAIL**: peak memory (budget 192) |
+| | M11 shell, GL on llvmpipe | 3.23 / 5.71 / 25.71 | 33.61 / 2.84 | 427.0 / 32.5 / 38.0 | — / 3.63 | pass |
+| | M10, CPU | 7.35 / 11.78 / 14.45 | 14.48 / 6.11 | — | 150.55 / 0.29 | pass |
+| | M11 shell, CPU | 0.77 / 2.92 / 3.34 | 0.76 / 0.23 | 60.7 / 25.4 / 29.5 | — / 0.31 | pass |
+| Linux | M10, GL on llvmpipe | 4.15 / 13.87 / 19.17 | 29.13 / 3.21 | — | 455.73 (GPU cache 191.39) / 75.49 | **FAIL**: peak memory (budget 192) and growth (budget 8) |
+| | M11 shell, GL on llvmpipe | 3.21 / 6.55 / 7.79 | 7.88 / 3.44 | 102.1 / 21.1 / 21.7 | — / 0.0 | pass |
+| | M10, CPU | 11.29 / 16.14 / 17.99 | 18.32 / 9.38 | — | 153.20 / 0.41 | pass |
+| | M11 shell, CPU | 1.11 / 2.86 / 3.32 | 1.80 / 0.51 | 32.8 / 15.9 / 16.5 | — / 0.0 | pass |
+| macOS app | M10, CPU | 13.09 / 19.77 / 24.11 | 22.10 / 12.90 | — | 262.08 / 0.24 | pass |
+| | M11, CPU | 14.45 / 19.61 / 23.98 | 18.77 / 15.85 | 247.2 / 98.8 / 171.2 | — / −0.08 | pass |
+| Web | M10, WebGL 2 on SwiftShader | 9.4 / 18.5 / 23.4 | 27.8 / 7.3 | — | heap 160.06 / 0 | pass |
+| | M11 areas, WebGL 2 on SwiftShader | — | — | 49.9 / 48.9 / 58.0 | — / 0 | **FAIL**: dispose p95 108.4 (budget 100); its median was 31.3 |
+
+### On the development machine
+
+One local run of `--device-check` with the shared GL context, on the development machine (Debian 13, Core i9-13900T limited to 8 threads, 24 GB, Xvfb, Mesa llvmpipe). Other work can share this machine, so read the pattern and not the exact times.
 
 | Suite | Renderer | Frame | Latency | Create | Memory | Result |
 | --- | --- | --- | --- | --- | --- | --- |
