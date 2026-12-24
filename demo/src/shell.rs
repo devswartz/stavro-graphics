@@ -487,6 +487,14 @@ impl App {
         };
         #[cfg(all(windows, feature = "native-menu"))]
         let strip = menu.is_none();
+        // The menu bar took its height from the client area. A window that
+        // replaces another keeps that one's client size.
+        #[cfg(all(windows, feature = "native-menu"))]
+        if let Some((_, old)) = &replaces {
+            if menu.is_some() && !old.is_maximized() {
+                let _ = window.request_inner_size(old.inner_size());
+            }
+        }
         #[cfg(not(all(windows, feature = "native-menu")))]
         let strip = true;
         let mut pane = Pane {
