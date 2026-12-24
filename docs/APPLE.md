@@ -187,12 +187,17 @@ macOS:
   backing-scale change and live resizes, frame time, latency and idle. It
   is judged against [M11-BUDGETS.md](M11-BUDGETS.md); results are in
   [M11-ACCEPTANCE.md](M11-ACCEPTANCE.md).
+- **`--device-check [dir]`** (`apple/App/macOS/DeviceCheckCommand.swift`)
+  runs `--perf-check` and `--integration-check` and writes them with what
+  the Mac is ([DEVICE-RESULTS.md](DEVICE-RESULTS.md)).
 
 iPad:
 
 - **Toolbar.** Previous Card, a card menu, Next, the pen controls, and on
   the right Zoom Out, the zoom percent (tapping it returns to actual size),
-  Zoom (Z), Zoom In, Export PDF, Export Page and Print.
+  Zoom (Z), Zoom In, Export PDF, Export Page and Print. The overflow menu
+  has **Device Check**, the benchmark for this iPad
+  ([DEVICE-RESULTS.md](DEVICE-RESULTS.md)).
 - **Accessibility.** A flat list of `UIAccessibilityElement`s from the same
   tree, the root adjustable for zoom. Touch, Pencil, the toolbar and
   VoiceOver are hands-on rows, pending on Devon's iPad.

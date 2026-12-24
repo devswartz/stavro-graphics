@@ -60,7 +60,8 @@ Logged, not fixed in M0.
   repaint (including each fade frame) rasterises the full view at the
   backing scale and swaps the layer contents. Fine for the fixture, too slow
   for long scores at 2x on large windows. A Metal `Surface` with damage
-  regions is the fix.
+  regions is the fix. It needs two new `unsafe` calls, which are not approved
+  ([METAL-PROPOSAL.md](METAL-PROPOSAL.md)).
 - **The PDF rasterizes filtered layers.** On the M5 page (page 3), a layer
   with a soft mask or a shadow is written by SkPDF as an image with an
   `/SMask`, at 288 dpi (`stavro_graphics_skia::pdf::RASTER_DPI`); text and
@@ -76,10 +77,19 @@ Logged, not fixed in M0.
   - Windows: frame p95 and p99, warm and cold create, and memory growth.
   - Linux: memory growth.
 
-  The cause is a fresh GL context per window, which recompiles Skia's
-  programs and warms up the driver. It is informational: the judged Windows
-  M11 run is the CPU fallback, which passes. A shared context is the fix if a
-  real GPU shows it too.
+  The cause was a fresh GL context per window. The windows now share one, and
+  the shell passes on Linux llvmpipe locally; Windows is not measured again
+  yet. It is informational: the judged Windows M11 run is the CPU fallback,
+  which passes. Results on real devices are pending
+  ([DEVICE-RESULTS.md](DEVICE-RESULTS.md)).
+- **A real GL driver reset may go unnoticed on the desktop.** The shell
+  recovers when making the context current, presenting or Skia reports a
+  loss. Asking the driver directly (`glGetGraphicsResetStatus`) would need a
+  new `unsafe` call. The tests simulate the loss.
+- **The web test does not judge create and dispose times.** It records them.
+  On `afa65e6` the WebGL dispose median was 57 ms against a 50 ms budget,
+  measured with the test driver's round trips. The page's `?device-check`
+  judges them inside the page.
 - **Offscreen caches on Apple are CPU raster.** The Apple hosts render
   through the CPU raster surface, so their board caches are raster images
   too (no GPU, nothing to read back). WebGL 2 keeps its caches as textures
@@ -117,11 +127,12 @@ Logged, not fixed in M0.
   numbers still judge a full frame.
 - **Desktop M10 and the judged M11 Windows run measure the CPU path.** The
   GPU renderer is merged (Windows and Linux winit windows and the M11
-  Windows shell, [DESKTOP-GPU.md](DESKTOP-GPU.md)), but `--perf-check` stays
-  on the CPU renderer into softbuffer (it refuses `--renderer=gpu`). The M10
-  desktop budgets and results are for that path, and resource loss on the
-  desktop is simulated by recreating the softbuffer surface, raster target
-  and offscreen pool; a real GL context loss is untested. The judged M11
+  Windows shell, [DESKTOP-GPU.md](DESKTOP-GPU.md)), but the judged
+  `--perf-check` is the CPU renderer into softbuffer. The M10 desktop budgets
+  and results are for that path. `--renderer=gpu --perf-check` runs the suite
+  on the GPU: on llvmpipe its speed passes, and its peak memory (433 MB
+  against 192) and growth (59 MB against 8) do not, because a software driver
+  keeps textures in the process's memory. The judged M11
   Windows shell runs on `auto`, which on the runner's GDI GL is the CPU
   fallback; the shell on Mesa llvmpipe is an informational CI step.
 - **Apple resource loss is CPU-only (M10).** The Apple hosts render on the

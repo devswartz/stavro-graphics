@@ -91,6 +91,10 @@ The chart runs in the browser from the same Rust source (View, layout, fonts and
 
 The iPad app is uploaded to TestFlight only by starting the Apple workflow by hand ([docs/APPLE.md](docs/APPLE.md)). Build 149 is the M11 build.
 
+### Measuring a device
+
+Every build has a benchmark that reports the performance budgets with what the machine is. The commands, the results so far and the devices still to measure are in [docs/DEVICE-RESULTS.md](docs/DEVICE-RESULTS.md).
+
 ### CI
 
 `.github/workflows/scans.yml` runs the dependency audit and secret scan on every push and pull request. `.github/workflows/packages.yml` packages the library crates, checks their API and documentation, and builds a clean project from the packages ([docs/PACKAGING.md](docs/PACKAGING.md)). `.github/workflows/web.yml` (the web ZIP and the parity test on every push and pull request), `.github/workflows/m0-desktop.yml` (Linux and Windows on every push and pull request) and `.github/workflows/apple.yml` (the macOS app, demo PDF and iPad builds on every push).

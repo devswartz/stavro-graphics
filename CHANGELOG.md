@@ -24,6 +24,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `Damage` and `Reply::damage`: a reply says which part of the view to repaint, up to two rectangles, or all of it (the default). `Reply::repaint` and `Reply::map_damage` build and convert it, and `nest` maps a child's damage to its parent.
 - `RetainedFrame` in `stavro-graphics-skia`: a kept raster frame that repaints only the damage, to the same pixels as a whole repaint. `DrawingArea::render_rgba` uses it, and `Frame` gains `painted` (the pixels repainted) and `serial`.
 - `ChartArea::with_backdrop`.
+- `GlShare` in `stavro-graphics-skia` (feature `desktop-gl`): one GL context and one Skia context for every window. A second window no longer compiles Skia's programs again.
+- `GlSurface::with_context`: a GL surface on a Skia context that exists already.
+- Recovery from a lost GL context. The desktop windows and the web page draw again on a new context with the same document, or fall back to the CPU.
+- A benchmark for a named device: `--device-check` on Windows, Linux and macOS, **Device Check** on iPad and `?device-check` on the web. It reports the M10 and M11 budgets with what the machine is. Instructions and results: [docs/DEVICE-RESULTS.md](docs/DEVICE-RESULTS.md).
+- `--renderer=gpu --perf-check`: the performance suite on the desktop GPU renderer.
 
 ### Changed
 
@@ -38,6 +43,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- `ChartNSView`'s `NSTextInputClient` conformance compiles without a warning, which Swift 6 mode reports as an error.
 - Text extracted from an exported PDF is the source text, also through ligatures (`fl`, `ff`), right-to-left runs and wrapped lines.
 
 ## [0.1.0] - 2026-12-23

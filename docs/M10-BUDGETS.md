@@ -38,7 +38,7 @@ read at run time, so a runner image change is visible in the evidence.
 | macOS | GitHub `macos-15` (standard hosted, Apple silicon, 3 cores, 7 GB) | demo binary: CPU raster into softbuffer; app: CPU raster through the FFI |
 | Web (GL) | `ubuntu-24.04`, headless Chromium, WebGL 2 on SwiftShader (no GPU) | Skia Ganesh on WebGL 2 |
 | Web (CPU) | the same, `?renderer=cpu` | Skia raster in wasm, `putImageData` |
-| iPad, Devon's Mac and PC | Devon's devices | hands-on rows, **pending** |
+| iPad, Devon's Mac and PC | Devon's devices | hands-on rows, **pending** ([DEVICE-RESULTS.md](DEVICE-RESULTS.md)). The iPad app is judged by the macOS row's budgets |
 
 The desktop GPU (glutin) path is on an unmerged branch awaiting a decision on
 two unsafe calls; M10 does not use it, and the desktop budgets reflect the CPU

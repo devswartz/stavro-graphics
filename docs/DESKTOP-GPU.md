@@ -6,7 +6,8 @@ OpenGL** on Windows and Linux. The CPU path is kept: the Skia raster
 surface copied into the window through softbuffer. It is chosen with
 `--renderer=cpu`, and it is used automatically whenever GPU set-up fails. The
 web page already renders through WebGL 2 ([WEB.md](WEB.md)). The native Apple
-apps keep their CPU raster; Metal there is a separate later step.
+apps keep their CPU raster; Metal there waits for a decision
+([METAL-PROPOSAL.md](METAL-PROPOSAL.md)).
 
 ## Renderer per OS
 
@@ -51,9 +52,11 @@ apps keep their CPU raster; Metal there is a separate later step.
 - **`GlWindow`** (in `stavro-graphics-skia` with the feature `desktop-gl`, on
   Windows and Linux only) is a concrete `Surface` holder:
   - a winit `Window`;
-  - a glutin context and window surface;
+  - a glutin window surface;
   - a `GlSurface` over the default framebuffer (FBO 0, RGBA8, bottom-left
-    origin, the config's stencil and samples).
+    origin, the config's stencil and samples);
+  - a handle on the GL context and Skia `DirectContext` that it shares with
+    every other window of the thread (`GlShare`, below).
 - The host borrows a `Painter` for one pass (`gl.surface().painter(book)`)
   and then calls `present()`, which flushes Skia and swaps buffers. Nothing
   is read back. The traits are unchanged.
@@ -78,17 +81,18 @@ provisionally, with the conditions listed below.
 
 | Site | Call | Why it is sound |
 |---|---|---|
-| `skia/src/desktop_gl.rs`, `create_context_and_surface` | `display.create_context(config, attrs)` (desktop GL, then GLES) | The raw window handle belongs to a live window. `GlWindow` owns that window and drops it last. |
-| same function | `display.create_window_surface(config, attrs)` | Same reason: the surface is a `GlWindow` field dropped before the window. |
+| `skia/src/desktop_gl.rs`, `create_context` | `display.create_context(config, attrs)` (desktop GL, then GLES) | The raw window handle belongs to a live window: the share's hidden anchor window, which it owns and drops last. |
+| `skia/src/desktop_gl.rs`, `create_window_surface` | `display.create_window_surface(config, attrs)` | The surface is stored beside the window it draws in and dropped before it. |
 
 The conditions, and how each is met:
-- **Drop order.** Rust drops fields top to bottom. `GlWindow`'s fields are
-  `skia`, `surface`, `context`, `window`, and the struct documents that the
-  order is load-bearing. Rust cannot test drop order, so the comment and
-  review pin it.
+- **Drop order.** Rust drops fields top to bottom. In `GlWindow` and in the
+  shared state, the Skia objects go first, and every GL surface and context
+  goes before the window it was made from. The structs document that the
+  order is load-bearing.
+  Rust cannot test drop order, so the comments and review pin it.
 - **Scope of the allowance.**
   - With `desktop-gl` on Windows and Linux, the crate is
-    `deny(unsafe_code)`, and only that one function carries
+    `deny(unsafe_code)`, and only those two functions carry
     `#[allow(unsafe_code)]`.
   - Every other build of the crate keeps `forbid(unsafe_code)`.
   - The portable crate keeps `forbid(unsafe_code)`, and so does the demo.
@@ -107,7 +111,7 @@ display.
 
 The shell (`demo/src/shell.rs`, `--shell` and the Windows default) opens one
 OS window per document, and each window gets its own target:
-- **GPU:** a `GlWindow` with its own GL context and Skia `DirectContext`.
+- **GPU:** a `GlWindow` on the shell's one `GlShare`.
 - **CPU:** the softbuffer surface and raster strip, as before.
 
 The renderer is chosen per window:
@@ -117,14 +121,24 @@ The renderer is chosen per window:
 - `gpu` makes a failed window an error.
 - `cpu` never tries GL.
 
-Because several contexts are alive at once:
+**One context for all windows.** `GlShare` makes the GL context and Skia's
+`DirectContext` once, on a small window that is never shown, so they outlive
+any document window. Each `GlWindow` adds only its own surface. Programs,
+glyph atlases and the GPU cache are shared.
 - `GlWindow::make_current` (safe glutin API) runs before each window's pass,
   and again before a closing window's area drops its GPU cache images.
-- `GlWindow`'s `Drop` makes its own context current before its fields drop.
-  Skia then frees its objects in the right context, whichever window was
-  drawn last.
+- `GlShare::contexts_made()` counts the contexts. The smoke run checks that
+  it stays at one however many windows open.
 
-Neither change adds `unsafe`; the two approved calls above are unchanged.
+**When the context is lost**, no window can use it any more:
+1. The failing call reports it, and `GlWindow::is_lost()` is true for every
+   window.
+2. The shell drops all GPU images, makes a new `GlShare` and gives each
+   window a new target on it. Documents, selection and zoom are not touched.
+3. If no new context can be made, each window is replaced by a fresh one on
+   the CPU renderer. `--renderer=gpu` fails instead.
+
+The approved `unsafe` calls are still the same two.
 
 A GPU pass in the shell:
 1. Refresh the area's caches as GL render targets (`GlSurface::offscreen`).
@@ -136,9 +150,12 @@ A GPU pass in the shell:
 Nothing is read back. The shell smoke report adds `renderer`,
 `renderer_requested`, `renderer_why` and the `gpu` object.
 
-`--perf-check` (M10) stays on the CPU renderer: it rejects `--renderer=gpu`
-and `--renderer=cpu`, so the M10 budgets keep measuring the path they were
-set for.
+`--perf-check` (M10) measures the CPU renderer, the path its budgets were set
+for. `--renderer=gpu --perf-check` runs the same suite on the GPU and writes
+`m10-perf-<os>-gpu.json`; it fails if there is no GPU renderer.
+
+The GTK host has no GL context of its own. It draws on the CPU and gives GTK
+each frame as a texture, so there is nothing for it to share.
 
 ## What CI runs
 
@@ -184,6 +201,15 @@ The headless checks (`--replay-check`, `--motion-check`, `--viewport-check`,
 unchanged. Their window counterparts (the smoke segments above) run under
 both renderers. M0 parity is unchanged: the PDF and the pinned chart ops do
 not touch the window renderer.
+
+**Shared context and its loss.** The shell smoke run on the GPU opens several
+windows, checks that they made one context, simulates a loss
+(`GlShare::lose`), and checks that every window comes back on a new context
+with the pixels it had. The M0 window's smoke run does the same with its one
+window.
+
+**Device check.** `--device-check` runs as an informational step on both
+runners ([DEVICE-RESULTS.md](DEVICE-RESULTS.md)).
 
 ## Numbers
 
@@ -307,18 +333,18 @@ Why the GPU shell misses on llvmpipe:
 - **These are honest FAILs on a software GL.** The budgets are unchanged.
   The judged Windows M11 row is the CPU fallback, which passes.
 
-A real GPU driver keeps its own shader cache, so it may not show either
-miss. That is a hands-on row below. If it does show them, two host changes
-would address the per-window compile:
-- one shared GL context (or a Skia persistent program cache) across the
-  shell's windows;
-- reusing one `DirectContext`.
-
-Neither is needed for the CPU fallback.
+The shell's windows now share one GL context and one `DirectContext`, so only
+the first window compiles the programs. The figures above predate that. On
+Linux llvmpipe, a local run after the change opens a warm window in 18.1 ms
+(median) with no memory growth and passes every M11 budget
+([DEVICE-RESULTS.md](DEVICE-RESULTS.md)); the Windows figures wait for a CI
+run.
 
 ## Hands-on (PENDING)
 
-CI proves the GPU path only on a software GL. These rows need real hardware:
+CI proves the GPU path only on a software GL. These rows need real hardware.
+For the figures, run `stavro-graphics-demo --device-check`
+([DEVICE-RESULTS.md](DEVICE-RESULTS.md)):
 
 | Row | Windows | Linux |
 |---|---|---|
@@ -332,6 +358,14 @@ CI proves the GPU path only on a software GL. These rows need real hardware:
 
 ## Known limits
 
+- **A real driver reset may go unnoticed.** A loss is seen when making the
+  context current, presenting or Skia's own state reports it. Asking the
+  driver (`glGetGraphicsResetStatus`) would need a new `unsafe` call. CI
+  simulates the loss.
+- **The M10 suite on the GPU misses its memory budgets on llvmpipe** (peak
+  433 MB against 192, growth 59 MB against 8). The driver keeps textures in
+  the process's memory; the use levels off over repeated runs. The budget was
+  set for the CPU renderer.
 - The whole window is redrawn each frame, on both renderers. Damage regions
   are M10 work.
 - The `version` field is the platform string (for example `GLX 1.4` or
