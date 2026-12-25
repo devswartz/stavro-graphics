@@ -200,7 +200,8 @@ jobs:
 
       # Informational: the winit shell (the Windows M11 host, built on Linux
       # too) on the GPU renderer (Mesa llvmpipe) and the CPU renderer. The
-      # Linux M11 host is the GTK app above; this does not judge it.
+      # Linux M11 host is the GTK app above; this step does not judge it. The
+      # last step judges the GPU report's loss checks.
       - name: Winit shell smoke on the GPU and CPU renderers (informational)
         if: ${{ !cancelled() }}
         continue-on-error: true
@@ -228,7 +229,7 @@ jobs:
 
       # Informational: the command a tester runs on a named device
       # (docs/DEVICE-RESULTS.md), M10 and M11 on the GPU and CPU renderers.
-      # The judged runs are above.
+      # The judged runs are above; the last step judges the GPU loss rows.
       - name: Device check (informational)
         if: ${{ !cancelled() }}
         continue-on-error: true
@@ -249,6 +250,20 @@ jobs:
           name: device-check-linux-${{ github.sha }}-r${{ github.run_attempt }}
           path: dist/linux/device-check/
           if-no-files-found: warn
+
+      # Judged: the GL context loss rows of the two llvmpipe steps above, the
+      # M11 shell's three-window loss test and the GPU --perf-check's recovery
+      # rows. Only those rows count: the reports' frame and memory budgets are
+      # not judged on a software GL (docs/KNOWN-GAPS.md). A report that is
+      # missing fails.
+      - name: GL context loss and recovery on llvmpipe (judged)
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 -I scripts/recovery-summary.py \
+            --shell dist/linux/m11-renderers/gpu/m11-winit-linux.json \
+            --perf dist/linux/device-check/m10-perf-gpu/m10-perf-linux-gpu.json | tee -a "$GITHUB_STEP_SUMMARY"
 
   desktop:
     name: Demo / ${{ matrix.platform }}
@@ -459,6 +474,7 @@ jobs:
       # the GPU renderer (Mesa llvmpipe beside the exe copy made by the window
       # smoke step) and on --renderer=cpu. The judged run above uses auto,
       # which on this runner's GDI GL is the CPU fallback (docs/DESKTOP-GPU.md).
+      # The last step judges the GPU report's loss checks, not its budgets.
       - name: M11 shell smoke on the GPU and CPU renderers (informational)
         if: ${{ !cancelled() }}
         continue-on-error: true
@@ -488,7 +504,7 @@ jobs:
 
       # Informational: the command a tester runs on a named device
       # (docs/DEVICE-RESULTS.md), M10 and M11 on the GPU and CPU renderers.
-      # The judged runs are above.
+      # The judged runs are above; the last step judges the GPU loss rows.
       - name: Device check (informational)
         if: ${{ !cancelled() }}
         continue-on-error: true
@@ -509,3 +525,17 @@ jobs:
           name: device-check-${{ matrix.folder }}-${{ github.sha }}-r${{ github.run_attempt }}
           path: dist/${{ matrix.folder }}/device-check/
           if-no-files-found: warn
+
+      # Judged: the GL context loss rows of the two llvmpipe steps above, the
+      # M11 shell's three-window loss test and the GPU --perf-check's recovery
+      # rows. Only those rows count: the reports' frame and memory budgets are
+      # not judged on a software GL (docs/KNOWN-GAPS.md). A report that is
+      # missing fails.
+      - name: GL context loss and recovery on llvmpipe (judged)
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -o pipefail
+          python -I scripts/recovery-summary.py \
+            --shell dist/${{ matrix.folder }}/m11-renderers/gpu/m11-${{ matrix.folder }}.json \
+            --perf dist/${{ matrix.folder }}/device-check/m10-perf-gpu/m10-perf-${{ matrix.folder }}-gpu.json | tee -a "$GITHUB_STEP_SUMMARY"
