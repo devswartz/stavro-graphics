@@ -24,6 +24,7 @@
 //! from an `OffscreenPool`.
 
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 use emscripten_functions::emscripten::{
     get_now, pause_main_loop, run_script, run_script_string, set_main_loop,
@@ -37,7 +38,7 @@ use stavro_graphics_skia::{
     Pixels, RasterSurface,
 };
 use stavro_graphics_web::host::{access_json, catalog_json, pixel_size, Host, BACKGROUND};
-use stavro_graphics_web::warm::{first_shapes, Cards, SLICES};
+use stavro_graphics_web::warm::{first_shapes, Cards, REST, SLICES};
 
 /// Canvas colour outside the page (the native apps use the same).
 /// Skia's GPU resource cache cap on the web (its default is about 256 MB).
@@ -1168,6 +1169,8 @@ struct Loop {
     areas: BTreeMap<u32, Instance>,
     /// The scratch chart the shader warm-up draws, shared by the areas.
     cards: Option<Cards>,
+    /// When an area last opened or closed after the first one.
+    changed: Option<Instant>,
 }
 
 impl Loop {
@@ -1224,14 +1227,14 @@ impl Loop {
     /// Compile the shader programs of the cards below the page while
     /// nothing else happens: one slice of one area per tick, each only when
     /// the GPU has finished the one before, so input waits for one slice at
-    /// most. `idle` is false in a tick that handled input or drew. True
-    /// while there is more to do.
+    /// most. Areas opening and closing go first ([REST]). `idle` is false in
+    /// a tick that handled input or drew. True while there is more to do.
     fn warm_up(&mut self, idle: bool) -> bool {
         let next = self.areas.iter().find(|(_, a)| a.needs_warm_up());
         let Some(id) = next.map(|(id, _)| *id) else {
             return false;
         };
-        if idle {
+        if idle && self.changed.is_none_or(|t| t.elapsed() >= REST) {
             run_script(format!("stavro.use({id})"));
             if run_script_string("stavro.gpuIdle()").as_deref() != Some("1") {
                 return true;
@@ -1252,6 +1255,7 @@ impl Loop {
             }
             Err(e) => fail(&e),
         }
+        self.changed = Some(Instant::now());
     }
 
     /// Drop the area's engine and surface with its GL context current (the
@@ -1269,6 +1273,7 @@ impl Loop {
             stavro_graphics_skia::skia_safe::graphics::purge_all_caches();
         }
         run_script("stavro.disposed()");
+        self.changed = Some(Instant::now());
     }
 }
 
@@ -1281,6 +1286,10 @@ pub fn run() {
     };
     let mut areas = BTreeMap::new();
     areas.insert(0, first);
-    let mut state = Loop { areas, cards: None };
+    let mut state = Loop {
+        areas,
+        cards: None,
+        changed: None,
+    };
     set_main_loop(move || state.tick(), 0, true);
 }

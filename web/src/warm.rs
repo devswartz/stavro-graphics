@@ -49,6 +49,11 @@ const PASSING: [f64; 2] = [0.45, -0.45];
 /// blurs cut by the view's edge, and for edges off the pixel grid.
 pub const SLICES: usize = (2 + PASSING.len()) * CARDS.len();
 
+/// How long the warm-up waits after an area opens or closes. The GPU works in
+/// order for every area, so a slice queued then would hold up the next open or
+/// close by the time its programs take to compile.
+pub const REST: Duration = Duration::from_millis(500);
+
 /// How far off the pixel grid a moving card is drawn, in view units; not a
 /// whole pixel at any usual device pixel ratio.
 const OFF_GRID: f64 = 0.3;
