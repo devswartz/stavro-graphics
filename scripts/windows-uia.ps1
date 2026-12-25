@@ -71,7 +71,7 @@ public static class StavroUser32 {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
-  const uint MF_SEPARATOR = 0x800, MF_HILITE = 0x80, MN_GETHMENU = 0x1E1;
+  const uint MF_SEPARATOR = 0x800, MF_HILITE = 0x80, MN_GETHMENU = 0x1E1, MF_GRAYED = 0x1, MF_DISABLED = 0x2;
   // Index of the top-level menu `menu` on hwnd's bar, -1 if none.
   public static int BarIndex(IntPtr hwnd, string menu) {
     IntPtr bar = GetMenu(hwnd);
@@ -105,6 +105,17 @@ public static class StavroUser32 {
       if ((st & MF_SEPARATOR) == 0 && (st & MF_HILITE) != 0) return Text(m, i);
     }
     return null;
+  }
+  // Every row of top-level menu `i` of hwnd's bar, as "name|checked|enabled".
+  public static string[] BarRows(IntPtr hwnd, int i) {
+    IntPtr m = GetSubMenu(GetMenu(hwnd), i);
+    var rows = new System.Collections.Generic.List<string>();
+    for (int j = 0; j < GetMenuItemCount(m); j++) {
+      uint st = GetMenuState(m, (uint)j, MF_BYPOSITION);
+      if ((st & MF_SEPARATOR) == 0)
+        rows.Add(Text(m, j) + "|" + ((st & MF_CHECKED) != 0 ? 1 : 0) + "|" + ((st & (MF_GRAYED | MF_DISABLED)) == 0 ? 1 : 0));
+    }
+    return rows.ToArray();
   }
   public static string[] PopupRows(IntPtr m) {
     var rows = new System.Collections.Generic.List<string>();
@@ -144,6 +155,63 @@ public static class StavroMsaa {
 }
 '@
 } catch { $msaa = "probe did not compile: $($_.Exception.Message)" }
+
+# The same popup through the COM UI Automation client (UIAutomationCore),
+# the one Narrator uses. The managed System.Windows.Automation client
+# above has its own, older proxies for system windows. Only the vtable
+# slots up to the last one called are declared, in UIAutomationClient.idl
+# order. If this fails to compile the probe says so.
+$com = $true
+try {
+  Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+[ComImport, Guid("30cbe57d-d9d0-452a-ab13-7ac5ac4825ee"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IStavroUia {
+  void CompareElements(); void CompareRuntimeIds(); void GetRootElement();
+  [return: MarshalAs(UnmanagedType.Interface)] IStavroUiaElement ElementFromHandle(IntPtr hwnd);
+  void ElementFromPoint();
+  [return: MarshalAs(UnmanagedType.Interface)] IStavroUiaElement GetFocusedElement();
+  void GetRootElementBuildCache(); void ElementFromHandleBuildCache(); void ElementFromPointBuildCache();
+  void GetFocusedElementBuildCache(); void CreateTreeWalker(); void get_ControlViewWalker(); void get_ContentViewWalker();
+  [return: MarshalAs(UnmanagedType.Interface)] IStavroUiaWalker get_RawViewWalker();
+}
+[ComImport, Guid("d22108aa-8ac5-49a5-837b-37bbb3d7591e"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IStavroUiaElement {
+  void SetFocus(); void GetRuntimeId(); void FindFirst(); void FindAll(); void FindFirstBuildCache();
+  void FindAllBuildCache(); void BuildUpdatedCache();
+  [return: MarshalAs(UnmanagedType.Struct)] object GetCurrentPropertyValue(int id);
+}
+[ComImport, Guid("4042c624-389c-4afc-a630-9df854a541fc"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IStavroUiaWalker {
+  void GetParentElement();
+  [return: MarshalAs(UnmanagedType.Interface)] IStavroUiaElement GetFirstChildElement([MarshalAs(UnmanagedType.Interface)] IStavroUiaElement e);
+  void GetLastChildElement();
+  [return: MarshalAs(UnmanagedType.Interface)] IStavroUiaElement GetNextSiblingElement([MarshalAs(UnmanagedType.Interface)] IStavroUiaElement e);
+}
+public static class StavroUiaCom {
+  static IStavroUia Client() {
+    return (IStavroUia)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("ff48dba4-60ef-4201-aa87-54103eef594e")));
+  }
+  // "control type id|name" of one element (30003, 30005).
+  static string Say(IStavroUiaElement e) {
+    return e.GetCurrentPropertyValue(30003) + "|" + e.GetCurrentPropertyValue(30005);
+  }
+  // The element of hwnd, then its raw-view children.
+  public static string[] Window(IntPtr hwnd) {
+    var uia = Client();
+    var top = uia.ElementFromHandle(hwnd);
+    var walker = uia.get_RawViewWalker();
+    var all = new List<string> { Say(top) };
+    for (var c = walker.GetFirstChildElement(top); c != null && all.Count < 40; c = walker.GetNextSiblingElement(c))
+      all.Add(Say(c));
+    return all.ToArray();
+  }
+  public static string Focused() { return Say(Client().GetFocusedElement()); }
+}
+'@
+} catch { $com = "probe did not compile: $($_.Exception.Message)" }
 
 $A = [System.Windows.Automation.AutomationElement]
 $CT = [System.Windows.Automation.ControlType]
@@ -253,6 +321,9 @@ function Choose-PopupItem([string]$item, [switch]$Probe) {
         $f = $null; try { $f = $A::FocusedElement } catch { }
         $script:popupProbe.focused_type = $(if ($f) { $f.Current.ControlType.ProgrammaticName } else { $null })
         $script:popupProbe.focused_name = $(if ($f) { $f.Current.Name } else { $null })
+        if ($com -eq $true) {
+          try { $script:popupProbe.com_focused = [StavroUiaCom]::Focused() } catch { $script:popupProbe.com_focused = "error: $($_.Exception.Message)" }
+        }
       }
       Key '{ENTER}'; Start-Sleep -Milliseconds 350; return
     }
@@ -266,7 +337,7 @@ function Choose-PopupItem([string]$item, [switch]$Probe) {
 # names of its MenuItem rows (what Narrator and NVDA read).
 function Probe-Popup {
   $out = [ordered]@{ uia_type = $null; uia_class = $null; uia_items = @(); uia_raw_children = @()
-    msaa = $null; focused_type = $null; focused_name = $null }
+    msaa = $null; focused_type = $null; focused_name = $null; com = $null; com_focused = $null }
   $pw = [StavroUser32]::PopupWindow()
   Start-Sleep -Milliseconds 300   # let the popup finish opening
   try {
@@ -279,7 +350,50 @@ function Probe-Popup {
   if ($msaa -eq $true) {
     try { $out.msaa = @([StavroMsaa]::Popup($pw)) } catch { $out.msaa = "error: $($_.Exception.Message)" }
   }
+  if ($com -eq $true) {
+    try { $out.com = @([StavroUiaCom]::Window($pw)) } catch { $out.com = "error: $($_.Exception.Message)" }
+  } else { $out.com = $com }
   return $out
+}
+
+# The menu `name` of the window's UIA menu bar (AccessKit's).
+function Get-BarMenu($win, [string]$name) {
+  $bar = $win.FindFirst($TS::Descendants, ($PC::new($A::ControlTypeProperty, $CT::MenuBar)))
+  if (-not $bar) { return $null }
+  return $bar.FindFirst($TS::Children, ($PC::new($A::NameProperty, $name)))
+}
+
+function Get-Expander($el) { return $el.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern) }
+
+function Expand-State($el) { return [string](Get-Expander $el).Current.ExpandCollapseState }
+
+# The rows of an expanded UIA menu.
+function Get-Rows($menu) {
+  return @($menu.FindAll($TS::Children, [System.Windows.Automation.Condition]::TrueCondition))
+}
+
+# Expand `name` through UIA and return its row `item`.
+function Open-UiaRow($win, [string]$name, [string]$item) {
+  $menu = Get-BarMenu $win $name
+  if (-not $menu) { throw "no UIA menu '$name'" }
+  if ((Expand-State $menu) -ne 'Expanded') { (Get-Expander $menu).Expand() }
+  $row = Wait-For { $menu.FindFirst($TS::Children, ($PC::new($A::NameProperty, $item))) } 5000
+  if (-not $row) { throw "no row '$item' in UIA menu '$name'" }
+  return $row
+}
+
+# One UIA menu row in the form of StavroUser32.BarRows: "name|checked|enabled".
+# A check box says its state through Toggle, a radio button through
+# SelectionItem, and a plain menu item has none.
+function Say-Row($el) {
+  $type = $el.Current.ControlType.ProgrammaticName
+  $on = 0
+  if ($type -eq 'ControlType.CheckBox') {
+    if ((Toggle-State $el) -eq 'On') { $on = 1 }
+  } elseif ($type -eq 'ControlType.RadioButton') {
+    if ($el.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected) { $on = 1 }
+  } elseif ($type -ne 'ControlType.MenuItem') { $on = $type }
+  return "$($el.Current.Name)|$on|$([int]$el.Current.IsEnabled)"
 }
 
 # A dedicated arrow key, as a keyboard sends it (extended, with its scan
@@ -449,6 +563,55 @@ try {
   $penAfter = [StavroUser32]::Checked($hwnd, 'Pen', 'Pen')
   Add-Check 'menu Pen > Highlighter picks the highlighter (radio)' ($null -eq $err -and $hi -eq 1 -and $penAfter -eq 0) @{
     error = $err; highlighter_checked = $hi; pen_checked = $penAfter }
+
+  # The menus of the window's UIA tree open and close through
+  # ExpandCollapse, and their rows are read and run as a screen reader does
+  # it. The HMENU is the reference for names, check marks and enabled rows.
+  try {
+    $seen = [ordered]@{}; $bad = @()
+    for ($m = 0; $m -lt $want.Count; $m++) {
+      $name = $want[$m]
+      $menu = Get-BarMenu $win $name
+      if (-not $menu) { throw "no UIA menu '$name'" }
+      $before = Expand-State $menu
+      (Get-Expander $menu).Expand()
+      $rows = @([StavroUser32]::BarRows($hwnd, [StavroUser32]::BarIndex($hwnd, $name)))
+      $els = Wait-For { $x = @(Get-Rows $menu); if ($x.Count -eq $rows.Count) { ,$x } } 5000
+      $said = @(if ($els) { @($els) | ForEach-Object { Say-Row $_ } })
+      $open = Expand-State $menu
+      (Get-Expander $menu).Collapse()
+      $closed = Wait-For { if ((Expand-State $menu) -eq 'Collapsed' -and @(Get-Rows $menu).Count -eq 0) { 'Collapsed' } } 5000
+      $seen[$name] = $said
+      if ($before -ne 'Collapsed' -or $open -ne 'Expanded' -or $closed -ne 'Collapsed' -or
+          $rows.Count -eq 0 -or ($said -join "`n") -cne ($rows -join "`n")) {
+        $bad += [ordered]@{ menu = $name; before = $before; open = $open; closed = $closed; hmenu = $rows; uia = $said }
+      }
+    }
+    Add-Check 'screen reader: every UIA menu expands to its rows (names, check state, enabled) and collapses' (
+      $bad.Count -eq 0) @{ rows = $seen; wrong = $bad }
+
+    # Run rows by their patterns: Invoke, Toggle (twice, back to where it
+    # was) and SelectionItem.Select.
+    $wa = Width (Get-Word $win $wordName)
+    (Open-UiaRow $win 'View' 'Zoom In').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $wb = Wait-For { $x = Width (Get-Word $win $wordName); if ($x -gt $wa * 1.05) { $x } } 3000
+    $closedAfter = Wait-For { if ((Expand-State (Get-BarMenu $win 'View')) -eq 'Collapsed') { 'Collapsed' } } 3000
+    $smooth = 'Smooth Zoom and Scroll'
+    $was = [StavroUser32]::Checked($hwnd, 'View', $smooth)
+    (Open-UiaRow $win 'View' $smooth).GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+    $flipped = Wait-For { if ([StavroUser32]::Checked($hwnd, 'View', $smooth) -eq 1 - $was) { 1 } } 3000
+    (Open-UiaRow $win 'View' $smooth).GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+    $restored = Wait-For { if ([StavroUser32]::Checked($hwnd, 'View', $smooth) -eq $was) { 1 } } 3000
+    (Open-UiaRow $win 'Pen' 'Pen').GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    $picked = Wait-For { if ([StavroUser32]::Checked($hwnd, 'Pen', 'Pen') -eq 1 -and [StavroUser32]::Checked($hwnd, 'Pen', 'Highlighter') -eq 0) { 1 } } 3000
+    Add-Check 'screen reader: UIA menu rows run through Invoke, Toggle and SelectionItem' (
+      $null -ne $wb -and $null -ne $closedAfter -and $was -ge 0 -and $null -ne $flipped -and $null -ne $restored -and $null -ne $picked) @{
+      zoom_before = $wa; zoom_after = $wb; menu_after_invoke = $closedAfter; smooth_was = $was
+      toggled = $flipped; restored = $restored; pen_selected = $picked }
+  } catch {
+    Add-Check 'screen reader: the UIA menus expand and run their rows' $false @{
+      error = $_.Exception.Message; at = $_.InvocationInfo.PositionMessage }
+  }
 
   # 6. The context menu: a real right-click on the area, then Zoom Out.
   Focus-Window $win | Out-Null

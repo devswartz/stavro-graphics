@@ -81,5 +81,5 @@ The first version: roadmap milestones M0 to M11 ([docs/ROADMAP.md](docs/ROADMAP.
 
 - No hyphenation and no IME composition. Korean text can break inside a word.
 - PDF text extraction drops the `fl` and `ff` ligatures.
-- On Windows, the native menus reach screen readers through MSAA, not UI Automation.
+- On Windows, an open native drop-down or context menu is an unnamed pane in UI Automation; its rows are read through MSAA. The menus in the window's UI Automation tree are not affected.
 - Hands-on checks on real hardware are still pending.
