@@ -51,6 +51,13 @@ const RSS_MB: f64 = 192.;
 const WARMUP: usize = 5;
 const CYCLES: usize = 50;
 
+/// How long to wait for something that must happen (an injected event to
+/// arrive, a drag to begin) before calling it lost. Not a budget: a busy
+/// machine may need any part of it, and running out of it fails.
+const LOST_MS: u64 = 10_000;
+/// How long a negative control watches for what must not happen.
+const CONTROL_MS: u64 = 300;
+
 struct Report {
     checks: Vec<Value>,
     data: Map<String, Value>,
@@ -95,6 +102,72 @@ async fn xdo(args: &[String]) -> Result<(), String> {
     p.wait_check_future()
         .await
         .map_err(|e| format!("xdotool {args:?}: {e}"))
+}
+
+/// Key and button releases the window has received, counted ahead of every
+/// other controller. An injected input ends in a release, so once the
+/// release is counted the main loop has handled all of it.
+#[derive(Clone, Default)]
+struct Heard {
+    keys: Rc<Cell<u64>>,
+    buttons: Rc<Cell<u64>>,
+}
+
+impl Heard {
+    fn listen(window: &impl IsA<gtk::Widget>) -> Self {
+        let heard = Self::default();
+        let c = gtk::EventControllerLegacy::new();
+        c.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let h = heard.clone();
+        c.connect_event(move |_, e| {
+            match e.event_type() {
+                gtk::gdk::EventType::KeyRelease => h.keys.set(h.keys.get() + 1),
+                gtk::gdk::EventType::ButtonRelease => h.buttons.set(h.buttons.get() + 1),
+                _ => {}
+            }
+            glib::Propagation::Proceed
+        });
+        window.add_controller(c);
+        heard
+    }
+}
+
+/// Wait until `count` has reached `want`, or fail: `what` was lost.
+async fn arrived(count: &Cell<u64>, want: u64, what: &str) -> Result<(), String> {
+    if until(LOST_MS, || count.get() >= want).await {
+        return Ok(());
+    }
+    Err(format!(
+        "{what}: injected, but {} of {want} releases arrived in {LOST_MS} ms",
+        count.get()
+    ))
+}
+
+/// Give the X keyboard a Compose key if it has none. For a key outside the
+/// keymap xdotool maps a spare keycode, sends it and unmaps it again; GTK
+/// looks the keycode up when it handles the event, and on a busy machine
+/// that is after the unmapping, so the key is lost.
+async fn compose_key(w: &impl IsA<gtk::Widget>) -> Result<(), String> {
+    let display = w.as_ref().display();
+    let mapped = || {
+        display
+            .map_keyval(gtk::gdk::Key::Multi_key)
+            .is_some_and(|k| !k.is_empty())
+    };
+    if mapped() {
+        return Ok(());
+    }
+    let argv = ["setxkbmap", "-option", "compose:menu"].map(std::ffi::OsStr::new);
+    gio::Subprocess::newv(&argv, gio::SubprocessFlags::NONE)
+        .map_err(|e| format!("setxkbmap: {e}"))?
+        .wait_check_future()
+        .await
+        .map_err(|e| format!("setxkbmap: {e}"))?;
+    if until(LOST_MS, mapped).await {
+        Ok(())
+    } else {
+        Err("no Compose key in the keymap after setxkbmap".into())
+    }
 }
 
 fn s<T: ToString>(v: T) -> String {
@@ -184,17 +257,25 @@ async fn move_to(p: (i64, i64)) -> Result<(), String> {
     xdo(&[s("mousemove"), s(p.0), s(p.1)]).await
 }
 
-async fn click_widget(scr: &Screen, w: &impl IsA<gtk::Widget>) -> Result<(), String> {
+async fn click_widget(
+    heard: &Heard,
+    scr: &Screen,
+    w: &impl IsA<gtk::Widget>,
+) -> Result<(), String> {
     let (x, y) = scr.centre(w);
+    let want = heard.buttons.get() + 1;
     xdo(&[s("mousemove"), s(x), s(y), s("click"), s("1")]).await?;
     sleep(30).await;
-    Ok(())
+    arrived(&heard.buttons, want, "click").await
 }
 
-async fn key(k: &str) -> Result<(), String> {
+/// Press and release `k` (or a chord, "ctrl+z") and wait until the window
+/// has had every key of it.
+async fn key(heard: &Heard, k: &str) -> Result<(), String> {
+    let want = heard.keys.get() + k.split('+').count() as u64;
     xdo(&[s("key"), s(k)]).await?;
     sleep(40).await;
-    Ok(())
+    arrived(&heard.keys, want, k).await
 }
 
 /// Wait until the area has presented a frame after `presents` and stopped
@@ -375,12 +456,14 @@ fn strokes(a: &StavroArea) -> Vec<(Tool, [u8; 4], usize)> {
 /// Drag across the area from `from` to `to` (area coordinates) in `n`
 /// real X motion events about one frame apart.
 async fn drag(
+    heard: &Heard,
     scr: &Screen,
     a: &StavroArea,
     from: (f64, f64),
     to: (f64, f64),
     n: usize,
 ) -> Result<(), String> {
+    let want = heard.buttons.get() + 1;
     let p0 = scr.root(a, from.0, from.1);
     let mut args = vec![s("mousemove"), s(p0.0), s(p0.1), s("mousedown"), s("1")];
     for i in 1..=n {
@@ -396,7 +479,7 @@ async fn drag(
     args.extend([s("sleep"), s("0.02"), s("mouseup"), s("1")]);
     xdo(&args).await?;
     sleep(60).await;
-    Ok(())
+    arrived(&heard.buttons, want, "drag").await
 }
 
 /// Run the smoke script and write `dir/m11-gtk-linux.json`. An unjudged
@@ -597,20 +680,38 @@ async fn steps(
         offset: (0., 0.),
         scale: f64::from(b.window.scale_factor()),
     };
+    let heard = Heard::listen(&b.window);
     let target = scr.root(&a, 200., 150.);
+    let at0 = a.imp().cursor.get();
     move_to(target).await?;
+    until(LOST_MS, || a.imp().cursor.get() != at0).await;
     sleep(80).await;
     let (cx, cy) = a.imp().cursor.get();
     scr.offset = ((200. - cx) * scr.scale, (150. - cy) * scr.scale);
+    let near = |(cx, cy): (f64, f64)| (cx - 210.).abs() <= 1. && (cy - 160.).abs() <= 1.;
     move_to(scr.root(&a, 210., 160.)).await?;
+    until(LOST_MS, || near(a.imp().cursor.get())).await;
     sleep(80).await;
     let (cx, cy) = a.imp().cursor.get();
-    let mapped = (cx - 210.).abs() <= 1. && (cy - 160.).abs() <= 1.;
+    let mapped = near((cx, cy));
     r.check("pointer_mapping", mapped,
         json!({"offset_px": [scr.offset.0, scr.offset.1], "x_scale": scr.scale, "got": [cx, cy], "want": [210, 160]}));
     if !mapped {
         return Err("X pointer does not reach the area; real-input steps cannot run".into());
     }
+
+    // Negative control: nothing was injected, so nothing arrives. The waits
+    // of the input steps below cannot end by themselves.
+    let (keys0, buttons0) = (heard.keys.get(), heard.buttons.get());
+    let ghost = until(CONTROL_MS, || {
+        heard.keys.get() > keys0 || heard.buttons.get() > buttons0
+    })
+    .await;
+    r.check(
+        "control_no_input_no_arrival",
+        !ghost,
+        json!({"keys": heard.keys.get() - keys0, "buttons": heard.buttons.get() - buttons0, "watched_ms": CONTROL_MS}),
+    );
 
     // The menu opens (its model and popover are made on first open), its
     // model holds every catalog command and every action exists.
@@ -801,16 +902,16 @@ async fn steps(
     sleep(50).await;
     let button_focused = b.smoothing.has_focus();
     let keys0 = a.counters().keys;
-    key("h").await?;
+    key(&heard, "h").await?;
     let tool_after_button = a.controls().map(|c| c.tool);
     let keys_after_button = a.counters().keys;
-    key("ctrl+bracketright").await?;
+    key(&heard, "ctrl+bracketright").await?;
     let card_by_accel = a.controls().map(|c| c.card);
-    key("ctrl+bracketleft").await?;
+    key(&heard, "ctrl+bracketleft").await?;
     a.grab_focus();
     sleep(50).await;
     let area_focused = a.has_focus();
-    key("h").await?;
+    key(&heard, "h").await?;
     let tool_after_area = a.controls().map(|c| c.tool);
     let keys_after_area = a.counters().keys;
     let routing_ok = button_focused
@@ -850,11 +951,11 @@ async fn steps(
     let text_focused = a.with_core(|c| c.chart().text_focused()).unwrap_or(false);
     let accels_text = app.accels_for_action(&undo);
     let undo_before = a.controls().map(|c| (c.can_undo, c.can_redo));
-    key("x").await?;
-    key("ctrl+z").await?;
+    key(&heard, "x").await?;
+    key(&heard, "ctrl+z").await?;
     let undo_after = a.controls().map(|c| (c.can_undo, c.can_redo));
     // Escape leaves the text (its own key); the accelerators come back.
-    key("Escape").await?;
+    key(&heard, "Escape").await?;
     let text_left = !a.with_core(|c| c.chart().text_focused()).unwrap_or(true);
     let accels_after = app.accels_for_action(&undo);
     a.command(Command::Show(Card::Chart));
@@ -888,9 +989,10 @@ async fn steps(
         t.map(|t| t.value).unwrap_or_default()
     };
     let attached = a.ime().attached();
+    compose_key(&a).await?;
     let start = value();
     for k in ["b", "Multi_key", "apostrophe", "e"] {
-        key(k).await?;
+        key(&heard, k).await?;
     }
     let composed = value();
     a.ime().context().emit_by_name::<()>("commit", &[&"한"]);
@@ -900,8 +1002,18 @@ async fn steps(
         .context()
         .emit_by_name::<bool>("delete-surrounding", &[&-1i32, &1i32]);
     let after_delete = value();
-    key("Escape").await?;
+    key(&heard, "Escape").await?;
     let left = !a.ime().attached();
+    // Negative control: the same keys without Compose are three characters.
+    if let Some(id) = text_id {
+        a.access_action(id, AccessAction::Focus);
+    }
+    for k in ["b", "apostrophe", "e"] {
+        key(&heard, k).await?;
+    }
+    let plain = value();
+    key(&heard, "Escape").await?;
+    let uncomposed = plain.contains("b'e") && !composed.contains("b'e");
     a.command(Command::Show(Card::Chart));
     settle(&a).await;
     let ime_ok = detached
@@ -922,21 +1034,27 @@ async fn steps(
         }),
     );
 
+    r.check(
+        "control_no_compose_key_no_accent",
+        uncomposed,
+        json!({"typed_b_apostrophe_e": plain.chars().take(9).collect::<String>()}),
+    );
+
     // Pen strokes, switching tool and colour by clicking the toolbar.
     a.grab_focus();
     a.command(Command::Clear);
     settle(&a).await;
     let before = strokes(&a).len();
-    click_widget(&scr, &b.tools[1]).await?;
-    click_widget(&scr, &b.colours[0]).await?;
+    click_widget(&heard, &scr, &b.tools[1]).await?;
+    click_widget(&heard, &scr, &b.colours[0]).await?;
     a.begin_gesture();
-    drag(&scr, &a, (120., 360.), (520., 380.), 30).await?;
-    click_widget(&scr, &b.colours[1]).await?;
+    drag(&heard, &scr, &a, (120., 360.), (520., 380.), 30).await?;
+    click_widget(&heard, &scr, &b.colours[1]).await?;
     a.begin_gesture();
-    drag(&scr, &a, (120., 420.), (520., 440.), 30).await?;
-    click_widget(&scr, &b.tools[2]).await?;
+    drag(&heard, &scr, &a, (120., 420.), (520., 440.), 30).await?;
+    click_widget(&heard, &scr, &b.tools[2]).await?;
     a.begin_gesture();
-    drag(&scr, &a, (120., 480.), (520., 480.), 30).await?;
+    drag(&heard, &scr, &a, (120., 480.), (520., 480.), 30).await?;
     settle(&a).await;
     let got = strokes(&a);
     let new = &got[before.min(got.len())..];
@@ -952,9 +1070,9 @@ async fn steps(
     r.check("pen_strokes_with_toolbar_switches", pen_ok, json!({
         "strokes": new.iter().map(|s| json!({"tool": s.0.name(), "color": s.1, "points": s.2})).collect::<Vec<_>>(),
     }));
-    click_widget(&scr, &b.undo).await?;
+    click_widget(&heard, &scr, &b.undo).await?;
     let undone = strokes(&a).len();
-    click_widget(&scr, &b.redo).await?;
+    click_widget(&heard, &scr, &b.redo).await?;
     let redone = strokes(&a).len();
     r.check(
         "undo_redo_buttons",
@@ -981,14 +1099,24 @@ async fn steps(
         s(p1.1),
     ])
     .await?;
+    until(LOST_MS, || a.imp().drag_kind.get().is_some()).await;
     sleep(50).await;
     let dragging = a.imp().drag_kind.get().is_some();
+    // Negative control: with the focus left alone the drag stays alive.
+    let ended = until(CONTROL_MS, || a.imp().drag_kind.get().is_none()).await;
+    r.check(
+        "control_drag_survives_without_focus_out",
+        dragging && !ended,
+        json!({"dragging": dragging, "ended": ended, "watched_ms": CONTROL_MS}),
+    );
     b.clear.grab_focus();
     sleep(30).await;
     let cancelled = a.imp().drag_kind.get().is_none();
     let p2 = scr.root(&a, 400., y);
+    let want = heard.buttons.get() + 1;
     xdo(&[s("mousemove"), s(p2.0), s(p2.1), s("mouseup"), s("1")]).await?;
     sleep(50).await;
+    arrived(&heard.buttons, want, "release after focus-out").await?;
     let points_after = strokes(&a).last().map(|s| s.2);
     sleep(50).await;
     r.check("focus_out_cancels_drag", dragging && cancelled && strokes(&a).last().map(|s| s.2) == points_after,
