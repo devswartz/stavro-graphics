@@ -40,6 +40,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The `demo` crate keeps the winit window and the command line, and re-exports the chart crate. The chart's drawing area is now `area::ChartArea`; `DrawingArea` is the generic type from `stavro-graphics-host`.
 - `Paragraph::placed` returns `(PlacedRun, Rgba)` pairs, and `ShapedRun` and `PlacedRun` have a `source` field with the text they were shaped from.
 - A page turn fills fewer pixels: the pages under the turning sheet are not drawn where it hides them, and the back of an upright fold (every key turn) is drawn as rects, not paths. Its shadow's rim and its edge pixels differ slightly.
+- The desktop's shared GL context limits Skia's cache of GPU resources to 96 MiB, as the web page does. It was Skia's default of 256 MiB.
 
 ### Fixed
 
