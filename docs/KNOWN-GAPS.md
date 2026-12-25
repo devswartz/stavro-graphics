@@ -166,6 +166,29 @@ Logged, not fixed in M0.
   the CPU and core count, and the summary prints it. The budget and the
   judged metric are unchanged. See "Two flaky misses on 56b5e46" in
   [M10-ACCEPTANCE.md](M10-ACCEPTANCE.md).
+- **Closed: a slanted page fold drew page-sized masks (M10).** The lifted
+  back of a slanted fold (a dragged page; key turns are upright) was a path
+  of 13 contours, filled twice and stroked once a frame. Skia's GPU backend
+  can draw such a path through a mask as large as the page, rasterized on
+  the CPU and uploaded every frame. It is now one contour of at most 8 verbs,
+  and the shadow's rim is a filled convex shape instead of a stroke, which
+  Skia can draw as geometry. Measured on the development machine, turn-drag
+  only, old and new interleaved. The machine was busy with other work (load
+  30 to 40), so the CPU seconds of the whole process, startup included, are
+  the steadier figure:
+
+  | Renderer | Measure | Runs of each | Before (median) | After (median) |
+  | --- | --- | --- | --- | --- |
+  | GL (llvmpipe, 1 thread) | CPU seconds per run | 5 | 10.11 (9.46–10.44) | 8.88 (7.84–10.15) |
+  | CPU | CPU seconds per run | 5 | 8.64 (7.83–8.88) | 7.83 (7.77–8.01) |
+  | GL (llvmpipe) | median frame, ms | 6 | 24.7 (19.3–29.3) | 20.5 (18.7–23.5) |
+  | CPU | median frame, ms | 6 | 39.8 (24.5–62.5) | 43.0 (31.4–71.1) |
+
+  The CPU renderer's frame times show no gain: the ranges are wide and
+  overlap. A real GPU is not measured. In the shadow and at the back's edges,
+  pixels differ from the old drawing by at most 18 of 255 on the suite's drag
+  (`a_slanted_fold_looks_as_its_strips_did`), and `chart/tests/fill.rs`
+  checks that no turning frame strokes an outline.
 - **The M10 suite runs on a controlled clock (M10).** `--perf-check` feeds
   the view 60 Hz ticks and measures wall time around each frame and each
   input. It does not wait for vsync or the compositor, so presentation
