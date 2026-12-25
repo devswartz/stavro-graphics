@@ -40,6 +40,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The `demo` crate keeps the winit window and the command line, and re-exports the chart crate. The chart's drawing area is now `area::ChartArea`; `DrawingArea` is the generic type from `stavro-graphics-host`.
 - `Paragraph::placed` returns `(PlacedRun, Rgba)` pairs, and `ShapedRun` and `PlacedRun` have a `source` field with the text they were shaped from.
 - A page turn fills fewer pixels: the pages under the turning sheet are not drawn where it hides them, and the back of an upright fold (every key turn) is drawn as rects, not paths. Its shadow's rim and its edge pixels differ slightly.
+- The back of a slanted fold (a dragged page) is one short contour and its shadow's rim a filled convex shape, not a stroke, so that the GPU renderer can draw them without page-sized masks. Its shadow and edge pixels differ slightly.
 
 ### Fixed
 
@@ -81,5 +82,5 @@ The first version: roadmap milestones M0 to M11 ([docs/ROADMAP.md](docs/ROADMAP.
 
 - No hyphenation and no IME composition. Korean text can break inside a word.
 - PDF text extraction drops the `fl` and `ff` ligatures.
-- On Windows, the native menus reach screen readers through MSAA, not UI Automation.
+- On Windows, an open native drop-down or context menu is an unnamed pane in UI Automation; its rows are read through MSAA. The menus in the window's UI Automation tree are not affected.
 - Hands-on checks on real hardware are still pending.
