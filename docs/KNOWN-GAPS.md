@@ -175,6 +175,17 @@ Logged, not fixed in M0.
   the CPU and core count, and the summary prints it. The budget and the
   judged metric are unchanged. See "Two flaky misses on 56b5e46" in
   [M10-ACCEPTANCE.md](M10-ACCEPTANCE.md).
+- **The web frame budgets fail on an overloaded machine (M10, M11).** They
+  measure real time, so they cannot be made load-proof. With the browser on
+  two cores shared with four busy loops, the M10 suite on WebGL missed its
+  budgets in both runs (median 48.6 and 43.9 ms against 16, p95 149.3 and
+  147 against 50, steady latency 50.5 and 47.5 against 33). The M11 embedded
+  area's p99 missed in 8 of 8 runs on WebGL (419 to 646 ms against 100) and
+  in 2 of 5 on the CPU (364 and 437 ms against 300). The budgets are
+  unchanged. The other
+  checks of `web/parity/run.mjs` passed under that load: those that count
+  the frames of an ease or catch a glide pace the engine's clock by
+  animation frames, so they do not judge how fast frames come.
 - **Closed: a slanted page fold drew page-sized masks (M10).** The lifted
   back of a slanted fold (a dragged page; key turns are upright) was a path
   of 13 contours, filled twice and stroked once a frame. Skia's GPU backend

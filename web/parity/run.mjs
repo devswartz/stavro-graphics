@@ -80,6 +80,12 @@
 //    and during a stroke) comes back with the same pixels, ink and zoom, while a second
 //    area keeps drawing.
 //
+// The checks that need an animation under way or count its frames (6: the
+// flick; 7, 8, 9: the ease and the slides; 14: the first ease) pace the
+// engine's clock by animation frames (pacedClock below), so a loaded machine
+// does not fail them; each has a negative control. Checks of real time stay
+// real: the M10 and M11 frame budgets need a machine that is not overloaded.
+//
 // STAVRO_RENDERERS (default "gl cpu") picks the renderers; "gl" fails if the
 // page fell back to the CPU. Chromium gets SwiftShader for WebGL 2 unless
 // STAVRO_CHROMIUM_ARGS overrides the flags.
@@ -114,6 +120,56 @@ function check(ok, what) {
   if (!ok) throw new Error("smoke test failed: " + what);
   console.log("  ok  " + what);
 }
+
+// A paced engine clock, for checks that need an animation to be under way or
+// to have drawn a number of frames. An ease lasts 200 to 400 ms of real time,
+// and a loaded machine can spend all of it on two frames, or on the way from
+// here to the page: a correct product result but a failed check. While paced,
+// the engine's time stands still between animation frames and advances by
+// `step` ms with each one, for `total` ms at most, so an ease draws the frames
+// it draws on an unloaded 60 Hz display, whatever the load. Only the engine's
+// clock and the event timestamps it reads are paced. The page's own
+// performance.now(), which times frames and input latency, stays real.
+const ENGINE_CLOCK = /var _emscripten_get_now\s*=\s*\(\)\s*=>\s*performance\.now\(\)/;
+const FRAME_MS = 1000 / 60;
+async function pacedClock(page) {
+  const js = fs.readFileSync(path.join(root, "stavro-graphics-web.js"), "utf8");
+  if (!ENGINE_CLOCK.test(js)) throw new Error("the engine's clock was not found in stavro-graphics-web.js, so the test cannot pace it");
+  await page.route("**/stavro-graphics-web.js", (r) => r.fulfill({ contentType: "text/javascript", body: js.replace(ENGINE_CLOCK, "var _emscripten_get_now=()=>window.__engine.now()") }));
+  await page.addInitScript(() => {
+    const real = performance.now.bind(performance);
+    const e = { at: null, step: 0, left: 0, now: () => (e.at === null ? real() : e.at) };
+    window.__engine = e;
+    const raf = window.requestAnimationFrame.bind(window);
+    let frame = -1;
+    window.requestAnimationFrame = (cb) => raf((t) => {
+      if (e.at !== null && t !== frame) {
+        const d = Math.min(e.step, e.left);
+        e.at += d;
+        e.left -= d;
+      }
+      frame = t;
+      cb(t);
+    });
+    // No event is ahead of the engine; a stamp from before the pacing stays.
+    const stamp = Object.getOwnPropertyDescriptor(Event.prototype, "timeStamp");
+    Object.defineProperty(Event.prototype, "timeStamp", { ...stamp, get() { return Math.min(stamp.get.call(this), e.now()); } });
+  });
+}
+const pace = (page, step = FRAME_MS, total = Infinity) => page.evaluate(([step, total]) => {
+  Object.assign(window.__engine, { at: window.__engine.now(), step, left: total ?? Infinity });
+}, [step, total]);
+// The engine has used up the paced time and stands still, frames or not.
+const paceSpent = (page) => page.waitForFunction(() => window.__engine.left === 0, null, { timeout: 30000 });
+// Back to real time, once that has caught up: the engine's time never runs back.
+const unpace = async (page) => {
+  await page.evaluate(() => { window.__engine.left = 0; });
+  await page.waitForFunction(() => performance.now() >= window.__engine.at, null, { timeout: 30000 });
+  await page.evaluate(() => { window.__engine.at = null; });
+};
+// Longer than any ease: the engine passes a whole one in a single frame, so
+// it jumps. The negative control for the checks that count an ease's frames.
+const JUMP_MS = 1000;
 
 const stats = (v) => {
   const a = [...v].sort((x, y) => x - y);
@@ -837,6 +893,7 @@ try {
     console.log(`viewport (${renderer}) at devicePixelRatio ${dpr}`);
     const context = await browser.newContext({ viewport: { width: 816, height: 900 }, deviceScaleFactor: dpr, hasTouch: true });
     const page = await context.newPage();
+    await pacedClock(page);
     await page.addInitScript(() => {
       window.__raf = 0;
       const orig = window.requestAnimationFrame.bind(window);
@@ -958,23 +1015,47 @@ try {
     // zero, no glide, a correct product result but a flaky check.) The
     // gesture is stamped in the recent past so no stamp is in the future and
     // none precedes the pinch above.
-    await page.waitForTimeout(150);
-    const t0 = Date.now() / 1000 - 0.13;
-    const stamped = (type, pts, k) => cdp.send("Input.dispatchTouchEvent", { type, timestamp: t0 + 0.016 * k, touchPoints: pts.map(([x, y], i) => ({ x: css.x + x, y: css.y + y, id: i })) });
-    await stamped("touchStart", [[300, 600]], 0);
-    for (let i = 1; i <= 5; i++) await stamped("touchMove", [[300, 600 - 20 * i]], i);
-    await stamped("touchEnd", [], 5);
-    await page.waitForTimeout(60);
+    // The glide lasts about a second, which a stall can outlast before a
+    // question or the catching touch from here arrives, so the engine's clock
+    // is paced and stands still 200 ms into it until the touch is down.
+    const GLIDE_MS = 200;
+    const flick = async (rest = 0) => {
+      await page.waitForTimeout(150 + rest);
+      const t0 = Date.now() / 1000 - 0.13 - rest / 1000;
+      const stamped = (type, pts, k, late = 0) => cdp.send("Input.dispatchTouchEvent", { type, timestamp: t0 + 0.016 * k + late, touchPoints: pts.map(([x, y], i) => ({ x: css.x + x, y: css.y + y, id: i })) });
+      await pace(page, FRAME_MS, GLIDE_MS);
+      await stamped("touchStart", [[300, 600]], 0);
+      for (let i = 1; i <= 5; i++) await stamped("touchMove", [[300, 600 - 20 * i]], i);
+      await stamped("touchEnd", [], 5, rest / 1000);
+    };
+    const glides = (p, from) => p.animating && p.offset[1] < from.offset[1] - 100;
+    await flick();
+    await paceSpent(page);
     const gliding = await peek();
-    check(gliding.animating && gliding.offset[1] < f0[1] - 100, `the release keeps gliding (${(f0[1] - gliding.offset[1]).toFixed(1)} CSS px so far)`);
+    check(glides(gliding, v), `the release keeps gliding (${(f0[1] - gliding.offset[1]).toFixed(1)} CSS px so far)`);
     await touch("touchStart", [[600, 300]]);
     const caught = await peek();
+    await unpace(page);
     await page.waitForTimeout(150);
     const held = await vp();
     await touch("touchEnd", []);
     const after = await vp();
     check(!held.animating && held.offset[1] === caught.offset[1] && after.offset[1] === caught.offset[1], `a touch-down catches the glide and it stays (${caught.offset[1].toFixed(3)})`);
     check(after.selected === v.selected, "the catching tap does not change the selection");
+    // Negative controls: a glide no touch catches is not where it was, and
+    // the same moves released after a 200 ms rest do not glide.
+    await flick();
+    await paceSpent(page);
+    const free = await peek();
+    await unpace(page);
+    await page.waitForTimeout(150);
+    const ran = await vp();
+    check(glides(free, after) && ran.offset[1] < free.offset[1], `without a touch-down the glide runs on (${(free.offset[1] - ran.offset[1]).toFixed(1)} CSS px)`);
+    await flick(200);
+    const rested = await peek();
+    await unpace(page);
+    const still = await vp();
+    check(!glides(rested, ran) && !rested.animating && Math.abs(ran.offset[1] - still.offset[1] - 100) < 1e-6, `a release after a rest does not glide (${(ran.offset[1] - still.offset[1]).toFixed(1)} CSS px, the drag alone)`);
 
     // Two idle seconds after navigation: no rAF requests, no frames.
     await settle();
@@ -1010,6 +1091,7 @@ try {
     console.log(`paths (${renderer}) at devicePixelRatio ${dpr}`);
     const context = await browser.newContext({ viewport: { width: 816, height: 900 }, deviceScaleFactor: dpr });
     const page = await context.newPage();
+    await pacedClock(page);
     await page.addInitScript(() => {
       window.__raf = 0;
       const orig = window.requestAnimationFrame.bind(window);
@@ -1033,17 +1115,31 @@ try {
 
     await settle();
     const before = await page.evaluate(() => window.stavro.requestViewport());
+    const press = async (key) => {
+      await page.keyboard.press(key);
+      await page.waitForFunction(() => !document.body.dataset.idle || document.body.dataset.error, null, { timeout: 5000 }).catch(() => {});
+      await settle();
+    };
+    await pace(page);
     const c0 = await counters();
-    await page.keyboard.press("g");
-    await page.waitForFunction(() => !document.body.dataset.idle || document.body.dataset.error, null, { timeout: 5000 }).catch(() => {});
-    await settle();
+    await press("g");
     const c1 = await counters();
     const at = await page.evaluate(() => window.stavro.requestViewport());
     check(at.scale === 1 && at.offset[1] < before.offset[1] - 500 && !at.animating, `G eases down to the gallery and settles (offset ${at.offset.map((x) => x.toFixed(1))})`);
     const m = await page.evaluate(() => window.stavro.metrics());
     const easeFrames = m.frameMs.slice(c0.frameMs);
     check(c1.frames - c0.frames > 2, `the ease draws frames (${c1.frames - c0.frames})`);
+    await unpace(page);
     if (shots) await page.screenshot({ path: path.join(shots, `web-${renderer}-dpr${dpr}-gallery.png`) });
+    // Negative control: an ease that jumps to its end fails that count.
+    await press("0");
+    await pace(page, JUMP_MS, JUMP_MS);
+    const j0 = await counters();
+    await press("g");
+    const j1 = await counters();
+    await unpace(page);
+    const jumped = await page.evaluate(() => window.stavro.requestViewport());
+    check(jumped.offset[1] === at.offset[1] && j1.frames > j0.frames && !(j1.frames - j0.frames > 2), `the frame count tells a jump from an ease (a jump to the gallery draws ${j1.frames - j0.frames})`);
 
     const i0 = await counters();
     await page.waitForTimeout(IDLE_MS);
@@ -1074,6 +1170,7 @@ try {
     console.log(`images (${renderer}) at devicePixelRatio ${dpr}`);
     const context = await browser.newContext({ viewport: { width: 816, height: 900 }, deviceScaleFactor: dpr });
     const page = await context.newPage();
+    await pacedClock(page);
     await page.addInitScript(() => {
       window.__raf = 0;
       const orig = window.requestAnimationFrame.bind(window);
@@ -1109,9 +1206,11 @@ try {
     const s1 = await images();
     check(s1.board_shown && s1.board.cached && !s1.animating, `J brings the board into view with its page caches (renders ${s1.offscreen.renders})`);
     check(s1.offscreen.renders === 2 && s1.offscreen.surfaces_created === 2, `the page and annotation caches render once each (${JSON.stringify(s1.offscreen)})`);
+    await pace(page);
     const c0 = await counters();
     await press("y");
     const c1 = await counters();
+    await unpace(page);
     const s2 = await images();
     const m = await page.evaluate(() => window.stavro.metrics());
     const slideFrames = m.frameMs.slice(c0.frameMs);
@@ -1132,6 +1231,15 @@ try {
     );
     check(s3.offscreen.surfaces_created === s2.offscreen.surfaces_created && s3.offscreen.surfaces_reused === s2.offscreen.surfaces_reused + 1, `the edit re-renders into its recycled surface (${JSON.stringify(s3.offscreen)})`);
     if (shots) await page.screenshot({ path: path.join(shots, `web-${renderer}-dpr${dpr}-board.png`) });
+    // Negative control: a slide that jumps to its end fails the frame count.
+    const n0 = await images();
+    await pace(page, JUMP_MS, JUMP_MS);
+    const j0 = await counters();
+    await press("y");
+    const j1 = await counters();
+    await unpace(page);
+    const n1 = await images();
+    check(n1.board.slide !== n0.board.slide && j1.frames > j0.frames && !(j1.frames - j0.frames > 2), `the frame count tells a jump from a slide (${n0.board.slide} -> ${n1.board.slide} in ${j1.frames - j0.frames} frames)`);
 
     const i0 = await counters();
     await page.waitForTimeout(IDLE_MS);
@@ -1167,6 +1275,7 @@ try {
     console.log(`nested views (${renderer}) at devicePixelRatio ${dpr}`);
     const context = await browser.newContext({ viewport: { width: 816, height: 900 }, deviceScaleFactor: dpr });
     const page = await context.newPage();
+    await pacedClock(page);
     await page.addInitScript(() => {
       window.__raf = 0;
       const orig = window.requestAnimationFrame.bind(window);
@@ -1249,9 +1358,11 @@ try {
     check(s7.desk.pad_strokes === s6.desk.pad_strokes && JSON.stringify(s7.desk.pane) === JSON.stringify(s4.desk.pane), "the release after the cancel reaches no child");
 
     // F slides the page: every child moves with it from its cache.
+    await pace(page);
     const c0 = await counters();
     await press("f");
     const c1 = await counters();
+    await unpace(page);
     const s8 = await nested();
     const m = await page.evaluate(() => window.stavro.metrics());
     const slideFrames = m.frameMs.slice(c0.frameMs);
@@ -1262,6 +1373,15 @@ try {
     check(s8.desk.cached_draws - s7.desk.cached_draws >= 3 * (c1.frames - c0.frames), `every slide frame draws the three cached children (${s8.desk.cached_draws - s7.desk.cached_draws} draws, ${c1.frames - c0.frames} frames)`);
     check(s8.readbacks === 0, `no GPU-to-CPU readback (${s8.readbacks})`);
     if (shots) await page.screenshot({ path: path.join(shots, `web-${renderer}-dpr${dpr}-desk.png`) });
+    // Negative control: a slide that jumps to its end fails the frame count.
+    const n0 = await nested();
+    await pace(page, JUMP_MS, JUMP_MS);
+    const j0 = await counters();
+    await press("f");
+    const j1 = await counters();
+    await unpace(page);
+    const n1 = await nested();
+    check(n1.desk.slide !== n0.desk.slide && j1.frames > j0.frames && !(j1.frames - j0.frames > 2), `the frame count tells a jump from a slide (${n0.desk.slide} -> ${n1.desk.slide} in ${j1.frames - j0.frames} frames)`);
 
     const i0 = await counters();
     await page.waitForTimeout(IDLE_MS);
@@ -1834,6 +1954,7 @@ try {
     // count among the frame times judged at the end of this section.
     {
       const own = await context.newPage();
+      await pacedClock(own);
       own.on("pageerror", (e) => errors.push(e.message));
       await own.addInitScript(() => {
         window.__links = 0;
@@ -1856,10 +1977,24 @@ try {
       const links0 = await own.evaluate(() => window.__links);
       const frames0 = await own.evaluate(() => Number(document.body.dataset.frames));
       await own.focus("#primary");
+      await pace(own);
       await own.keyboard.press("9");
       await own.waitForFunction((n) => Number(document.body.dataset.frames) > n + 3 && document.body.dataset.idle, frames0, { timeout: 60000 });
       m11.first_ease_programs = (await own.evaluate(() => window.__links)) - links0;
       check(m11.first_ease_programs <= 5, `the first ease past the cards links at most 5 shader programs (${m11.first_ease_programs}; ${links0} before it)`);
+      // Negative control: that wait asks for more than 3 frames, which an
+      // ease that jumps to its end does not draw.
+      await unpace(own);
+      const drawn = () => own.evaluate(() => Number(document.body.dataset.frames));
+      const n0 = await drawn();
+      await own.keyboard.press("0");
+      await own.waitForFunction((n) => Number(document.body.dataset.frames) > n && document.body.dataset.idle, n0, { timeout: 60000 });
+      const n1 = await drawn();
+      await pace(own, JUMP_MS, JUMP_MS);
+      await own.keyboard.press("9");
+      await own.waitForFunction((n) => Number(document.body.dataset.frames) > n && document.body.dataset.idle, n1, { timeout: 60000 });
+      const n2 = await drawn();
+      check(n2 - n1 <= 3, `an ease past the cards that jumps draws ${n2 - n1} frames, too few to pass for one`);
       await own.close();
     }
 
