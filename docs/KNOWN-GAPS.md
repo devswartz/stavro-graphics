@@ -206,8 +206,10 @@ Logged, not fixed in M0.
 
   The budgets are unchanged. `linux.sh m11` judges the GL runs and only
   reports the Cairo ones. After a miss on a busy machine, run it again on a
-  quiet one. Every other check of the GTK and winit smokes, the headless checks and the 352 Rust tests passed
-  under that load.
+  quiet one. The scale 2 frame p99 is the closest: on the shared development
+  machine it can miss with no load of our own (4 of 9 runs). Every other
+  check of the GTK and winit smokes, the headless checks and the 352 Rust
+  tests passed under that load.
 
   Two checks did assume a fast machine and no longer do. The accessibility
   check walked the tree one second after the application appeared; it now
