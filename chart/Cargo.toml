@@ -10,7 +10,7 @@ description = "The Stavro Graphics demo application's chart: its views, commands
 # Swift FFI and the web and GTK demo hosts all show this chart. The library
 # (stavro-graphics, stavro-graphics-host) must never depend on it.
 [dependencies]
-chordsketch-chordpro = "=0.10.0"
+chordsketch-chordpro = "=0.11.0"
 lopdf = { version = "0.48", default-features = false }
 serde_json = "1.0.157"
 stavro-graphics.workspace = true
