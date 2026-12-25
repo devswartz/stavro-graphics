@@ -33,6 +33,7 @@ pub struct CacheStats {
     pub purged: u64,
     /// Entries and bytes held now.
     pub entries: usize,
+    /// Bytes held now, as stated by the callers of [ByteCache::insert].
     pub bytes: usize,
     /// The most bytes ever held at once.
     pub peak_bytes: usize,
@@ -179,14 +180,17 @@ impl<K: Eq + Hash + Clone, V> ByteCache<K, V> {
         v.into_iter().map(|(k, _)| k.clone()).collect()
     }
 
+    /// The number of entries held.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
+    /// Whether the cache holds no entries.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
+    /// A copy of the counters and current totals.
     pub fn stats(&self) -> CacheStats {
         self.stats
     }

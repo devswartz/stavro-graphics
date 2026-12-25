@@ -27,6 +27,7 @@ use std::time::Duration;
 /// finished contribution contributes its whole delta with no rounding.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Easing {
+    /// Constant speed: eased progress equals `u`.
     Linear,
     /// CSS `ease`: cubic-bezier(0.25, 0.1, 0.25, 1).
     Ease,
@@ -139,9 +140,13 @@ fn bezier(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
 
 /// A value a [Track] can animate: a vector space over `f64`.
 pub trait Animatable: Copy + PartialEq + std::fmt::Debug {
+    /// The additive identity: no change.
     fn zero() -> Self;
+    /// `self + other`.
     fn add(self, other: Self) -> Self;
+    /// `self - other`.
     fn sub(self, other: Self) -> Self;
+    /// `self` multiplied by the factor `by`.
     fn scale(self, by: f64) -> Self;
 }
 
@@ -209,7 +214,9 @@ pub enum Outcome {
 /// One completion notification. Each contribution produces exactly one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Completion {
+    /// The contribution that ended.
     pub id: AnimationId,
+    /// How it ended.
     pub outcome: Outcome,
     /// When it ended: its scheduled end time for [Outcome::Finished] and
     /// [Outcome::Returned] (even if the frame that noticed came later), or
@@ -300,6 +307,7 @@ pub struct Track<T> {
 }
 
 impl<T: Animatable> Track<T> {
+    /// A settled track at `value` with nothing running.
     pub fn new(value: T) -> Self {
         Track {
             settled: value,
@@ -546,8 +554,11 @@ impl<T: Animatable + Default> Default for Track<T> {
 /// object leaves the pointer without a kink.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Fling {
+    /// Total displacement to add, in the velocity's units.
     pub delta: Point,
+    /// How long the motion runs, in whole milliseconds.
     pub duration: Duration,
+    /// The [Easing::Decay] curve that gives the deceleration.
     pub easing: Easing,
 }
 

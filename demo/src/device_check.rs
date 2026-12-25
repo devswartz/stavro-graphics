@@ -355,6 +355,9 @@ fn passed(suites: &[Value]) -> bool {
         && suites.iter().any(|s| s["status"] == "pass")
 }
 
+/// Run every device-check suite this build has and report the results, writing
+/// the run's files under `dir` (`stavro-device-check` when `None`). Success only
+/// when at least one suite passed and every other one passed or was not built.
 pub fn main(dir: Option<&Path>) -> ExitCode {
     let dir = dir.map_or_else(|| PathBuf::from("stavro-device-check"), Path::to_path_buf);
     let identity = identity();

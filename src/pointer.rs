@@ -20,15 +20,20 @@ pub struct PointerId(pub u64);
 /// What kind of device produced a sample, as far as the OS reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PointerKind {
+    /// A mouse or other indirect pointer.
     Mouse,
+    /// A finger on a touch surface.
     Touch,
+    /// A pen or stylus.
     Pen,
 }
 
+/// Where a sample falls in its contact's life.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PointerPhase {
     /// The contact touched down, or a mouse button was pressed.
     Down,
+    /// The contact moved or changed (pressure, tilt).
     Move,
     /// The contact lifted normally.
     Up,
@@ -53,12 +58,17 @@ pub struct Tilt {
 /// device or OS does not report it, never zero.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PointerSample {
+    /// Which contact this sample belongs to.
     pub id: PointerId,
+    /// The kind of device.
     pub kind: PointerKind,
+    /// Down, move, up or cancel.
     pub phase: PointerPhase,
+    /// Position in view coordinates.
     pub at: Point,
     /// Normalized force, 0 through 1 (1 is the device's maximum).
     pub pressure: Option<f64>,
+    /// Pen orientation.
     pub tilt: Option<Tilt>,
     /// The pen's eraser end or eraser button, where the OS reports it.
     pub eraser: bool,
@@ -82,11 +92,13 @@ impl PointerSample {
         }
     }
 
+    /// The same sample with these modifiers.
     pub fn with_modifiers(mut self, modifiers: Modifiers) -> Self {
         self.modifiers = modifiers;
         self
     }
 
+    /// The same sample with this pressure, 0 through 1 (not clamped).
     pub fn with_pressure(mut self, pressure: f64) -> Self {
         self.pressure = Some(pressure);
         self
@@ -102,12 +114,15 @@ pub struct VelocityTracker {
 }
 
 impl VelocityTracker {
+    /// How far back samples count towards the velocity: 100 ms.
     pub const WINDOW: Duration = Duration::from_millis(100);
 
+    /// A tracker with no samples.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Forget all samples, for a new gesture.
     pub fn reset(&mut self) {
         self.samples.clear();
     }

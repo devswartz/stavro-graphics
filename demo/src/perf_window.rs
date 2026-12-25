@@ -2,16 +2,17 @@
 //! on a winit window presenting through softbuffer: the CPU path, which is
 //! the interactive window's `--renderer=cpu` and fallback path. With
 //! `--renderer=gpu` (Windows, Linux) the same suite runs on the window's
-//! shared GL context instead ([GpuHost]), judged against the same row. The window is created at the workload's view
-//! size and every frame the suite asks for is rasterised at the window's
-//! scale factor into a surface kept between frames and copied to the window.
+//! shared GL context instead (`GpuHost`), judged against the same row. The window is
+//! created at the workload's view size and every frame the suite asks for is
+//! rasterised at the window's scale factor into a surface kept between frames
+//! and copied to the window.
 //!
 //! - **Resize**: the window is asked for the new size (`request_inner_size`)
 //!   and the surface is recreated at it; the suite does not wait for the
 //!   window manager to confirm, so the timed frame is the host's own work.
 //! - **Loss**: the CPU path has no device to lose. The host drops its
 //!   softbuffer context and surface (not on macOS, see
-//!   [RECREATE_WINDOW_SURFACE]), its raster surface and the offscreen
+//!   `RECREATE_WINDOW_SURFACE`), its raster surface and the offscreen
 //!   pool, and recreates them, which is what a lost window surface costs.
 //!   The readback buffer is plain host memory and is kept: freeing and
 //!   reallocating it per loss raised glibc's dynamic mmap threshold, after

@@ -28,7 +28,10 @@ pub enum AccessRole {
     /// A container with no semantics of its own (a card, a lyric line).
     Group,
     /// A heading; level 1 is the most important.
-    Heading { level: u8 },
+    Heading {
+        /// The heading level, 1 being the most important.
+        level: u8,
+    },
     /// Read-only text.
     StaticText,
     /// Something that does one thing when activated.
@@ -57,6 +60,7 @@ pub enum AccessAction {
 }
 
 impl AccessAction {
+    /// Every action, in declaration order.
     pub const ALL: [AccessAction; 5] = [
         AccessAction::Click,
         AccessAction::Focus,
@@ -75,6 +79,7 @@ impl AccessAction {
 pub struct AccessActions(u8);
 
 impl AccessActions {
+    /// The empty set.
     pub const NONE: AccessActions = AccessActions(0);
 
     /// The set holding exactly `actions`.
@@ -89,10 +94,12 @@ impl AccessActions {
         AccessActions(self.0 | action.bit())
     }
 
+    /// Whether `action` is in the set.
     pub fn contains(self, action: AccessAction) -> bool {
         self.0 & action.bit() != 0
     }
 
+    /// Whether the set has no actions.
     pub fn is_empty(self) -> bool {
         self.0 == 0
     }
@@ -110,6 +117,7 @@ impl AccessActions {
 /// converts one for platforms that count UTF-16 code units.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AccessText {
+    /// The whole text being edited.
     pub value: String,
     /// The insertion point.
     pub caret: usize,
@@ -137,6 +145,7 @@ pub struct AccessCharacter {
     pub len: usize,
     /// Distance from the run's leading edge (its right edge when `rtl`).
     pub at: f64,
+    /// Advance width in view units; 0 for a line break.
     pub width: f64,
 }
 
@@ -151,7 +160,9 @@ pub struct AccessTextRun {
     pub line: usize,
     /// View units, the full height of the line.
     pub bounds: Rect,
+    /// Whether the run reads right to left.
     pub rtl: bool,
+    /// The run's caret steps in text order.
     pub characters: Vec<AccessCharacter>,
 }
 
@@ -237,9 +248,11 @@ impl AccessTextRun {
 /// One element of the tree.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AccessNode {
+    /// The node's identity, unique in its tree.
     pub id: AccessId,
     /// `None` only for the root.
     pub parent: Option<AccessId>,
+    /// What kind of element it is.
     pub role: AccessRole,
     /// The name read out (a heading's text, a word, a button's title).
     pub label: String,
@@ -248,8 +261,11 @@ pub struct AccessNode {
     /// Bounds in view units after the view's zoom and pan; they may lie
     /// partly or wholly outside the visible area.
     pub bounds: Rect,
+    /// The requests it accepts.
     pub actions: AccessActions,
+    /// Whether it has keyboard focus; [AccessTree::focus] must agree.
     pub focused: bool,
+    /// Whether it is selected.
     pub selected: bool,
     /// Set for [AccessRole::TextInput] only.
     pub text: Option<AccessText>,
@@ -286,7 +302,9 @@ impl AccessNode {
 /// node with keyboard focus.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AccessTree {
+    /// All nodes in reading order, root first.
     pub nodes: Vec<AccessNode>,
+    /// The id of the focused node, if any.
     pub focus: Option<AccessId>,
 }
 
@@ -295,6 +313,7 @@ pub struct AccessTree {
 pub enum AccessTreeError {
     /// The first node has a parent, or a later one has none.
     Root,
+    /// Two nodes share this id.
     DuplicateId(AccessId),
     /// A node's parent is missing or comes after it.
     Parent(AccessId),
@@ -306,10 +325,12 @@ pub enum AccessTreeError {
 }
 
 impl AccessTree {
+    /// An empty tree without focus.
     pub fn new() -> AccessTree {
         AccessTree::default()
     }
 
+    /// Remove every node and the focus, keeping allocations for a rebuild.
     pub fn clear(&mut self) {
         self.nodes.clear();
         self.focus = None;
@@ -326,10 +347,12 @@ impl AccessTree {
         id
     }
 
+    /// The first node, which is the root of a valid tree.
     pub fn root(&self) -> Option<&AccessNode> {
         self.nodes.first()
     }
 
+    /// The first node with this id (a linear search).
     pub fn get(&self, id: AccessId) -> Option<&AccessNode> {
         self.nodes.iter().find(|n| n.id == id)
     }

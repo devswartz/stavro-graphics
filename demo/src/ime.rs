@@ -17,6 +17,7 @@ use winit::window::Window;
 /// What a window should tell its input method.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Tell {
+    /// Turn the input method on or off for the window.
     Allow(bool),
     /// Put the candidate window beside this box (window logical units).
     Beside(Rect),

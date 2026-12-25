@@ -3,16 +3,17 @@
 //!
 //! muda attaches a menu to a window by its `HWND`, and those calls are
 //! `unsafe fn` because muda cannot check that the handle names a live
-//! window. [NativeMenu] makes them safe by owning an `Rc<Window>`: winit
+//! window. `NativeMenu` makes them safe by owning an `Rc<Window>`: winit
 //! destroys a window's `HWND` only when the last `Window` is dropped (a
-//! close request is just an event), so while a [NativeMenu] exists its
+//! close request is just an event), so while a `NativeMenu` exists its
 //! `HWND` is valid. Its `Drop` detaches the menu (muda removes its window
 //! subclass and calls `SetMenu(hwnd, NULL)`) before that `Rc` is released.
 //!
 //! This is the only first-party `unsafe` in the Windows host, in one
-//! audited module: three calls ([attach], [NativeMenu::popup] and `Drop`). The crate denies
-//! `unsafe_code` everywhere else. On every other platform it is empty.
+//! audited module: three calls (`attach`, `NativeMenu::popup` and `Drop`). The crate
+//! denies `unsafe_code` everywhere else. On every other platform it is empty.
 #![deny(unsafe_code)]
+#![warn(missing_docs)]
 
 // The one allowance: this module holds the three muda calls that take a raw
 // HWND (attach, popup, detach), each with its SAFETY argument.
@@ -29,6 +30,7 @@ mod win {
     pub enum Error {
         /// The window has no Win32 handle (it is not a Win32 window).
         NoHwnd,
+        /// muda refused to attach the menu.
         Muda(muda::Error),
     }
 
@@ -74,10 +76,12 @@ mod win {
     }
 
     impl NativeMenu {
+        /// The attached menu.
         pub fn menu(&self) -> &Menu {
             &self.menu
         }
 
+        /// The window the menu is attached to.
         pub fn window(&self) -> &Rc<Window> {
             &self.window
         }
