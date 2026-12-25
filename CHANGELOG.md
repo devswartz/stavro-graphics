@@ -4,6 +4,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- iPad: a memory warning now drops the cached page images and layouts and redraws; the document, ink and view state stay. New in the FFI and `StavroGraphicsKit`: `ChartEngine.purge` and `ChartController.purge`.
+
 ## [0.2.0] - Unreleased
 
 ### Added

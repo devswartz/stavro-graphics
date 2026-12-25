@@ -344,6 +344,11 @@ RustBuffer uniffi_stavro_graphics_ffi_fn_method_chartengine_predicted(uint64_t p
 RustBuffer uniffi_stavro_graphics_ffi_fn_method_chartengine_preview_key(uint64_t ptr, RustBuffer key, int8_t command, int8_t shift, double time, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_METHOD_CHARTENGINE_PURGE
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_METHOD_CHARTENGINE_PURGE
+RustBuffer uniffi_stavro_graphics_ffi_fn_method_chartengine_purge(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_METHOD_CHARTENGINE_RENDER
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_FN_METHOD_CHARTENGINE_RENDER
 RustBuffer uniffi_stavro_graphics_ffi_fn_method_chartengine_render(uint64_t ptr, RustCallStatus *_Nonnull out_status
@@ -1102,6 +1107,12 @@ uint16_t uniffi_stavro_graphics_ffi_checksum_method_chartengine_predicted(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_CHARTENGINE_PREVIEW_KEY
 #define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_CHARTENGINE_PREVIEW_KEY
 uint16_t uniffi_stavro_graphics_ffi_checksum_method_chartengine_preview_key(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_CHARTENGINE_PURGE
+#define UNIFFI_FFIDEF_UNIFFI_STAVRO_GRAPHICS_FFI_CHECKSUM_METHOD_CHARTENGINE_PURGE
+uint16_t uniffi_stavro_graphics_ffi_checksum_method_chartengine_purge(void
     
 );
 #endif

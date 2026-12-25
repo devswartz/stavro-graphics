@@ -42,7 +42,7 @@ use stavro_graphics_chart::export;
 use stavro_graphics_chart::ink::{self, Control};
 use stavro_graphics_chart::replay;
 use stavro_graphics_host::PointerRouter;
-use stavro_graphics_skia::{fonts::bundled, FontBook, OffscreenPool, RasterSurface};
+use stavro_graphics_skia::{fonts::bundled, skia_safe, FontBook, OffscreenPool, RasterSurface};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -111,6 +111,16 @@ impl From<graphics::Reply> for Reply {
             capture: r.capture,
         }
     }
+}
+
+/// What [ChartEngine::purge] released.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, uniffi::Record)]
+pub struct PurgeReport {
+    /// Offscreen surfaces freed: the cached page images of the document,
+    /// board, desk and book.
+    pub released_surfaces: u32,
+    /// Cached page layouts of the open document dropped.
+    pub released_layouts: u32,
 }
 
 /// One rendered frame: tightly packed RGBA8 rows, top row first, sRGB.
@@ -558,12 +568,7 @@ impl Inner {
         self.area
             .refresh_caches(&mut self.offscreen.raster(&self.book))
             .map_err(|message| EngineError::Render { message })?;
-        let live = self.offscreen.stats().live_surfaces as i64;
-        app::LIVE_OFFSCREENS.fetch_add(
-            live - self.offscreens_counted,
-            std::sync::atomic::Ordering::SeqCst,
-        );
-        self.offscreens_counted = live;
+        self.count_offscreens();
         let surface = self.surface.as_mut().expect("surface was just created");
         surface.clear(BACKGROUND);
         {
@@ -589,6 +594,35 @@ impl Inner {
             device_scale: self.scale,
             rgba: pixels.data,
         })
+    }
+
+    /// Bring the M11 live count up to date with the pool.
+    fn count_offscreens(&mut self) {
+        let live = self.offscreen.stats().live_surfaces as i64;
+        app::LIVE_OFFSCREENS.fetch_add(
+            live - self.offscreens_counted,
+            std::sync::atomic::Ordering::SeqCst,
+        );
+        self.offscreens_counted = live;
+    }
+
+    fn purge(&mut self) -> PurgeReport {
+        let surfaces = self.offscreen.stats().live_surfaces;
+        let mut layouts = 0;
+        self.area.apply(|chart, _| {
+            chart.drop_caches();
+            if let Some(d) = chart.document_mut() {
+                layouts = d.purge_layouts();
+            }
+            graphics::Reply::default()
+        });
+        // Skia's process-wide font, glyph and image caches.
+        skia_safe::graphics::purge_all_caches();
+        self.count_offscreens();
+        PurgeReport {
+            released_surfaces: surfaces.saturating_sub(self.offscreen.stats().live_surfaces) as u32,
+            released_layouts: layouts as u32,
+        }
     }
 
     fn chart(&self) -> &chart::FixtureChart {
@@ -817,6 +851,14 @@ impl ChartEngine {
         device_scale: f64,
     ) -> Result<Reply, EngineError> {
         self.call(move |i| i.resize(view_width, view_height, device_scale))?
+    }
+
+    /// The system is short of memory: drop every cached image and layout.
+    /// The document, ink, selection, zoom and all other view state stay,
+    /// and the next [ChartEngine::render] rebuilds what is visible to the
+    /// same pixels. The host should repaint.
+    pub fn purge(&self) -> Result<PurgeReport, EngineError> {
+        self.call(Inner::purge)
     }
 
     /// Render the current state to an RGBA frame at the view's pixel size.

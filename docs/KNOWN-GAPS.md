@@ -148,8 +148,12 @@ Logged, not fixed in M0.
   CPU through the FFI (see above), so there is no GPU context to lose. The
   app's `--perf-check` exercises the same purge-and-recreate path as the
   desktop. A real Metal or GL context loss is untested until an Apple GPU
-  renderer exists. iOS memory warnings are not yet wired to
-  `DocView::purge`.
+  renderer exists. On iPad a memory warning purges the engine's caches
+  (`ChartEngine::purge`: cached page images, the open document's layouts and
+  Skia's global caches), and an iOS Simulator test posts the notification.
+  A warning under real memory pressure on an iPad is untested. A closed
+  document keeps its cached layouts, and the window's frame surface is
+  kept. The macOS app does not listen for memory pressure.
 - **Web GL performance is measured on SwiftShader (M10).** CI has no GPU,
   so the WebGL 2 numbers measure the GPU code path running on the CPU.
   Frame time includes a wait for the GPU per frame (Skia's sync plus a

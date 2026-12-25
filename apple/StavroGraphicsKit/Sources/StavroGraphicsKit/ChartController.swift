@@ -31,6 +31,10 @@ public final class ChartController {
 
     private var image: CGImage?
 
+    /// Memory purges so far, and what the last one released.
+    public private(set) var purges = 0
+    public private(set) var lastPurge: PurgeReport?
+
     public init(page: PageWidth, size: CGSize = CGSize(width: 800, height: 600), scale: Double = 2) throws {
         let size = CGSize(width: max(size.width, 1), height: max(size.height, 1))
         engine = try ChartEngine(page: page, viewWidth: size.width, viewHeight: size.height, deviceScale: scale)
@@ -55,6 +59,21 @@ public final class ChartController {
             deviceScale = scale
             image = nil
             handle(reply, force: true)
+        } catch {
+            fail(error)
+        }
+    }
+
+    // MARK: Memory
+
+    /// The system is short of memory: the engine drops its caches, the last
+    /// frame is let go and the view redraws. Document and view state stay.
+    public func purge() {
+        do {
+            lastPurge = try engine.purge()
+            purges += 1
+            image = nil
+            handle(.ignored, force: true)
         } catch {
             fail(error)
         }

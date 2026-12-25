@@ -700,6 +700,66 @@ fn curl_check_passes_through_the_ffi() {
     assert_eq!(v["idle"]["frames_requested_idle_2s"], 0, "{report}");
 }
 
+/// A memory warning: the purge releases the caches, state stays and the next
+/// frame has the same pixels, on the chart, the gallery's cached pages and the
+/// document.
+#[test]
+fn purge_releases_caches_and_keeps_state_and_pixels() {
+    let e = engine(PageWidth::MacWindow, 800., 600., 1.);
+    let mut t = 0.;
+    let settle = |t: &mut f64| {
+        for _ in 0..90 {
+            *t += 1. / 60.;
+            e.frame(*t);
+            e.render().unwrap();
+        }
+    };
+    // Ink, so there is user content to keep.
+    e.control(InkControl::Tool { tool: InkTool::Pen });
+    e.pointer(line(
+        1,
+        PointerKind::Pen,
+        (100., 100.),
+        (300., 140.),
+        0.,
+        None,
+    ));
+    for (keys, cached) in [(&[][..], false), (&["g", "j"], true), (&["7"], true)] {
+        for k in keys {
+            assert!(e.key((*k).into(), t).handled, "{k}");
+            settle(&mut t);
+        }
+        e.zoom(vec![ZoomSample {
+            factor: 1.1,
+            focal_x: 400.,
+            focal_y: 300.,
+            time: t,
+        }]);
+        settle(&mut t);
+        let before = e.render().unwrap();
+        let summaries = || (e.ink_summary(), e.viewport_summary(), e.text_elements());
+        let kept = summaries();
+        let s0 = state(&e);
+        let report = e.purge().unwrap();
+        assert_eq!(report.released_surfaces > 0, cached, "{keys:?}: {report:?}");
+        let document = keys == ["7"];
+        assert_eq!(
+            report.released_layouts > 0,
+            document,
+            "{keys:?}: {report:?}"
+        );
+        assert_eq!(offscreen(&e)["live_surfaces"], 0, "{keys:?}");
+        let mut s1 = state(&e);
+        assert_eq!(s1, s0, "{keys:?}");
+        assert_eq!(summaries(), kept, "{keys:?}");
+        let after = e.render().unwrap();
+        s1 = state(&e);
+        assert_eq!(s1.renders, s0.renders + 1);
+        assert!(after.rgba == before.rgba, "{keys:?}: pixels differ");
+    }
+    assert_eq!(state(&e).ink_strokes, 1);
+}
+
 fn offscreen(e: &ChartEngine) -> serde_json::Value {
     serde_json::from_str(&e.offscreen_summary()).unwrap()
 }
