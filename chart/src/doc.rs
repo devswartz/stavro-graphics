@@ -40,10 +40,10 @@ use stavro_graphics::anim::{Easing, Track};
 use stavro_graphics::cache::{ByteCache, CacheStats};
 use stavro_graphics::viewport::Viewport;
 use stavro_graphics::{
-    Affine, Cap, Direction, FontId, GradientStop, Image, Join, Layer, Offscreen, OffscreenError,
-    Paint, Painter, Paragraph, Path, Point, PointerId, PointerKind, PointerPhase, PointerSample,
-    Rect, Reply, Rgba, Stroke, TextError, TextMeasure, TextSpan, TextStyle, Transform,
-    VelocityTracker, View,
+    Affine, Cap, Direction, FontId, GradientStop, Image, Join, Layer, Mesh, Offscreen,
+    OffscreenError, Paint, Painter, Paragraph, Path, Point, PointerId, PointerKind, PointerPhase,
+    PointerSample, Rect, Reply, Rgba, Stroke, TextError, TextMeasure, TextSpan, TextStyle,
+    Transform, VelocityTracker, View,
 };
 use stavro_graphics_skia::fonts::bundled;
 use std::cell::{Cell, RefCell};
@@ -594,11 +594,7 @@ fn draw_sheet(
     lift: f64,
     inner: &dyn Fn(Rect) -> Option<Rect>,
 ) -> u64 {
-    let Sheet {
-        front,
-        back,
-        back_outline,
-    } = sheet;
+    let Sheet { front, back, .. } = sheet;
     let mut meshes = 0;
     if !front.is_empty() {
         p.draw_mesh(im, front, 1.);
@@ -627,10 +623,21 @@ fn draw_sheet(
         p.draw_mesh(im, back, BACK_SHOW);
         return meshes + 1;
     }
-    // The lifted back casts a soft shadow below it: the outline, offset
-    // down, filled and then stroked wide at lower alpha for a soft rim.
-    // A blurred layer (as the M7 book draws) cost about 40% of a turn
-    // frame on the CPU renderers; this costs two path draws.
+    draw_back_paper(p, c, back, lift);
+    p.draw_mesh(im, back, BACK_SHOW);
+    meshes + 1
+}
+
+/// The paper of a slanted fold's lifted `back`, with its soft shadow.
+fn draw_back_paper(p: &mut dyn Painter, c: &Curl, back: &Mesh, lift: f64) {
+    // A slanted fold's back is one short contour, and the soft shadow below
+    // it that contour, offset down, under a wider and fainter one. A blurred
+    // layer (as the M7 book draws) cost about 40% of a turn frame on the CPU
+    // renderers. The wide one is a filled convex shape, not a stroke: the
+    // stroke's inner half is under the paper, and Skia's GPU backend draws
+    // convex paths directly but strokes and many-contour paths through
+    // page-sized masks rasterized and uploaded every frame (M10).
+    let paper = curl::back_contour(c, PAGE);
     if lift > 0. {
         let a = 70. * lift;
         p.save();
@@ -638,17 +645,14 @@ fn draw_sheet(
             offset: Point(0., 3. * lift),
             scale: 1.,
         });
-        p.fill_path(back_outline, &[0, 0, 0, (0.6 * a).round() as u8].into());
-        p.stroke_path(
-            back_outline,
-            &Stroke::new(10. * lift).join(Join::Round),
+        p.fill_path(&paper, &[0, 0, 0, (0.6 * a).round() as u8].into());
+        p.fill_path(
+            &curl::grown_hull(&back.positions, 5. * lift),
             &[0, 0, 0, (0.3 * a).round() as u8].into(),
         );
         p.restore();
     }
-    p.fill_path(back_outline, &PAPER.into());
-    p.draw_mesh(im, back, BACK_SHOW);
-    meshes + 1
+    p.fill_path(&paper, &PAPER.into());
 }
 
 /// The fold runs straight up the page: every piece of the sheet is a
@@ -2220,5 +2224,75 @@ mod tests {
         d.on_zoom(Point(200., 300.), 2., Duration::ZERO);
         d.set_view(Rect(0., 0., 900., 700.));
         assert!((d.transform().scale - 2. * 368. / 612.).abs() < 1e-9);
+    }
+
+    use stavro_graphics_skia::RasterSurface;
+
+    /// The slanted back's shadow and paper as they were drawn before: a
+    /// contour per strip, filled, and stroked for the rim.
+    fn strips(p: &mut dyn Painter, sheet: &Sheet, lift: f64) {
+        let a = 70. * lift;
+        p.save();
+        p.transform(Transform {
+            offset: Point(0., 3. * lift),
+            scale: 1.,
+        });
+        p.fill_path(
+            &sheet.back_outline,
+            &[0, 0, 0, (0.6 * a).round() as u8].into(),
+        );
+        p.stroke_path(
+            &sheet.back_outline,
+            &Stroke::new(10. * lift).join(Join::Round),
+            &[0, 0, 0, (0.3 * a).round() as u8].into(),
+        );
+        p.restore();
+        p.fill_path(&sheet.back_outline, &PAPER.into());
+    }
+
+    #[test]
+    fn a_slanted_fold_looks_as_its_strips_did() {
+        let book = bundled::book().unwrap();
+        let grab = Point(PAGE.0 - 20., PAGE.1 * 0.6);
+        // The M10 drag's own folds, then steeper ones by hand.
+        let end = Point(-PAGE.0 * 0.6, PAGE.1 * 0.5);
+        let mut to: Vec<_> = (2..=20)
+            .map(|i| i as f64 / 20.)
+            .map(|t| Point(grab.0 + (end.0 - grab.0) * t, grab.1 + (end.1 - grab.1) * t))
+            .collect();
+        let drag = to.len();
+        to.extend([Point(100., 200.), Point(-200., 700.), Point(300., 100.)]);
+        for (i, to) in to.into_iter().enumerate() {
+            let c = curl_for(grab, to).unwrap();
+            let sheet = curl::sheet(&c, PAGE, 1.);
+            let shot = |draw: &dyn Fn(&mut dyn Painter)| {
+                let mut s = RasterSurface::new(1300, 900, 1.).unwrap();
+                s.clear(SPREAD_BG);
+                let mut p = s.painter(&book);
+                p.save();
+                p.transform(Transform {
+                    offset: Point(640., 50.),
+                    scale: 1.,
+                });
+                draw(&mut p);
+                p.restore();
+                drop(p);
+                assert!(s.take_errors().is_empty());
+                s.pixels()
+            };
+            let old = shot(&|p| strips(p, &sheet, 1.));
+            let new = shot(&|p| draw_back_paper(p, &c, &sheet.back, 1.));
+            let (mut worst, mut off, mut sum) = (0, 0, 0u64);
+            for (a, b) in old.data.iter().zip(&new.data) {
+                let d = a.abs_diff(*b);
+                worst = worst.max(d);
+                off += usize::from(d > 8);
+                sum += u64::from(d);
+            }
+            println!("{i} {to:?}: worst {worst}, over 8: {off}, sum {sum}");
+            if i < drag {
+                assert!(worst <= 40 && off < 900, "{to:?}: {worst}, {off}");
+            }
+        }
     }
 }
