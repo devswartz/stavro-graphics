@@ -24,6 +24,15 @@ Logged, not fixed in M0.
     already committed.
   - **iPad:** no loupe, edit menu or spelling marks. The edited line is panned
     out from under the keyboard only as far as the page scrolls.
+- **The chart and FFI crates are not fully documented.** The library crates
+  (`stavro-graphics`, `-host`, `-skia`) and the demo, web and Windows menu
+  crates document every public item and warn on a missing one. Two
+  unpublished crates still lack rustdoc:
+  `stavro-graphics-chart` (487 public items, and 5 rustdoc link warnings) and
+  `stavro-graphics-ffi` (167 items, and 2 link warnings). Doc comments on the
+  FFI also appear in the generated Swift bindings. So
+  `cargo doc --workspace --no-deps` passes with those warnings, and fails if
+  `RUSTDOCFLAGS="-D warnings"` covers the whole workspace.
 - **No hyphenation (M8).** The roadmap row mentions hyphenation; M8 breaks
   lines at ICU line-break opportunities (UAX #14) only, through SkParagraph.
   Hyphenation needs dictionaries per language and a soft-hyphen policy in
@@ -130,8 +139,8 @@ Logged, not fixed in M0.
   Windows shell, [DESKTOP-GPU.md](DESKTOP-GPU.md)), but the judged
   `--perf-check` is the CPU renderer into softbuffer. The M10 desktop budgets
   and results are for that path. `--renderer=gpu --perf-check` runs the suite
-  on the GPU: on llvmpipe its speed passes, and its peak memory (433 MB
-  against 192) and growth (59 MB against 8) do not, because a software driver
+  on the GPU: on llvmpipe its speed passes, and its peak memory (about 420 MB
+  against 192) and growth (about 55 MB against 8) do not, because a software driver
   keeps textures in the process's memory. The judged M11
   Windows shell runs on `auto`, which on the runner's GDI GL is the CPU
   fallback; the shell on Mesa llvmpipe is an informational CI step.

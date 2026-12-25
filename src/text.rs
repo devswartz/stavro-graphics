@@ -86,10 +86,16 @@ pub trait TextMeasure {
     }
 }
 
+/// Why text could not be shaped or laid out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TextError {
     /// No face in the style's list has a glyph for `ch`, at byte `byte` of the text.
-    MissingGlyph { ch: char, byte: usize },
+    MissingGlyph {
+        /// The character no face has a glyph for.
+        ch: char,
+        /// Its byte offset in the text.
+        byte: usize,
+    },
     /// The backend has no face registered under this id.
     UnknownFont(FontId),
     /// The size or width is not a positive finite number, or the font list is empty.
@@ -117,6 +123,7 @@ impl std::error::Error for TextError {}
 /// A laid-out block of text. Coordinates are relative to the block's top-left.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TextLayout {
+    /// Visual lines, top to bottom.
     pub lines: Vec<LaidOutLine>,
     /// Width of the widest line.
     pub width: f64,
@@ -131,7 +138,10 @@ pub struct LaidOutLine {
     pub range: Range<usize>,
     /// Baseline y relative to the top of the block.
     pub baseline: f64,
+    /// Distance from the baseline up to the top of the line's glyphs, positive.
     pub ascent: f64,
+    /// Distance from the baseline down to the bottom of the line's glyphs,
+    /// positive.
     pub descent: f64,
     /// Advance width, excluding trailing whitespace.
     pub width: f64,
@@ -142,18 +152,24 @@ pub struct LaidOutLine {
 /// Glyphs from one face, positioned relative to the line's baseline origin.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShapedRun {
+    /// The face of every glyph in the run.
     pub font: FontId,
+    /// Size in logical units per em.
     pub size: f64,
+    /// The glyphs in visual order.
     pub glyphs: Vec<ShapedGlyph>,
     /// What the glyphs spell; empty when the backend does not say.
     pub source: GlyphText,
 }
 
+/// One glyph of a [ShapedRun], placed relative to its line.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ShapedGlyph {
+    /// Glyph index in the run's face.
     pub id: GlyphId,
     /// Position relative to the line origin (x right, y down from baseline).
     pub x: f64,
+    /// Vertical offset from the baseline, y down.
     pub y: f64,
     /// Byte offset in the source text of the cluster this glyph belongs to.
     pub cluster: usize,
@@ -246,14 +262,18 @@ impl GlyphText {
 /// A run placed at absolute logical coordinates, ready for [Painter::glyphs].
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlacedRun {
+    /// The face of every glyph in the run.
     pub font: FontId,
+    /// Size in logical units per em.
     pub size: f64,
+    /// The glyphs at absolute positions.
     pub glyphs: Vec<Glyph>,
     /// What the glyphs spell; empty when unknown.
     pub source: GlyphText,
 }
 
 impl PlacedRun {
+    /// Draw the run with [Painter::glyphs_with_text].
     pub fn draw(&self, painter: &mut dyn Painter, color: Rgba) {
         painter.glyphs_with_text(self.font, self.size, &self.glyphs, &self.source, color);
     }

@@ -58,6 +58,7 @@ pub struct Placement {
 }
 
 impl Placement {
+    /// A placement from its map and clip.
     pub fn new(to_parent: Affine, clip: Rect) -> Placement {
         Placement { to_parent, clip }
     }
@@ -185,6 +186,7 @@ impl<K> Default for Router<K> {
 }
 
 impl<K: Copy + PartialEq> Router<K> {
+    /// A router with no captures, no focus and nothing dirty.
     pub fn new() -> Self {
         Self::default()
     }

@@ -363,9 +363,12 @@ For the figures, run `stavro-graphics-demo --device-check`
   driver (`glGetGraphicsResetStatus`) would need a new `unsafe` call. CI
   simulates the loss.
 - **The M10 suite on the GPU misses its memory budgets on llvmpipe** (peak
-  433 MB against 192, growth 59 MB against 8). The driver keeps textures in
-  the process's memory; the use levels off over repeated runs. The budget was
-  set for the CPU renderer.
+  about 420 MB against 192, growth about 55 MB against 8). The driver keeps
+  textures in the process's memory, and glibc's heap fragments when a lost
+  context is replaced. The live heap does not grow, and the use levels off
+  over repeated runs. Skia's GPU cache is limited to 96 MiB. The budget was
+  set for the CPU renderer. Measurements:
+  [DEVICE-RESULTS.md](DEVICE-RESULTS.md#where-the-memory-growth-comes-from).
 - The whole window is redrawn each frame, on both renderers. Damage regions
   are M10 work.
 - The `version` field is the platform string (for example `GLX 1.4` or

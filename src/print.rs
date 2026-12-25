@@ -32,7 +32,9 @@ pub fn points_to_pixels(v: f64, dpi: f64) -> f64 {
 /// A paper size in points, portrait unless built otherwise.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PageSize {
+    /// Width in points.
     pub width: f64,
+    /// Height in points.
     pub height: f64,
 }
 
@@ -80,9 +82,13 @@ impl PageSize {
 /// Space kept clear at each edge of a page, in points.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Margins {
+    /// Top margin in points.
     pub top: f64,
+    /// Right margin in points.
     pub right: f64,
+    /// Bottom margin in points.
     pub bottom: f64,
+    /// Left margin in points.
     pub left: f64,
 }
 
@@ -101,7 +107,9 @@ impl Margins {
 /// A paper size and its margins: where a view may draw on a page.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PageSetup {
+    /// The paper size.
     pub size: PageSize,
+    /// The margins kept clear at its edges.
     pub margins: Margins,
 }
 

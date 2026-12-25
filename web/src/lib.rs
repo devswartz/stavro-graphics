@@ -6,6 +6,7 @@
 //! test compares between the desktop build and the wasm build. The browser
 //! wiring lives in `main.rs` (wasm) and `static/` (the page).
 #![forbid(unsafe_code)]
+#![warn(missing_docs)]
 
 pub mod host;
 pub mod parity;

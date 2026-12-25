@@ -28,15 +28,22 @@ use crate::{Point, Rect, Rgba, Transform};
 /// [Painter::concat]: crate::Painter::concat
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Affine {
+    /// Coefficient of x in `x'`.
     pub a: f64,
+    /// Coefficient of x in `y'`.
     pub b: f64,
+    /// Coefficient of y in `x'`.
     pub c: f64,
+    /// Coefficient of y in `y'`.
     pub d: f64,
+    /// Translation added to `x'`.
     pub e: f64,
+    /// Translation added to `y'`.
     pub f: f64,
 }
 
 impl Affine {
+    /// The map that leaves every point where it is.
     pub const IDENTITY: Affine = Affine {
         a: 1.,
         b: 0.,
@@ -46,6 +53,7 @@ impl Affine {
         f: 0.,
     };
 
+    /// Translation by `(dx, dy)`.
     pub fn translate(dx: f64, dy: f64) -> Affine {
         Affine {
             e: dx,
@@ -54,6 +62,7 @@ impl Affine {
         }
     }
 
+    /// Scaling about the origin by `sx` horizontally and `sy` vertically.
     pub fn scale(sx: f64, sy: f64) -> Affine {
         Affine {
             a: sx,
@@ -96,6 +105,7 @@ impl Affine {
         }
     }
 
+    /// The image of a point.
     pub fn apply(self, Point(x, y): Point) -> Point {
         Point(
             self.a * x + self.c * y + self.e,
@@ -108,10 +118,12 @@ impl Affine {
         Point(self.a * x + self.c * y, self.b * x + self.d * y)
     }
 
+    /// `a d - b c`: zero when the map is singular, negative when it mirrors.
     pub fn determinant(self) -> f64 {
         self.a * self.d - self.b * self.c
     }
 
+    /// Whether all six coefficients are finite.
     pub fn is_finite(self) -> bool {
         [self.a, self.b, self.c, self.d, self.e, self.f]
             .iter()
@@ -161,6 +173,7 @@ impl From<Transform> for Affine {
 pub enum Verb {
     /// Start a new subpath.
     Move(Point),
+    /// A straight segment to the end point.
     Line(Point),
     /// A quadratic Bézier: control point, end point.
     Quad(Point, Point),
@@ -195,14 +208,19 @@ pub const KAPPA: f64 = 0.552_284_749_830_793_6;
 /// screen.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Path {
+    /// The commands in order.
     pub verbs: Vec<Verb>,
+    /// Which points are inside when filled or clipped.
     pub fill_rule: FillRule,
 }
 
 /// One flattened subpath: a polyline, closed or open.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Contour {
+    /// The polyline's vertices in order.
     pub points: Vec<Point>,
+    /// Whether the last vertex joins back to the first (the first is not
+    /// repeated to say so).
     pub closed: bool,
 }
 
@@ -214,39 +232,47 @@ struct Subpath {
 }
 
 impl Path {
+    /// An empty path with [FillRule::NonZero].
     pub fn new() -> Path {
         Path::default()
     }
 
+    /// The same path with this fill rule.
     pub fn with_fill_rule(mut self, rule: FillRule) -> Path {
         self.fill_rule = rule;
         self
     }
 
+    /// Whether there are no verbs.
     pub fn is_empty(&self) -> bool {
         self.verbs.is_empty()
     }
 
+    /// Append [Verb::Move]: start a subpath at `p`.
     pub fn move_to(&mut self, p: Point) -> &mut Self {
         self.verbs.push(Verb::Move(p));
         self
     }
 
+    /// Append [Verb::Line]: a straight segment to `p`.
     pub fn line_to(&mut self, p: Point) -> &mut Self {
         self.verbs.push(Verb::Line(p));
         self
     }
 
+    /// Append [Verb::Quad]: a quadratic Bézier to `to`.
     pub fn quad_to(&mut self, control: Point, to: Point) -> &mut Self {
         self.verbs.push(Verb::Quad(control, to));
         self
     }
 
+    /// Append [Verb::Cubic]: a cubic Bézier to `to`.
     pub fn cubic_to(&mut self, c1: Point, c2: Point, to: Point) -> &mut Self {
         self.verbs.push(Verb::Cubic(c1, c2, to));
         self
     }
 
+    /// Append [Verb::Close]: close the current subpath.
     pub fn close(&mut self) -> &mut Self {
         self.verbs.push(Verb::Close);
         self
@@ -316,6 +342,7 @@ impl Path {
             .close()
     }
 
+    /// Append a closed circle of radius `r`, as [Path::add_ellipse].
     pub fn add_circle(&mut self, c: Point, r: f64) -> &mut Self {
         self.add_ellipse(c, r, r)
     }
@@ -381,36 +408,42 @@ impl Path {
         self
     }
 
+    /// A new path holding one circle ([Path::add_circle]).
     pub fn circle(c: Point, r: f64) -> Path {
         let mut p = Path::new();
         p.add_circle(c, r);
         p
     }
 
+    /// A new path holding one ellipse ([Path::add_ellipse]).
     pub fn ellipse(c: Point, rx: f64, ry: f64) -> Path {
         let mut p = Path::new();
         p.add_ellipse(c, rx, ry);
         p
     }
 
+    /// A new path holding one rectangle ([Path::add_rect]).
     pub fn rect(r: Rect) -> Path {
         let mut p = Path::new();
         p.add_rect(r);
         p
     }
 
+    /// A new path holding one rounded rectangle ([Path::add_rounded_rect]).
     pub fn rounded_rect(r: Rect, radius: f64) -> Path {
         let mut p = Path::new();
         p.add_rounded_rect(r, radius);
         p
     }
 
+    /// A new path holding one closed polygon ([Path::add_polygon]).
     pub fn polygon(points: &[Point]) -> Path {
         let mut p = Path::new();
         p.add_polygon(points);
         p
     }
 
+    /// A new path holding one open polyline ([Path::add_polyline]).
     pub fn polyline(points: &[Point]) -> Path {
         let mut p = Path::new();
         p.add_polyline(points);
@@ -651,7 +684,9 @@ pub enum Join {
     /// Extend the outer edges to a point, bevelled beyond the miter limit.
     #[default]
     Miter,
+    /// A circular arc around the corner.
     Round,
+    /// A straight edge across the corner.
     Bevel,
 }
 
@@ -671,7 +706,9 @@ pub enum Cap {
 /// pattern. Lengths are in the path's coordinates (they scale with it).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Dash {
+    /// On and off lengths, alternating, starting with on.
     pub intervals: Vec<f64>,
+    /// How far into the pattern the stroke starts.
     pub offset: f64,
 }
 
@@ -681,11 +718,14 @@ pub struct Dash {
 /// [Painter::stroke_path]: crate::Painter::stroke_path
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stroke {
+    /// Stroke width, centred on the path.
     pub width: f64,
+    /// How segments meet.
     pub join: Join,
     /// The longest miter, as a multiple of the width, before a miter join
     /// falls back to a bevel (SVG's default is 4).
     pub miter_limit: f64,
+    /// How open ends and dashes finish.
     pub cap: Cap,
     /// `None` strokes solid. An empty or all-zero pattern is invalid.
     pub dash: Option<Dash>,
@@ -703,21 +743,25 @@ impl Stroke {
         }
     }
 
+    /// Set the join.
     pub fn join(mut self, join: Join) -> Stroke {
         self.join = join;
         self
     }
 
+    /// Set the miter limit.
     pub fn miter_limit(mut self, limit: f64) -> Stroke {
         self.miter_limit = limit;
         self
     }
 
+    /// Set the cap.
     pub fn cap(mut self, cap: Cap) -> Stroke {
         self.cap = cap;
         self
     }
 
+    /// Set a dash pattern (copied from `intervals`) and its starting offset.
     pub fn dash(mut self, intervals: &[f64], offset: f64) -> Stroke {
         self.dash = Some(Dash {
             intervals: intervals.to_vec(),
@@ -731,11 +775,14 @@ impl Stroke {
 /// end. Offsets must not decrease.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GradientStop {
+    /// Position along the gradient, 0 through 1.
     pub offset: f64,
+    /// Colour at that position, unpremultiplied sRGB.
     pub color: Rgba,
 }
 
 impl GradientStop {
+    /// A stop with this position and colour.
     pub fn new(offset: f64, color: Rgba) -> GradientStop {
         GradientStop { offset, color }
     }
@@ -747,15 +794,24 @@ impl GradientStop {
 /// unpremultiplied.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Paint {
+    /// One colour everywhere.
     Solid(Rgba),
+    /// A gradient along the line from `start` to `end`.
     Linear {
+        /// Where stop offset 0 lies.
         start: Point,
+        /// Where stop offset 1 lies.
         end: Point,
+        /// Colours along the gradient, offsets not decreasing.
         stops: Vec<GradientStop>,
     },
+    /// A gradient outwards from a centre.
     Radial {
+        /// Where stop offset 0 lies.
         center: Point,
+        /// Distance from the centre at which stop offset 1 lies.
         radius: f64,
+        /// Colours along the radius, offsets not decreasing.
         stops: Vec<GradientStop>,
     },
 }

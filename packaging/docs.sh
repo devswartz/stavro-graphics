@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Build the API reference of the library crates, failing on any rustdoc
-# warning, and pack it in dist/packages/docs. The host and skia crates refuse
-# an undocumented public item (#![warn(missing_docs)] under -D warnings); the
-# core still has some, which are listed as warnings here and do not fail.
+# warning, and pack it in dist/packages/docs. All three refuse an undocumented
+# public item (#![warn(missing_docs)] under -D warnings).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -12,7 +11,7 @@ out=dist/packages/docs
 name="stavro-graphics-docs-$version"
 
 rm -rf "$target/doc" "$out"
-RUSTDOCFLAGS="-D warnings --force-warn missing_docs" \
+RUSTDOCFLAGS="-D warnings" \
   cargo doc --locked --no-deps --all-features --target-dir "$target" \
   -p stavro-graphics -p stavro-graphics-skia -p stavro-graphics-host
 

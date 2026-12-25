@@ -16,17 +16,30 @@ use crate::{
 /// One recorded painter call.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Op {
+    /// [Painter::save].
     Save,
+    /// [Painter::restore].
     Restore,
+    /// [Painter::transform].
     Map(Transform),
+    /// [Painter::clip].
     Clip(Rect),
+    /// `fill(rect, color)`.
     Fill(Rect, Rgba),
+    /// `line(from, to, width, color)`.
     Line(Point, Point, f64, Rgba),
+    /// `glyphs(font, size, glyphs, color)`; the text of `glyphs_with_text` is
+    /// not recorded.
     Text(FontId, f64, Vec<Glyph>, Rgba),
+    /// `polyline(points, width, color)`.
     Polyline(Vec<Point>, f64, Rgba),
+    /// [Painter::concat].
     Concat(Affine),
+    /// [Painter::clip_path].
     ClipPath(Path),
+    /// `fill_path(path, paint)`.
     FillPath(Path, Paint),
+    /// `stroke_path(path, stroke, paint)`.
     StrokePath(Path, Stroke, Paint),
     /// `draw_image(image, src, dst, opacity)`.
     Image(Image, Rect, Rect, f64),
@@ -40,7 +53,9 @@ pub enum Op {
 /// target at the time it was set.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Clip {
+    /// A rectangle clip with the map in effect when it was set.
     Rect(Affine, Rect),
+    /// A path clip with the map in effect when it was set.
     Path(Affine, Path),
 }
 
@@ -48,7 +63,9 @@ pub enum Clip {
 /// the target, and every clip in effect, outermost first.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct State {
+    /// Map from the current coordinates to the target.
     pub matrix: Affine,
+    /// Clips in effect, outermost first.
     pub clips: Vec<Clip>,
 }
 
@@ -108,6 +125,7 @@ pub fn states(ops: &[Op]) -> Vec<State> {
 /// A drawing destination that records operations.
 #[derive(Default, Debug)]
 pub struct Surface {
+    /// The calls of the latest painter borrow, in order.
     pub ops: Vec<Op>,
 }
 
@@ -180,6 +198,7 @@ impl Painter for RecordingPainter<'_> {
 /// the image's logical units.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Picture {
+    /// The calls the view made, in order.
     pub ops: Vec<Op>,
 }
 
@@ -193,8 +212,11 @@ pub fn picture(image: &Image) -> Option<&Picture> {
 /// rendered and whether surfaces were recycled.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Offscreen {
+    /// Successful renders.
     pub renders: u64,
+    /// Renders that needed a new surface.
     pub surfaces_created: u64,
+    /// Renders that reused the recycled image's surface.
     pub surfaces_reused: u64,
 }
 
@@ -266,12 +288,14 @@ pub fn flatten(ops: &[Op]) -> Vec<Op> {
 /// `advance` units and maps to glyph `1000 + code point` in the first font.
 /// It never wraps; the real line breaker lives in the backend.
 pub struct MonospaceMeasure {
+    /// Width of every character in logical units, at any font size.
     pub advance: f64,
     /// Characters reported as missing.
     pub missing: Vec<char>,
 }
 
 impl MonospaceMeasure {
+    /// A measure with this advance and no missing characters.
     pub fn new(advance: f64) -> Self {
         Self {
             advance,

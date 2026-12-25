@@ -11,7 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Packages for use outside this repository, with checksums and identity files: `stavro-graphics`, `stavro-graphics-skia` and `stavro-graphics-host` as crates, `StavroGraphicsKit` for SwiftPM with a binary XCFramework, and `stavro-graphics-web` for npm. CI builds them and tries each in a clean project. None is on a registry yet; see [docs/PACKAGING.md](docs/PACKAGING.md).
 - `Capability`, `Painter::supports` and `Painter::unsupported`. Every `Painter` method added after M0 now has a default, so a painter with only the M0 methods compiles; what a default cannot draw it reports as unsupported.
 - `PaintError::Unsupported`.
-- CI fails when a library crate's public API breaks code written against the baseline, and when the API reference has a warning. Every public item of the host and skia crates is documented.
+- CI fails when a library crate's public API breaks code written against the baseline, and when the API reference has a warning. Every public item of the three library crates is documented.
 - `stavro-graphics-host`, a library crate that embeds any `View` in a native host: `DrawingArea`, `Session` and `PointerRouter`, taken out of the demo and made generic over the view. Its `embed` example is a complete host for a small view.
 - `stavro-graphics-chart`, the demo application's chart, cards, command catalog, `ChartArea` and check suites, taken out of the `demo` crate so every demo host can use them.
 - Input-method composition: `TextEdit` (preedit, commit, finish, select), `Event::Text`, `View::on_text`, and `View::text_target`, which tells a host what is being edited and where the candidate window goes. The winit window, GTK, web, macOS and iPad hosts each translate their native text input to it.
@@ -38,9 +38,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The CPU renderers of the winit windows, the GTK area and the web canvas repaint and copy only what changed. GPU renderers, the Apple apps and the FFI still draw whole frames.
 - **Breaking:** `Reply` has a new public field `damage`, and `Reply` and `Routed` no longer implement `Eq` (they hold coordinates). `PartialEq` stays.
 - The `ffi`, `web` and `gtk` hosts depend on `stavro-graphics-host` and `stavro-graphics-chart` and no longer on the `demo` crate. Behaviour is unchanged.
+- `stavro-graphics-chart` pins `chordsketch-chordpro` 0.11.0 instead of 0.10.0, which was yanked from crates.io. The fixture chart is unchanged. A chart that starts with a byte order mark no longer loses its first directive.
 - The `demo` crate keeps the winit window and the command line, and re-exports the chart crate. The chart's drawing area is now `area::ChartArea`; `DrawingArea` is the generic type from `stavro-graphics-host`.
 - `Paragraph::placed` returns `(PlacedRun, Rgba)` pairs, and `ShapedRun` and `PlacedRun` have a `source` field with the text they were shaped from.
 - A page turn fills fewer pixels: the pages under the turning sheet are not drawn where it hides them, and the back of an upright fold (every key turn) is drawn as rects, not paths. Its shadow's rim and its edge pixels differ slightly.
+- The desktop's shared GL context limits Skia's cache of GPU resources to 96 MiB, as the web page does. It was Skia's default of 256 MiB.
 - The back of a slanted fold (a dragged page) is one short contour and its shadow's rim a filled convex shape, not a stroke, so that the GPU renderer can draw them without page-sized masks. Its shadow and edge pixels differ slightly.
 
 ### Fixed

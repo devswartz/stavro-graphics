@@ -51,10 +51,13 @@ pub const BACKGROUND: [u8; 4] = [226, 224, 220, 255];
 
 /// The drawing area, its fonts and the canvas geometry.
 pub struct Host {
+    /// The bundled fonts the area was built with.
     pub book: FontBook,
+    /// The drawing area that handles input and renders.
     pub area: ChartArea,
     /// Canvas size in CSS pixels.
     pub css: (f64, f64),
+    /// Device pixels per CSS pixel, capped at [MAX_DPR].
     pub dpr: f64,
     /// How many times the chart was laid out (1 after `new`).
     pub layouts: u32,
@@ -77,6 +80,8 @@ fn num(s: &str, line: &str) -> Result<f64, String> {
 }
 
 impl Host {
+    /// A host for a `width` x `height` CSS px canvas at pixel ratio `dpr`. `Err`
+    /// if any of the three is not finite and positive, or fonts or layout fail.
     pub fn new(width: f64, height: f64, dpr: f64) -> Result<Self, String> {
         check(width, height, dpr)?;
         let book = bundled::book().map_err(|e| format!("bundled fonts: {e}"))?;
@@ -93,6 +98,7 @@ impl Host {
         })
     }
 
+    /// The chart shown in the area.
     pub fn chart(&self) -> &FixtureChart {
         self.area.chart()
     }

@@ -39,6 +39,17 @@ Desktop run 51474258776, web run 51474258738 and Apple run 51474258678, all on c
 
 - A dash is a figure the report does not have. The GTK cold create runs on the Mesa shader cache that an earlier launch filled; on an empty cache it took 1472 ms.
 - **GTK at scale 2 has little room under its 25 ms frame median.** On the commit before, `e97f51f` (run 51471224320), it was 25.84 ms and that step failed. The runner was slow, not the code: five alternating local runs of each gave a median of 14.41 ms on `afa65e6` and 14.38 ms on `e97f51f`. Most of a frame is GSK showing the picture on a software driver. A slow runner can fail this step again.
+- **Where that time went, and the change after it.** Two parts of a full repaint were avoidable. The window's CSS leaves GTK without an opaque region (`SOLID_CSD_CSS` in `gtk/src/window.rs`), so GSK cleared the whole area before drawing over it. And a frame whose every tile changed was uploaded as one 10 MB texture, which costs more on llvmpipe than its tiles do. The host now declares its area opaque, always presents tiles, and draws the one-colour parts of a tile without a texture. The budgets and the way frame time is measured are unchanged. Screenshots of the whole window from both builds are identical in 14 states (first frame, zoom, scroll, two resizes, unfocused, unfocused scroll; scale 1 and 2).
+
+  Local runs at scale 2, the two builds alternating, in the Ubuntu 24.04 container (GTK 4.14) on 4 CPUs of a shared machine under heavy load (15 to 35):
+
+  | Measure | Before | After |
+  | --- | --- | --- |
+  | Process CPU per full-area frame, median of each run, 5 runs (ms) | 56.9, 57.0, 56.4, 53.5, 47.8 (middle 56.4) | 36.8, 50.0, 48.7, 38.5, 33.2 (middle 38.5) |
+  | The same, 10th percentile of each run (ms) | 39.1, 33.4, 39.1, 38.6, 32.1 (middle 38.6) | 26.2, 31.5, 31.0, 25.9, 24.3 (middle 26.2) |
+  | Judged frame median, 6 runs (ms) | 26.49, 26.33, 28.69, 26.07, 28.27, 29.90 (middle 27.38) | 24.93, 29.91, 25.71, 27.11, 27.21, 31.37 (middle 27.16) |
+
+  The CPU time is the sum over all threads, with a `glFinish` before each swap, and only shows the cost of the work. The judged median is wall time, and on this loaded machine it does not separate the two builds. The CI run is the test of that.
 - **The Windows GL shell can miss the 500 ms cold create.** It took 581 ms on `e97f51f`, on a Xeon Platinum 8573C runner, and 379 ms here.
 - **The web dispose time on WebGL is close to its 50 ms median budget.** It was 57 ms on `afa65e6`, 41 ms on `e97f51f` and 48 ms here. `web/parity/run.mjs` records the dispose and create times without judging them, and its clock includes the test driver's round trips to the browser. The device check below measures inside the page and does judge them.
 
@@ -70,7 +81,38 @@ One local run of `--device-check` with the shared GL context, on the development
 | M10 | CPU | 9.45 / 14.35 / 17.98 | 16.18 / 8.46 | — | peak 152.42 | pass |
 | M11 shell | CPU | 0.83 / 2.84 / 5.06 | 1.30 / 0.34 | 25.9 / 12.0 / 19.3 | growth 0.0 | pass |
 
-A software driver keeps its textures in the process's own memory, which is why the M10 memory rows miss. A graphics card may keep them elsewhere; the rows below will show it. The memory budget was set for the CPU renderer, and there is no separate one for GL on the desktop.
+A software driver keeps its textures in the process's own memory, which is why the M10 memory rows miss (measured [below](#where-the-memory-growth-comes-from)). A graphics card may keep them elsewhere; the rows below will show it. The memory budget was set for the CPU renderer, and there is no separate one for GL on the desktop.
+
+### Where the memory growth comes from
+
+Two rows needed an explanation: the Windows core check, once at 7.47 MB against its budget of 8 MB, and the Linux GL row above, over both memory budgets. The budgets and the way they are measured are unchanged.
+
+**Windows, the headless core check (`--integration-check`): no leak found, and no code changed for it.** The check opens and closes an area 5 times as a warm-up and then 50 times more, and reports the change in resident memory over the 50.
+
+- The figure flips between two levels from one CI run to the next. In 24 runs, resident memory after the warm-up was always about 28 to 29 MB. In 10 of them it grew by 0.2 to 0.7 MB. In 13 it grew by 5.3 to 7.0 MB, and in one by 3.7 MB. Run 51474258776 on `46ac6db` gave 6.26 MB and run 51479063379 on `fb2609c` gave 0.69 MB, and only documentation differs between them.
+- The same shared code on Linux grows by 0.01 MB in each of 10 runs. A heap tracker put the live heap at 6.72 MB before the 50 cycles and 6.73 MB after, in the same number of blocks. The check's own counts of areas, surfaces and cache entries return to 0 on every platform.
+- So this looks like the Windows allocator keeping freed pages, not something the library holds. That is an inference: the Windows heap itself was not inspected. A run can still come close to 8 MB.
+
+**Linux, M10 on GL (`--perf-check --renderer=gpu`): the allocator, plus a cache that was too large.**
+
+- The live heap at the end of the three runs was 255.6, 253.9 and 253.8 MB, so nothing leaks. Resident memory rose because free memory inside glibc's heap went from 4 to 40 to 99 MB.
+- llvmpipe keeps textures in the process's heap. Each run ends by losing the GL context and drawing again on a new one. The 6.5 MB page textures are freed and allocated again, the driver's small blocks land in the holes, and the new textures no longer fit. With glibc told to give every large block its own mapping (`MALLOC_MMAP_THRESHOLD_=131072`, a diagnostic run only) the growth was 2.46 MB before the change below and 8.19 MB after it (one run each). It is bounded: over 8 runs the figure levels off.
+- Skia's cache of GPU resources had its default limit of 256 MiB, and 191 MB of it was full. About half was left over from earlier pages and free to drop. **The desktop's shared GL context now has a limit of 96 MiB, the value the web page already used.** What a frame uses is never dropped.
+
+Before is the CI build of `fb2609c`; after is the same tree with the limit. Development machine, Mesa llvmpipe, in MB, median (lowest to highest):
+
+| Suite | | Runs | GPU cache | After run 1 | Peak | Growth | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| M10, GL | before | 10 | 191.39 | 361 (360 to 367) | 438 (426 to 448) | 66.0 (50.2 to 73.6) | **FAIL**: both budgets |
+| | after | 11 | 97.78 | 275 (274 to 284) | 420 (411 to 438) | 55.4 (36.3 to 69.8) | **FAIL**: both budgets |
+| M10, CPU | before | 5 | — | 117 | 151.2 (147.1 to 151.3) | 0.44 (0.36 to 0.63) | pass |
+| | after | 5 | — | 117 | 151.8 (150.4 to 151.8) | 0.35 (0.34 to 0.49) | pass |
+| Core check | before | 5 | — | — | — | 0.01 (all) | pass |
+| | after | 5 | — | — | — | 0.01 (all) | pass |
+
+- **The limit halves the GPU cache and the live heap falls by about 70 MB, but the Linux GL row still fails.** Fragmentation takes most of the saving back by run 3. Only an allocator setting removes that part, and setting it from the program needs `unsafe`, which is not approved here. The peak would miss its budget even without fragmentation: with large blocks mapped separately, run 1 still ended at 266 MB.
+- A graphics card's driver may keep textures outside the process. There the limit saves graphics memory, and this growth may not appear; the rows under [Named devices](#named-devices) will show it.
+- Frame times did not change: over five before and after runs side by side, the frame medians were 10.6, 11.1, 13.6, 17.0 and 20.3 ms before and 11.1, 11.1, 13.7, 15.7 and 20.7 ms after. The machine was busy, so only the pairs compare; for the same reason some of these runs missed the frame-time budget, and "Result" is about memory.
 
 ### Named devices
 

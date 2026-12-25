@@ -41,6 +41,12 @@ use winit::dpi::PhysicalSize;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowAttributes};
 
+/// Skia's GPU resource cache on the shared context, as on the web page: room
+/// for the document's page images (64 MiB) with their mipmaps, the glyph
+/// atlases and buffers. Skia's default of 256 MiB kept textures of pages
+/// long gone. What a frame uses is never dropped, only what could be reused.
+const GPU_CACHE_LIMIT: usize = 96 << 20;
+
 /// The GL context, and Skia's context over it, that a host's windows share.
 ///
 /// Clone it freely: clones name the same context. It is made by the first
@@ -225,9 +231,10 @@ impl Shared {
         })
         .ok_or(GlError::NoInterface)
         .map_err(|e| e.to_string())?;
-        let skia = direct_contexts::make_gl(interface, None)
+        let mut skia = direct_contexts::make_gl(interface, None)
             .ok_or(GlError::NoContext)
             .map_err(|e| e.to_string())?;
+        skia.set_resource_cache_limit(GPU_CACHE_LIMIT);
         Ok(Self {
             skia: RefCell::new(skia),
             anchor_surface,

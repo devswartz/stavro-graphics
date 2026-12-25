@@ -361,6 +361,13 @@ mod imp {
                 area.render();
             }
             self.tiles.borrow().append(snapshot, w, h);
+            // The frame is opaque (`BACKDROP`).
+            if let (Some(window), Some((x, y))) = (
+                area.root().and_downcast::<gtk::Window>(),
+                area.surface_origin(),
+            ) {
+                crate::window::declare_opaque(&window, (x, y, w, h));
+            }
         }
     }
 }
