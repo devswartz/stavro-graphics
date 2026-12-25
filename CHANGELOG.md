@@ -43,6 +43,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A page turn fills fewer pixels: the pages under the turning sheet are not drawn where it hides them, and the back of an upright fold (every key turn) is drawn as rects, not paths. Its shadow's rim and its edge pixels differ slightly.
 - The desktop's shared GL context limits Skia's cache of GPU resources to 96 MiB, as the web page does. It was Skia's default of 256 MiB.
 - The back of a slanted fold (a dragged page) is one short contour and its shadow's rim a filled convex shape, not a stroke, so that the GPU renderer can draw them without page-sized masks. Its shadow and edge pixels differ slightly.
+- `GlSurface::release_scratch` frees the GPU buffers and textures Skia keeps only for reuse. The web page calls it when it renders new page images, and paths of more than 10 verbs no longer leave masks in Skia's GPU cache.
 
 ### Fixed
 

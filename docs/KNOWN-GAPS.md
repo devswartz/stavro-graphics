@@ -198,6 +198,23 @@ Logged, not fixed in M0.
   pixels differ from the old drawing by at most 18 of 255 on the suite's drag
   (`a_slanted_fold_looks_as_its_strips_did`), and `chart/tests/fill.rs`
   checks that no turning frame strokes an outline.
+
+  The cheaper fold then failed the web GL growth check on main (78, then 79
+  GPU resources in runs 2 and 3; web run 51735777828). Skia's cache stood
+  at its 96 MiB limit, and the old fold's masks had been pushing older
+  leftovers out of it. Without them, a scratch buffer whose size followed
+  one run's pen strokes stayed to the end of that run. The web page now
+  releases Skia's spare scratch when it renders new page images
+  (`GlSurface::release_scratch`), and a path too long for Skia to find again
+  is no longer cached. The check is unchanged. Three-run suites on
+  SwiftShader, old and new interleaved, 5 of each:
+
+  | Measure | Before | After |
+  | --- | --- | --- |
+  | Growth check | failed 5 of 5 | passed 5 of 5 |
+  | GPU resources after runs 2 and 3 | 78, 79 | 37, 37 |
+  | GPU bytes after run 3, MB (10^6) | 96.5 | 60.7 |
+  | Median frame, ms (median of 5) | 10.8 (10.3–27.3) | 10.8 (10.3–12.9) |
 - **The M10 suite runs on a controlled clock (M10).** `--perf-check` feeds
   the view 60 Hz ticks and measures wall time around each frame and each
   input. It does not wait for vsync or the compositor, so presentation
