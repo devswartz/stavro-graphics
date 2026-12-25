@@ -288,8 +288,13 @@ m11() {
       mv "$d/m11-gtk-linux.json" "$d/m11-gtk-linux-cairo-scale$s.json"
     fi
   done
-  dbus-run-session -- "${xvfb[@]}" python3 -I "$root/scripts/linux-a11y.py" "$gtk" "$m11_dir/a11y/m11-a11y-linux.json" \
+  # The accessibility bus is a socket in the runtime directory, one per user:
+  # a second session (another run on the machine, or the one before still
+  # closing) takes it away. This run gets its own (short: socket paths are).
+  a11y_runtime="$(mktemp -d /tmp/stavro-a11y.XXXXXX)"
+  XDG_RUNTIME_DIR="$a11y_runtime" dbus-run-session -- "${xvfb[@]}" python3 -I "$root/scripts/linux-a11y.py" "$gtk" "$m11_dir/a11y/m11-a11y-linux.json" \
     >"$m11_dir/a11y/log.txt" 2>&1 || rc=1
+  rm -rf "$a11y_runtime"
   unset MESA_SHADER_CACHE_DIR STAVRO_MESA_SHADER_CACHE STAVRO_EMPTY_CACHE_REPORT
   for f in "$m11_dir"/gtk-first-create-empty-mesa-cache/log.txt "$m11_dir"/gtk-scale1/log.txt "$m11_dir"/gtk-scale2/log.txt "$m11_dir"/a11y/log.txt; do
     echo "== $f"; grep -E '^(FAIL|smoke:|a11y:)' "$f" || true
