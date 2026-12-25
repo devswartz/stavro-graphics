@@ -134,7 +134,13 @@ fn refresh_gl(
     warmed: &mut bool,
 ) -> Result<(), String> {
     if chart.chart().document().is_some() {
+        let rendered = pages.stats().renders;
         chart.refresh(&mut pages.raster(book))?;
+        if pages.stats().renders != rendered {
+            // New page images: the scratch of the frames before them was
+            // sized for other content.
+            surface.release_scratch();
+        }
     } else {
         chart.refresh(&mut surface.offscreen(book))?;
     }

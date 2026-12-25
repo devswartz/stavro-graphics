@@ -15,7 +15,7 @@ use crate::{
 };
 use skia_safe::gpu::{
     self, backend_render_targets, direct_contexts, gl::FramebufferInfo, gl::Interface,
-    DirectContext, SurfaceOrigin,
+    DirectContext, PurgeResourceOptions, SurfaceOrigin,
 };
 use skia_safe::{AlphaType, Color, ColorType, ImageInfo};
 use stavro_graphics::Rgba;
@@ -217,6 +217,16 @@ impl GlSurface {
     /// resources in use are never dropped.
     pub fn set_resource_cache_limit(&mut self, bytes: usize) {
         self.context.set_resource_cache_limit(bytes);
+    }
+
+    /// Free the scratch buffers and textures Skia keeps for reuse and no
+    /// draw is using. Their sizes follow what was drawn, so after the content
+    /// changes the old ones may never fit again, and would hold GPU memory
+    /// until the byte limit evicted them. Uploaded images, glyphs and
+    /// programs stay. Not for every frame: the next pass makes its own again.
+    pub fn release_scratch(&mut self) {
+        self.context
+            .purge_unlocked_resources(PurgeResourceOptions::ScratchResourcesOnly);
     }
 
     /// Bytes Skia holds in GPU resources (textures, buffers) right now.

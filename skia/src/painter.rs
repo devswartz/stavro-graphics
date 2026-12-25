@@ -386,7 +386,15 @@ fn paint(color: Rgba) -> Paint {
     p
 }
 
+/// Skia's GPU cache keys a path of up to this many verbs by its geometry
+/// (`GrStyledShape`), and a longer one by an ID that is new for every path.
+const KEYED_BY_GEOMETRY: usize = 10;
+
 /// One Skia path per portable path: a single draw call per shape.
+///
+/// The path lives for one draw, so a long one is volatile: Skia would
+/// otherwise cache its mask under an ID no later draw can ask for, and the
+/// mask would hold GPU memory until the cache's byte limit evicted it.
 fn sk_path(path: &Path) -> skia_safe::Path {
     let pt = |p: Point| (p.0 as f32, p.1 as f32);
     let mut b = PathBuilder::new();
@@ -403,7 +411,9 @@ fn sk_path(path: &Path) -> skia_safe::Path {
             Verb::Close => b.close(),
         };
     }
-    b.detach()
+    let path = b.detach();
+    let volatile = path.count_verbs() > KEYED_BY_GEOMETRY;
+    path.with_is_volatile(volatile)
 }
 
 fn path_finite(path: &Path) -> bool {
@@ -921,5 +931,28 @@ impl Painter for SkiaPainter<'_> {
         if !self.culled(path.bounds(), reach as f32) {
             self.canvas.draw_path(&path, &paint);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Skia finds a short path's mask again by its geometry, but a long
+    /// one's only by an ID that every draw makes anew: such a mask must not
+    /// be cached.
+    #[test]
+    fn only_paths_skia_can_find_again_are_cached() {
+        let lines = |n: usize| {
+            let mut p = Path::default();
+            p.verbs.push(Verb::Move(Point(0., 0.)));
+            for i in 1..n {
+                p.verbs.push(Verb::Line(Point(i as f64, (i * i) as f64)));
+            }
+            sk_path(&p)
+        };
+        assert!(!lines(KEYED_BY_GEOMETRY).is_volatile());
+        assert!(lines(KEYED_BY_GEOMETRY + 1).is_volatile());
+        assert_ne!(lines(12).generation_id(), lines(12).generation_id());
     }
 }
