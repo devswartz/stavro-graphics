@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - `GlShare::refuse` in `stavro-graphics-skia` (feature `desktop-gl`): makes new GL contexts fail, to test a host's fallback to the CPU. The demo's `--smoke` uses it, and now checks the document, the annotations, the draw ops and the pixels after a lost context and after a fallback.
 - iPad: a memory warning now drops the cached page images and layouts and redraws; the document, ink and view state stay. New in the FFI and `StavroGraphicsKit`: `ChartEngine.purge` and `ChartController.purge`.
+- macOS: `ChartNSView` drops the same caches on a memory-pressure warning or critical event.
 
 ## [0.2.0] - Unreleased
 

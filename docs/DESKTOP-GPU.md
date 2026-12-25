@@ -191,7 +191,8 @@ On the GPU, each smoke run also checks:
 the shell on `auto`. On the runner's GDI GL that is the **CPU fallback**
 (`renderer_why`: `GPU unavailable: no current GL context for Skia`). An
 informational step (`continue-on-error`, artifact `m11-renderers-*`) also
-runs the shell smoke with `--renderer=gpu` and `--renderer=cpu`:
+runs the shell smoke with `--renderer=gpu` and `--renderer=cpu` (its loss
+checks are judged, see below):
 - on Windows, with the Mesa llvmpipe DLLs as above;
 - on Linux, the winit shell under xvfb. The Linux M11 host is the GTK app,
   which this branch does not change.
@@ -202,11 +203,57 @@ unchanged. Their window counterparts (the smoke segments above) run under
 both renderers. M0 parity is unchanged: the PDF and the pinned chart ops do
 not touch the window renderer.
 
-**Shared context and its loss.** The shell smoke run on the GPU opens several
-windows, checks that they made one context, simulates a loss
-(`GlShare::lose`), and checks that every window comes back on a new context
-with the pixels it had. The M0 window's smoke run does the same with its one
-window.
+**Shared context and its loss.** The shell smoke run on the GPU opens three
+windows and checks that they made one context. It simulates a loss
+(`GlShare::lose`) and checks that every window comes back on a new context
+with the pixels it had. It then loses the context again while no new one can
+be made, and every window must come back on the CPU.
+
+`GlShare::refuse(Some(reason))` (`stavro-graphics-skia`, feature
+`desktop-gl`) is how a test gets that second case: until
+`GlShare::refuse(None)`, making a new context fails with `reason`, as on a
+machine without usable GL. A context that is alive stays.
+
+The M0 window's smoke run checks its one window in more states (the page, the
+board, the desk, the book and the document) and prints one line:
+
+```text
+{"recovery": {"pass", "failed", "new_contexts", "loss_new_context",
+  "loss_cpu_fallback", "start_cpu_fallback", "renderer_gpu_refuses",
+  "negative_controls"}}
+```
+
+- `loss_new_context`: one row per state after a loss on a new context. Each
+  row compares the ink, annotations, draw ops and pixels with the state
+  before (`against_before`) and with a window that lost nothing
+  (`against_fresh`).
+- `loss_cpu_fallback`: losses at the board and the document with the new
+  context refused. The window must end on the CPU with the pixels of a window
+  that started there.
+- `start_cpu_fallback`: a window that starts with the context refused
+  (`"injected": true`).
+- `renderer_gpu_refuses`: the errors `--renderer=gpu` gives without a context,
+  at start and after a loss.
+- `negative_controls`: recoveries broken on purpose (old images kept, the last
+  stroke lost). The checks must catch both.
+
+On a machine with no usable GL, `--renderer=auto` prints the line with only
+`pass`, `start_cpu_fallback` (`"injected": false`) and one negative control.
+`--renderer=cpu` does not print it. The smoke run fails if `pass` is false.
+
+**What is judged.** The last step of both `m0-desktop.yml` jobs, **GL context
+loss and recovery on llvmpipe (judged)**, runs
+`scripts/recovery-summary.py` over the reports of the two informational steps
+and fails the job unless:
+
+- the shell smoke's three shared-context and loss checks are present and pass;
+- the `--renderer=gpu --perf-check` `recovery` check and every run's loss pass,
+  with one new context per loss.
+
+A missing report fails it. It does not judge the other rows of those reports:
+llvmpipe misses the memory budgets of the M10 suite
+([Known limits](#known-limits)) and some M11 budgets, and both informational
+steps stay informational. The M0 window's smoke run is judged as a whole.
 
 **Device check.** `--device-check` runs as an informational step on both
 runners ([DEVICE-RESULTS.md](DEVICE-RESULTS.md)).

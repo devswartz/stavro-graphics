@@ -97,14 +97,12 @@ Logged, not fixed in M0.
   new `unsafe` call. The tests simulate the loss: they abandon Skia's
   `DirectContext` and the host makes a new GL context. No test resets a
   driver.
-- **The judged desktop loss test covers one window.** `--smoke` loses the
-  context on the page, the board, the desk, the book and the document. After
-  each loss it compares ink, annotations, draw ops and pixels with the state
-  before and with a window that lost nothing. It also refuses the new context,
-  which must end on the CPU with the pixels of a window that started there.
-  CI judges it on Mesa llvmpipe on Linux and Windows. Three windows sharing a
-  lost context, and the loss rows of `--renderer=gpu --perf-check`, run only
-  in informational steps. No real GPU has run any of it in CI.
+- **Desktop context loss is judged only on a software GL.** CI judges it on
+  Mesa llvmpipe on Linux and Windows: the M0 window's `--smoke` losses and CPU
+  fallbacks, three shell windows sharing a lost context, and the loss rows of
+  `--renderer=gpu --perf-check`
+  ([DESKTOP-GPU.md](DESKTOP-GPU.md#what-ci-runs)). The memory budgets of the
+  GPU suite are not judged (below). No real GPU has run any of it in CI.
 - **The web test does not judge create and dispose times.** It records them.
   On `afa65e6` the WebGL dispose median was 57 ms against a 50 ms budget,
   measured with the test driver's round trips. The page's `?device-check`
@@ -153,7 +151,8 @@ Logged, not fixed in M0.
   against 192) and growth (about 55 MB against 8) do not, because a software driver
   keeps textures in the process's memory. The judged M11
   Windows shell runs on `auto`, which on the runner's GDI GL is the CPU
-  fallback; the shell on Mesa llvmpipe is an informational CI step.
+  fallback; the shell on Mesa llvmpipe is an informational CI step. Only the context
+  loss rows of those GPU runs are judged.
 - **Apple resource loss is CPU-only (M10).** The Apple hosts render on the
   CPU through the FFI (see above), so there is no GPU context to lose. The
   app's `--perf-check` exercises the same purge-and-recreate path as the
@@ -163,7 +162,9 @@ Logged, not fixed in M0.
   Skia's global caches), and an iOS Simulator test posts the notification.
   A warning under real memory pressure on an iPad is untested. A closed
   document keeps its cached layouts, and the window's frame surface is
-  kept. The macOS app does not listen for memory pressure.
+  kept. On macOS, `ChartNSView` purges the same way on a memory-pressure
+  warning or critical event. Its test calls the handler; no test raises real
+  pressure, so delivery of the event is untested.
 - **Web GL performance is measured on SwiftShader (M10).** CI has no GPU,
   so the WebGL 2 numbers measure the GPU code path running on the CPU.
   Frame time includes a wait for the GPU per frame (Skia's sync plus a
