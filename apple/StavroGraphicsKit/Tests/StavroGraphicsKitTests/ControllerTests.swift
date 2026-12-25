@@ -578,6 +578,17 @@ final class ControllerTests: XCTestCase {
         try assertPurgeKeepsEverything(c) { c.purge() }
     }
 
+    #if os(macOS)
+    /// The view's memory-pressure handler purges. Only the system can raise
+    /// the pressure event, so the test calls the handler itself.
+    func testMemoryPressurePurgesAndKeepsStateAndPixels() throws {
+        let c = try documentWithInk()
+        let view = ChartNSView(controller: c)
+        defer { view.shutdown() }
+        try assertPurgeKeepsEverything(c) { view.memoryPressureReceived() }
+    }
+    #endif
+
     #if os(iOS)
     /// The notification UIKit posts for a memory warning reaches the view,
     /// which purges.

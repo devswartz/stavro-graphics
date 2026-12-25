@@ -46,6 +46,8 @@ import QuartzCore
 ///   `ChartAccessibility`). Layout, focus, value and selection
 ///   notifications are posted once the chart is at rest, never during a
 ///   fade or zoom animation.
+/// - Memory pressure (warning or critical) drops the engine's caches and
+///   redraws; the document and view state stay.
 @MainActor
 public final class ChartNSView: NSView, NSMenuItemValidation {
     public let controller: ChartController
@@ -60,6 +62,9 @@ public final class ChartNSView: NSView, NSMenuItemValidation {
     private var penEraser = false
     private var pointerDown = false
     private var resignObserver: NSObjectProtocol?
+    private let memoryPressure = DispatchSource.makeMemoryPressureSource(
+        eventMask: [.warning, .critical], queue: .main
+    )
 
     /// What the text system said about the key event it is handling.
     struct TextEvent {
@@ -120,10 +125,22 @@ public final class ChartNSView: NSView, NSMenuItemValidation {
             self?.errorLabel.stringValue = message ?? ""
             self?.errorLabel.isHidden = message == nil
         }
+        memoryPressure.setEventHandler { [weak self] in
+            MainActor.assumeIsolated { self?.memoryPressureReceived() }
+        }
+        memoryPressure.activate()
         KitLive.views.add(1)
     }
 
-    deinit { KitLive.views.add(-1) }
+    deinit {
+        memoryPressure.cancel()
+        KitLive.views.add(-1)
+    }
+
+    /// The memory-pressure source's handler.
+    func memoryPressureReceived() {
+        controller.purge()
+    }
 
     /// The window is closing: stop the display link (which retains the
     /// view), drop the observers and the controller's callbacks, so the
@@ -133,6 +150,7 @@ public final class ChartNSView: NSView, NSMenuItemValidation {
         link = nil
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         resignObserver = nil
+        memoryPressure.cancel()
         controller.detach()
         controller.onNeedsDisplay = {}
         controller.onInput = {}
