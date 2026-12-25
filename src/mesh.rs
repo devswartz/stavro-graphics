@@ -102,6 +102,7 @@ impl Mesh {
         self.positions.len()
     }
 
+    /// Whether there is nothing to draw: no vertices or no indices.
     pub fn is_empty(&self) -> bool {
         self.positions.is_empty() || self.indices.is_empty()
     }

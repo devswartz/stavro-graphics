@@ -80,6 +80,7 @@ impl Image {
         }))
     }
 
+    /// The identity of this content, shared by all clones of the handle.
     pub fn id(&self) -> ImageId {
         self.0.id
     }
@@ -156,7 +157,14 @@ pub enum Mask {
     /// The alpha of a paint, usually a gradient (a fade or a vignette).
     Paint(Paint),
     /// The alpha channel of `image`'s `src` region drawn into `dst`.
-    Image { image: Image, src: Rect, dst: Rect },
+    Image {
+        /// The image whose alpha channel masks.
+        image: Image,
+        /// The region of the image used, in the image's logical units.
+        src: Rect,
+        /// Where that region lands, in the layer's coordinates.
+        dst: Rect,
+    },
 }
 
 /// A drop shadow cast by the layer's content: its alpha, blurred with a
@@ -164,8 +172,11 @@ pub enum Mask {
 /// moved by `offset`, drawn under the content.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shadow {
+    /// How far the shadow is moved from the content, in logical units.
     pub offset: Point,
+    /// Standard deviation of the Gaussian blur, in logical units.
     pub blur: f64,
+    /// The shadow's tint, unpremultiplied sRGB.
     pub color: Rgba,
 }
 
@@ -174,8 +185,11 @@ pub struct Shadow {
 pub struct Layer {
     /// 0 (invisible) through 1.
     pub opacity: f64,
+    /// How the group combines with what is under it.
     pub blend: Blend,
+    /// Optional soft mask that multiplies the group's alpha.
     pub mask: Option<Mask>,
+    /// Optional drop shadow drawn under the group.
     pub shadow: Option<Shadow>,
     /// Optional hint: the content stays inside this rectangle (current
     /// coordinates), so a backend may allocate less. Drawing outside it may
@@ -196,24 +210,29 @@ impl Default for Layer {
 }
 
 impl Layer {
+    /// A default layer with this opacity, 0 through 1.
     pub fn opacity(opacity: f64) -> Layer {
         Layer {
             opacity,
             ..Layer::default()
         }
     }
+    /// Set the blend mode.
     pub fn blend(mut self, blend: Blend) -> Layer {
         self.blend = blend;
         self
     }
+    /// Set the soft mask.
     pub fn mask(mut self, mask: Mask) -> Layer {
         self.mask = Some(mask);
         self
     }
+    /// Set the drop shadow.
     pub fn shadow(mut self, shadow: Shadow) -> Layer {
         self.shadow = Some(shadow);
         self
     }
+    /// Set the bounds hint (see [Layer::bounds]).
     pub fn bounds(mut self, bounds: Rect) -> Layer {
         self.bounds = Some(bounds);
         self
@@ -286,7 +305,9 @@ pub struct PaintCounts {
     pub glyphs: u64,
     /// Filled rectangles, lines, polylines and path fills and strokes.
     pub shapes: u64,
+    /// Image draws.
     pub images: u64,
+    /// Layers started with [Painter::save_layer].
     pub layers: u64,
     /// Mesh draws (each one textured mesh).
     pub meshes: u64,

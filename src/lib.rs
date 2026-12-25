@@ -17,6 +17,7 @@
 //! view can shape, measure and anchor text without depending on the renderer.
 //! The portable traits work without a native window or GPU.
 #![forbid(unsafe_code)]
+#![warn(missing_docs)]
 
 use std::time::Duration;
 
@@ -57,6 +58,8 @@ pub use text::{
 };
 pub use text_input::{TextEdit, TextTarget};
 
+/// A position or displacement, `(x, y)` in logical units (logical px), x right
+/// and y down.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Point(pub f64, pub f64);
 
@@ -65,6 +68,8 @@ pub struct Point(pub f64, pub f64);
 pub struct Rect(pub f64, pub f64, pub f64, pub f64);
 
 impl Rect {
+    /// Whether the point is inside: left and top edges are included, right and
+    /// bottom are not.
     pub fn contains(self, Point(x, y): Point) -> bool {
         x >= self.0 && y >= self.1 && x < self.0 + self.2 && y < self.1 + self.3
     }
@@ -73,22 +78,29 @@ impl Rect {
 /// Uniform document zoom and translation in logical units. The host owns DPI.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Transform {
+    /// Where the page origin lands, in view units.
     pub offset: Point,
+    /// View units per page unit; 1 is actual size. Must not be zero for
+    /// [Transform::to_page].
     pub scale: f64,
 }
 
 impl Transform {
+    /// No translation and a scale of 1.
     pub const IDENTITY: Transform = Transform {
         offset: Point(0., 0.),
         scale: 1.,
     };
 
+    /// Map a page point to view units: `offset + p * scale`.
     pub fn to_view(self, Point(x, y): Point) -> Point {
         Point(
             self.offset.0 + x * self.scale,
             self.offset.1 + y * self.scale,
         )
     }
+    /// Map a view point to page units, the inverse of [Transform::to_view]. A
+    /// zero scale gives non-finite coordinates.
     pub fn to_page(self, Point(x, y): Point) -> Point {
         Point(
             (x - self.offset.0) / self.scale,
@@ -116,7 +128,10 @@ pub type GlyphId = u16;
 /// logical coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Glyph {
+    /// Glyph index in the face of the run it is drawn with.
     pub id: GlyphId,
+    /// The glyph's origin on the baseline, in the painter's current logical
+    /// coordinates.
     pub baseline: Point,
 }
 
@@ -170,13 +185,17 @@ impl Capability {
 /// [Painter::unsupported], and [Painter::supports] answers beforehand. A
 /// painter that forwards to another forwards those two as well.
 pub trait Painter {
+    /// Push the current transform and clip.
     fn save(&mut self);
+    /// Return to the transform and clip of the matching [Painter::save] or
+    /// [Painter::save_layer]; after a layer, this also composites it.
     fn restore(&mut self);
     /// Compose with the current mapping. A child point p maps to parent(child(p)).
     /// A transform leaves the existing clip fixed in the target's coordinates.
     fn transform(&mut self, transform: Transform);
     /// Intersect the existing clip with this rectangle under the current transform.
     fn clip(&mut self, rect: Rect);
+    /// Fill the rectangle with a colour, under the current transform and clip.
     fn fill(&mut self, rect: Rect, color: Rgba);
     /// A stroked segment with butt caps.
     fn line(&mut self, from: Point, to: Point, width: f64, color: Rgba);
@@ -315,11 +334,15 @@ pub trait Painter {
 /// A final paint can leave next_frame false.
 #[derive(Default, Debug, Clone, Copy, PartialEq)]
 pub struct Reply {
+    /// The view used the input.
     pub handled: bool,
+    /// Something on screen changed and needs painting; [Reply::damage] says
+    /// where.
     pub redraw: bool,
     /// What `redraw` repaints; meaningless without it. A view that does not
     /// say (the default) asks for all of itself.
     pub damage: Damage,
+    /// Ask the host for another [Event::Frame].
     pub next_frame: bool,
     /// Meaningful on a [PointerPhase::Down]: the view claims this contact.
     /// The host keeps delivering its samples, also outside the drawing
@@ -371,22 +394,29 @@ impl Reply {
 /// on Apple platforms (the platform's shortcut key).
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Modifiers {
+    /// Shift is held.
     pub shift: bool,
+    /// Alt (Option on Apple platforms) is held.
     pub alt: bool,
+    /// The platform's shortcut key is held: Control, or Command on Apple
+    /// platforms.
     pub command: bool,
 }
 
 impl Modifiers {
+    /// No modifiers held.
     pub const NONE: Modifiers = Modifiers {
         shift: false,
         alt: false,
         command: false,
     };
+    /// Shift alone.
     pub const SHIFT: Modifiers = Modifiers {
         shift: true,
         alt: false,
         command: false,
     };
+    /// Whether any modifier is held.
     pub fn any(self) -> bool {
         self.shift || self.alt || self.command
     }
@@ -406,18 +436,24 @@ pub enum Event<'a> {
     /// shortcuts) are not sent. Navigation keys (arrows, Home, End) repeat
     /// while held, as in a text editor.
     ModifiedKey {
+        /// The logical key's name, as in [Event::Key], for example
+        /// `"ArrowRight"`.
         key: &'a str,
+        /// The modifiers held with it.
         modifiers: Modifiers,
     },
     /// Relative scale since the preceding sample. Preserve fractional factors
     /// and the logical anchor of each sample, including those between frames.
     Zoom {
+        /// The fixed point of the zoom, in view units.
         anchor: Point,
+        /// Scale relative to the previous sample; above 1 zooms in.
         factor: f64,
     },
     /// A drag or two-finger scroll by `delta` view units. Positive x moves
     /// the content right, positive y moves it down.
     Pan {
+        /// Movement of the content in view units.
         delta: Point,
     },
     /// A discrete scroll step (a mouse-wheel notch, a line or page step) by
@@ -426,6 +462,7 @@ pub enum Event<'a> {
     /// direct-manipulation scrolling (a trackpad's pixel deltas) is
     /// [Event::Pan]. A view may ease scroll steps.
     Scroll {
+        /// Scroll distance in view units.
         delta: Point,
     },
     /// The end of a pan gesture (the drag or two-finger scroll lifted) with
@@ -433,6 +470,7 @@ pub enum Event<'a> {
     /// [Event::Pan]. A view may continue the motion (inertial panning).
     /// Hosts whose OS already sends momentum as more pans report zero.
     PanEnd {
+        /// Release velocity in view units per second.
         velocity: Point,
     },
     /// One committed pointer sample (mouse, touch or pen). Coalesced
@@ -443,13 +481,17 @@ pub enum Event<'a> {
     /// for the contact and is never part of the committed input. Hosts
     /// without predictions never send it.
     Predicted {
+        /// The contact being predicted.
         id: PointerId,
+        /// Predicted positions in view units, newest last.
         points: &'a [Point],
     },
     /// A change from an input method: composed, committed or replaced text
     /// (see [text_input]). Hosts send it only while [View::text_target] is
     /// `Some`; a key an input method consumed is not also sent as a key.
     Text(TextEdit<'a>),
+    /// An animation tick a view asked for with [Reply::next_frame]; its time is
+    /// the `now` it is dispatched with.
     Frame,
 }
 
@@ -457,34 +499,52 @@ pub enum Event<'a> {
 /// Rendering reads a snapshot. Only callbacks update state.
 /// A static view can implement render alone.
 pub trait View {
+    /// Draw the current state in view units. It must not change state.
     fn render(&self, painter: &mut dyn Painter);
+    /// A completed primary activation at `_at` in view units. `_now` is the
+    /// host's monotonic time, as in every callback. The default ignores it.
     fn on_click(&mut self, _at: Point, _now: Duration) -> Reply {
         Reply::default()
     }
+    /// An unmodified key press ([Event::Key]). The default ignores it.
     fn on_key(&mut self, _key: &str, _now: Duration) -> Reply {
         Reply::default()
     }
+    /// A key press with modifiers ([Event::ModifiedKey]). The default ignores
+    /// it.
     fn on_modified_key(&mut self, _key: &str, _modifiers: Modifiers, _now: Duration) -> Reply {
         Reply::default()
     }
+    /// Zoom by the relative `_factor` about `_anchor` in view units
+    /// ([Event::Zoom]). The default ignores it.
     fn on_zoom(&mut self, _anchor: Point, _factor: f64, _now: Duration) -> Reply {
         Reply::default()
     }
+    /// A direct-manipulation pan by `_delta` view units ([Event::Pan]). The
+    /// default ignores it.
     fn on_pan(&mut self, _delta: Point, _now: Duration) -> Reply {
         Reply::default()
     }
+    /// A discrete scroll step of `_delta` view units ([Event::Scroll]). The
+    /// default ignores it.
     fn on_scroll(&mut self, _delta: Point, _now: Duration) -> Reply {
         Reply::default()
     }
+    /// The end of a pan with the release `_velocity` in view units per second
+    /// ([Event::PanEnd]). The default ignores it.
     fn on_pan_end(&mut self, _velocity: Point, _now: Duration) -> Reply {
         Reply::default()
     }
+    /// One committed pointer sample ([Event::Pointer]). The default ignores it.
     fn on_pointer(&mut self, _sample: PointerSample, _now: Duration) -> Reply {
         Reply::default()
     }
+    /// Predicted positions of a contact, for display only ([Event::Predicted]).
+    /// The default ignores them.
     fn on_predicted(&mut self, _id: PointerId, _points: &[Point], _now: Duration) -> Reply {
         Reply::default()
     }
+    /// A change from an input method ([Event::Text]). The default ignores it.
     fn on_text(&mut self, _edit: TextEdit<'_>, _now: Duration) -> Reply {
         Reply::default()
     }
@@ -494,6 +554,8 @@ pub trait View {
     fn text_target(&self) -> Option<TextTarget> {
         None
     }
+    /// Advance animations to `_now` ([Event::Frame]). The default does nothing
+    /// and asks for no more frames.
     fn on_frame(&mut self, _now: Duration) -> Reply {
         Reply::default()
     }

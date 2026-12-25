@@ -57,8 +57,10 @@ use unicode_segmentation::UnicodeSegmentation;
 /// is at the ends of lines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Direction {
+    /// Left to right.
     #[default]
     Ltr,
+    /// Right to left.
     Rtl,
 }
 
@@ -66,8 +68,11 @@ pub enum Direction {
 /// without gaps or overlaps, on `char` boundaries.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextSpan<'a> {
+    /// Byte range of the text this span styles.
     pub range: Range<usize>,
+    /// Fonts and size for the range.
     pub style: TextStyle<'a>,
+    /// Text colour, unpremultiplied sRGB.
     pub color: Rgba,
 }
 
@@ -105,6 +110,7 @@ pub struct Cluster {
     pub line: usize,
     /// Left and right edge, relative to the paragraph's left.
     pub x0: f64,
+    /// Right edge, relative to the paragraph's left.
     pub x1: f64,
     /// The cluster's resolved direction (its bidi level is odd).
     pub rtl: bool,
@@ -118,12 +124,14 @@ pub struct ParagraphLine {
     /// Lines tile vertically: a line's top is the previous line's bottom.
     /// Carets and selections span top to bottom.
     pub top: f64,
+    /// The line's bottom edge, relative to the paragraph's top.
     pub bottom: f64,
     /// Baseline y relative to the paragraph's top.
     pub baseline: f64,
     /// Left edge and width of the line's content (without trailing spaces),
     /// after alignment to the base direction's start edge.
     pub left: f64,
+    /// Width of the line's content in logical units.
     pub width: f64,
     /// Runs in visual order, positioned like [crate::LaidOutLine]'s runs:
     /// x relative to the paragraph's left, y relative to `baseline`.
@@ -133,16 +141,22 @@ pub struct ParagraphLine {
 /// One grapheme cluster with its box on its line.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Grapheme {
+    /// Byte range of the grapheme in the text.
     pub range: Range<usize>,
+    /// Index of the line it is on.
     pub line: usize,
+    /// Left edge of its box, relative to the paragraph's left.
     pub x0: f64,
+    /// Right edge of its box, relative to the paragraph's left.
     pub x1: f64,
+    /// Whether it reads right to left.
     pub rtl: bool,
     /// A hard line break (`\n`, `\r\n`, `\r`, U+2028, U+2029). It has no
     /// width and stands at the end of its line in the base direction.
     pub newline: bool,
 }
 
+/// Which neighbour of its offset a [Caret] attaches to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Affinity {
     /// Attach to the grapheme that ends at the offset (its trailing edge).
@@ -155,17 +169,21 @@ pub enum Affinity {
 /// A caret: a byte offset at a grapheme boundary and an affinity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Caret {
+    /// Byte offset in the text.
     pub offset: usize,
+    /// Which side of the offset the caret is shown on.
     pub affinity: Affinity,
 }
 
 impl Caret {
+    /// A caret at `offset` with [Affinity::Downstream].
     pub fn downstream(offset: usize) -> Self {
         Caret {
             offset,
             affinity: Affinity::Downstream,
         }
     }
+    /// A caret at `offset` with [Affinity::Upstream].
     pub fn upstream(offset: usize) -> Self {
         Caret {
             offset,
@@ -178,9 +196,13 @@ impl Caret {
 /// line `line`, in paragraph coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CaretRect {
+    /// Index of the line it is on.
     pub line: usize,
+    /// Horizontal position of the bar.
     pub x: f64,
+    /// Top of the bar.
     pub top: f64,
+    /// Bottom of the bar.
     pub bottom: f64,
 }
 
@@ -188,9 +210,13 @@ pub struct CaretRect {
 /// also across bidi runs); up and down keep a goal x.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Motion {
+    /// One grapheme to the left on screen.
     Left,
+    /// One grapheme to the right on screen.
     Right,
+    /// To the line above, near the goal x.
     Up,
+    /// To the line below, near the goal x.
     Down,
     /// Logical start of the caret's line.
     LineStart,
@@ -198,6 +224,7 @@ pub enum Motion {
     LineEnd,
     /// Start or end of the paragraph.
     Start,
+    /// Logical end of the paragraph.
     End,
 }
 
@@ -205,8 +232,11 @@ pub enum Motion {
 /// with [Paragraph::draw].
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Paragraph {
+    /// The base direction it was laid out with.
     pub base: Direction,
+    /// Length of the text in bytes.
     pub text_len: usize,
+    /// Visual lines, top to bottom; [Paragraph::new] ensures at least one.
     pub lines: Vec<ParagraphLine>,
     /// In logical (text) order.
     pub graphemes: Vec<Grapheme>,
@@ -214,6 +244,7 @@ pub struct Paragraph {
     pub colors: Vec<(Range<usize>, Rgba)>,
     /// Widest line and total height.
     pub width: f64,
+    /// Total height: the bottom of the last line.
     pub height: f64,
     /// Per line: grapheme indices in visual order (left to right), without
     /// line breaks.

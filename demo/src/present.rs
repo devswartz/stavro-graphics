@@ -22,8 +22,11 @@ pub struct Presenter {
 
 /// RGBA pixels to put into the window with their top left at `at`.
 pub struct Part<'a> {
+    /// Row-major pixels, four bytes each, `size.0 * size.1 * 4` in all.
     pub data: &'a [u8],
+    /// Width and height in physical px.
     pub size: (u32, u32),
+    /// Top left in the window, physical px.
     pub at: (u32, u32),
 }
 
@@ -31,14 +34,19 @@ pub struct Part<'a> {
 pub struct Contents<'a> {
     /// The window's size in pixels.
     pub size: (NonZeroU32, NonZeroU32),
+    /// RGBA colour wherever no part covers the window (alpha is not used).
     pub backdrop: [u8; 4],
+    /// Drawn over the backdrop in order, so later parts cover earlier ones.
     pub parts: &'a [Part<'a>],
     /// What changed since the frame numbered one less, in window pixels.
     pub changed: &'a [PixelRect],
+    /// Frame number, counting from 1. A frame that does not follow the last
+    /// one presented by exactly one is copied whole.
     pub serial: u64,
 }
 
 impl Presenter {
+    /// A softbuffer surface for `window`; `Err` says why it could not be made.
     pub fn new(window: &Rc<Window>) -> Result<Self, String> {
         let surface = softbuffer::Context::new(window.clone())
             .and_then(|ctx| softbuffer::Surface::new(&ctx, window.clone()))
