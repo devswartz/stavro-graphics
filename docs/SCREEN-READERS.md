@@ -14,13 +14,16 @@ Navigate menu or the card menu.
 ## Windows: Narrator and NVDA
 
 The menu bar and the text ranges are new in the UI Automation tree. CI run
-51452670888 (commit cb543e5) judged them on Windows: `scripts/windows-uia.ps1`
-passed 18 of 18, including one UIA MenuBar with File, Edit, View, Navigate and
-Pen, and a text block whose Text pattern equals its Value. The Text pattern
-reads the caret (0 after focus, 2 after two Right presses) and Ctrl+A selects
-the whole sentence. Those are automated checks, not screen-reader results, so
-check these rows first. The F10 drop-down's items still appear through MSAA
-but not UIA (`gap_uia_dropdown_items`, [KNOWN-GAPS.md](KNOWN-GAPS.md)).
+51724619659 (commit 846c61e) judged them on Windows: `scripts/windows-uia.ps1`
+passed 20 of 20. It finds one UIA MenuBar with File, Edit, View, Navigate and
+Pen, expands and collapses each through ExpandCollapse, compares every row's
+name, check state and enabled state with the native menu, and runs rows
+through Invoke, Toggle and SelectionItem. It also finds a text block whose
+Text pattern equals its Value, reads the caret (0 after focus, 2 after two
+Right presses) and reads the whole sentence after Ctrl+A. Those are automated
+checks, not screen-reader results, so check these rows first. The native
+drop-down that F10 opens is still an unnamed pane to UIA; its items appear
+through MSAA only (`gap_uia_dropdown_items`, [KNOWN-GAPS.md](KNOWN-GAPS.md)).
 
 | # | Do | Expect | Narrator | NVDA |
 | --- | --- | --- | --- | --- |

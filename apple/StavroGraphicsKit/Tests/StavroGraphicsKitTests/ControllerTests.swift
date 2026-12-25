@@ -583,7 +583,10 @@ final class ControllerTests: XCTestCase {
         XCTAssertNotNil(identity["model"] as? String)
         XCTAssertNotNil(identity["os_version"] as? String)
         XCTAssertNotNil(identity["gpus"] as? [String])
-        let allowed: Set = ["os", "os_version", "model", "cpu", "logical_cores", "ram_gb", "gpus"]
+        var allowed: Set = ["os", "os_version", "model", "cpu", "logical_cores", "ram_gb", "gpus"]
+        #if targetEnvironment(simulator)
+        allowed.insert("simulator") // a simulator's report says it is one
+        #endif
         XCTAssertEqual(Set(identity.keys), allowed)
     }
 }
