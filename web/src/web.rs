@@ -33,11 +33,11 @@ use stavro_graphics_chart::area::ChartArea;
 use stavro_graphics_chart::chart::FixtureChart;
 use stavro_graphics_chart::perf_check::{self, Loss, Memory, PerfHost, PerfRun, Progress, Target};
 use stavro_graphics_skia::{
-    FontBook, GlSurface, OffscreenPool, OffscreenStats, PaintError, PixelRect, Pixels,
-    RasterSurface,
+    fonts::bundled, FontBook, GlSurface, OffscreenPool, OffscreenStats, PaintError, PixelRect,
+    Pixels, RasterSurface,
 };
-use stavro_graphics_web::host::{access_json, catalog_json, Host, BACKGROUND};
-use stavro_graphics_web::warm::{Cards, SLICES};
+use stavro_graphics_web::host::{access_json, catalog_json, pixel_size, Host, BACKGROUND};
+use stavro_graphics_web::warm::{first_shapes, Cards, SLICES};
 
 /// Canvas colour outside the page (the native apps use the same).
 /// Skia's GPU resource cache cap on the web (its default is about 256 MB).
@@ -1077,33 +1077,59 @@ fn send_capture(pixels: &Pixels) {
     ));
 }
 
-/// The page's host at the canvas's current CSS size and density.
-fn new_host() -> Result<Host, String> {
+/// The canvas's current CSS width and height and its density.
+fn canvas_size() -> Result<(f64, f64, f64), String> {
     let size = run_script_string("stavro.size()").unwrap_or_default();
     let v: Vec<f64> = size
         .split_whitespace()
         .filter_map(|s| s.parse().ok())
         .collect();
     match v.as_slice() {
-        [w, h, dpr] => Host::new(*w, *h, *dpr),
+        [w, h, dpr] => Ok((*w, *h, *dpr)),
         _ => Err(format!("bad canvas size {size:?}")),
     }
+}
+
+/// The page's host at the canvas's current CSS size and density.
+fn new_host() -> Result<Host, String> {
+    let (w, h, dpr) = canvas_size()?;
+    Host::new(w, h, dpr)
+}
+
+/// Draw the page's basic shapes on a new context and send them to the GPU,
+/// without waiting: the driver compiles their programs while the engine lays
+/// the page out. The first frame clears this before anything is presented.
+fn start_programs(surface: &mut GlSurface, book: &FontBook) -> Result<(), String> {
+    first_shapes(&mut surface.painter(book));
+    check(surface.take_errors())?;
+    if !surface.flush() {
+        return Err("Skia could not flush the first programs to WebGL".into());
+    }
+    run_script("stavro.submitGpu()");
+    Ok(())
 }
 
 impl Instance {
     /// The engine and surface for the area the page selected with
     /// `stavro.use(id)`.
+    ///
+    /// The renderer starts before the engine. A new context compiles its
+    /// programs on the GPU's side when they are first drawn with, and closing
+    /// an area has to wait for whatever its context still has queued, so that
+    /// work starts first and runs beside the page's layout.
     fn create() -> Result<Instance, String> {
-        let host = new_host()?;
+        let (css_w, css_h, dpr) = canvas_size()?;
+        let (w, h, dpr) = pixel_size(css_w, css_h, dpr)?;
         // The page picks the renderer: it creates and makes current a WebGL 2
         // context unless WebGL 2 is missing or the URL says ?renderer=cpu.
         let renderer = match run_script_string("stavro.startRenderer()").as_deref() {
             Some("gl") => {
-                let (w, h) = host.pixel_size();
                 run_script(format!("stavro.sizeCanvas({w}, {h})"));
-                match GlSurface::new_current(w, h, STENCIL_BITS, host.dpr) {
+                match GlSurface::new_current(w, h, STENCIL_BITS, dpr) {
                     Ok(mut surface) => {
                         surface.set_resource_cache_limit(GPU_CACHE_LIMIT);
+                        let book = bundled::book().map_err(|e| format!("bundled fonts: {e}"))?;
+                        start_programs(&mut surface, &book)?;
                         Renderer::Gl(surface)
                     }
                     Err(e) => {
@@ -1117,6 +1143,7 @@ impl Instance {
             }
             _ => Renderer::Cpu(Cpu::default()),
         };
+        let host = Host::new(css_w, css_h, dpr)?;
         let page = host.chart().page_size();
         run_script(format!("stavro.ready({}, {})", page.0, page.1));
         Ok(Instance {

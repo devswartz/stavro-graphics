@@ -27,6 +27,15 @@ pub fn config(width: f64, lyric_size: f64) -> stavro_graphics_chart::chart::Char
 /// The largest device pixel ratio honoured (bounds the raster surface).
 pub const MAX_DPR: f64 = 4.;
 
+/// The raster size and the ratio used for a `width` x `height` canvas, as
+/// [Host::pixel_size] gives them, known before the page is laid out.
+pub fn pixel_size(width: f64, height: f64, dpr: f64) -> Result<(u32, u32, f64), String> {
+    check(width, height, dpr)?;
+    let dpr = dpr.min(MAX_DPR);
+    let px = |v: f64| (v * dpr).ceil().clamp(1., 32_768.) as u32;
+    Ok((px(width), px(height), dpr))
+}
+
 /// One input line from the page: the shared replay format
 /// ([stavro_graphics_chart::replay]), so a recorded page session replays on
 /// every target. `resize` and the M11 lines (`command`, `focus`, `access`)
@@ -357,6 +366,20 @@ mod tests {
             assert_eq!(host.chart().lyric_lines(), &lines[..]);
         }
         assert_eq!(host.pixel_size(), (2448, 1800));
+    }
+
+    #[test]
+    fn pixel_size_is_known_before_the_host() {
+        for (w, h, dpr) in [
+            (1100., 220., 1.),
+            (815.5, 477.046875, 1.25),
+            (816., 600., 9.),
+        ] {
+            let host = Host::new(w, h, dpr).unwrap();
+            let (pw, ph, ratio) = pixel_size(w, h, dpr).unwrap();
+            assert_eq!(((pw, ph), ratio), (host.pixel_size(), host.dpr));
+        }
+        assert!(pixel_size(0., 10., 1.).is_err());
     }
 
     #[test]
