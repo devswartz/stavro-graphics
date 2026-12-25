@@ -2,7 +2,8 @@
 #   cargo deny --workspace --locked check advisories bans sources
 # --workspace matters: the root manifest is also a package, and without it only
 # that package's own tree is checked.
-# Dependency licences are not checked here.
+# Dependency licences are checked by `cargo deny --workspace check licenses`
+# and gated in the [licenses] section below; CI's command above does not run it.
 
 [graph]
 # Every target and feature, so platform-only crates (objc2, muda, gtk4,
@@ -26,6 +27,26 @@ ignore = [
     # It is askama's config reader and never sees user input. Drop this when
     # uniffi is upgraded past it.
     { id = "RUSTSEC-2026-0374", reason = "transitive via uniffi 0.33.0 -> askama; no upgrade" },
+]
+
+[licenses]
+# The same list as scripts/notices/about.toml, which fails the notices
+# generation on anything else. Every licence here is permissive or weak
+# copyleft, and each is listed in THIRD-PARTY-NOTICES when shipped.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+    "CC0-1.0",
+    "0BSD",
 ]
 
 [bans]
