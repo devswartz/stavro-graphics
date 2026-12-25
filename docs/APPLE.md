@@ -227,7 +227,7 @@ same thing is not built twice. It does the following, in order:
 2. Runs the FontMgr test.
 3. Runs `macos.sh check`.
 4. Builds the XCFramework (arm64 macOS, iOS device and iOS simulator).
-5. Runs `swift test`, then packs the Swift package (`packages-swift`), which the `swift-consumer` job tries in a clean project afterwards ([PACKAGING.md](PACKAGING.md)).
+5. Runs `swift test`, then the same package tests with `xcodebuild test` on an iPad simulator (this is where the iOS-only tests run), then packs the Swift package (`packages-swift`), which the `swift-consumer` job tries in a clean project afterwards ([PACKAGING.md](PACKAGING.md)).
 6. Runs `macos.sh package`: the macOS app, ad-hoc signed and tarred, plus its headless PDF validated with Homebrew poppler.
 7. Runs the demo PDF export.
 8. Builds the iOS Simulator and unsigned iOS device builds.
