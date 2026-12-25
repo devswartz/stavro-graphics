@@ -753,6 +753,14 @@ public protocol ChartEngineProtocol: AnyObject, Sendable {
     func previewKey(key: String, command: Bool, shift: Bool, time: Double)  -> Reply
     
     /**
+     * The system is short of memory: drop every cached image and layout.
+     * The document, ink, selection, zoom and all other view state stay,
+     * and the next [ChartEngine::render] rebuilds what is visible to the
+     * same pixels. The host should repaint.
+     */
+    func purge() throws  -> PurgeReport
+    
+    /**
      * Render the current state to an RGBA frame at the view's pixel size.
      */
     func render() throws  -> Frame
@@ -1188,6 +1196,21 @@ open func previewKey(key: String, command: Bool, shift: Bool, time: Double) -> R
         FfiConverterBool.lower(command),
         FfiConverterBool.lower(shift),
         FfiConverterDouble.lower(time),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The system is short of memory: drop every cached image and layout.
+     * The document, ink, selection, zoom and all other view state stay,
+     * and the next [ChartEngine::render] rebuilds what is visible to the
+     * same pixels. The host should repaint.
+     */
+open func purge()throws  -> PurgeReport  {
+    return try  FfiConverterTypePurgeReport_lift(try rustCallWithError(FfiConverterTypeEngineError_lift) {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_purge(
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -2950,6 +2973,77 @@ public func FfiConverterTypePointerSample_lift(_ buf: RustBuffer) throws -> Poin
 #endif
 @Sendable public func FfiConverterTypePointerSample_lower(_ value: PointerSample) -> RustBuffer {
     return FfiConverterTypePointerSample.lower(value)
+}
+
+
+/**
+ * What [ChartEngine::purge] released.
+ */
+public struct PurgeReport: Equatable, Hashable {
+    /**
+     * Offscreen surfaces freed: the cached page images of the document,
+     * board, desk and book.
+     */
+    public var releasedSurfaces: UInt32
+    /**
+     * Cached page layouts of the open document dropped.
+     */
+    public var releasedLayouts: UInt32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Offscreen surfaces freed: the cached page images of the document,
+         * board, desk and book.
+         */releasedSurfaces: UInt32, 
+        /**
+         * Cached page layouts of the open document dropped.
+         */releasedLayouts: UInt32) {
+        self.releasedSurfaces = releasedSurfaces
+        self.releasedLayouts = releasedLayouts
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PurgeReport: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePurgeReport: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PurgeReport {
+        return
+            try PurgeReport(
+                releasedSurfaces: FfiConverterUInt32.read(from: &buf), 
+                releasedLayouts: FfiConverterUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PurgeReport, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.releasedSurfaces, into: &buf)
+        FfiConverterUInt32.write(value.releasedLayouts, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePurgeReport_lift(_ buf: RustBuffer) throws -> PurgeReport {
+    return try FfiConverterTypePurgeReport.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypePurgeReport_lower(_ value: PurgeReport) -> RustBuffer {
+    return FfiConverterTypePurgeReport.lower(value)
 }
 
 
@@ -5699,6 +5793,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_preview_key() != 11700) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_purge() != 19857) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_render() != 39313) {

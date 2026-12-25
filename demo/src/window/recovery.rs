@@ -306,8 +306,8 @@ fn walk(event_loop: &ActiveEventLoop, book: &FontBook, walk: &Walk) -> Result<Wa
     host.resize_page();
     let mut clock = 0.;
     let mut stages = Vec::new();
-    for stage in 0..=walk.last {
-        let named = |e: String| format!("{}: {e}", STAGES[stage]);
+    for (stage, name) in STAGES.iter().enumerate().take(walk.last + 1) {
+        let named = |e: String| format!("{name}: {e}");
         let stroke = !(walk.short && stage == walk.last);
         host.walk_to(stage, stroke, &mut clock).map_err(named)?;
         let reached = host.evidence().map_err(named)?;

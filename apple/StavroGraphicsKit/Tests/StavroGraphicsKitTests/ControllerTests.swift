@@ -1,6 +1,9 @@
 import CoreGraphics
 import QuartzCore
 import XCTest
+#if os(iOS)
+import UIKit
+#endif
 @testable import StavroGraphicsKit
 
 /// Runs the real engine (Rust + Skia from the XCFramework) through the
@@ -510,6 +513,86 @@ final class ControllerTests: XCTestCase {
         XCTAssertEqual(try strokes(c).count, 1)
         XCTAssertEqual(c.state()?.activePointers, 0)
     }
+
+    // MARK: Memory warnings
+
+    /// A controller with an ink stroke, zoomed, on the 100-page document
+    /// (7), at rest, so its caches are full.
+    private func documentWithInk() throws -> ChartController {
+        let c = try ChartController(page: .macWindow, size: CGSize(width: 800, height: 600), scale: 1)
+        c.pointer(line(7, .pen, from: CGPoint(x: 100, y: 100), to: CGPoint(x: 300, y: 140), t0: 1, pressure: 0.8))
+        var t = 2.0
+        func settle() {
+            for _ in 0..<90 {
+                t += 1.0 / 60
+                c.tick(time: t)
+                _ = c.currentImage()
+            }
+        }
+        XCTAssertTrue(c.key("7", time: t).handled)
+        settle()
+        c.zoom([ZoomStep(factor: 1.1, focalX: 400, focalY: 300, time: t)])
+        settle()
+        return c
+    }
+
+    /// Run `purge` and check that one purge released the document's caches,
+    /// and that the state and the next frame are the same as before.
+    private func assertPurgeKeepsEverything(_ c: ChartController, _ purge: () -> Void) throws {
+        func pixels() throws -> Data {
+            try XCTUnwrap(try XCTUnwrap(c.currentImage()).dataProvider?.data) as Data
+        }
+        func offscreens() throws -> Int {
+            let json = try JSONSerialization.jsonObject(with: Data(c.engine.offscreenSummary().utf8))
+            return try XCTUnwrap((json as? [String: Any])?["live_surfaces"] as? Int)
+        }
+        let before = try pixels()
+        var state = try XCTUnwrap(c.state())
+        let ink = c.engine.inkSummary()
+        let viewport = c.viewportSummary()
+        let text = c.textElements()
+        XCTAssertGreaterThan(try offscreens(), 0)
+        XCTAssertEqual(c.purges, 0)
+
+        purge()
+
+        XCTAssertEqual(c.purges, 1)
+        let report = try XCTUnwrap(c.lastPurge)
+        XCTAssertGreaterThan(report.releasedSurfaces, 0)
+        XCTAssertGreaterThan(report.releasedLayouts, 0)
+        XCTAssertEqual(try offscreens(), 0)
+        XCTAssertTrue(c.pacer.needsDisplay, "the view is asked to redraw")
+        XCTAssertEqual(c.state(), state)
+        XCTAssertEqual(c.engine.inkSummary(), ink)
+        XCTAssertEqual(c.viewportSummary(), viewport)
+        XCTAssertEqual(c.textElements(), text)
+        XCTAssertEqual(try pixels(), before, "the next frame has the same pixels")
+        state.renders += 1
+        XCTAssertEqual(c.state(), state, "one frame was rendered again")
+        XCTAssertGreaterThan(try offscreens(), 0, "the visible caches are rebuilt")
+        XCTAssertNil(c.lastError)
+    }
+
+    func testPurgeKeepsStateAndPixels() throws {
+        let c = try documentWithInk()
+        try assertPurgeKeepsEverything(c) { c.purge() }
+    }
+
+    #if os(iOS)
+    /// The notification UIKit posts for a memory warning reaches the view,
+    /// which purges.
+    func testMemoryWarningPurgesAndKeepsStateAndPixels() throws {
+        let c = try documentWithInk()
+        let view = ChartUIView(controller: c)
+        try withExtendedLifetime(view) {
+            try assertPurgeKeepsEverything(c) {
+                NotificationCenter.default.post(
+                    name: UIApplication.didReceiveMemoryWarningNotification, object: nil
+                )
+            }
+        }
+    }
+    #endif
 
     func testSharedInkShortcuts() throws {
         let c = try ChartController(page: .macWindow)

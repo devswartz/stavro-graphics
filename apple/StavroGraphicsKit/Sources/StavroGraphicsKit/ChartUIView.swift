@@ -32,6 +32,8 @@ import UIKit
 ///   input methods, autocorrect and dictation. It goes away with the text's
 ///   focus.
 /// - Resigning active (app switch, Control Center) cancels open strokes.
+/// - A memory warning drops the engine's caches and redraws; the document and
+///   view state stay.
 /// - A CADisplayLink exists only while the engine wants frames.
 /// - M11: a hardware keyboard gets UIKeyCommands built from the command
 ///   catalog (shown in the Cmd-hold overlay, grouped by menu); each runs
@@ -148,6 +150,10 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
             self, selector: #selector(resignedActive),
             name: UIApplication.willResignActiveNotification, object: nil
         )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(memoryWarning),
+            name: UIApplication.didReceiveMemoryWarningNotification, object: nil
+        )
     }
 
     /// With an ink tool one finger draws, so taps and one-finger pans are
@@ -156,6 +162,10 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
         let select = controller.tool == .select
         panRecognizer?.minimumNumberOfTouches = select ? 1 : 2
         tapRecognizer?.isEnabled = select
+    }
+
+    @objc private func memoryWarning() {
+        controller.purge()
     }
 
     @objc private func resignedActive() {
