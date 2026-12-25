@@ -186,6 +186,39 @@ Logged, not fixed in M0.
   checks of `web/parity/run.mjs` passed under that load: those that count
   the frames of an ease or catch a glide pace the engine's clock by
   animation frames, so they do not judge how fast frames come.
+- **The desktop frame budgets fail on an overloaded machine (M10, M11).**
+  Like the web budgets they measure real time, so they cannot be made
+  load-proof. On Linux, with each process on two cores shared with four busy
+  loops, these missed (llvmpipe; each cell is the runs that missed and the
+  range over all eight, in ms; "GL" is GSK's default renderer):
+
+  | Run | First create (500) | Frame median / p95 / p99 (25 / 50 / 100) | Latency first / steady (100 / 33) | Warm create median / p95 (150 / 250) |
+  | --- | --- | --- | --- | --- |
+  | GTK, scale 1, GL | 5 of 8: 420–1166 | 6 of 8: 16–27 / 32–107 / 61–576 | 1 of 8: 41–132 / 13–27 | 8 of 8: 308–526 / 348–831 |
+  | GTK, scale 2, GL | 7 of 8: 439–2179 | 8 of 8: 48–79 / 181–389 / 275–953 | 8 of 8: 175–262 / 35–74 | 8 of 8: 376–728 / 602–1028 |
+  | GTK, scale 1, Cairo | 0 of 8: 160–381 | 3 of 8: 10–18 / 39–64 / 61–129 | 0 of 8: 27–87 / 14–21 | 6 of 8: 136–181 / 176–456 |
+  | GTK, scale 2, Cairo | 1 of 8: 234–512 | 8 of 8: 29–60 / 107–192 / 196–346 | 8 of 8: 110–237 / 27–62 | 8 of 8: 275–406 / 386–558 |
+
+  The M10 `--perf-check` missed its frame time in 4 of 4 runs (median 38.6 to
+  54.6 ms against 25). The winit shell's smoke on the GPU path missed in 2 of
+  4: frame time in both (p99 173 ms against 100; median 30.2 against 25), and
+  in the first of them the first create (1070 ms) and first latency (173 ms) as well.
+
+  The budgets are unchanged. `linux.sh m11` judges the GL runs and only
+  reports the Cairo ones. After a miss on a busy machine, run it again on a
+  quiet one. Every other check of the GTK and winit smokes, the headless checks and the 352 Rust tests passed
+  under that load.
+
+  Two checks did assume a fast machine and no longer do. The accessibility
+  check walked the tree one second after the application appeared; it now
+  waits until one walk passes every check. The GTK smoke's Compose key was
+  not in Xvfb's keymap, so `xdotool` mapped it for a moment only and a busy
+  GTK read it too late; the smoke now puts it in the keymap first, and waits
+  for each injected key, click and drag to arrive. Both have negative
+  controls (`control_*`). They failed only under a heavier load, one core
+  shared with ten busy loops. There the accessibility check can still fail
+  if the application needs more than its 20 s to start (it took 20.5 to 22 s
+  on an empty shader cache), and disposal misses its budget too.
 - **Closed: a slanted page fold drew page-sized masks (M10).** The lifted
   back of a slanted fold (a dragged page; key turns are upright) was a path
   of 13 contours, filled twice and stroked once a frame. Skia's GPU backend
