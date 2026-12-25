@@ -83,6 +83,12 @@ smoke() {
   grep -q "^{\"host\": .*\"renderer\": \"$expect\"" "$out" || {
     echo "smoke: expected the $expect renderer (--renderer=$renderer)" >&2; return 1
   }
+  # Losing the GL context, or never getting one: the run fails by itself when
+  # a check in this line does, so only a missing line is left to catch here.
+  # --renderer=cpu asks for no context and prints none.
+  [ "$renderer" = cpu ] || grep -q '^{"recovery": {' "$out" || {
+    echo "smoke: no recovery line (--renderer=$renderer)" >&2; return 1
+  }
 }
 
 check() {

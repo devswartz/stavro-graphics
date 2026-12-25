@@ -60,6 +60,7 @@ struct Slot {
     /// Weak: the windows keep the context alive, not the host's handle.
     shared: RefCell<Weak<Shared>>,
     made: Cell<u64>,
+    refuse: RefCell<Option<String>>,
 }
 
 /// The shared context. It is made from a small window of its own that is
@@ -173,6 +174,13 @@ impl GlShare {
         }
     }
 
+    /// For tests of a host's fallback: while `reason` is set, making a new
+    /// context fails with it, as on a machine without usable GL. A context
+    /// that is alive stays.
+    pub fn refuse(&self, reason: Option<String>) {
+        *self.0.refuse.borrow_mut() = reason;
+    }
+
     /// Contexts made so far: 1 however many windows were opened, plus one
     /// for each time the context was lost or the last window closed.
     pub fn contexts_made(&self) -> u64 {
@@ -188,6 +196,9 @@ impl GlShare {
         let live = self.0.shared.borrow().upgrade();
         if let Some(s) = live.filter(|s| !s.is_lost()) {
             return Ok(s);
+        }
+        if let Some(reason) = self.0.refuse.borrow().clone() {
+            return Err(reason);
         }
         let s = Rc::new(Shared::new(event_loop)?);
         self.0.made.set(self.0.made.get() + 1);

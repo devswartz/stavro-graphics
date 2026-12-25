@@ -94,7 +94,17 @@ Logged, not fixed in M0.
 - **A real GL driver reset may go unnoticed on the desktop.** The shell
   recovers when making the context current, presenting or Skia reports a
   loss. Asking the driver directly (`glGetGraphicsResetStatus`) would need a
-  new `unsafe` call. The tests simulate the loss.
+  new `unsafe` call. The tests simulate the loss: they abandon Skia's
+  `DirectContext` and the host makes a new GL context. No test resets a
+  driver.
+- **The judged desktop loss test covers one window.** `--smoke` loses the
+  context on the page, the board, the desk, the book and the document. After
+  each loss it compares ink, annotations, draw ops and pixels with the state
+  before and with a window that lost nothing. It also refuses the new context,
+  which must end on the CPU with the pixels of a window that started there.
+  CI judges it on Mesa llvmpipe on Linux and Windows. Three windows sharing a
+  lost context, and the loss rows of `--renderer=gpu --perf-check`, run only
+  in informational steps. No real GPU has run any of it in CI.
 - **The web test does not judge create and dispose times.** It records them.
   On `afa65e6` the WebGL dispose median was 57 ms against a 50 ms budget,
   measured with the test driver's round trips. The page's `?device-check`

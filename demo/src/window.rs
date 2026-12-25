@@ -61,6 +61,9 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
+#[cfg(any(windows, target_os = "linux"))]
+mod recovery;
+
 /// Title of the demo window.
 pub const TITLE: &str = "Stavro Graphics M0";
 /// Reference lyric size (the chart's own reference).
@@ -217,6 +220,9 @@ struct Host {
     /// renderer comparison (must be 0), and that comparison's JSON line.
     interactive_readbacks: Option<u64>,
     renderer_parity: Option<String>,
+    /// Smoke mode: resident memory (MB) of the window's own session, taken
+    /// before the recovery walks open more of them.
+    rss_mb: Option<f64>,
     phase: Phase,
     smoke: bool,
     /// Smoke mode: microseconds from an injected input event to its frame
@@ -272,6 +278,7 @@ impl Host {
             gpu_info: None,
             interactive_readbacks: None,
             renderer_parity: None,
+            rss_mb: None,
             phase: Phase::Interactive,
             smoke,
             latency_us: Vec::new(),
@@ -1608,7 +1615,7 @@ impl Host {
         lat.sort_unstable();
         let lms = |i: usize| lat.get(i).map_or(0., |&u| u as f64 / 1000.);
         let (lmin, lmed, lmax) = (lms(0), lms(lat.len() / 2), lms(lat.len().saturating_sub(1)));
-        let rss = memory_stats::memory_stats().map(|m| m.physical_mem as f64 / 1_048_576.);
+        let rss = self.rss_mb.or_else(resident_mb);
         let mut ink = self.ink_latency_us.clone();
         ink.sort_unstable();
         let ims = |i: usize| ink.get(i).map_or(0., |&u| u as f64 / 1000.);
@@ -1776,13 +1783,19 @@ impl Host {
     /// zoom and the text stay; only the cached images are drawn again.
     #[cfg(any(windows, target_os = "linux"))]
     fn recover(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
+        self.session.chart_mut().drop_caches();
+        self.reattach(event_loop)
+    }
+
+    /// The part of [Host::recover] after the cached images are gone.
+    #[cfg(any(windows, target_os = "linux"))]
+    fn reattach(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
         self.lost = false;
         let window = match self.gfx.take() {
             // The old context goes with its last window.
             Some(gfx) => gfx.window,
             None => return Ok(()),
         };
-        self.session.chart_mut().drop_caches();
         match self.share.attach(event_loop, window.clone(), !self.smoke) {
             Ok(gl) => self.adopt(gl),
             Err(e) if self.renderer == Renderer::Gpu => {
@@ -2222,7 +2235,10 @@ impl ApplicationHandler for Host {
         self.resize_page();
         if self.smoke {
             #[cfg(any(windows, target_os = "linux"))]
-            let done = self.script().and_then(|()| self.context_loss(event_loop));
+            let done = self
+                .script()
+                .and_then(|()| self.context_loss(event_loop))
+                .and_then(|()| self.recovery_check(event_loop));
             #[cfg(not(any(windows, target_os = "linux")))]
             let done = self.script();
             match done {
@@ -2474,6 +2490,10 @@ impl ApplicationHandler for Host {
             }
         }
     }
+}
+
+fn resident_mb() -> Option<f64> {
+    memory_stats::memory_stats().map(|m| m.physical_mem as f64 / 1_048_576.)
 }
 
 fn mouse(phase: PointerPhase, at: Point) -> PointerSample {
