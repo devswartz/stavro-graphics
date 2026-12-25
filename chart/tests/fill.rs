@@ -204,13 +204,12 @@ fn a_frame_fills_little_more_than_its_view() {
     // drawing those too made it 3.2.
     let turning = views(true);
     assert!(turning < 2.6, "{turning} views filled a turning frame");
-    // Only the drags' slanted folds stroke an outline, which the GPU backend
-    // draws through page-sized masks. Every key turn is upright.
+    // Skia's GPU backend draws a stroked outline, or a path of many contours,
+    // through a mask as large as the path, rasterized and uploaded every
+    // frame. No fold needs one, upright (every key turn) or slanted (a drag).
     let turns = || host.frames.iter().filter(|f| f.0);
     let stroked = turns().filter(|f| f.2.contains_key("stroke")).count();
     println!("{stroked} of {} turning frames stroke", turns().count());
-    assert!(
-        stroked * 5 < turns().count(),
-        "{stroked} turning frames stroke an outline"
-    );
+    assert!(turns().any(|f| f.2.contains_key("path")), "no slanted fold");
+    assert_eq!(stroked, 0, "turning frames stroke an outline");
 }
