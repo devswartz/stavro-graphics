@@ -153,7 +153,7 @@ The scale-2 warm create split at the median, by phase:
 | Web GL | live areas and canvases back to 1 and 1; WebGL contexts 1 → 1, 55 lost on dispose; 0 "too many contexts" warnings | wasm heap +0 MB (88 MB flat; after cycle 10, −0.44 MB, diagnostic) | 0 `requestAnimationFrame` requests, 0 frames | pass |
 | Web CPU | live areas and canvases back to 1 and 1 | wasm heap +0 MB (88 MB flat) | 0 requests, 0 frames | pass |
 
-The Windows core growth was +0.66 MB on `6fb69d6` and is +7.47 MB here. It passes, but close to the budget. One run does not show whether this is a trend.
+The Windows core growth was +0.66 MB on `6fb69d6` and is +7.47 MB here. It passes, but close to the budget. One run does not show whether this is a trend. Later runs show that it is not: the figure flips between two levels on unchanged code ([DEVICE-RESULTS.md](DEVICE-RESULTS.md#where-the-memory-growth-comes-from)).
 
 ### Frame time and input latency of an embedded area (M10 budgets unchanged)
 

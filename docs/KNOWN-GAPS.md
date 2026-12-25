@@ -139,8 +139,8 @@ Logged, not fixed in M0.
   Windows shell, [DESKTOP-GPU.md](DESKTOP-GPU.md)), but the judged
   `--perf-check` is the CPU renderer into softbuffer. The M10 desktop budgets
   and results are for that path. `--renderer=gpu --perf-check` runs the suite
-  on the GPU: on llvmpipe its speed passes, and its peak memory (433 MB
-  against 192) and growth (59 MB against 8) do not, because a software driver
+  on the GPU: on llvmpipe its speed passes, and its peak memory (about 420 MB
+  against 192) and growth (about 55 MB against 8) do not, because a software driver
   keeps textures in the process's memory. The judged M11
   Windows shell runs on `auto`, which on the runner's GDI GL is the CPU
   fallback; the shell on Mesa llvmpipe is an informational CI step.
