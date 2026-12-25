@@ -38,7 +38,7 @@ Desktop run 51474258776, web run 51474258738 and Apple run 51474258678, all on c
 | Web | CPU (wasm) | 4.9 / 27.3 / 149.5 | warm median 44 | 17 / — (max 28) | 0 | pass |
 
 - A dash is a figure the report does not have. The GTK cold create runs on the Mesa shader cache that an earlier launch filled; on an empty cache it took 1472 ms.
-- **GTK at scale 2 has little room under its 25 ms frame median.** On the commit before, `e97f51f` (run 51471224320), it was 25.84 ms and that step failed. The runner was slow, not the code: five alternating local runs of each gave a median of 14.41 ms on `afa65e6` and 14.38 ms on `e97f51f`. Most of a frame is GSK showing the picture on a software driver. A slow runner can fail this step again.
+- **GTK at scale 2 had little room under its 25 ms frame median** (it has more since `af2e94a`, see the next point). On the commit before, `e97f51f` (run 51471224320), it was 25.84 ms and that step failed. The runner was slow, not the code: five alternating local runs of each gave a median of 14.41 ms on `afa65e6` and 14.38 ms on `e97f51f`. Most of a frame is GSK showing the picture on a software driver.
 - **Where that time went, and the change after it.** Two parts of a full repaint were avoidable. The window's CSS leaves GTK without an opaque region (`SOLID_CSD_CSS` in `gtk/src/window.rs`), so GSK cleared the whole area before drawing over it. And a frame whose every tile changed was uploaded as one 10 MB texture, which costs more on llvmpipe than its tiles do. The host now declares its area opaque, always presents tiles, and draws the one-colour parts of a tile without a texture. The budgets and the way frame time is measured are unchanged. Screenshots of the whole window from both builds are identical in 14 states (first frame, zoom, scroll, two resizes, unfocused, unfocused scroll; scale 1 and 2).
 
   Local runs at scale 2, the two builds alternating, in the Ubuntu 24.04 container (GTK 4.14) on 4 CPUs of a shared machine under heavy load (15 to 35):
@@ -47,9 +47,19 @@ Desktop run 51474258776, web run 51474258738 and Apple run 51474258678, all on c
   | --- | --- | --- |
   | Process CPU per full-area frame, median of each run, 5 runs (ms) | 56.9, 57.0, 56.4, 53.5, 47.8 (middle 56.4) | 36.8, 50.0, 48.7, 38.5, 33.2 (middle 38.5) |
   | The same, 10th percentile of each run (ms) | 39.1, 33.4, 39.1, 38.6, 32.1 (middle 38.6) | 26.2, 31.5, 31.0, 25.9, 24.3 (middle 26.2) |
-  | Judged frame median, 6 runs (ms) | 26.49, 26.33, 28.69, 26.07, 28.27, 29.90 (middle 27.38) | 24.93, 29.91, 25.71, 27.11, 27.21, 31.37 (middle 27.16) |
+  | Judged frame median, first series, 6 runs (ms) | 26.49, 26.33, 28.69, 26.07, 28.27, 29.90 (middle 27.38) | 24.93, 29.91, 25.71, 27.11, 27.21, 31.37 (middle 27.16) |
+  | Judged frame median, second series, 6 runs (ms) | 25.26, 26.24, 26.31, 24.28, 28.09, 26.56 (middle 26.28) | 22.24, 29.57, 23.11, 20.05, 24.07, 26.96 (middle 23.59) |
 
-  The CPU time is the sum over all threads, with a `glFinish` before each swap, and only shows the cost of the work. The judged median is wall time, and on this loaded machine it does not separate the two builds. The CI run is the test of that.
+  The CPU time is the sum over all threads, with a `glFinish` before each swap, and only shows the cost of the work. The judged median is wall time and moves with the load; another check of ours ran during part of the first series.
+
+  The judged CI runs, frame median / p95 / p99 in ms (one run each, and the runners differ):
+
+  | Commit | Run | Scale 1 | Scale 2 |
+  | --- | --- | --- | --- |
+  | `e97f51f`, before | 51471224320 | 7.89 / 15.61 / 68.95 | 25.84 / 45.43 / 79.82 (failed) |
+  | `46ac6db`, before | 51474258776 | 6.76 / 13.54 / 64.38 | 23.36 / 41.24 / 75.87 |
+  | `fb2609c`, before | 51479063379 | 6.33 / 13.75 / 87.12 | 22.87 / 40.26 / 78.59 |
+  | `af2e94a`, after | 51735777870 | 5.31 / 11.65 / 46.69 | 16.87 / 31.78 / 58.82 |
 - **The Windows GL shell can miss the 500 ms cold create.** It took 581 ms on `e97f51f`, on a Xeon Platinum 8573C runner, and 379 ms here.
 - **Where the web's WebGL create and close time goes, and the change after it.** A closed area's `loseContext()` waits in the browser's GPU process until that context's queued work is done. Nearly all of that work is SwiftShader compiling the two shader programs of the first frame (solid shapes and text), which every new context does again. Three parts were avoidable:
   - The programs were only queued when the first frame was submitted. They now start before the page is laid out, so the compile runs beside the layout.
