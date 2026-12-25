@@ -758,16 +758,37 @@ try {
     v = await motion();
     check(Math.abs(v.motion.position[0] - held) < 1e-9 && !v.motion.dragging, `a still release does not move the tile (${v.motion.position[0]} vs ${held})`);
     at = centre(v);
-    await mouse("mousePressed", at);
-    // A gentle throw (about 300 px/s) so the tile is still within reach.
-    for (let i = 1; i <= 4; i++) {
-      await page.waitForTimeout(16);
-      await mouse("mouseMoved", [at[0] + 5 * i, at[1]]);
-    }
-    await mouse("mouseReleased", [at[0] + 20, at[1]]);
+    // A gentle throw (312.5 px/s) so the tile is still within reach. As for
+    // the touch flick below, the release velocity comes from the events' own
+    // timestamps (a 100 ms window), so the gesture carries explicit CDP
+    // timestamps: four moves 16 ms apart and the release at the last move.
+    // (With real-clock waits a loaded machine leaves only the last move and
+    // the release in the window, both at one place: velocity zero, no throw,
+    // a correct product result but a failed check.) The wait keeps the first
+    // stamp after everything above; the last stamp is not in the future.
+    await page.waitForTimeout(100);
+    // The throw lasts 400 ms, which a stall can outlast before a question
+    // from here arrives. The page asks as it sees the release, so the answer
+    // is the state right after that input, whatever the load.
+    await page.evaluate(() => {
+      window.__thrown = new Promise((done) => {
+        document.getElementById("chart").addEventListener("pointerup", () => done(window.stavro.requestMotion()), { once: true });
+      });
+    });
+    const t1 = Date.now() / 1000 - 0.064;
+    const stamped = (type, [x, y], k) => cdp.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, timestamp: t1 + 0.016 * k });
+    await stamped("mousePressed", at, 0);
+    for (let i = 1; i <= 4; i++) await stamped("mouseMoved", [at[0] + 5 * i, at[1]], i);
+    await stamped("mouseReleased", [at[0] + 20, at[1]], 4);
+    const thrown = await page.evaluate(() => window.__thrown);
+    check(thrown.animating, "the release throws the tile into motion");
     await page.waitForTimeout(40);
-    const before = await page.evaluate(() => window.stavro.requestMotion());
-    check(before.animating, "the release throws the tile into motion");
+    let before = await page.evaluate(() => window.stavro.requestMotion());
+    for (const end = Date.now() + 5000; before.motion.position[0] <= thrown.motion.position[0] && Date.now() < end;) {
+      await page.waitForTimeout(10);
+      before = await page.evaluate(() => window.stavro.requestMotion());
+    }
+    check(before.motion.position[0] > thrown.motion.position[0], `the thrown tile moves on by itself (${(before.motion.position[0] - thrown.motion.position[0]).toFixed(3)} so far)`);
     // Grab it where it is now: the press lands on the tile and freezes it.
     at = centre(before);
     await mouse("mousePressed", at);
