@@ -92,6 +92,9 @@ pub fn windows() -> Vec<Built> {
 /// drawing area cover every pixel inside the frame, so it was a third
 /// window-sized pass under the area that nothing showed.
 ///
+/// GTK takes the surface's opaque region from that fill, so without it the
+/// host declares the area's own (`declare_opaque`).
+///
 /// Unfocused (`:backdrop`) windows keep the theme's box shadows; maximized,
 /// tiled and fullscreen windows, other themes and the dark and
 /// high-contrast variants keep all of the theme's own rules.
@@ -122,6 +125,50 @@ fn builtin_light_theme(settings: &gtk::Settings) -> bool {
         && !settings.is_gtk_application_prefer_dark_theme()
 }
 
+thread_local! {
+    /// `SOLID_CSD_CSS` is installed on the display.
+    static SOLID_CSD: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Tell GDK that the drawing area at `area` (logical surface coordinates) is
+/// opaque, where `SOLID_CSD_CSS` dropped the window fill GTK would have
+/// known it from.
+///
+/// Without an opaque region GSK clears the damage before it draws each
+/// frame: one more pass over the whole area, under pixels the area then
+/// covers. GTK resets the region whenever it allocates or restyles the
+/// window, so the area calls this from every `snapshot`, which runs after
+/// both and before GSK renders; an equal region costs nothing. Everywhere
+/// else (a compositor, another theme, a maximized window) the theme's fill is
+/// still there and GTK's own, larger region stands.
+pub fn declare_opaque(window: &gtk::Window, area: (f64, f64, f64, f64)) {
+    const KEEPS_FILL: [&str; 7] = [
+        "maximized",
+        "fullscreen",
+        "tiled",
+        "tiled-top",
+        "tiled-left",
+        "tiled-right",
+        "tiled-bottom",
+    ];
+    if !SOLID_CSD.get()
+        || !window.has_css_class("solid-csd")
+        || KEEPS_FILL.iter().any(|c| window.has_css_class(c))
+    {
+        return;
+    }
+    let Some(surface) = window.surface() else {
+        return;
+    };
+    let (x, y, w, h) = area;
+    let (left, top) = (x.ceil() as i32, y.ceil() as i32);
+    let (right, bottom) = ((x + w).floor() as i32, (y + h).floor() as i32);
+    if right > left && bottom > top {
+        let rect = gtk::cairo::RectangleInt::new(left, top, right - left, bottom - top);
+        surface.set_opaque_region(Some(&gtk::cairo::Region::create_rectangle(&rect)));
+    }
+}
+
 /// Install `SOLID_CSD_CSS` on `display` once, while its theme is the
 /// built-in light one.
 fn solid_csd_frame(display: &gtk::gdk::Display) {
@@ -135,10 +182,9 @@ fn solid_csd_frame(display: &gtk::gdk::Display) {
     provider.load_from_string(SOLID_CSD_CSS);
     let settings = gtk::Settings::for_display(display);
     let display = display.clone();
-    let active = Cell::new(false);
     let sync = move |s: &gtk::Settings| {
         let want = builtin_light_theme(s);
-        if want != active.replace(want) {
+        if want != SOLID_CSD.replace(want) {
             if want {
                 gtk::style_context_add_provider_for_display(
                     &display,

@@ -1121,7 +1121,7 @@ async fn steps(
                 "textures_per_render": stats(c.tiles.iter().map(|t| t.textures as f64)),
                 "renders_presented_as_tiles": tiled_renders,
                 "renders_presented_as_one_texture": c.tiles.len() - tiled_renders,
-                "note": "each render compares the frame with the previous one tile by tile; with only some tiles changed it is presented as tiles and only those get a new texture (unchanged tiles keep their GdkTexture, which GSK does not upload again); with every tile changed it is one texture"},
+                "note": "each render compares the frame with the previous one tile by tile; only the changed tiles are made again (unchanged tiles keep their GdkTextures, which GSK does not upload again); a tile's one-colour parts are colour nodes, the rest textures"},
             "split_ms": {
                 "stavro_own": stats(c.frame_own_micros.iter().map(|u| *u as f64 / 1000.)),
                 "gtk_gsk": stats(c.frame_micros.iter().zip(&c.frame_own_micros).map(|(f, o)| f.saturating_sub(*o) as f64 / 1000.)),
