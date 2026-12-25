@@ -34,21 +34,30 @@ pub enum TextEdit<'a> {
     /// byte offsets into `text`: a caret when both are equal, the clause
     /// being converted otherwise. `None` puts the caret at the end.
     Preedit {
+        /// The preedit text.
         text: &'a str,
+        /// Highlighted byte range of `text`.
         cursor: Option<(usize, usize)>,
     },
     /// Final text. `replace` names the bytes of the target's text it
     /// replaces (autocorrect, deleting around the caret); a composition is
     /// finished first. `None` is the preedit, else the selection.
     Commit {
+        /// The text to insert.
         text: &'a str,
+        /// Byte range of the target's text to replace.
         replace: Option<(usize, usize)>,
     },
     /// Keep the preedit as it stands and end the composition.
     Finish,
     /// Move the selection: its fixed end and the caret. Inside the preedit
     /// the composition goes on, elsewhere it is finished.
-    Select { anchor: usize, caret: usize },
+    Select {
+        /// The fixed end, a UTF-8 byte offset.
+        anchor: usize,
+        /// The moving end, a UTF-8 byte offset.
+        caret: usize,
+    },
 }
 
 /// Where typed and composed text goes now.
@@ -58,6 +67,8 @@ pub struct TextTarget {
     pub value: String,
     /// The fixed end of the selection and the moving end.
     pub anchor: usize,
+    /// The moving end of the selection, a UTF-8 byte offset into
+    /// [TextTarget::value].
     pub caret: usize,
     /// The preedit's bytes in `value` while a composition is open.
     pub marked: Option<(usize, usize)>,

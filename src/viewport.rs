@@ -116,6 +116,7 @@ fn valid(t: Transform) -> bool {
 }
 
 impl Viewport {
+    /// A viewport settled at `transform`, with nothing animating.
     pub fn new(transform: Transform) -> Self {
         Viewport {
             settled: transform,

@@ -559,9 +559,9 @@ dependencies = [
 
 [[package]]
 name = "chordsketch-chordpro"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f852a473ec641baa78d3c2c549166f573e578a449dcf79aebf2ca098860ec789"
+checksum = "45a32304e31ffe24bf33e6f15a911d28d80314138e0f62373c6720cd614d9ac6"
 
 [[package]]
 name = "cipher"

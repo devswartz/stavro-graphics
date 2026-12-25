@@ -61,6 +61,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
+/// Title of the demo window.
 pub const TITLE: &str = "Stavro Graphics M0";
 /// Reference lyric size (the chart's own reference).
 const LYRIC_SIZE: f64 = 16.;
@@ -2102,30 +2103,38 @@ fn cpu_frame(
 // edges. A pixel is "flat" when its 3 x 3 neighbourhood in the reference
 // frame has one colour; flat pixels may differ by FLAT_TOL per channel, and
 // at most EDGE_OFF_MAX of the edge pixels may differ by more than EDGE_TOL.
+/// The most a flat pixel may differ per channel for a frame to pass.
 #[cfg(any(windows, target_os = "linux"))]
 pub const FLAT_TOL: u8 = 1;
 #[cfg(any(windows, target_os = "linux"))]
 const EDGE_TOL: u8 = 48;
 #[cfg(any(windows, target_os = "linux"))]
 const EDGE_OFF_MAX: f64 = 0.005;
-/// The board's resampled photo, shadows and curved paths (as on the web).
+/// The largest fraction of edge pixels that may be off on the board, with its
+/// resampled photo, shadows and curved paths (as on the web).
 #[cfg(any(windows, target_os = "linux"))]
 pub const EDGE_OFF_MAX_BOARD: f64 = 0.01;
 
+/// How one frame differs from a reference, as [compare_frames] found it. A
+/// pixel's difference is the largest of its four channel differences.
 #[cfg(any(windows, target_os = "linux"))]
 pub struct FrameDiff {
     size: (u32, u32),
     differing: u64,
     max_delta: u8,
+    /// Largest difference among the flat pixels (3 x 3 neighbourhood of one
+    /// colour in the reference).
     pub flat_max_delta: u8,
     edge: u64,
     edge_off: u64,
     edge_off_max: f64,
+    /// Both tolerances held. Always false when the sizes differ.
     pub pass: bool,
 }
 
 #[cfg(any(windows, target_os = "linux"))]
 impl FrameDiff {
+    /// Fraction of edge pixels beyond the edge tolerance, 0 to 1 (0 with no edges).
     pub fn edge_off_fraction(&self) -> f64 {
         if self.edge == 0 {
             0.
@@ -2134,6 +2143,7 @@ impl FrameDiff {
         }
     }
 
+    /// The result as a JSON object; `size` is that of the reference in px.
     pub fn json(&self) -> String {
         format!(
             "{{\"size\": [{}, {}], \"differing\": {}, \"max_delta\": {}, \"flat_max_delta\": {}, \"edge\": {}, \"edge_off\": {}, \"edge_off_fraction\": {:.5}, \"edge_off_max\": {}, \"pass\": {}}}",

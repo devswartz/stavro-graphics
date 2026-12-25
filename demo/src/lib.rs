@@ -3,6 +3,7 @@
 //! `stavro-graphics-chart`, re-exported here; the drawing area, session and
 //! pointer routing are the library's `stavro-graphics-host`.
 #![forbid(unsafe_code)]
+#![warn(missing_docs)]
 
 pub use stavro_graphics_chart::*;
 

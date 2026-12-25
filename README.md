@@ -99,7 +99,7 @@ Every build has a benchmark that reports the performance budgets with what the m
 
 `.github/workflows/scans.yml` runs the dependency audit and secret scan on every push and pull request. `.github/workflows/packages.yml` packages the library crates, checks their API and documentation, and builds a clean project from the packages ([docs/PACKAGING.md](docs/PACKAGING.md)). `.github/workflows/web.yml` (the web ZIP and the parity test on every push and pull request), `.github/workflows/m0-desktop.yml` (Linux and Windows on every push and pull request) and `.github/workflows/apple.yml` (the macOS app, demo PDF and iPad builds on every push).
 
-The fixture chart is `assets/fixture/chart.cho` (original ChordPro, parsed with `chordsketch-chordpro` 0.10.0, parser crate only). The print sheet puts the chart at 100% in the upper region and at 125% with the word "lamp" selected below it on US Letter; the placement is `print_placements` in `chart/src/chart.rs`.
+The fixture chart is `assets/fixture/chart.cho` (original ChordPro, parsed with `chordsketch-chordpro` 0.11.0, parser crate only). The print sheet puts the chart at 100% in the upper region and at 125% with the word "lamp" selected below it on US Letter; the placement is `print_placements` in `chart/src/chart.rs`.
 
 Test images and PDFs are written to `target/test-output/`. Fonts and their licenses are in [skia/assets/fonts](skia/assets/fonts/README.md).
 
