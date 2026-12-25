@@ -12,9 +12,28 @@
 
 use std::time::Duration;
 
-use stavro_graphics::{Affine, Painter, Rect, View};
+use stavro_graphics::{Affine, Glyph, Painter, Point, Rect, View};
 use stavro_graphics_chart::chart::{ChartConfig, ChartError, FixtureChart};
-use stavro_graphics_skia::FontBook;
+use stavro_graphics_skia::{fonts::bundled, FontBook};
+
+/// The shapes every page starts with: a fill, thin lines and text. Drawing
+/// them needs the programs the page's first frame needs, so a new context can
+/// compile those before the page is laid out. The colours are the paper's, and
+/// the first frame clears them anyway.
+pub fn first_shapes(p: &mut dyn Painter) {
+    let ink = [32, 39, 47, 255];
+    p.fill(Rect(0., 0., 64., 32.), [255, 253, 248, 255]);
+    p.fill(Rect(4.3, 4., 1.2, 14.), ink);
+    p.line(Point(8., 6.5), Point(56., 6.5), 1., ink);
+    let glyph = Glyph {
+        id: FIRST_GLYPH,
+        baseline: Point(12., 24.),
+    };
+    p.glyphs(bundled::TEXT, 16., &[glyph], ink);
+}
+
+/// Any glyph of the text face that has an outline.
+const FIRST_GLYPH: u16 = 20;
 
 /// The chart's own keys that bring each card into view, top to bottom:
 /// gallery, board, desk, book, text card, annotated page.
@@ -29,6 +48,11 @@ const PASSING: [f64; 2] = [0.45, -0.45];
 /// each card on its way in and out: Skia uses other programs for clips and
 /// blurs cut by the view's edge, and for edges off the pixel grid.
 pub const SLICES: usize = (2 + PASSING.len()) * CARDS.len();
+
+/// How long the warm-up waits after an area opens or closes. The GPU works in
+/// order for every area, so a slice queued then would hold up the next open or
+/// close by the time its programs take to compile.
+pub const REST: Duration = Duration::from_millis(500);
 
 /// How far off the pixel grid a moving card is drawn, in view units; not a
 /// whole pixel at any usual device pixel ratio.
@@ -90,6 +114,19 @@ impl Cards {
 mod tests {
     use super::*;
     use stavro_graphics_skia::fonts::bundled;
+
+    #[test]
+    fn the_first_shapes_draw_without_errors_and_the_glyph_has_ink() {
+        let book = bundled::book().unwrap();
+        let mut s = stavro_graphics_skia::RasterSurface::new(64, 32, 1.).unwrap();
+        s.clear([255; 4]);
+        first_shapes(&mut s.painter(&book));
+        assert!(s.take_errors().is_empty());
+        // Below the line and right of the bar there is only the glyph.
+        let data = s.pixels().data;
+        let dark = |x: usize, y: usize| data[(y * 64 + x) * 4] < 128;
+        assert!((9..24).any(|y| (8..56).any(|x| dark(x, y))));
+    }
 
     #[test]
     fn every_card_comes_into_view_at_rest() {

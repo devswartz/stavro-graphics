@@ -61,7 +61,34 @@ Desktop run 51474258776, web run 51474258738 and Apple run 51474258678, all on c
   | `fb2609c`, before | 51479063379 | 6.33 / 13.75 / 87.12 | 22.87 / 40.26 / 78.59 |
   | `af2e94a`, after | 51735777870 | 5.31 / 11.65 / 46.69 | 16.87 / 31.78 / 58.82 |
 - **The Windows GL shell can miss the 500 ms cold create.** It took 581 ms on `e97f51f`, on a Xeon Platinum 8573C runner, and 379 ms here.
-- **The web dispose time on WebGL is close to its 50 ms median budget.** It was 57 ms on `afa65e6`, 41 ms on `e97f51f` and 48 ms here. `web/parity/run.mjs` records the dispose and create times without judging them, and its clock includes the test driver's round trips to the browser. The device check below measures inside the page and does judge them.
+- **Where the web's WebGL create and close time goes, and the change after it.** A closed area's `loseContext()` waits in the browser's GPU process until that context's queued work is done. Nearly all of that work is SwiftShader compiling the two shader programs of the first frame (solid shapes and text), which every new context does again. Three parts were avoidable:
+  - The programs were only queued when the first frame was submitted. They now start before the page is laid out, so the compile runs beside the layout.
+  - Each new context asked for 16 WebGL extensions, about 1 ms of round trip each. It now asks for the three that Skia uses: context setup took 26 ms before and 13 ms after.
+  - The first area's background shader warm-up ran between the open and close cycles of the device check: 24 slices, whose compiles held up other areas. This was most of the dispose p95. The warm-up now rests until no area has opened or closed for 500 ms. The slices still run, later, and the page does not report idle before they are done.
+
+  The budgets and the measuring code are unchanged. Local runs on 8 threads of a shared machine under heavy load (13 to 42), headless Chromium with the CI flags. "Before" is commit `fb2609c`. "After" also contains the page turn change `6907820` that was merged from main.
+
+  `?device-check`, M11 areas, WebGL 2 on SwiftShader, 6 runs of each build, alternating (ms):
+
+  | Measure (budget) | Before | After |
+  | --- | --- | --- |
+  | Dispose median (50) | 55.9, 39.3, 53.3, 44.7, 49.1, 41.0 (middle 46.9) | 14.7, 18.2, 14.9, 25.7, 24.6, 12.5 (middle 16.6) |
+  | Dispose p95 (100) | 212.4, 121.5, 178.5, 124.8, 185.8, 111.0 (middle 151.7) | 27.3, 32.7, 40.6, 39.7, 50.7, 28.4 (middle 36.2) |
+  | Create, cold (1000) | 71.6, 59.5, 115.1, 64.8, 62.3, 44.8 (middle 63.6) | 38.7, 54.0, 44.9, 88.0, 64.6, 50.6 (middle 52.3) |
+  | Create, warm median (300) | 67.2, 49.5, 63.7, 58.6, 63.9, 50.4 (middle 61.2) | 35.7, 50.7, 39.4, 75.7, 58.5, 40.6 (middle 45.7) |
+  | Create, warm p95 (500) | 85.0, 59.5, 79.2, 72.3, 79.3, 62.3 (middle 75.8) | 45.5, 60.7, 47.3, 94.8, 76.7, 48.5 (middle 54.6) |
+
+  Heap growth was 0 in every run.
+
+- **The dispose figure of `web/parity/run.mjs` improves only a little, and has no comfortable margin.** That is the 48 ms in the table above; it was 57 ms on `afa65e6` and 41 ms on `e97f51f`. The script records it without judging it, and its clock includes the test driver's round trips to the browser. It closes each area as soon as the first frame is reported, so the rest of the two compiles is still ahead, and page code cannot avoid or share them: each area has its own context, which the loss recovery needs. The figure follows the load of the machine: the same build gave medians from 41 to 148 ms. In 6 separate runs of each build the two could not be told apart (middle of the medians 49 before, 50 after). With both builds open at once and their cycles alternating, 30 of each per round:
+
+  | Close to gone (ms) | Before | After |
+  | --- | --- | --- |
+  | WebGL, median of each round, 6 rounds | 118, 148, 109, 93, 107, 41 (middle 108) | 89, 138, 93, 83, 92, 33 (middle 90.5) |
+  | WebGL, p95 | 135, 196, 142, 126, 162, 53 (middle 138.5) | 146, 192, 144, 116, 161, 46 (middle 145) |
+  | CPU renderer, median, 5 rounds | 10, 8, 14, 15, 11 (middle 11) | 11, 10, 12, 13, 12 (middle 12) |
+
+  The CPU renderer's create median did not change either (middle 42 before, 38 after).
 
 **`--device-check` in the same runs** (informational: it does not decide whether CI passes)
 

@@ -26,6 +26,11 @@
   const summaryWaiters = [];
   const exportWaiters = [];
   const files = {};
+  // The WebGL extensions Skia's WebGL backend uses here. Enabling one waits
+  // for the GPU process, so the others Emscripten would enable (compressed
+  // textures, clip control, ...) only make a new area slower.
+  const SKIA_EXTENSIONS = ["EXT_color_buffer_float", "EXT_color_buffer_half_float", "EXT_texture_filter_anisotropic"];
+  const enableExtensions = (gl) => { for (const e of SKIA_EXTENSIONS) gl.getExtension(e); };
   const stats = { created: 1, disposed: 0, webglContexts: 0, lostOnDispose: 0, glLosses: 0, glRecoveries: 0, warnings: [] };
   let resume = null; // set while the Rust loop is paused
   let cur = -1; // the area the Rust loop is working on (-1: the first)
@@ -529,8 +534,14 @@
       const handle = GL.createContext(a.canvas, {
         majorVersion: 2, minorVersion: 0, alpha: true, depth: false, stencil: true,
         antialias: false, premultipliedAlpha: true, preserveDrawingBuffer: false,
+        enableExtensionsByDefault: false,
       });
       if (!handle) return use("cpu", "no WebGL 2");
+      const gl = GL.getContext(handle).GLctx;
+      // Skia reads this list and takes what is in it for enabled.
+      gl.getSupportedExtensions = () =>
+        WebGL2RenderingContext.prototype.getSupportedExtensions.call(gl)?.filter((e) => SKIA_EXTENSIONS.includes(e)) ?? null;
+      enableExtensions(gl);
       a.glHandle = handle;
       GL.makeContextCurrent(handle);
       stats.webglContexts += 1;
@@ -555,6 +566,8 @@
       });
       a.canvas.addEventListener("webglcontextrestored", () => {
         if (a.closing) return;
+        // A lost context forgets its extensions.
+        enableExtensions(gl);
         if (a.glLost) {
           a.glLost = false;
           a.push("gl-restored");
@@ -633,6 +646,16 @@
     // WebGL: an idle tick drew a card ahead of time to compile its shader
     // programs, and the page again over it. Not a page frame.
     warmedUp() { A().warmUpMs.push(performance.now() - tickAt); },
+    // Hand the GPU what is drawn so far, without waiting for it. A flush
+    // alone may leave the open render pass queued (ANGLE keeps it to add
+    // more); a fence ends the pass, so the flush really starts the work.
+    submitGpu() {
+      const gl = A().canvas.getContext("webgl2");
+      if (!gl) return;
+      const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      if (fence) gl.deleteSync(fence);
+    },
     // "1" once the GPU has finished all that this area drew. Asked before
     // each warm-up slice: a flush returns long before the work is done, and
     // input would wait behind the slices queued up. A lost context has
