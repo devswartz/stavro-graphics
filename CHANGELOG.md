@@ -32,7 +32,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
-- Web: closing a drawing area on WebGL waits less for the GPU. A new area starts its shader programs before it lays the page out, and enables only the WebGL extensions Skia uses.
+- Web: closing a drawing area on WebGL waits less for the GPU. A new area starts its shader programs before it lays the page out, enables only the WebGL extensions Skia uses, and the background shader warm-up rests while areas open and close.
 - **Breaking:** `PaintError` is `#[non_exhaustive]`: a `match` on it needs a wildcard arm.
 - The bundled fonts are in `skia/assets/fonts` (they were in `assets/fonts`), so that the crate contains them.
 - The CPU renderers of the winit windows, the GTK area and the web canvas repaint and copy only what changed. GPU renderers, the Apple apps and the FFI still draw whole frames.
