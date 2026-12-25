@@ -51,6 +51,15 @@ TestFlight is separate: starting **Stavro Graphics Apple** by hand, on any ref i
 7. Publish the packages if this release should be on the registries ([PACKAGING.md](PACKAGING.md#publishing)). The Swift package needs its XCFramework in the GitHub release.
 8. On `main`, set `packaging/api-baseline` to the tag, so later changes are compared with what was released.
 
-Every downloadable archive carries `LICENSE-MIT`, `LICENSE-APACHE`, `THIRD-PARTY-NOTICES` and the fonts' `OFL.txt` files (in the macOS app, under `Contents/Resources/Licences/`); the packaging scripts add them. After any dependency change, regenerate the notices with `python3 scripts/gen-notices.py` and commit the result.
+Every downloadable archive carries `LICENSE-MIT`, `LICENSE-APACHE`, `THIRD-PARTY-NOTICES` and the fonts' `OFL.txt` files (in the macOS app, under `Contents/Resources/Licences/`); the packaging scripts add them. After any dependency change, regenerate the notices and commit the result:
+
+```sh
+cargo install cargo-about --version 0.9.3 --features cli --locked   # once; 0.9.3 is the version the current file was checked with
+python3 scripts/gen-notices.py       # rewrites THIRD-PARTY-NOTICES from Cargo.lock and the Skia sources; slow (about 20 minutes here)
+git diff --stat THIRD-PARTY-NOTICES  # empty if nothing changed
+cargo deny --workspace check         # advisories, bans, licences and sources
+```
+
+`scripts/notices/about.toml` makes the generator fail on any dependency under a licence that is not on its accepted list, and `[licenses]` in `deny.toml` accepts the same list, so the two agree. The notices do not reproduce the fonts' licence texts: the packaging scripts ship each font folder's `OFL.txt` beside them, and the text of the bundled fonts (`skia/assets/fonts/README.md`) names those files. CI's `scans.yml` runs `cargo deny` with `advisories bans sources` only; the licence check is run by hand as above.
 
 If a tag run fails, do not move the tag. Fix on `main` and release the next patch version.
