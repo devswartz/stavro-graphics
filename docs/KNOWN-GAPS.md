@@ -166,6 +166,29 @@ Logged, not fixed in M0.
   the CPU and core count, and the summary prints it. The budget and the
   judged metric are unchanged. See "Two flaky misses on 56b5e46" in
   [M10-ACCEPTANCE.md](M10-ACCEPTANCE.md).
+- **Closed: a slanted page fold drew page-sized masks (M10).** The lifted
+  back of a slanted fold (a dragged page; key turns are upright) was a path
+  of 13 contours, filled twice and stroked once a frame. Skia's GPU backend
+  can draw such a path through a mask as large as the page, rasterized on
+  the CPU and uploaded every frame. It is now one contour of at most 8 verbs,
+  and the shadow's rim is a filled convex shape instead of a stroke, which
+  Skia can draw as geometry. Measured on the development machine, turn-drag
+  only, old and new interleaved. The machine was busy with other work (load
+  30 to 40), so the CPU seconds of the whole process, startup included, are
+  the steadier figure:
+
+  | Renderer | Measure | Runs of each | Before (median) | After (median) |
+  | --- | --- | --- | --- | --- |
+  | GL (llvmpipe, 1 thread) | CPU seconds per run | 5 | 10.11 (9.46–10.44) | 8.88 (7.84–10.15) |
+  | CPU | CPU seconds per run | 5 | 8.64 (7.83–8.88) | 7.83 (7.77–8.01) |
+  | GL (llvmpipe) | median frame, ms | 6 | 24.7 (19.3–29.3) | 20.5 (18.7–23.5) |
+  | CPU | median frame, ms | 6 | 39.8 (24.5–62.5) | 43.0 (31.4–71.1) |
+
+  The CPU renderer's frame times show no gain: the ranges are wide and
+  overlap. A real GPU is not measured. In the shadow and at the back's edges,
+  pixels differ from the old drawing by at most 18 of 255 on the suite's drag
+  (`a_slanted_fold_looks_as_its_strips_did`), and `chart/tests/fill.rs`
+  checks that no turning frame strokes an outline.
 - **The M10 suite runs on a controlled clock (M10).** `--perf-check` feeds
   the view 60 Hz ticks and measures wall time around each frame and each
   input. It does not wait for vsync or the compositor, so presentation
@@ -200,18 +223,22 @@ Logged, not fixed in M0.
   shadow; only the 100-page document uses the cheaper one.
 - **An open native menu on Windows is a UIA pane (M11).** The menu bar is a
   Win32 `HMENU` (muda), which UI Automation leaves out of a window whose tree
-  the application provides. The window's AccessKit tree now has the menu bar
-  itself: every menu, and the rows of the one a screen reader expands, with
-  their state, shortcut and action. What is left:
-  - The drop-down that F10 or a click opens is a system window (class
-    `#32768`) that UIA sees as an unnamed `Pane`. MSAA exposes its rows by
-    name. NVDA reads MSAA menus; Narrator may announce an unnamed pane.
-  - UIA focus does not follow the keyboard inside the native menu, and the
-    tree's menu nodes have no bounds. Both would need more Win32 calls, so
-    new unsafe code.
-  - CI (`scripts/windows-uia.ps1`) judges the two MSAA views and the menu
-    bar and its top-level names in UIA. It does not expand a menu through
-    UIA, and it only records the native drop-down.
+  the application provides. The window's AccessKit tree therefore has the
+  menu bar itself. Each menu opens and closes through ExpandCollapse, and its
+  rows are a MenuItem (Invoke), a CheckBox (Toggle) or a RadioButton
+  (SelectionItem), with their names, state and shortcut.
+  `scripts/windows-uia.ps1` judges this on Windows: 20 of 20 in CI run
+  51724619659 (commit 846c61e). What is left is the native popup:
+  - The drop-down that F10 or a click opens (and the right-click menu) is a
+    system window (class `#32768`). UIA sees an unnamed `Pane` with no
+    children, and reports that pane as the focus while the arrows move. Both
+    the .NET client and the COM client that Narrator uses see it so (same
+    run, `screen_reader.f10_dropdown`). MSAA exposes the rows by name. NVDA
+    reads MSAA menus; Narrator may announce an unnamed pane.
+  - The tree's menu nodes have no bounds, and its menus do not follow the
+    native menu's highlight.
+  - Fixing either needs Win32 calls (a window subclass or event hook for the
+    highlighted row), so new first-party `unsafe`, which is not approved.
 
   Narrator and NVDA are pending ([SCREEN-READERS.md](SCREEN-READERS.md)).
 - **Windows has no toolbar while native menus are on (M11).** With the

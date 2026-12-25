@@ -293,6 +293,147 @@ pub fn sheet(curl: &Curl, size: (f64, f64), tex: f64) -> Sheet {
     sheet
 }
 
+/// The back of a curled page as one closed contour: what
+/// [Sheet::back_outline] covers with a contour per strip. The page's edges
+/// over the falling half of the cylinder are single cubics (they follow a
+/// quarter sine; the fit is within 0.001 radii), so it has 8 verbs at most.
+/// Skia's GPU backend triangulates a simple path of up to 10 verbs, and
+/// draws a longer concave one through a mask as large as the path.
+pub(crate) fn back_contour(curl: &Curl, size: (f64, f64)) -> Path {
+    let r = curl.radius;
+    let (half, turn) = (PI * r / 2., PI * r);
+    let page = [
+        Point(0., 0.),
+        Point(size.0, 0.),
+        Point(size.0, size.1),
+        Point(0., size.1),
+    ];
+    let poly = clip(&page, |q| curl.s(q) - half);
+    let snapped = |p: Point| Point(snap(p.0), snap(p.1));
+    let at = |q: Point| snapped(curl.map(q).at);
+    let mut path = Path::new();
+    if poly.len() < 3 || signed_area(&poly).abs() < 1e-9 {
+        return path;
+    }
+    let first = at(poly[0]);
+    path.move_to(first);
+    let mut last = first;
+    for (i, &a) in poly.iter().enumerate() {
+        let b = poly[(i + 1) % poly.len()];
+        let (sa, sb) = (curl.s(a), curl.s(b));
+        // Where the edge leaves the cylinder for the flat flap.
+        let cut = ((sa < turn) != (sb < turn)).then(|| {
+            let t = (turn - sa) / (sb - sa);
+            Point(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
+        });
+        for (from, to) in match cut {
+            Some(m) => [Some((a, m)), Some((m, b))],
+            None => [Some((a, b)), None],
+        }
+        .into_iter()
+        .flatten()
+        {
+            let end = at(to);
+            if end == last {
+                continue;
+            }
+            let (s0, s1) = (curl.s(from), curl.s(to));
+            let bent = s0.min(s1) < turn - 1e-6 && (s1 - s0).abs() > 1e-6;
+            if bent {
+                // The tangents at both ends, and handles that carry the
+                // cubic's middle through the curve's.
+                let (t0, t1) = (s0 / r, s1 / r);
+                let h = 8. / 3. * (((t0 + t1) / 2.).sin() - (t0.sin() + t1.sin()) / 2.)
+                    / (t0.cos() - t1.cos());
+                let along = curl.along();
+                let per = dot(Point(to.0 - from.0, to.1 - from.1), along) / (t1 - t0);
+                let handle = |t: f64, h: f64| {
+                    let p = add(Point(0., 0.), along, per * h);
+                    add(p, curl.normal, r * t.cos() * h)
+                };
+                let (p0, p1) = (curl.map(from).at, curl.map(to).at);
+                let c0 = snapped(add(p0, handle(t0, h), 1.));
+                let c1 = snapped(add(p1, handle(t1, h), -1.));
+                path.cubic_to(c0, c1, end);
+            } else if end != first {
+                path.line_to(end);
+            }
+            last = end;
+        }
+    }
+    path.close();
+    path
+}
+
+/// The convex hull of `points`, grown by `by` with round corners.
+pub(crate) fn grown_hull(points: &[Point], by: f64) -> Path {
+    let mut p = points.to_vec();
+    p.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    p.dedup();
+    let mut path = Path::new();
+    if p.len() < 3 {
+        return path;
+    }
+    // Andrew's monotone chain, dropping points that hardly bend it: the
+    // hull stays strictly convex in single precision.
+    let mut hull: Vec<Point> = Vec::with_capacity(p.len());
+    let mut chain = |points: &mut dyn Iterator<Item = &Point>| {
+        let start = hull.len();
+        for &c in points {
+            while hull.len() >= start + 2 {
+                let (a, b) = (hull[hull.len() - 2], hull[hull.len() - 1]);
+                let (u, v) = (Point(b.0 - a.0, b.1 - a.1), Point(c.0 - b.0, c.1 - b.1));
+                let across = u.0 * v.1 - u.1 * v.0;
+                if across > 0.02 * (u.0 + v.0).hypot(u.1 + v.1) {
+                    break;
+                }
+                hull.pop();
+            }
+            hull.push(c);
+        }
+        hull.pop();
+    };
+    chain(&mut p.iter());
+    chain(&mut p.iter().rev());
+    if hull.len() < 3 {
+        return path;
+    }
+    let n = hull.len();
+    let dirs: Vec<Point> = (0..n)
+        .map(|i| {
+            let (a, b) = (hull[i], hull[(i + 1) % n]);
+            let l = (b.0 - a.0).hypot(b.1 - a.1);
+            Point((b.0 - a.0) / l, (b.1 - a.1) / l)
+        })
+        .collect();
+    let snapped = |p: Point| Point(snap(p.0), snap(p.1));
+    for i in 0..n {
+        // The corner between the edges that arrive in `u` and leave in `v`.
+        let (at, u, v) = (hull[i], dirs[(i + n - 1) % n], dirs[i]);
+        let (nu, nv) = (Point(u.1, -u.0), Point(v.1, -v.0));
+        let angle = (u.0 * v.1 - u.1 * v.0).atan2(dot(u, v));
+        let mut to = |p: Point| {
+            if path.is_empty() {
+                path.move_to(p);
+            } else {
+                path.line_to(p);
+            }
+        };
+        if angle < 0.4 {
+            // A round corner this blunt is a point.
+            let mid = Point(nu.0 + nv.0, nu.1 + nv.1);
+            to(snapped(add(at, mid, by / (1. + dot(u, v)))));
+            continue;
+        }
+        let (a, b) = (add(at, nu, by), add(at, nv, by));
+        let h = by * 4. / 3. * (angle / 4.).tan();
+        to(snapped(a));
+        path.cubic_to(snapped(add(a, u, h)), snapped(add(b, v, -h)), snapped(b));
+    }
+    path.close();
+    path
+}
+
 fn signed_area(p: &[Point]) -> f64 {
     (0..p.len())
         .map(|i| {
@@ -402,5 +543,87 @@ mod tests {
             assert!(c.s(*t) <= half + 1e-2, "{t:?}");
         }
         assert!(!s.back_outline.is_empty());
+    }
+
+    /// Folds over a page of [SIZE], upright to steep, wide and nearly shut.
+    fn folds() -> Vec<Curl> {
+        let mut out = vec![];
+        for grab in [Point(364., 250.), Point(380., 20.), Point(200., 400.)] {
+            for x in [-380., -250., -100., 20., 150., 300.] {
+                for dy in [-200., -60., -8., 0., 15., 90., 200.] {
+                    for r in [0., 6., 22.] {
+                        let to = Point(x, grab.1 + dy);
+                        out.extend(Curl::solve(grab, to, r));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_back_contour_is_short_and_covers_what_the_strips_cover() {
+        let (mut inside, mut outside) = (0, 0);
+        for c in folds() {
+            let s = sheet(&c, SIZE, 1.);
+            let one = back_contour(&c, SIZE);
+            assert_eq!(one.is_empty(), s.back_outline.is_empty(), "{c:?}");
+            // What Skia triangulates directly.
+            assert!(one.verbs.len() <= 10, "{} verbs: {c:?}", one.verbs.len());
+            let edges: Vec<_> = one.flatten(0.01);
+            let near = |p: Point| {
+                edges.iter().any(|k| {
+                    (0..k.points.len()).any(|i| {
+                        let (a, b) = (k.points[i], k.points[(i + 1) % k.points.len()]);
+                        let d = Point(b.0 - a.0, b.1 - a.1);
+                        let l = dot(d, d).max(1e-12);
+                        let t = (dot(Point(p.0 - a.0, p.1 - a.1), d) / l).clamp(0., 1.);
+                        let q = add(a, d, t);
+                        (p.0 - q.0).hypot(p.1 - q.1) < 0.15
+                    })
+                })
+            };
+            for i in 0..40 {
+                for j in 0..40 {
+                    let p = Point(-420. + 21.3 * i as f64, -220. + 21.7 * j as f64);
+                    // The strips' seams are edges to `contains` as well.
+                    let strips = s.back_outline.contains(p);
+                    if strips != one.contains(p) {
+                        assert!(near(p), "{p:?} strips {strips}: {c:?}");
+                    }
+                    if strips {
+                        inside += 1;
+                    } else {
+                        outside += 1;
+                    }
+                }
+            }
+        }
+        assert!(inside > 1000 && outside > 1000, "{inside} {outside}");
+    }
+
+    #[test]
+    fn the_grown_hull_is_convex_and_clears_the_back_by_its_growth() {
+        for c in folds() {
+            let s = sheet(&c, SIZE, 1.);
+            if s.back.is_empty() {
+                continue;
+            }
+            let hull = grown_hull(&s.back.positions, 5.);
+            let k = &hull.flatten(0.01)[0].points;
+            let n = k.len();
+            for i in 0..n {
+                let (a, b) = (k[i], k[(i + 1) % n]);
+                let d = Point(b.0 - a.0, b.1 - a.1);
+                let l = dot(d, d).sqrt();
+                if l < 1e-3 {
+                    continue;
+                }
+                for p in &s.back.positions {
+                    let away = (d.0 * (p.1 - a.1) - d.1 * (p.0 - a.0)) / l;
+                    assert!(away > 4.9, "{away} from {p:?}: {c:?}");
+                }
+            }
+        }
     }
 }
