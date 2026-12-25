@@ -84,6 +84,44 @@ jobs:
         working-directory: apple/StavroGraphicsKit
         run: swift test
 
+      # `swift test` runs on macOS only, so the `#if os(iOS)` tests (the UIKit
+      # text field) need a simulator. The package's own test targets are run:
+      # the iPad app project has none. The simulator is the newest available
+      # iPad whose runtime is not newer than the selected Xcode's SDK.
+      - name: Swift package tests on an iOS Simulator
+        timeout-minutes: 25
+        working-directory: apple/StavroGraphicsKit
+        run: |
+          set -euo pipefail
+          sdk="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+          udid="$(xcrun simctl list devices available --json | python3 -I -c '
+          import json, sys
+          def version(text):
+              return tuple(int(n) for n in text.split(".")[:2])
+          found = []
+          for runtime, devices in json.load(sys.stdin)["devices"].items():
+              name = runtime.rsplit(".", 1)[-1]
+              if not name.startswith("iOS-"):
+                  continue
+              ios = version(name[4:].replace("-", "."))
+              if not (17, 0) <= ios <= version(sys.argv[1]):
+                  continue
+              found += [(ios, d["name"], d["udid"]) for d in devices if d["name"].startswith("iPad")]
+          if not found:
+              sys.exit("no available iPad simulator for iOS 17 to " + sys.argv[1])
+          ios, name, udid = max(found)
+          print("Simulator: %s, iOS %d.%d" % (name, *ios), file=sys.stderr)
+          print(udid)
+          ' "$sdk")"
+          log="$RUNNER_TEMP/ios-tests.log"
+          xcodebuild test -scheme StavroGraphicsKit-Package \
+            -destination "platform=iOS Simulator,id=$udid" \
+            -derivedDataPath "$DERIVED/ios-tests" -parallel-testing-enabled NO \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$log"
+          # A green run that left out the iOS-only tests is a failure too.
+          /usr/bin/grep -qE "testTextFieldFollowsUIKit.* passed" "$log" \
+            || { echo "::error::testTextFieldFollowsUIKit did not run"; exit 1; }
+
       - name: Pack the Swift package with its checksums and identity files
         run: packaging/swift.py
 
