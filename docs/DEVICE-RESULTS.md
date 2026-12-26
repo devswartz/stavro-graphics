@@ -264,7 +264,25 @@ What the runs show:
 - **Driver shader cache:** no file in NVIDIA's `GLCache` folder was written during any run. Whether the driver caches these programs somewhere else is not known.
 - **GPU clocks:** the card was in its idle state (P8) before every run, so that state alone does not explain a miss.
 
-What the timer covers, read from the code (`App::open_window`): creating the window, the GL display, context and surfaces, Skia's GL interface, the drawing area, and the first paint and present. Process start is outside it. The reset check added after `800e8c6` falls inside it: the context is asked for with reset notification, one extension and one function are looked up, and the driver is asked once before the first swap. The reports carry one total and no phases, so which step was slow in the two misses cannot be told. Recording a time for each step in the shell report would show it at the next miss; that is a code change and is not made here.
+What the timer covers, read from the code (`App::open_window`): creating the window, the GL display, context and surfaces, Skia's GL interface, the drawing area, and the first paint and present. Process start is outside it. The reset check added after `800e8c6` falls inside it: the context is asked for with reset notification, one extension and one function are looked up, and the driver is asked once before the first swap. The reports carry one total and no phases, so which step was slow in the two misses cannot be told. The shell report now records a time for each step ([below](#cold-create-step-by-step)), so the next miss will show it.
+
+##### Cold create, step by step
+
+The same check on the CI build of `99b97b1` (M0 run 52005578115), the first with step times. Six GPU processes and one CPU process ran one after another in one held quiet period of 58 s on 2026-12-26. Other programs' load and the GL renderer's name were not recorded in this period. All seven pass every check. In ms; the budget is 500 for the cold create and 150 / 250 for the warm one.
+
+| Run | Cold create | GL display and hidden window | Drawing area | Show window | First present | First paint | Native menu | Remaining named steps | Other | Warm median / p95 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 407.3 | 271.7 | 43.9 | 31.9 | 28.5 | 8.1 | 7.2 | 15.4 | 0.7 | 53.0 / 71.2 |
+| 2 | 233.0 | 143.2 | 27.9 | 28.0 | 15.5 | 4.6 | 4.2 | 8.7 | 0.9 | 40.1 / 54.7 |
+| 3 | 212.6 | 135.3 | 25.1 | 23.2 | 12.8 | 3.8 | 3.8 | 8.3 | 0.4 | 35.0 / 55.3 |
+| 4 | 200.4 | 120.5 | 26.7 | 20.3 | 13.7 | 4.7 | 4.4 | 9.6 | 0.4 | 34.5 / 51.3 |
+| 5 | 207.3 | 128.1 | 24.8 | 25.3 | 12.7 | 4.3 | 3.9 | 7.7 | 0.4 | 35.0 / 70.6 |
+| 6 | 203.4 | 116.6 | 26.0 | 31.1 | 13.4 | 4.5 | 3.3 | 7.9 | 0.6 | 37.5 / 60.4 |
+
+- **The GL display and its hidden window take most of it:** 57 to 67 % in every run. Run 1 was the first launch of this copy; it was the slowest, and most of the difference is in that step (271.7 against 116.6 to 143.2). The step creates the first window and the WGL display, so loading the graphics driver probably falls there (inference).
+- **The reset check's lookup took 2 to 4 µs,** and creating the context, which now asks for reset notification, 0.4 to 0.8 ms. The query before the first swap is part of the first present (12.7 to 28.5 ms) and is not timed alone.
+- **CPU, one run:** cold 166.4: show window 68.5, drawing area 53.9, window 21.6, native menu 9.5, first paint and present 8.1, accessibility adapter 3.7, small steps 0.4, other 0.7.
+- **This does not explain the two misses.** No run here missed. The misses came from a build without step times, so which step was slow in them is still not known.
 
 ##### Where the 196 MB peak comes from
 

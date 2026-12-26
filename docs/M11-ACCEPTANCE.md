@@ -180,6 +180,7 @@ The warm rows are single cycles (the median, the 95th percentile and the slowest
 | Linux shell, llvmpipe (informational) | cold | 115.03 | first present 41.24, drawing area 30.54, GL display and hidden window 23.91, GL context 13.93, small steps 5.40, other 0.01 |
 | Linux GTK, scale 2 (judged) | warm, median cycle | 142.07 | clock frame to after-paint minus render 95.97, drawing area 16.89, window realize with GSK's renderer 13.39, GTK window and widgets 6.87, present after realize 4.17, small steps 4.77, other 0.00 |
 
+- **On a real Windows driver** (the PC with the NVIDIA RTX A2000; six runs, 200 to 407 ms) most of the cold create is the GL display and its hidden window: [DEVICE-RESULTS.md](DEVICE-RESULTS.md#cold-create-step-by-step).
 - **Windows on llvmpipe** misses the cold budget in most runs: 9 of the 12 earlier reports from this step that were read, 611 to 667 ms. The new steps put two thirds of the time in the first present. The present includes Skia's flush, so the first compile of its GL programs falls there.
 - **Informational macOS device check.** In the same job its cold create was 185.69, but its warm p95 was **313.70** (over 300), the highest of the 42 device-check reports that were read (the next is 189.79). In that cycle every step over 1 ms was longer than in the median cycle, the engine included (99.15 against 38.05). The judged run in the same job gave 114.75. One sample; the cause is not known.
 
