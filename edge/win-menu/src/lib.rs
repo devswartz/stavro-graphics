@@ -80,11 +80,12 @@ mod win {
 
     /// Attach `menu` as `window`'s menu bar. muda has no radio rows, only
     /// check rows; `is_radio` says which of those are radio buttons for
-    /// assistive technology.
+    /// assistive technology. `None` gives open menus no provider and leaves
+    /// them to Windows.
     pub fn attach(
         menu: Menu,
         window: Rc<Window>,
-        is_radio: fn(&MenuId) -> bool,
+        is_radio: Option<fn(&MenuId) -> bool>,
     ) -> Result<NativeMenu, Error> {
         let hwnd = hwnd_of(&window)?;
         // SAFETY: `hwnd` comes from winit's raw-window-handle for `window`,
@@ -97,8 +98,10 @@ mod win {
         }
         // From here `Drop` undoes the attachment, on the error path too.
         let native = NativeMenu { menu, hwnd, window };
-        if !open::watch(hwnd, native.menu.clone(), is_radio) {
-            return Err(Error::Subclass);
+        if let Some(is_radio) = is_radio {
+            if !open::watch(hwnd, native.menu.clone(), is_radio) {
+                return Err(Error::Subclass);
+            }
         }
         Ok(native)
     }

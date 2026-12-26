@@ -20,7 +20,6 @@ using System;
 using System.Runtime.InteropServices;
 using System.Text;
 public static class StavroUser32 {
-  // Whether window h answers UI Automation's WM_GETOBJECT with a provider.
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
@@ -126,6 +125,19 @@ public static class StavroUser32 {
     }
     return rows.ToArray();
   }
+  // Every row of popup menu m, as "name|check|enabled|shortcut".
+  public static string[] PopupFacts(IntPtr m) {
+    var rows = new System.Collections.Generic.List<string>();
+    for (int i = 0; i < GetMenuItemCount(m); i++) {
+      uint st = GetMenuState(m, (uint)i, MF_BYPOSITION);
+      if ((st & MF_SEPARATOR) != 0) continue;
+      var sb = new StringBuilder(256);
+      GetMenuString(m, (uint)i, sb, 256, MF_BYPOSITION);
+      var text = sb.ToString().Split('\t');
+      rows.Add(Text(m, i) + "|" + ((st & MF_CHECKED) != 0 ? 1 : 0) + "|" + ((st & (MF_GRAYED | MF_DISABLED)) == 0 ? 1 : 0) + "|" + (text.Length > 1 ? text[1] : "-"));
+    }
+    return rows.ToArray();
+  }
   public static string[] PopupRows(IntPtr m) {
     var rows = new System.Collections.Generic.List<string>();
     for (int i = 0; i < GetMenuItemCount(m); i++)
@@ -173,20 +185,45 @@ $com = $true
 $comSource = Join-Path $PSScriptRoot 'windows-uia-com.cs'
 try { Add-Type -Path $comSource } catch { $com = "probe did not compile: $($_.Exception.Message)" }
 
-# Every focus-changed event as "control type id|name", in order: what makes
-# a screen reader speak. The handler runs on a UI Automation thread, which
-# cannot run PowerShell, so it is C#.
+# The managed client's focus-changed events and trees, in the format of
+# windows-uia-com.cs (no MSAA fields: this client does not have them). The
+# handler runs on a UI Automation thread, which cannot run PowerShell, so it
+# is C#.
 Add-Type -ReferencedAssemblies UIAutomationClient, UIAutomationTypes, WindowsBase -TypeDefinition @'
+using System;
 using System.Collections.Generic;
 using System.Windows.Automation;
 public static class StavroFocusLog {
   static readonly List<string> said = new List<string>();
   static readonly AutomationFocusChangedEventHandler handler = OnFocus;
-  static void OnFocus(object sender, AutomationFocusChangedEventArgs e) {
+  static string Text(object o) {
+    var t = Convert.ToString(o, System.Globalization.CultureInfo.InvariantCulture);
+    return string.IsNullOrEmpty(t) ? "-" : t.Replace("\t", "<tab>").Replace("|", "/");
+  }
+  static string Say(AutomationElement e) {
+    var c = e.Current; var r = c.BoundingRectangle; object p;
+    return c.ControlType.Id + "|" + Text(c.Name) + "|" + (r.IsEmpty ? "|||" : Text(r.X) + "|" + Text(r.Y) + "|" + Text(r.Width) + "|" + Text(r.Height)) + "|" + c.IsEnabled + "|" +
+      (e.TryGetCurrentPattern(TogglePattern.Pattern, out p) ? (int)((TogglePattern)p).Current.ToggleState + "" : "-") + "|" +
+      (e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p) ? ((SelectionItemPattern)p).Current.IsSelected + "" : "-") + "|" +
+      (e.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out p) ? (int)((ExpandCollapsePattern)p).Current.ExpandCollapseState + "" : "-") + "|" +
+      Text(c.AcceleratorKey) + "|-|-";
+  }
+  static void OnFocus(object sender, AutomationFocusChangedEventArgs a) {
     string s;
-    try { var c = ((AutomationElement)sender).Current; s = c.ControlType.Id + "|" + c.Name; }
-    catch (System.Exception x) { s = "error: " + x.Message; }
+    try {
+      var e = (AutomationElement)sender; var w = TreeWalker.RawViewWalker; var parent = w.GetParent(e);
+      s = Say(e) + "|" + (parent == null ? "-|-" : parent.Current.ControlType.Id + "|" + Text(parent.Current.Name));
+      int hwnd = 0;
+      for (var up = e; up != null && hwnd == 0; up = w.GetParent(up)) hwnd = up.Current.NativeWindowHandle;
+      s += "|" + hwnd;
+    } catch (Exception x) { s = "error: " + x.Message; }
     lock (said) said.Add(s);
+  }
+  public static string[] Window(IntPtr hwnd) {
+    var top = AutomationElement.FromHandle(hwnd); var w = TreeWalker.RawViewWalker;
+    var all = new List<string> { Say(top) };
+    for (var c = w.GetFirstChild(top); c != null && all.Count < 40; c = w.GetNextSibling(c)) all.Add(Say(c));
+    return all.ToArray();
   }
   public static void Start() { lock (said) said.Clear(); Automation.AddAutomationFocusChangedEventHandler(handler); }
   public static void Stop() { Automation.RemoveAutomationFocusChangedEventHandler(handler); }
@@ -305,7 +342,6 @@ while (`$null -ne (`$q = [Console]::In.ReadLine())) {
     switch (`$q -replace '[^a-z]', '') {
       'window' { `$a = [StavroUiaCom]::Window([IntPtr][int64](`$q -replace '[^0-9]', '')) -join "``t" }
       'focused' { `$a = [StavroUiaCom]::Focused() }
-      'source' { `$a = [StavroUiaCom]::FocusedSource() }
       'said' { `$a = [StavroUiaCom]::TakeSaid() -join "``t" }
     }
   } catch { `$a = "error: `$(`$_.Exception.Message)" }
@@ -335,53 +371,164 @@ function Ask-Com([string]$question) {
 function Take-Said { return @((Ask-Com 'said') -split "`t" | Where-Object { $_ }) }
 
 # One step of a walk: Windows highlights row `name`. Waits up to 1.5 s for
-# the focus event that names it, and keeps every event in `$said`. The
-# focused-element query is recorded, not judged: with a native menu open it
-# answers with the menu bar, whoever provides the popup (the control shows
-# the same).
+# the focus event that names it (alone, or with its shortcut after a tab),
+# and keeps every event in `$said`. The focused-element query is only an
+# observation (see Compare-FocusedQuery).
 function Read-Step([string]$name, $said) {
   $sw = [Diagnostics.Stopwatch]::StartNew()
   do {
     $new = @(Take-Said)
     foreach ($e in $new) { $said.Add($e) }
-    if (@($new | Where-Object { ($_ -split '\|')[1] -ceq $name }).Count) { break }
+    if (@($new | Where-Object { (Event-Of $_).name -replace '<tab>.*$' -ceq $name }).Count) { break }
     Start-Sleep -Milliseconds 50
   } while ($sw.ElapsedMilliseconds -lt 1500)
-  return [ordered]@{ row = $name; focused_query = ((Ask-Com 'focused') -split '\|' | Select-Object -First 2) -join '|' }
+  for ($i = 0; $i -lt 3; $i++) {
+    $q = ((Ask-Com 'focused') -split '\|' | Select-Object -First 2) -join '|'
+    if (($q -split '\|', 2)[-1] -ceq $name) { break }
+    Start-Sleep -Milliseconds 50
+  }
+  return [ordered]@{ row = $name; focused_query = $q }
 }
 
-# Whether the bounds of a focus event ("type|name|left|top|width|height")
-# are a real rectangle inside the popup `pw`.
-function In-Popup([IntPtr]$pw, [string]$event) {
-  $f = $event -split '\|'
-  if ($f.Count -ne 6 -or -not $f[5]) { return $false }
-  $b = @($f[2..5] | ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) })
+# One line of a client ("type|name|left|...") by field. `parent` and
+# `window` are there for events only.
+function Event-Of([string]$line) {
+  $f = @($line -split '\|') + @('') * 16
+  return [ordered]@{ type = $f[0]; name = $f[1]; bounds = $f[2..5]; enabled = $f[6]; toggle = $f[7]; selected = $f[8]
+    expand = $f[9]; accelerator = $f[10]; msaa_state = $f[11]; msaa_shortcut = $f[12]
+    parent = "$($f[13])|$($f[14])"; window = $f[15] }
+}
+
+# Whether the bounds of an event are a real rectangle inside the popup `pw`.
+function In-Popup([IntPtr]$pw, $event) {
+  if (-not $event.bounds[3]) { return $false }
+  $b = @($event.bounds | ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) })
   return [StavroUser32]::Inside($pw, $b[0], $b[1], $b[2], $b[3])
 }
 
-# The judgement of a walk. It is right when it went through every row of the
-# popup and the focus events that name a row (each run of the same one taken
-# once) are, from the first, the highlighted rows in order, each with its
-# name, its control type (`types`: row name to id) and bounds in the popup.
-function Judge-Walk($types) {
-  $walk = $script:walk
-  $rows = @(if ($walk) { $walk.rows }); $steps = @(if ($walk) { $walk.steps }); $events = @(if ($walk) { $walk.said })
-  $last = $null
-  $said = @($events | Where-Object { $rows -ccontains ($_.said -split '\|', 2)[1] } |
-    ForEach-Object { if ($_.said -cne $last) { $_ }; $last = $_.said } | Select-Object -First $steps.Count)
-  $due = @($steps | ForEach-Object { "$($types[$_.row])|$($_.row)" })
-  $unseen = @($rows | Where-Object { @($steps | ForEach-Object { $_.row }) -cnotcontains $_ })
-  $wrong = @(for ($i = 0; $i -lt $due.Count; $i++) {
-    if ($i -ge $said.Count -or $said[$i].said -cne $due[$i] -or -not $said[$i].in_popup) {
-      [ordered]@{ due = $due[$i]; said = $(if ($i -lt $said.Count) { $said[$i].said }); in_popup = $(if ($i -lt $said.Count) { $said[$i].in_popup }) } } })
-  return @{ pass = ($rows.Count -ge 3 -and $steps.Count -eq $rows.Count -and $unseen.Count -eq 0 -and $wrong.Count -eq 0)
-    rows = $rows.Count; wrong = $wrong; unseen = $unseen; events = @($events | ForEach-Object { $_.said })
-    focused_query = @($steps | ForEach-Object { $_.focused_query } | Select-Object -Unique) }
+# The check mark an element tells: a check box by Toggle, a radio button by
+# SelectionItem, "-" for neither.
+function Mark-Of($e) {
+  if ($e.toggle -ne '-') { return $e.toggle }
+  if ($e.selected -ne '-') { return [string][int]($e.selected -eq 'True') }
+  return '-'
 }
 
+# The judgement of `walk`. It is right when it went through every row of the
+# popup and the focus events that come from that popup's own window and are
+# not of the menu itself (each run of the same one taken once) are, from the
+# first, the highlighted rows in order, each with its name, its control type
+# (`types`: row name to id) and bounds in the popup. An event of the menu bar
+# or of another popup does not count. `states` is the same judgement of
+# enabled and checked, with the HMENU as the reference.
+function Judge-Walk($walk, $types) {
+  $rows = @(if ($walk) { $walk.rows }); $steps = @(if ($walk) { $walk.steps }); $events = @(if ($walk) { $walk.said })
+  $last = $null
+  $said = @($events | Where-Object { $_.from_popup -and $_.type -ne [string]$CT::Menu.Id } |
+    ForEach-Object { $k = "$($_.type)|$($_.name)"; if ($k -cne $last) { $_ }; $last = $k } | Select-Object -First $steps.Count)
+  $unseen = @($rows | Where-Object { @($steps | ForEach-Object { $_.row }) -cnotcontains $_ })
+  $wrong = @(); $states = @(); $seen = @{ checked = 0; unchecked = 0; disabled = 0 }
+  for ($i = 0; $i -lt $steps.Count; $i++) {
+    $row = $steps[$i].row; $due = "$($types[$row])|$row"
+    $e = $(if ($i -lt $said.Count) { $said[$i] } else { $null })
+    $got = $(if ($e) { "$($e.type)|$($e.name)" } else { $null })
+    if ($got -cne $due -or -not $e.in_popup) { $wrong += [ordered]@{ due = $due; said = $got; in_popup = $(if ($e) { $e.in_popup }) } }
+    $fact = @(($walk.facts | Where-Object { ($_ -split '\|')[0] -ceq $row }) -split '\|')
+    $mark = $(if ($types[$row] -eq $CT::MenuItem.Id) { '-' } else { $fact[1] })
+    if ($mark -eq '1') { $seen.checked++ } elseif ($mark -eq '0') { $seen.unchecked++ }
+    if ($fact[2] -eq '0') { $seen.disabled++ }
+    $dueState = "$row mark=$mark enabled=$($fact[2])"
+    $gotState = $(if ($e) { "$($e.name) mark=$(Mark-Of $e) enabled=$([int]($e.enabled -eq 'True'))" } else { $null })
+    if ($gotState -cne $dueState) { $states += [ordered]@{ due = $dueState; said = $gotState } }
+  }
+  $whole = $rows.Count -ge 3 -and $steps.Count -eq $rows.Count -and $unseen.Count -eq 0
+  return @{ pass = ($whole -and $wrong.Count -eq 0); states_pass = ($whole -and $states.Count -eq 0)
+    rows = $rows.Count; wrong = $wrong; wrong_states = $states; seen = $seen; unseen = $unseen
+    events = @($events | ForEach-Object { "$($_.type)|$($_.name)$(if (-not $_.from_popup) { ' (not from this popup)' })" }) }
+}
+
+# The judgement of the open popup's tree in one client: a Menu whose rows
+# are the rows of the HMENU in order, each with its control type.
+function Judge-Tree($walk, [string]$client, $types) {
+  $tree = @(if ($walk) { $walk.trees[$client] | ForEach-Object { Event-Of $_ } })
+  $due = @(if ($walk) { $walk.rows | ForEach-Object { "$($types[$_])|$_" } })
+  $rowTypeIds = @($CT::MenuItem.Id, $CT::CheckBox.Id, $CT::RadioButton.Id | ForEach-Object { [string]$_ })
+  $got = @($tree | Select-Object -Skip 1 | Where-Object { $rowTypeIds -contains $_.type } | ForEach-Object { "$($_.type)|$($_.name)" })
+  $top = $(if ($tree.Count) { "$($tree[0].type)|$($tree[0].name)" } else { $null })
+  return @{ pass = ($due.Count -ge 3 -and $tree[0].type -eq [string]$CT::Menu.Id -and ($got -join "`n") -ceq ($due -join "`n"))
+    menu = $top; rows = $got }
+}
+
+$script:walks = [ordered]@{}   # every walk by "<provider>: <menu>"
+$script:focusLog = $false
+# Before a menu opens: forget earlier events and listen in both clients.
+function Begin-Walk {
+  $script:walk = $null
+  if (-not $script:focusLog) { [StavroFocusLog]::Start(); $script:focusLog = $true }
+  Take-Said | Out-Null
+}
+function End-Walk {
+  if ($script:focusLog) { [StavroFocusLog]::Stop(); $script:focusLog = $false }
+}
+
+# The checks of the menu `name` with the provider on.
 function Add-WalkCheck([string]$name, $types) {
-  $j = Judge-Walk $types
-  Add-Check $name $j.pass $j
+  $script:walks["on: $name"] = $script:walk
+  $j = Judge-Walk $script:walk $types
+  Add-Check "screen reader: each highlighted row of the $name raises its UIA focus event, in order (name, type, bounds, popup)" $j.pass @{
+    rows = $j.rows; events = $j.events; wrong = $j.wrong; unseen = $j.unseen }
+  Add-Check "screen reader: each of those events of the $name tells checked and enabled as the HMENU has them" $j.states_pass @{
+    wrong = $j.wrong_states; seen = $j.seen }
+  $n = Judge-Tree $script:walk 'native' $types; $m = Judge-Tree $script:walk 'managed' $types
+  Add-Check "screen reader: the open $name is a UIA Menu with its typed rows, in the native and the managed client" ($n.pass -and $m.pass) @{ native = $n; managed = $m }
+}
+
+# The same judgements of a menu without a provider: each has to fail.
+function Add-WalkControl([string]$who, [string]$name, $types, $err) {
+  $script:walks["$($who): $name"] = $script:walk
+  $j = Judge-Walk $script:walk $types
+  $n = Judge-Tree $script:walk 'native' $types; $m = Judge-Tree $script:walk 'managed' $types
+  $ran = $null -eq $err -and $j.rows -ge 3
+  Add-Check "control, $($who): the types of the $name are judged wrong" ($ran -and -not $j.pass) @{ error = $err; events = $j.events; wrong = $j.wrong }
+  Add-Check "control, $($who): the states of the $name are judged wrong" ($ran -and -not $j.states_pass) @{ wrong = $j.wrong_states }
+  Add-Check "control, $($who): the Menu tree of the $name is judged wrong in both clients" ($ran -and -not $n.pass -and -not $m.pass) @{ native = $n; managed = $m }
+}
+
+# UI Automation's focused-element query answers with the menu bar while a
+# native menu is open, for any menu (seen in CI). What it answered is
+# printed and never counted as a pass. It fails the run if a menu without
+# our provider ever gets its row from it and ours does not.
+function Compare-FocusedQuery {
+  $right = @{ with = 0; without = 0 }; $steps = @{ with = 0; without = 0 }
+  $script:observed = [ordered]@{}
+  foreach ($k in $script:walks.Keys) {
+    $w = $script:walks[$k]; if (-not $w) { continue }
+    $side = $(if ($k.StartsWith('on: ')) { 'with' } else { 'without' })
+    $script:observed[$k] = @($w.steps | ForEach-Object { "$($_.row) -> $($_.focused_query)" })
+    foreach ($s in $w.steps) {
+      $steps[$side]++
+      if (($s.focused_query -split '\|', 2)[-1] -replace '<tab>.*$' -ceq $s.row) { $right[$side]++ }
+    }
+    Write-Host "observed (no pass or fail) GetFocusedElement, $($k): $($script:observed[$k] -join '; ')"
+  }
+  Write-Host "observed (no pass or fail) GetFocusedElement named the highlighted row: with our provider $($right.with) of $($steps.with) steps, without $($right.without) of $($steps.without)"
+  if ($right.without -gt 0 -and $right.with -lt $steps.with) {
+    Add-Check 'the focused-element query works for a plain menu but not for ours' $false @{ right = $right; steps = $steps }
+  }
+}
+
+# What each client saw of every walked menu, as plain lines: the evidence
+# for what the provider adds.
+function Write-MenuTable {
+  foreach ($k in $script:walks.Keys) {
+    $w = $script:walks[$k]; if (-not $w) { continue }
+    foreach ($f in $w.facts) { Write-Host "menu table | $k | HMENU | row | $f" }
+    foreach ($client in 'native', 'managed') {
+      foreach ($line in $w.trees[$client]) { Write-Host "menu table | $k | $client | tree | $line" }
+    }
+    foreach ($line in $w.raw) { Write-Host "menu table | $k | native | event | $line" }
+    foreach ($line in $w.managed) { Write-Host "menu table | $k | managed | event | $line" }
+  }
 }
 
 # Choose `item` in the open popup menu with real arrow keys, reading the
@@ -393,9 +540,13 @@ function Choose-PopupItem([string]$item, [switch]$Probe) {
   $m = Wait-For { $x = [StavroUser32]::OpenPopup(); if ($x -ne [IntPtr]::Zero) { $x } } 5000
   if (-not $m) { throw "no popup menu opened" }
   if ($Probe) { $script:popupProbe = Probe-Popup }
+  $facts = @([StavroUser32]::PopupFacts($m))
   $rows = @([StavroUser32]::PopupRows($m))
   if ($rows -notcontains $item) { Key '{ESC}'; Key '{ESC}'; throw "no row '$item' in the open menu ($($rows -join ', '))" }
   $pw = [StavroUser32]::PopupWindow()
+  Start-Sleep -Milliseconds 300   # let the popup finish opening
+  $trees = @{ native = @((Ask-Com "window $([int64]$pw)") -split "`t") }
+  $trees.managed = @(try { [StavroFocusLog]::Window($pw) } catch { "error: $($_.Exception.Message)" })
   $steps = @(); $said = New-Object System.Collections.Generic.List[string]
   if ($null -eq [StavroUser32]::PopupHilite($m)) { Key '{DOWN}' }
   for ($i = 0; $i -lt $rows.Count; $i++) {
@@ -404,8 +555,10 @@ function Choose-PopupItem([string]$item, [switch]$Probe) {
   }
   Start-Sleep -Milliseconds 200   # let the last event arrive
   foreach ($e in @(Take-Said)) { $said.Add($e) }
-  $script:walk = @{ rows = $rows; steps = $steps; said = @($said | ForEach-Object {
-    [ordered]@{ said = ($_ -split '\|' | Select-Object -First 2) -join '|'; in_popup = (In-Popup $pw $_) } }) }
+  $script:walk = @{ rows = $rows; steps = $steps; facts = $facts; trees = $trees; raw = @($said)
+    managed = @([StavroFocusLog]::Said()); said = @($said | ForEach-Object {
+      $e = Event-Of $_; $e.in_popup = In-Popup $pw $e; $e.from_popup = $e.window -ceq [string][int]$pw; $e }) }
+  End-Walk
   for ($i = 0; $i -le $rows.Count; $i++) {
     if ([StavroUser32]::PopupHilite($m) -eq $item) {
       if ($Probe) {
@@ -546,21 +699,34 @@ function Invoke-MenuItem($hwnd, [string]$menu, [string]$item, [switch]$Probe) {
   $script:walk = $null
   $target = [StavroUser32]::BarIndex($hwnd, $menu)
   if ($target -lt 0) { throw "no menu '$menu' in the HMENU" }
+  Begin-Walk
   Key '{F10}'
   $on = Wait-For { $x = [StavroUser32]::BarHilite($hwnd); if ($x -ge 0) { "$x" } } 3000  # a string: index 0 is falsy
   if ($null -eq $on) { throw 'F10 did not enter menu mode' }
   for ($i = 0; $i -lt 16 -and [StavroUser32]::BarHilite($hwnd) -ne $target; $i++) { Key '{RIGHT}' }
   if ([StavroUser32]::BarHilite($hwnd) -ne $target) { Key '{ESC}'; throw "could not highlight menu '$menu'" }
-  Take-Said | Out-Null
+  Take-Said | Out-Null   # the bar's own events
   Key '{DOWN}'
   Choose-PopupItem $item -Probe:$Probe
+}
+
+# A real right-click on the area, then `item` of the context menu.
+function Invoke-ContextItem($doc, [string]$item) {
+  Begin-Walk
+  $r = $doc.Current.BoundingRectangle
+  [StavroUser32]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + [Math]::Min($r.Height / 2, 200))) | Out-Null
+  Start-Sleep -Milliseconds 150
+  Take-Said | Out-Null
+  [StavroUser32]::mouse_event(0x8, 0, 0, 0, [UIntPtr]::Zero)
+  [StavroUser32]::mouse_event(0x10, 0, 0, 0, [UIntPtr]::Zero)
+  Choose-PopupItem $item
 }
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $exePath = (Resolve-Path $Exe).Path
 $proc = Start-Process -FilePath $exePath -PassThru
 $null = $proc.Handle   # keeps ExitCode readable after exit
-$decoy = $null
+$decoy = $null; $offProc = $null; $script:observed = $null
 try {
   Start-ComClient
   # 1. The window and its native menu bar.
@@ -618,19 +784,13 @@ try {
   $err = $null; $script:walk = $null; $script:popupProbe = $null
   $decoyTypes = @{ 'Zoom In' = $CT::MenuItem.Id; 'Zoom Out' = $CT::MenuItem.Id; 'Actual Size' = $CT::MenuItem.Id
     'Ruler' = $CT::CheckBox.Id; 'Pen' = $CT::RadioButton.Id }
-  [StavroFocusLog]::Start()
   try {
     if (-not $decoyFront) { throw 'the decoy is not in front' }
     Invoke-MenuItem ([IntPtr]$decoyWin.Current.NativeWindowHandle) 'View' 'Zoom In' -Probe
   } catch { $err = $_.Exception.Message }
-  [StavroFocusLog]::Stop()
+  End-Walk
   $decoyPopup = $script:popupProbe
-  $j = Judge-Walk $decoyTypes
-  $j.error = $err; $j.managed_events = @([StavroFocusLog]::Said())
-  Add-Check 'control: the walk is judged wrong on a native menu without a provider' (
-    $null -eq $err -and $j.rows -eq 5 -and $j.events.Count -gt 0 -and -not $j.pass) $j
-  Add-Check 'control: a native menu without a provider is no UIA Menu with rows' (
-    $null -ne $decoyPopup -and $null -ne $decoyPopup.uia_type -and -not (Popup-Ok $decoyPopup)) $decoyPopup
+  Add-WalkControl 'plain menu' 'View menu' $decoyTypes $err
   Stop-Process -Id $decoy.Id -Force -ErrorAction SilentlyContinue; $decoy = $null
 
   $front = Focus-Window $win
@@ -652,7 +812,6 @@ try {
   $script:popupProbe = $null; $script:walk = $null
   $want = @('File', 'Edit', 'View', 'Navigate', 'Pen')
   $rowTypes = Get-RowTypes $win $want
-  [StavroFocusLog]::Start()
   try { Invoke-MenuItem $hwnd 'View' 'Zoom In' -Probe } catch { $err = $_.Exception.Message }
   $wb = Wait-For { $x = Width (Get-Word $win $wordName); if ($x -gt $wa * 1.05) { $x } } 3000
   Add-Check 'menu View > Zoom In zooms the area' ($null -eq $err -and $null -ne $wb) @{
@@ -662,12 +821,12 @@ try {
   # What a screen reader gets from the native menus. The drop-down is a
   # system popup window (#32768): edge/win-menu gives it a UIA provider and
   # leaves its MSAA object to Windows.
-  Add-WalkCheck 'screen reader: each highlighted row of the F10 drop-down raises its UIA focus event, in order (name, type, bounds)' $rowTypes
+  Add-WalkCheck 'F10 drop-down' $rowTypes
   $walked = @(if ($script:walk) { $script:walk.rows })
-  $unsaid = @($walked | Where-Object { [StavroFocusLog]::Said() -cnotcontains "$($rowTypes[$_])|$_" })
+  $managedSaid = @(if ($script:walk) { $script:walk.managed | ForEach-Object { $e = Event-Of $_; "$($e.type)|$($e.name)" } })
+  $unsaid = @($walked | Where-Object { $managedSaid -cnotcontains "$($rowTypes[$_])|$_" })
   Add-Check 'screen reader: each row of the F10 drop-down raises a UIA focus event in the managed client too' (
-    $walked.Count -ge 3 -and $unsaid.Count -eq 0) @{ events = @([StavroFocusLog]::Said()); unsaid = $unsaid }
-  [StavroFocusLog]::Stop()
+    $walked.Count -ge 3 -and $unsaid.Count -eq 0) @{ events = $managedSaid; unsaid = $unsaid }
   $pp = $script:popupProbe
   $msaaBar = $(if ($msaa -eq $true) { try { @([StavroMsaa]::MenuBar($hwnd)) } catch { @("error: $($_.Exception.Message)") } } else { @($msaa) })
   $missing = @($want | Where-Object { $msaaBar -notcontains $_ })
@@ -696,7 +855,7 @@ try {
     uia_window_raw_children = @(Raw-Children $win)
     msaa_objid_menu = $msaaBar
     f10_dropdown = $pp
-    dropdown_without_provider = $decoyPopup
+    plain_dropdown = $decoyPopup
   }
 
   $err = $null
@@ -705,7 +864,7 @@ try {
   $penAfter = [StavroUser32]::Checked($hwnd, 'Pen', 'Pen')
   Add-Check 'menu Pen > Highlighter picks the highlighter (radio)' ($null -eq $err -and $hi -eq 1 -and $penAfter -eq 0) @{
     error = $err; highlighter_checked = $hi; pen_checked = $penAfter }
-  Add-WalkCheck 'screen reader: each highlighted row of the Pen menu raises its UIA focus event, in order (name, type, bounds)' $rowTypes
+  Add-WalkCheck 'Pen menu' $rowTypes
 
   # The menus of the window's UIA tree open and close through
   # ExpandCollapse, and their rows are read and run as a screen reader does
@@ -758,19 +917,13 @@ try {
 
   # 6. The context menu: a real right-click on the area, then Zoom Out.
   Focus-Window $win | Out-Null
-  $r = $doc.Current.BoundingRectangle
   $wc = Width (Get-Word $win $wordName)
-  [StavroUser32]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + [Math]::Min($r.Height / 2, 200))) | Out-Null
-  Start-Sleep -Milliseconds 150
-  Take-Said | Out-Null
-  [StavroUser32]::mouse_event(0x8, 0, 0, 0, [UIntPtr]::Zero)
-  [StavroUser32]::mouse_event(0x10, 0, 0, 0, [UIntPtr]::Zero)
   $err = $null
-  try { Choose-PopupItem 'Zoom Out' } catch { $err = $_.Exception.Message }
+  try { Invoke-ContextItem $doc 'Zoom Out' } catch { $err = $_.Exception.Message }
   $wd = Wait-For { $x = Width (Get-Word $win $wordName); if ($x -lt $wc * 0.95) { $x } } 3000
   Add-Check 'right-click context menu > Zoom Out zooms the area out' ($null -eq $err -and $null -ne $wd) @{
     error = $err; width_before = $wc; width_after = $(Width (Get-Word $win $wordName)) }
-  Add-WalkCheck 'screen reader: each highlighted row of the context menu raises its UIA focus event, in order (name, type, bounds)' $rowTypes
+  Add-WalkCheck 'context menu' $rowTypes
 
   # 7. A text block of the rich-text card: the UIA Text pattern gives its
   # text, and the caret and selection that real keys make.
@@ -833,18 +986,47 @@ try {
   $exited = $proc.WaitForExit(10000)
   Add-Check 'closing the last window exits with status 0' ($exited -and $proc.ExitCode -eq 0) @{
     exited = $exited; code = $(if ($exited) { $proc.ExitCode } else { $null }) }
+
+  # 9. Control: the same demo with its menu provider off, through the same
+  # walks. The types, states and tree must be judged wrong, so what the
+  # checks above passed came from the provider.
+  $env:STAVRO_MENU_UIA = 'off'
+  $offProc = Start-Process -FilePath $exePath -PassThru
+  $env:STAVRO_MENU_UIA = $null
+  $offWin = Wait-For { (Get-Windows $offProc)[0] } 20000
+  $offDoc = $(if ($offWin) { Wait-For { $offWin.FindFirst($TS::Descendants, ($PC::new($A::ControlTypeProperty, $CT::Document))) } 10000 })
+  foreach ($menu in 'F10 drop-down', 'Pen menu', 'context menu') {
+    $err = $null; $script:walk = $null
+    try {
+      if (-not $offDoc -or -not (Focus-Window $offWin)) { throw 'the window without the provider is not in front' }
+      $h = [IntPtr]$offWin.Current.NativeWindowHandle
+      switch ($menu) {
+        'F10 drop-down' { Invoke-MenuItem $h 'View' 'Zoom In' }
+        'Pen menu' { Invoke-MenuItem $h 'Pen' 'Highlighter' }
+        'context menu' { Invoke-ContextItem $offDoc 'Zoom Out' }
+      }
+    } catch { $err = $_.Exception.Message }
+    End-Walk
+    Add-WalkControl 'provider off' $menu $rowTypes $err
+  }
+  Compare-FocusedQuery
+  $seen = @($script:walks.Keys | Where-Object { $_.StartsWith('on: ') } | ForEach-Object { (Judge-Walk $script:walks[$_] $rowTypes).seen })
+  $count = @{}; foreach ($n in 'checked', 'unchecked', 'disabled') { $count[$n] = ($seen | ForEach-Object { $_[$n] } | Measure-Object -Sum).Sum }
+  Add-Check 'the judged menus had checked, unchecked and disabled rows' ($count.checked -gt 0 -and $count.unchecked -gt 0 -and $count.disabled -gt 0) $count
 } catch {
   Add-Check 'script ran to the end' $false @{ error = $_.Exception.Message; at = $_.InvocationInfo.PositionMessage }
 } finally {
   if ($decoy) { Stop-Process -Id $decoy.Id -Force -ErrorAction SilentlyContinue }
   if ($script:comClient -and -not $script:comClient.HasExited) { $script:comClient.Kill() }
+  if ($offProc -and -not $offProc.HasExited) { Stop-Process -Id $offProc.Id -Force -ErrorAction SilentlyContinue }
   if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
 }
 
 $pass = @($checks | Where-Object { -not $_.pass }).Count -eq 0
-$report = [ordered]@{ target = 'windows'; api = 'UI Automation (System.Windows.Automation)'; native_menu = $true; pass = $pass; checks = $checks; screen_reader = $(if (Test-Path variable:screenReader) { $screenReader } else { $null }) }
+$report = [ordered]@{ target = 'windows'; api = 'UI Automation (System.Windows.Automation)'; native_menu = $true; pass = $pass; checks = $checks; observed_focused_element = $script:observed; screen_reader = $(if (Test-Path variable:screenReader) { $screenReader } else { $null }) }
 $out = Join-Path $OutDir 'm11-windows-uia.json'
 [IO.File]::WriteAllText($out, ($report | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
+Write-MenuTable
 Write-Host "screen reader: $($report.screen_reader | ConvertTo-Json -Depth 5 -Compress)"
 Write-Host "UIA report: $out ($(if ($pass) { 'pass' } else { 'FAIL' }))"
 if (-not $pass) { exit 1 }

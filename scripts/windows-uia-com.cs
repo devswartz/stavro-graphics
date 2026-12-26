@@ -34,7 +34,7 @@ public interface IStavroUiaElement {
 }
 [ComImport, Guid("4042c624-389c-4afc-a630-9df854a541fc"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 public interface IStavroUiaWalker {
-  void GetParentElement();
+  [return: MarshalAs(UnmanagedType.Interface)] IStavroUiaElement GetParentElement([MarshalAs(UnmanagedType.Interface)] IStavroUiaElement e);
   [return: MarshalAs(UnmanagedType.Interface)] IStavroUiaElement GetFirstChildElement([MarshalAs(UnmanagedType.Interface)] IStavroUiaElement e);
   void GetLastChildElement();
   [return: MarshalAs(UnmanagedType.Interface)] IStavroUiaElement GetNextSiblingElement([MarshalAs(UnmanagedType.Interface)] IStavroUiaElement e);
@@ -43,9 +43,23 @@ public static class StavroUiaCom {
   static IStavroUia Client() {
     return (IStavroUia)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("ff48dba4-60ef-4201-aa87-54103eef594e")));
   }
-  // "control type id|name" of one element (30003, 30005).
+  static string Text(object o) {
+    var t = Convert.ToString(o, System.Globalization.CultureInfo.InvariantCulture);
+    return string.IsNullOrEmpty(t) ? "-" : t.Replace("\t", "<tab>").Replace("|", "/");
+  }
+  // A pattern's value, or "-" when the element does not have the pattern.
+  static string If(IStavroUiaElement e, int has, int value) {
+    return true.Equals(e.GetCurrentPropertyValue(has)) ? Text(e.GetCurrentPropertyValue(value)) : "-";
+  }
+  // One element: "type|name|left|top|width|height|enabled|toggle|selected|
+  // expand|accelerator|MSAA state|MSAA shortcut".
   static string Say(IStavroUiaElement e) {
-    return e.GetCurrentPropertyValue(30003) + "|" + e.GetCurrentPropertyValue(30005);
+    var r = e.GetCurrentPropertyValue(30001) as double[];
+    return e.GetCurrentPropertyValue(30003) + "|" + Text(e.GetCurrentPropertyValue(30005)) + "|" +
+      (r == null ? "|||" : string.Join("|", Array.ConvertAll(r, x => Text(x)))) + "|" +
+      Text(e.GetCurrentPropertyValue(30010)) + "|" + If(e, 30041, 30086) + "|" + If(e, 30036, 30079) + "|" +
+      If(e, 30028, 30070) + "|" + Text(e.GetCurrentPropertyValue(30006)) + "|" +
+      If(e, 30090, 30096) + "|" + If(e, 30090, 30098);
   }
   // The element of hwnd, then its raw-view children.
   public static string[] Window(IntPtr hwnd) {
@@ -57,13 +71,18 @@ public static class StavroUiaCom {
       all.Add(Say(c));
     return all.ToArray();
   }
-  // The same with its bounds: "type|name|left|top|width|height".
-  static string Place(IStavroUiaElement e) {
-    var r = e.GetCurrentPropertyValue(30001) as double[];
-    return Say(e) + "|" + (r == null ? "|||" : string.Join("|", Array.ConvertAll(r, x => x.ToString(System.Globalization.CultureInfo.InvariantCulture))));
-  }
   // The focused element.
-  public static string Focused() { return Place(Client().GetFocusedElement()); }
+  public static string Focused() { return Say(Client().GetFocusedElement()); }
+  // An element of an event, then "|parent type|parent name|window": the
+  // first window handle on the way up, which tells the popup it is from.
+  static string Origin(IStavroUiaElement e) {
+    var walker = listening.get_RawViewWalker();
+    var parent = walker.GetParentElement(e);
+    var s = Say(e) + "|" + (parent == null ? "-|-" : parent.GetCurrentPropertyValue(30003) + "|" + Text(parent.GetCurrentPropertyValue(30005)));
+    int hwnd = 0;
+    for (var up = e; up != null && hwnd == 0; up = walker.GetParentElement(up)) hwnd = (int)up.GetCurrentPropertyValue(30020);
+    return s + "|" + hwnd;
+  }
   // Every focus-changed event since Listen, in order: what makes a screen
   // reader speak.
   static readonly List<string> said = new List<string>();
@@ -71,7 +90,7 @@ public static class StavroUiaCom {
   sealed class Handler : IStavroFocusHandler {
     public void HandleFocusChangedEvent(IStavroUiaElement e) {
       string s;
-      try { s = Place(e); } catch (Exception x) { s = "error: " + x.Message; }
+      try { s = Origin(e); } catch (Exception x) { s = "error: " + x.Message; }
       lock (said) said.Add(s);
     }
   }

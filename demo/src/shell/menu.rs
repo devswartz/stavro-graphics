@@ -110,7 +110,11 @@ impl PaneMenu {
             context.append(as_item(&r)).map_err(|e| e.to_string())?;
             rows.push((item, r));
         }
-        let native = stavro_win_menu::attach(bar, window, is_radio).map_err(|e| e.to_string())?;
+        // `STAVRO_MENU_UIA=off` leaves open menus to Windows, so that
+        // scripts/windows-uia.ps1 can compare with and without the provider.
+        let off = std::env::var_os("STAVRO_MENU_UIA").is_some_and(|v| v == "off");
+        let native = stavro_win_menu::attach(bar, window, (!off).then_some(is_radio as _))
+            .map_err(|e| e.to_string())?;
         Ok(Self {
             native,
             context,
