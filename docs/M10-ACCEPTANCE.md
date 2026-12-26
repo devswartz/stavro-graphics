@@ -193,7 +193,7 @@ Each report lists the 12 slowest frames with their run, gesture, page renders an
 | --- | --- | --- | --- |
 | 100-page scroll, zoom and page turns by touch, and annotating with Pencil | iPad | macOS app row | **pending** (the iPad app is built in CI but not run) |
 | Trackpad pinch and scroll on the document | Devon's Mac | macOS demo row | **pending** |
-| The web page on WebGL 2 with a real GPU (`?renderer` default) | any browser with a GPU | Web GL row | **pending** |
+| The web page on WebGL 2 with a real GPU (`?renderer` default) | any browser with a GPU | Web GL row | **pass** on WebGL 2 and on the CPU. 2026-12-26, RTX A2000, Chrome for Testing 159, `800e8c6` ([DEVICE-RESULTS.md](DEVICE-RESULTS.md#browser-on-the-same-pc-2026-12-26)) |
 | The desktop window | Devon's PC | Windows row | CPU **pass**, GPU **FAIL** on peak memory (196.36 MB > 192); frame, latency, growth and idle pass. 2026-12-26, RTX A2000, `800e8c6` ([DEVICE-RESULTS.md](DEVICE-RESULTS.md#windows-desktop-pc-2026-12-26)) |
 
 ## Departures
@@ -207,7 +207,7 @@ Each report lists the 12 slowest frames with their run, gesture, page renders an
 7. **WebGL GPU wait.** `GlSurface::finish` reads one pixel after Skia's sync, because WebGL's `finish` does not block in Chromium. The 4-byte read is not counted as a readback.
 8. **Skia GPU resource cache capped at 96 MiB** on the web (`GPU_CACHE_LIMIT`).
 9. **Warm-up.** After creating a WebGL context, the host draws `DocView::warm_up` once (a scaled page, a turned back, a lifted curl) so first use of those draws is in the recovery frame.
-10. **Web GL numbers are SwiftShader.** They measure the GPU code path running on the CPU; a real GPU is a pending row.
+10. **CI's web GL numbers are SwiftShader.** They measure the GPU code path running on the CPU; the real-GPU result is in the hands-on rows.
 11. **The Swift package test checks growth by its plateau only.** `testPerfCheckRunsThroughTheEngine` runs the suite inside the XCTest runner, so its process RSS includes every earlier test in that runner (it measured +14.61 MB on f867d61). That test asserts that cache entries, cache bytes and live surfaces are identical in runs 2…N. The 8 MB process-growth budget is judged, unchanged, in the macOS app's own `--perf-check` run and in the macOS demo run.
 12. **Autorelease pools and a Core Animation flush on macOS.** Both macOS suites run inside one run-loop callback. So each perf frame's present is wrapped in an autorelease pool and followed by `CATransaction` flush: `LayerPerfPresenter` in the app, and `objc2::rc::autoreleasepool` with `objc2_quartz_core::CATransaction::flush` in the demo (both crates were already in the tree through softbuffer; both are safe calls). The pool fixed the app's XCTest growth (+19.78 MB on 07fad7c). Neither the pool nor the flush brought the demo under the growth budget. The cause was the leaked layer (departure 14) and the medium zone (departure 13).
 13. **macOS growth is judged on the physical footprint, with a Core Animation leak guard.** On the macOS demo and app, the 8 MB growth budget (end of run 2 to end of run N, unchanged) is judged on `phys_footprint`, read with `vmmap -summary` on the suite's own pid after each run, outside every timed frame. A missing reading fails the check.

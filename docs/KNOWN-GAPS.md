@@ -175,8 +175,11 @@ Logged, not fixed in M0.
   one-pixel read, because WebGL's `finish` does not block), so GPU work is
   counted rather than deferred. Pages for the page cache are rastered on the
   CPU and uploaded as textures under WebGL; on a real GPU, rendering them
-  through Ganesh may be faster, which is unmeasured. Numbers on a real GPU and display are a
-  pending hands-on row in [M10-ACCEPTANCE.md](M10-ACCEPTANCE.md).
+  through Ganesh may be faster, which is unmeasured. One real GPU and display has been
+  measured (RTX A2000, Windows, Chrome for Testing 159, 2026-12-26): frame
+  1.5 / 21.8 / 33.4 ms, inside the budgets
+  ([DEVICE-RESULTS.md](DEVICE-RESULTS.md#browser-on-the-same-pc-2026-12-26)).
+  Other GPUs and browsers are unmeasured.
 - **The web GL median depends on the runner's CPU (M10).** SwiftShader
   runs the GPU work on whichever CPU the hosted runner draws. Before the
   overdraw cuts, the median was 9.9 to 14.2 ms on most SKUs but missed the

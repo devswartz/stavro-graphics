@@ -295,7 +295,7 @@ The screen-reader and input-method steps are in [SCREEN-READERS.md](SCREEN-READE
 | VoiceOver on the area: headings, lyric lines, word buttons, the text blocks, menus and toolbar | Devon's Mac and iPad | the macOS and iPad accessibility rows | **pending** |
 | Trackpad pinch and scroll on the area | Devon's Mac | macOS row | **pending** |
 | A real Retina display, and moving a window between displays of different scale | Devon's Mac | macOS display-change row | **pending** (CI changes the backing scale in-process) |
-| The web page on WebGL 2 with a real GPU and display | any browser with a GPU | Web GL row | **pending** |
+| The web page on WebGL 2 with a real GPU and display | any browser with a GPU | Web GL row | **pass** (`?device-check`: create, close and heap growth; not judged by eye or by hand). 2026-12-26, RTX A2000, Chrome for Testing 159, `800e8c6` ([DEVICE-RESULTS.md](DEVICE-RESULTS.md#browser-on-the-same-pc-2026-12-26)) |
 | The Windows window on Devon's PC: a real pen, and a live DPI change (moving between monitors or changing the scale setting) | Devon's PC | Windows row | **pending** (CI changes the scale in-process) |
 | Narrator and NVDA: F10 menus, the context menu, word buttons, Ctrl+N | Devon's PC | Windows accessibility row | **pending** (see the UIA gap) |
 | Orca on the GTK app | a Linux desktop | Linux accessibility row | **pending** |

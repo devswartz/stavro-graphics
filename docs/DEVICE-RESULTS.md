@@ -153,7 +153,7 @@ Before is the CI build of `fb2609c`; after is the same tree with the limit. Deve
 
 ### Named devices
 
-Rows with no figures are empty until someone runs them. The Windows desktop PC rows are from 2026-12-26; [what was measured](#windows-desktop-pc-2026-12-26) is below.
+Rows with no figures are empty until someone runs them. The Windows desktop PC and browser rows are from 2026-12-26; [the desktop runs](#windows-desktop-pc-2026-12-26) and [the browser runs](#browser-on-the-same-pc-2026-12-26) are described below.
 
 | Device | Identity (GPU, CPU, OS) | Suite and renderer | Frame | Latency | Create | Peak memory / growth | Result | Date, commit |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -169,10 +169,10 @@ Rows with no figures are empty until someone runs them. The Windows desktop PC r
 | | | M11 app, CPU | | | | | | |
 | iPad | | M10, CPU | | | | | | |
 | | | M11 areas, CPU | | | | | | |
-| Browser with a real GPU | | M10, WebGL 2 | | | | | | |
-| | | M11 areas, WebGL 2 | | | | | | |
-| | | M10, CPU | | | | | | |
-| | | M11 areas, CPU | | | | | | |
+| Browser with a real GPU | Chrome for Testing 159, same PC; WebGL 2 is ANGLE Direct3D11 on the RTX A2000 12GB | M10, WebGL 2 | 1.5 / 21.8 / 33.4 | 33.4 / 2.0 | — | heap 160.06 MB, GPU 86.64 MB / 0 MB | pass | 2026-12-26, `800e8c6` |
+| | | M11 areas, WebGL 2 | — | — | cold 27.1; warm 28.4 / 36.7 | — / 0 MB | pass | 2026-12-26, `800e8c6` |
+| | | M10, CPU | 73.3 / 150.0 / 187.9 | 135.5 / 63.2 | — | heap 160.06 MB / 0 MB | pass | 2026-12-26, `800e8c6` |
+| | | M11 areas, CPU | — | — | cold 51.1; warm 41.1 / 53.8 | — / 0 MB | pass | 2026-12-26, `800e8c6` |
 
 The Mac and the iPad have CPU rows only: the Apple hosts have no Metal renderer yet ([METAL-PROPOSAL.md](METAL-PROPOSAL.md)).
 
@@ -185,6 +185,16 @@ The Windows x64 demo from CI run 51795928331 (commit `800e8c6`), not built local
 - **Graphics memory:** Skia's own count peaked at 97.78 MB and stayed flat over the runs (98.02, 98.08, 98.08 MB). Windows' per-process counter, sampled once a second, read 136.8 MB dedicated and 23.4 MB shared in the one sample that fell inside the M10 run, so that is not a measured peak. The budgets have no separate figure for graphics memory on the desktop.
 - **Idle:** 0 frames requested at rest in all four suites.
 - **Context loss:** `scripts/recovery-summary.py` passes on the GPU shell and M10 reports: a new GL context per loss (1 in the shell, 3 in M10) with the same pixels, and the CPU fallback keeps the state.
+
+#### Browser on the same PC, 2026-12-26
+
+The web ZIP from CI run 51795928242 (commit `800e8c6`), served on localhost and opened with `?device-check`, then `?renderer=cpu&device-check`. The browser was Chrome for Testing 159.0.8154.112 (Google Chrome is not installed on this PC) with a new, empty profile; the flags that stop Chrome pausing a covered window were set. The window was 1264 × 749 at device pixel ratio 1, in front and visible. No keyboard or mouse input during the runs; another program's Python process used about one CPU core, and the game client and remote-desktop service stayed running.
+
+- **WebGL ran on the graphics card:** `ANGLE (NVIDIA, NVIDIA RTX A2000 12GB (0x00002571) Direct3D11 vs_5_0 ps_5_0, D3D11)`, `gpu_is_software` false. The CPU run reports renderer `cpu`.
+- **Every check passes on both renderers.** Budgets: M10 frame 16 / 50 / 100 ms on WebGL 2 and 120 / 200 / 300 on the CPU; wasm heap 256 MB peak on WebGL 2 and 288 on the CPU, 8 MB growth; idle 0 frames.
+- **Graphics memory** on WebGL 2 peaked at 86.64 MB (Skia's count; budget 160).
+- **Close times** (M11 areas, median / p95): 2.4 / 3.4 ms on WebGL 2 and 3.1 / 4.4 on the CPU (budgets 50 / 100).
+- **Context loss:** M10's three recovery rounds pass on both, with the same draw ops and no differing pixels.
 
 ## To measure
 
