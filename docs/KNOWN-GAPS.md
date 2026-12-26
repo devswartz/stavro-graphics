@@ -308,26 +308,46 @@ Logged, not fixed in M0.
   already-turned page's back is the page image mirrored, not a separate
   render. The M7 book (`book.rs`) and its `--curl-check` keep the full
   shadow; only the 100-page document uses the cheaper one.
-- **An open native menu on Windows is a UIA pane (M11).** The menu bar is a
-  Win32 `HMENU` (muda), which UI Automation leaves out of a window whose tree
-  the application provides. The window's AccessKit tree therefore has the
-  menu bar itself. Each menu opens and closes through ExpandCollapse, and its
-  rows are a MenuItem (Invoke), a CheckBox (Toggle) or a RadioButton
-  (SelectionItem), with their names, state and shortcut.
-  `scripts/windows-uia.ps1` judges this on Windows: 20 of 20 in CI run
-  51724619659 (commit 846c61e). What is left is the native popup:
-  - The drop-down that F10 or a click opens (and the right-click menu) is a
-    system window (class `#32768`). UIA sees an unnamed `Pane` with no
-    children, and reports that pane as the focus while the arrows move. Both
-    the .NET client and the COM client that Narrator uses see it so (same
-    run, `screen_reader.f10_dropdown`). MSAA exposes the rows by name. NVDA
-    reads MSAA menus; Narrator may announce an unnamed pane.
-  - The tree's menu nodes have no bounds, and its menus do not follow the
-    native menu's highlight.
-  - Fixing either needs Win32 calls (a window subclass or event hook for the
-    highlighted row), so new first-party `unsafe`, which is not approved.
+- **Open native menus on Windows: no screen reader tried, shortcuts lost
+  (M11).** An open drop-down or context menu is a system window (class
+  `#32768`). `edge/win-menu` gives it a UI Automation provider: a Menu with
+  its rows, and a focus event for each highlighted row.
+  `scripts/windows-uia.ps1` passed 44 of 44 in CI run 51969393448 (commit
+  7a993c2). Its controls judge the menus with the provider off and must find
+  them wrong.
 
-  Narrator and NVDA are pending ([SCREEN-READERS.md](SCREEN-READERS.md)).
+  This entry used to say that UIA shows an unnamed `Pane`, to the COM client
+  that Narrator uses as well. That was wrong for the COM client: it had run
+  in the same process as the .NET client, which changes its answers. In a
+  process of its own, and **without** our provider, it already sees a named
+  Menu, a named row at every arrow step, disabled rows, and check marks
+  through MSAA. What the provider changes (same run):
+
+  | | Provider off | Provider on |
+  | --- | --- | --- |
+  | Native COM client: event for each highlighted row | yes, with bounds and the parent Menu | the same |
+  | Native: events for the first row on opening a drop-down | 2 | 3 |
+  | Native: name of a row | "Pen", a tab, "P": the shortcut is in it | "Pen": **no shortcut** |
+  | Native: mnemonic (MSAA shortcut) | yes | **no** |
+  | Native: control type of a check or radio row | MenuItem | CheckBox or RadioButton |
+  | Native: check mark | MSAA state only | Toggle or SelectionItem, and MSAA state |
+  | .NET client: the open menu | unnamed Pane, no rows, no events | Menu with its rows and events |
+
+  - The shortcut is lost because AccessKit 0.35 has no shortcut property on
+    Windows. The rows of the menu bar in the window's own tree lack it too.
+  - UIA's `GetFocusedElement` answers with the menu bar while any native menu
+    is open, with our provider, without it, and for a plain Windows Forms
+    menu. The first version of the check asked it, and those three rows (F10,
+    Pen, context menu) failed in CI run
+    [51964210010](https://github.com/devswartz/stavro-graphics/actions/runs/51964210010).
+    They were replaced by the focus events. The query is still made and
+    printed, and never counts as a pass.
+  - With our provider, the rows of the open popup have no UIA actions. The keys, the mouse and
+    MSAA run them, and so do the menu bar's rows in the window's tree.
+  - The window's tree does not follow the native menu's highlight, and its
+    menu nodes have no bounds.
+  - Narrator and NVDA by hand are pending
+    ([SCREEN-READERS.md](SCREEN-READERS.md)).
 - **Windows has no toolbar while native menus are on (M11).** With the
   default `native-menu` feature, the Windows window has a menu bar and a
   context menu but no toolbar; the drawn tool strip is shown only in a build

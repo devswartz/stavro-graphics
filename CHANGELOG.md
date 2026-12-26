@@ -10,6 +10,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - iPad: a memory warning now drops the cached page images and layouts and redraws; the document, ink and view state stay. New in the FFI and `StavroGraphicsKit`: `ChartEngine.purge` and `ChartController.purge`.
 - macOS: `ChartNSView` drops the same caches on a memory-pressure warning or critical event.
 
+### Fixed
+
+- Windows: an open native menu tells UI Automation the control type and state of its check and radio rows, and .NET clients see its rows (it was an unnamed pane to them). Its rows no longer carry their shortcut text or mnemonic letter. Not yet tried with Narrator or NVDA.
+
 ## [0.2.0] - Unreleased
 
 ### Added

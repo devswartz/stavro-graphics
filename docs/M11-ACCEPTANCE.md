@@ -308,14 +308,15 @@ The screen-reader and input-method steps are in [SCREEN-READERS.md](SCREEN-READE
 Numbering continues from [M10-ACCEPTANCE.md](M10-ACCEPTANCE.md).
 
 15. **The Windows host is winit with softbuffer, native menus through muda and UI Automation through AccessKit, not WinUI 3.** The roadmap row names WinUI. The demo's winit window already hosts every earlier milestone, and AccessKit gives it a UIA provider without XAML. muda's Win32 menu attachment is an `unsafe fn`, and Devon approved confined first-party `unsafe` for it:
-    - It lives in one crate, `edge/win-menu`, with `#![deny(unsafe_code)]` at its top (line 15) and a single `#[allow(unsafe_code)]` (line 20).
-    - It makes three muda calls, each with a SAFETY comment: `init_for_hwnd`, `show_context_menu_for_hwnd` and `remove_for_hwnd`.
+    - It lives in one crate, `edge/win-menu`, with `#![deny(unsafe_code)]` at its top and an `#[allow(unsafe_code)]` on two modules.
+    - Module `win` makes three muda calls, each with a SAFETY comment: `init_for_hwnd`, `show_context_menu_for_hwnd` and `remove_for_hwnd`.
+    - Module `open` (approved and added on 2026-12-26) makes the user32 and comctl32 calls that give an open menu its UI Automation provider: two window subclasses, and reads of the popup's class, menu, row state and row bounds.
     - The portable crates keep `#![forbid(unsafe_code)]`.
 
     The feature `native-menu` is on by default (`demo/Cargo.toml`: `default = ["window", "native-menu"]`). Built without it, the window shows the drawn tool strip instead, and CI runs clippy on that build too.
 16. **Windows lifecycle cycles run one per event-loop turn.** Windows frees a destroyed window's resources only while its messages are pumped. With all 50 cycles inside one winit callback, CI run 49945610628 measured 144 MB of growth. The shell now opens each area in one turn and closes it in the next, and drains 20 turns before the final reading.
 17. **Windows word buttons are UIA toggle buttons.** AccessKit gives a stateful button no Invoke pattern, so a word is a toggle button (pressed means selected), and UIA activates it with Toggle, which is a click on the area.
-18. **The Windows menu tests use real keys, judged against the `HMENU`.** The window's UIA tree has no menu bar (0 `MenuBar` elements), so `scripts/windows-uia.ps1` opens menus with real F10, arrow and Enter keys and the right mouse button. It judges the result in the area and in the menu's check state. What a screen reader gets is judged through MSAA (`OBJID_MENU` and the `MENUPOPUP`). The UIA view, an unnamed `Pane` for the drop-down, is recorded as a gap, not judged. The UIA check that judged it failed and was replaced (see the 0ab4ba7 note above).
+18. **The Windows menu tests use real keys, judged against the `HMENU`.** The window's UIA tree has no menu bar (0 `MenuBar` elements), so `scripts/windows-uia.ps1` opens menus with real F10, arrow and Enter keys and the right mouse button. It judges the result in the area and in the menu's check state. What a screen reader gets is judged through MSAA (`OBJID_MENU` and the `MENUPOPUP`). The UIA view, an unnamed `Pane` for the drop-down, is recorded as a gap, not judged. The UIA check that judged it failed and was replaced (see the 0ab4ba7 note above). Since 2026-12-26 the UIA view is judged too: a focus event at each arrow step, in CI run 51969393448 (commit 7a993c2).
 19. **The UIA decoy window runs in its own process, with a 5-minute watchdog.** The decoy proves that a key sent while another window has focus does not reach the area. Owned by the script's thread, it deadlocked `SendKeys.SendWait`.
 20. **The web's judged heap-growth row is the budget as written.** It is the end of the loop minus the end of the 5-cycle warm-up. The growth after cycle 10 is printed beside it as a diagnostic, never as a replacement (2281a8e).
 21. **The bundled fonts are loaded once per thread.** `bundled::book()` (`skia/src/fonts.rs`) keeps one book per thread and returns clones that share the typefaces. `bundled::load()` still gives an unshared copy. This is the fix for the web growth above; the cause is Skia's HarfBuzz face cache. The Apple FFI runs one engine thread per window, so it loads one book per window. Its growth row is judged and passes.
@@ -359,7 +360,7 @@ Numbering continues from [M10-ACCEPTANCE.md](M10-ACCEPTANCE.md).
 ## Gaps
 
 These are recorded in [KNOWN-GAPS.md](KNOWN-GAPS.md):
-- **Windows UIA menus.** The window's UIA tree has 0 `MenuBar` elements, and UIA sees the F10 drop-down as an unnamed `Pane` (class `#32768`).
+- **Windows UIA menus.** Since M11 the window's tree has a menu bar, and an open menu has its own provider (CI run 51969393448, commit 7a993c2). The unnamed `Pane` below was only the .NET client's view: a native COM client already saw the named rows. The hands-on check is open ([KNOWN-GAPS.md](KNOWN-GAPS.md)). As recorded at M11: the window's UIA tree has 0 `MenuBar` elements, and UIA sees the F10 drop-down as an unnamed `Pane` (class `#32768`).
   - **Why.** AccessKit answers `WM_GETOBJECT` for the UIA root and `OBJID_CLIENT`. `OBJID_MENU` falls through to `DefWindowProc`, so MSAA exposes the menu bar and the drop-down rows by name (judged).
   - **Effect.** NVDA, which reads MSAA menus, is likely fine. Narrator may announce an unnamed pane.
   - **Fix.** There is no cheap safe one. The judged UIA-menu check failed (run 49957331633) and was replaced by the MSAA checks; the gap stays open.
