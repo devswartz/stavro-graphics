@@ -1,10 +1,11 @@
 //! The open menu as UI Automation sees it.
 //!
 //! An open drop-down or context menu is a window of its own, of the system
-//! class `#32768`. UI Automation asks it for a provider, gets none, and
-//! reports an unnamed pane as the focus while the arrow keys move. Here that
-//! window gets a provider: an AccessKit adapter with the menu's rows, whose
-//! focus is the row Windows highlights.
+//! class `#32768`. It has no UI Automation provider: a client sees what it
+//! can make of the system's MSAA object, without check boxes or radio
+//! buttons. Here that window gets a provider: an AccessKit adapter with the
+//! menu's rows, whose focus is the row Windows highlights. Each move of the
+//! highlight raises a focus event for the row.
 //!
 //! - The owner window is subclassed for `WM_ENTERIDLE`. The menu loop sends
 //!   it, with the popup's HWND, each time it has handled its input.
@@ -26,20 +27,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetMenu, GetMenuItemRect, GetMenuState, GetSubMenu, SendMessageW, HMENU,
     MF_BYPOSITION, MF_HILITE, MN_GETHMENU, MSGF_MENU, WM_ENTERIDLE, WM_GETOBJECT, WM_NCDESTROY,
 };
-
-// TEMPORARY diagnostic trace, only with STAVRO_MENU_TRACE=<file>.
-fn trace(line: std::fmt::Arguments) {
-    use std::io::Write;
-    if let Some(path) = std::env::var_os("STAVRO_MENU_TRACE") {
-        if let Ok(mut f) = std::fs::File::options()
-            .create(true)
-            .append(true)
-            .open(path)
-        {
-            let _ = writeln!(f, "{line}");
-        }
-    }
-}
 
 /// This crate's subclass id (muda uses 200 to 202 with its own procedure).
 const SUBCLASS: usize = 0x57A7;
@@ -268,18 +255,16 @@ fn read(hwnd: HWND, source: &Source) -> TreeUpdate {
 /// The menu loop of `owner` is idle with `hwnd` open: give the popup its
 /// provider, or tell the one it has which row is highlighted now.
 fn idle(owner: HWND, hwnd: HWND) {
-    let found = menu_of(hwnd);
-    trace(format_args!("idle popup={:?} menu={found:x?}", hwnd.0));
-    let Some(menu) = found else { return };
+    let Some(menu) = menu_of(hwnd) else { return };
     let known = POPUP.with_borrow(|p| {
         p.as_ref()
             .is_some_and(|p| p.hwnd == hwnd && p.source.menu == menu)
     });
     if !known {
         close();
-        let found = source(owner, menu);
-        trace(format_args!("source={:?}", found.as_ref().map(|s| &s.name)));
-        let Some(source) = found else { return };
+        let Some(source) = source(owner, menu) else {
+            return;
+        };
         open(owner, hwnd, source);
     }
     let Some(source) = POPUP.with_borrow(|p| p.as_ref().map(|p| p.source.clone())) else {
@@ -287,7 +272,6 @@ fn idle(owner: HWND, hwnd: HWND) {
     };
     let update = read(hwnd, &source);
     let events = POPUP.with_borrow_mut(|p| p.as_mut()?.adapter.update_if_active(|| update));
-    trace(format_args!("update active={}", events.is_some()));
     if let Some(events) = events {
         events.raise();
     }
@@ -311,7 +295,6 @@ fn open(owner: HWND, hwnd: HWND, source: Source) {
     // signature Windows calls, uses no reference data, and removes itself
     // when the window is destroyed.
     let hooked = unsafe { SetWindowSubclass(hwnd, Some(popup_proc), SUBCLASS, 0) }.as_bool();
-    trace(format_args!("popup subclassed={hooked}"));
     if !hooked {
         drop(POPUP.take());
     }
@@ -360,9 +343,6 @@ unsafe extern "system" fn popup_proc(
     _id: usize,
     _data: usize,
 ) -> LRESULT {
-    if msg == WM_GETOBJECT {
-        trace(format_args!("popup getobject {}", lparam.0 as i32));
-    }
     // The object id is 32 bits; senders differ in how they extend it.
     if msg == WM_GETOBJECT && lparam.0 as i32 == UiaRootObjectId {
         let answer = POPUP.with_borrow_mut(|p| {

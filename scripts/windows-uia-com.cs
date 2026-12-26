@@ -57,17 +57,13 @@ public static class StavroUiaCom {
       all.Add(Say(c));
     return all.ToArray();
   }
-  // The focused element: "control type id|name|left|top|width|height".
-  public static string Focused() {
-    var e = Client().GetFocusedElement();
+  // The same with its bounds: "type|name|left|top|width|height".
+  static string Place(IStavroUiaElement e) {
     var r = e.GetCurrentPropertyValue(30001) as double[];
     return Say(e) + "|" + (r == null ? "|||" : string.Join("|", Array.ConvertAll(r, x => x.ToString(System.Globalization.CultureInfo.InvariantCulture))));
   }
-  // What gave the focused element: class, HWND and provider.
-  public static string FocusedSource() {
-    var e = Client().GetFocusedElement();
-    return e.GetCurrentPropertyValue(30012) + "|" + e.GetCurrentPropertyValue(30020) + "|" + e.GetCurrentPropertyValue(30107);
-  }
+  // The focused element.
+  public static string Focused() { return Place(Client().GetFocusedElement()); }
   // Every focus-changed event since Listen, in order: what makes a screen
   // reader speak.
   static readonly List<string> said = new List<string>();
@@ -75,7 +71,7 @@ public static class StavroUiaCom {
   sealed class Handler : IStavroFocusHandler {
     public void HandleFocusChangedEvent(IStavroUiaElement e) {
       string s;
-      try { s = Say(e); } catch (Exception x) { s = "error: " + x.Message; }
+      try { s = Place(e); } catch (Exception x) { s = "error: " + x.Message; }
       lock (said) said.Add(s);
     }
   }
