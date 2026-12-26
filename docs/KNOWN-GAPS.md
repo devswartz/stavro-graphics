@@ -327,26 +327,51 @@ Logged, not fixed in M0.
   already-turned page's back is the page image mirrored, not a separate
   render. The M7 book (`book.rs`) and its `--curl-check` keep the full
   shadow; only the 100-page document uses the cheaper one.
-- **An open native menu on Windows is a UIA pane (M11).** The menu bar is a
-  Win32 `HMENU` (muda), which UI Automation leaves out of a window whose tree
-  the application provides. The window's AccessKit tree therefore has the
-  menu bar itself. Each menu opens and closes through ExpandCollapse, and its
-  rows are a MenuItem (Invoke), a CheckBox (Toggle) or a RadioButton
-  (SelectionItem), with their names, state and shortcut.
-  `scripts/windows-uia.ps1` judges this on Windows: 20 of 20 in CI run
-  51724619659 (commit 846c61e). What is left is the native popup:
-  - The drop-down that F10 or a click opens (and the right-click menu) is a
-    system window (class `#32768`). UIA sees an unnamed `Pane` with no
-    children, and reports that pane as the focus while the arrows move. Both
-    the .NET client and the COM client that Narrator uses see it so (same
-    run, `screen_reader.f10_dropdown`). MSAA exposes the rows by name. NVDA
-    reads MSAA menus; Narrator may announce an unnamed pane.
-  - The tree's menu nodes have no bounds, and its menus do not follow the
-    native menu's highlight.
-  - Fixing either needs Win32 calls (a window subclass or event hook for the
-    highlighted row), so new first-party `unsafe`, which is not approved.
+- **Open native menus on Windows: limits that remain (M11).** The menu bar is
+  a Win32 `HMENU` (muda), which UI Automation leaves out of a window whose
+  tree the application provides. The window's AccessKit tree therefore has
+  the menu bar itself. Each menu opens and closes through ExpandCollapse, and
+  its rows are a MenuItem (Invoke), a CheckBox (Toggle) or a RadioButton
+  (SelectionItem), with their names and state. They do not carry the shortcut:
+  AccessKit 0.35 has no such property on Windows. `scripts/windows-uia.ps1`
+  judges this: 20 of 20 in CI run 51724619659 (commit 846c61e).
 
-  Narrator and NVDA are pending ([SCREEN-READERS.md](SCREEN-READERS.md)).
+  The drop-down that F10 or a click opens, and the context menu, are system
+  windows (class `#32768`). Windows itself describes them to UIA. A native
+  COM client in its own process gets one focus event for each highlighted
+  row, with the name and shortcut ("Zoom In", a tab, "+"), the type MenuItem,
+  the bounds, the enabled state, and a parent Menu with its name. Since
+  2026-12-26 the script judges that too, for the F10 drop-down, the Pen menu
+  and the context menu: 34 of 34 in CI run 51978777137 (commit 936ce88).
+  The context menu's Undo and Redo were the disabled rows. Only the first row
+  of a menu may repeat its event.
+
+  **Correction.** This entry used to say that the COM client, which Narrator
+  uses, sees an unnamed `Pane`. That was wrong. The COM test ran inside the
+  .NET client's process, and the .NET client registers its own proxies for
+  the whole process, so both gave the .NET answer.
+
+  What remains:
+  - The check mark of a row in an open menu reaches a client only as the MSAA
+    state bit. The row is a MenuItem with no Toggle or SelectionItem pattern.
+  - .NET clients (`System.Windows.Automation`) see an unnamed `Pane` with no
+    children and get no event for the rows.
+  - `GetFocusedElement` stays on the menu bar while any native menu is open,
+    a plain Windows Forms menu included. The script prints its answers and
+    never counts them as a pass.
+  - The menu nodes of the window's tree have no bounds, and its menus do not
+    follow the native menu's highlight.
+  - Narrator and NVDA by hand: **pending**
+    ([SCREEN-READERS.md](SCREEN-READERS.md)).
+
+  **A UIA provider for the open menus was built, measured and dropped**
+  (2026-12-26, last at commit cdf27dc). Its first checks asked
+  `GetFocusedElement`; those three rows failed in CI run 51964210010 and were
+  replaced by the focus events. With the provider on and off in one CI run
+  (51969393448), it gave .NET clients the rows, and native clients the types
+  CheckBox and RadioButton with their patterns. But native clients lost the
+  shortcut in the row's name and the mnemonic, and got a third event for the
+  first row of a drop-down. That was not worth 13 `unsafe` blocks.
 - **Windows has no toolbar while native menus are on (M11).** With the
   default `native-menu` feature, the Windows window has a menu bar and a
   context menu but no toolbar; the drawn tool strip is shown only in a build
@@ -378,8 +403,13 @@ Logged, not fixed in M0.
   - **GSK is still most of the frame.** GTK/GSK take 13.96 ms of the median
     frame, and the rest of warm create is mostly GSK's first frame per new
     GL context.
-  - **The margin on a slower runner is unknown.** The fixed code has not run
-    on an EPYC 7763. A real GPU is a pending hands-on row. Details in
+  - **The scale-2 warm create can miss its budget on the slowest runner.**
+    Run 51981085117 (`56477f9`, Intel Xeon Platinum 8573C) measured a median
+    of 153.2 ms (≤ 150) and failed. It is the one miss in 61 runs since
+    `6c9052d`. The figure follows the CPU: middle values from 98 ms (EPYC
+    9V45) to 143 ms (8573C, 9 runs, 137.7–153.2). No commit was found that
+    raised it. The budget is unchanged, so it can fail there again. A real
+    GPU is a pending hands-on row. Details in
     [M11-ACCEPTANCE.md](M11-ACCEPTANCE.md).
 - **The GTK first create on an empty Mesa shader cache is slow (M11).** On a
   fresh llvmpipe cache the first area takes 936–2022 ms to its first
