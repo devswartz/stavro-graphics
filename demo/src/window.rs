@@ -1765,9 +1765,10 @@ impl Host {
     #[cfg(any(windows, target_os = "linux"))]
     fn adopt(&mut self, gl: GlWindow) {
         let i = gl.info();
+        let reset_check = gl.reset_check().unwrap_or_else(|why| why);
         self.gpu_info = Some(format!(
-            "{{\"backend\": \"Skia Ganesh GL\", \"platform\": {:?}, \"api\": {:?}, \"version\": {:?}, \"samples\": {}, \"stencil_bits\": {}, \"vsync\": {}}}",
-            i.platform, i.api, i.version, i.samples, i.stencil_bits, i.vsync
+            "{{\"backend\": \"Skia Ganesh GL\", \"platform\": {:?}, \"api\": {:?}, \"version\": {:?}, \"samples\": {}, \"stencil_bits\": {}, \"vsync\": {}, \"reset_check\": {:?}}}",
+            i.platform, i.api, i.version, i.samples, i.stencil_bits, i.vsync, reset_check
         ));
         self.gfx = Some(Gfx {
             window: gl.window().clone(),
@@ -1798,29 +1799,49 @@ impl Host {
         };
         match self.share.attach(event_loop, window.clone(), !self.smoke) {
             Ok(gl) => self.adopt(gl),
-            Err(e) if self.renderer == Renderer::Gpu => {
-                return Err(format!("GPU renderer lost (--renderer=gpu): {e}"));
-            }
-            Err(e) => {
-                eprintln!("stavro-graphics-demo: GPU renderer lost ({e}); using the CPU renderer");
-                let mut attrs = Window::default_attributes()
-                    .with_title(TITLE)
-                    .with_inner_size(window.inner_size());
-                if let Ok(at) = window.outer_position() {
-                    attrs = attrs.with_position(at);
-                }
-                self.create_cpu(event_loop, attrs, format!("GPU lost: {e}"))?;
-                self.gpu_info = None;
-                self.ime = WindowIme::default();
-            }
+            Err(e) => self.replace_with_cpu(event_loop, &window, &e)?,
         }
+        self.repaint_all();
+        if std::mem::take(&mut self.lost) {
+            // A driver that is still down: do not try a third context.
+            self.session.chart_mut().drop_caches();
+            self.gfx = None;
+            self.replace_with_cpu(event_loop, &window, "the new GL context was lost at once")?;
+            self.repaint_all();
+        }
+        Ok(())
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    fn repaint_all(&mut self) {
         self.resize_page();
         self.session.invalidate();
         self.session.take_redraw();
         self.paint();
-        if self.lost {
-            return Err("the new GL context was lost at once".into());
+    }
+
+    /// Carry on in a fresh window on the CPU in place of `window`, because
+    /// of `e`; with --renderer=gpu, fail with it.
+    #[cfg(any(windows, target_os = "linux"))]
+    fn replace_with_cpu(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        window: &Window,
+        e: &str,
+    ) -> Result<(), String> {
+        if self.renderer == Renderer::Gpu {
+            return Err(format!("GPU renderer lost (--renderer=gpu): {e}"));
         }
+        eprintln!("stavro-graphics-demo: GPU renderer lost ({e}); using the CPU renderer");
+        let mut attrs = Window::default_attributes()
+            .with_title(TITLE)
+            .with_inner_size(window.inner_size());
+        if let Ok(at) = window.outer_position() {
+            attrs = attrs.with_position(at);
+        }
+        self.create_cpu(event_loop, attrs, format!("GPU lost: {e}"))?;
+        self.gpu_info = None;
+        self.ime = WindowIme::default();
         Ok(())
     }
 

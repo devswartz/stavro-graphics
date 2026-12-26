@@ -29,7 +29,7 @@ apps keep their CPU raster; Metal there waits for a decision
     `x86_64-unknown-linux-gnu`, so no Skia source build is needed.
   - Hosted CI runners have no GPU, but Mesa's llvmpipe provides a real
     software GL on both OSes, so the GPU path runs in CI.
-  - It needs only two lines of first-party `unsafe` (below).
+  - It needs only three small functions with first-party `unsafe` (below).
   - Costs:
     - on Windows, GL quality depends on the vendor's ICD;
     - the GL libraries are loaded at run time (`dlopen`/`LoadLibrary`) and
@@ -76,13 +76,15 @@ apps keep their CPU raster; Metal there waits for a decision
 
 ### First-party `unsafe`
 
-This is the only first-party `unsafe` code added. It was approved
-provisionally, with the conditions listed below.
+This is the only first-party `unsafe` code in the crate. The two glutin calls
+were approved provisionally, with the conditions listed below. The reset
+status call was approved on 2026-12-26.
 
 | Site | Call | Why it is sound |
 |---|---|---|
 | `skia/src/desktop_gl.rs`, `create_context` | `display.create_context(config, attrs)` (desktop GL, then GLES) | The raw window handle belongs to a live window: the share's hidden anchor window, which it owns and drops last. |
 | `skia/src/desktop_gl.rs`, `create_window_surface` | `display.create_window_surface(config, attrs)` | The surface is stored beside the window it draws in and dropped before it. |
+| `skia/src/desktop_gl.rs`, `Shared::ask_driver` | `glGetGraphicsResetStatus()`, or its `ARB`, `KHR` or `EXT` name, through the pointer from glutin's `get_proc_address` | The pointer is not null and is used only if the context lists the extension that defines the function. All four names have the same signature, `GLenum f(void)`. The context it was loaded for is owned beside it and is checked to be current before each call. |
 
 The conditions, and how each is met:
 - **Drop order.** Rust drops fields top to bottom. In `GlWindow` and in the
@@ -92,7 +94,7 @@ The conditions, and how each is met:
   Rust cannot test drop order, so the comments and review pin it.
 - **Scope of the allowance.**
   - With `desktop-gl` on Windows and Linux, the crate is
-    `deny(unsafe_code)`, and only those two functions carry
+    `deny(unsafe_code)`, and only those three functions carry
     `#[allow(unsafe_code)]`.
   - Every other build of the crate keeps `forbid(unsafe_code)`.
   - The portable crate keeps `forbid(unsafe_code)`, and so does the demo.
@@ -138,7 +140,24 @@ glyph atlases and the GPU cache are shared.
 3. If no new context can be made, each window is replaced by a fresh one on
    the CPU renderer. `--renderer=gpu` fails instead.
 
-The approved `unsafe` calls are still the same two.
+**How a driver reset is noticed.** The context is asked for with reset
+notification (glutin's `RobustLoseContextOnReset`). If the platform does not
+offer it, or refuses it, the context is made without, as before. With it, and
+with a robustness extension in the context, `GlWindow::present` asks the
+driver for its reset status after the flush and before the swap: one GL call
+per frame.
+- `GL_NO_ERROR` changes nothing.
+- Any other status (guilty, innocent, unknown, or a value OpenGL does not
+  define) loses the context, and the steps above follow.
+- `GlWindow::reset_check()` names the GL function asked, or says why the check
+  is unavailable. The reports carry it as `reset_check` in the `gpu` object.
+  Unavailable means the behaviour before this check: a reset is seen when a
+  call fails.
+- GLX and WGL return a pointer for any name, so the extension decides, not the
+  pointer.
+
+If the new context is lost in its first frame, the driver is taken to be
+still down: `auto` goes on with the CPU, `--renderer=gpu` fails.
 
 A GPU pass in the shell:
 1. Refresh the area's caches as GL render targets (`GlSurface::offscreen`).
@@ -219,8 +238,8 @@ board, the desk, the book and the document) and prints one line:
 
 ```text
 {"recovery": {"pass", "failed", "new_contexts", "loss_new_context",
-  "loss_cpu_fallback", "start_cpu_fallback", "renderer_gpu_refuses",
-  "negative_controls"}}
+  "loss_cpu_fallback", "driver_reset", "start_cpu_fallback",
+  "renderer_gpu_refuses", "negative_controls"}}
 ```
 
 - `loss_new_context`: one row per state after a loss on a new context. Each
@@ -230,6 +249,18 @@ board, the desk, the book and the document) and prints one line:
 - `loss_cpu_fallback`: losses at the board and the document with the new
   context refused. The window must end on the CPU with the pixels of a window
   that started there.
+- `driver_reset`: the reset statuses are injected (`GlShare::pretend_reset`,
+  `"injected": true`); no driver is reset.
+  - `new_context`: one row per state, as in `loss_new_context`, each after
+    another status.
+  - `twice_cpu_fallback`: the new context is reset too, and the window ends on
+    the CPU.
+  - `no_error`: the negative control. A present that finds `GL_NO_ERROR` must
+    not start a recovery.
+  - `check`, `check_available`: `GlWindow::reset_check()`.
+    `driver_queries_without_loss` counts the real answers of this machine's
+    driver in a walk that must keep its one context. It must be above 0
+    exactly where the check is available.
 - `start_cpu_fallback`: a window that starts with the context refused
   (`"injected": true`).
 - `renderer_gpu_refuses`: the errors `--renderer=gpu` gives without a context,
@@ -405,10 +436,10 @@ For the figures, run `stavro-graphics-demo --device-check`
 
 ## Known limits
 
-- **A real driver reset may go unnoticed.** A loss is seen when making the
-  context current, presenting or Skia's own state reports it. Asking the
-  driver (`glGetGraphicsResetStatus`) would need a new `unsafe` call. CI
-  simulates the loss.
+- **No test resets a real driver.** A real reset is detected where the driver
+  supports robustness
+  ([above](#the-m11-shell-several-windows)). CI injects the reset statuses
+  and simulates the loss. An idle window notices a reset at its next frame.
 - **The M10 suite on the GPU misses its memory budgets on llvmpipe** (peak
   about 420 MB against 192, growth about 55 MB against 8). The driver keeps
   textures in the process's memory, and glibc's heap fragments when a lost

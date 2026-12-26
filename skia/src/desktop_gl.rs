@@ -8,12 +8,14 @@
 //! second window therefore costs a window surface, not a context: Skia's
 //! programs, glyph atlas and resource cache are already warm.
 //!
-//! This module holds the crate's **only first-party unsafe code**: the two
-//! glutin calls that create the GL context ([create_context]) and a window
-//! surface ([create_window_surface]) from a window's raw handle. glutin
-//! marks them `unsafe` because the handle must stay valid for as long as
-//! the context or surface exists. `Shared` and [GlWindow] guarantee that by
-//! owning the window and dropping it last (see their field order).
+//! This module holds the crate's **only first-party unsafe code**, in three
+//! functions. Two make glutin calls that create the GL context
+//! ([create_context]) and a window surface ([create_window_surface]) from a
+//! window's raw handle. glutin marks them `unsafe` because the handle must
+//! stay valid for as long as the context or surface exists. `Shared` and
+//! [GlWindow] guarantee that by owning the window and dropping it last (see
+//! their field order). The third ([Shared::ask_driver]) asks the driver
+//! whether it was reset, through a function pointer of the current context.
 //! Everything else here (config selection, making the context current,
 //! Skia's GL interface from glutin's `get_proc_address`, presenting) is
 //! safe API. The CPU path (`RasterSurface` and softbuffer in the demo) does
@@ -23,9 +25,9 @@
 use crate::{GlError, GlSurface};
 use glutin::config::{Config, ConfigTemplateBuilder, GlConfig};
 use glutin::context::{
-    ContextApi, ContextAttributesBuilder, NotCurrentContext, PossiblyCurrentContext,
+    ContextApi, ContextAttributesBuilder, NotCurrentContext, PossiblyCurrentContext, Robustness,
 };
-use glutin::display::{GetGlDisplay, GlDisplay};
+use glutin::display::{DisplayFeatures, GetGlDisplay, GlDisplay};
 use glutin::prelude::{GlContext, NotCurrentGlContext, PossiblyCurrentGlContext};
 use glutin::surface::{
     GlSurface as _, Surface, SurfaceAttributesBuilder, SwapInterval, WindowSurface,
@@ -35,6 +37,8 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use skia_safe::gpu::gl::Interface;
 use skia_safe::gpu::{direct_contexts, DirectContext};
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::ffi::{c_void, CStr};
 use std::num::NonZeroU32;
 use std::rc::{Rc, Weak};
 use winit::dpi::PhysicalSize;
@@ -61,6 +65,25 @@ struct Slot {
     shared: RefCell<Weak<Shared>>,
     made: Cell<u64>,
     refuse: RefCell<Option<String>>,
+    resets: Rc<Resets>,
+}
+
+/// What a share's contexts, one after the other, record about the driver's
+/// reset status.
+#[derive(Default)]
+struct Resets {
+    /// Answers of the driver so far.
+    asked: Cell<u64>,
+    /// Statuses for the next frames to find ([GlShare::pretend_reset]).
+    pretend: RefCell<VecDeque<u32>>,
+}
+
+/// `glGetGraphicsResetStatus` of one context, under the name its driver
+/// has it.
+struct ResetQuery {
+    name: &'static CStr,
+    /// Never null.
+    function: *const c_void,
 }
 
 /// The shared context. It is made from a small window of its own that is
@@ -82,6 +105,9 @@ struct Shared {
     current: Cell<u64>,
     next_id: Cell<u64>,
     lost: Cell<bool>,
+    /// Or why this context cannot be asked.
+    reset_query: Result<ResetQuery, &'static str>,
+    resets: Rc<Resets>,
 }
 
 /// A winit window drawn by Skia over OpenGL.
@@ -181,6 +207,21 @@ impl GlShare {
         *self.0.refuse.borrow_mut() = reason;
     }
 
+    /// For tests of a host's recovery: each of the next presents finds the
+    /// next of these GL reset statuses, as if the driver had answered it
+    /// (`0`, `GL_NO_ERROR`, is a present like any other). What follows is
+    /// what follows the driver's own answer. It works where
+    /// [GlWindow::reset_check] is unavailable too.
+    pub fn pretend_reset(&self, statuses: &[u32]) {
+        *self.0.resets.pretend.borrow_mut() = statuses.iter().copied().collect();
+    }
+
+    /// How often a driver has answered whether it was reset: once per
+    /// present where [GlWindow::reset_check] is available, else 0.
+    pub fn reset_queries(&self) -> u64 {
+        self.0.resets.asked.get()
+    }
+
     /// Contexts made so far: 1 however many windows were opened, plus one
     /// for each time the context was lost or the last window closed.
     pub fn contexts_made(&self) -> u64 {
@@ -200,7 +241,7 @@ impl GlShare {
         if let Some(reason) = self.0.refuse.borrow().clone() {
             return Err(reason);
         }
-        let s = Rc::new(Shared::new(event_loop)?);
+        let s = Rc::new(Shared::new(event_loop, self.0.resets.clone())?);
         self.0.made.set(self.0.made.get() + 1);
         *self.0.shared.borrow_mut() = Rc::downgrade(&s);
         Ok(s)
@@ -208,7 +249,7 @@ impl GlShare {
 }
 
 impl Shared {
-    fn new(event_loop: &ActiveEventLoop) -> Result<Self, String> {
+    fn new(event_loop: &ActiveEventLoop, resets: Rc<Resets>) -> Result<Self, String> {
         let template = ConfigTemplateBuilder::new()
             .with_alpha_size(8)
             .with_stencil_size(8);
@@ -222,7 +263,7 @@ impl Shared {
             .build(event_loop, template, pick_config)
             .map_err(|e| format!("GL display: {e}"))?;
         let anchor = window.ok_or("GL display made no window")?;
-        let context = create_context(&config, raw_handle(&anchor)?)?;
+        let (context, robust) = create_context(&config, raw_handle(&anchor)?)?;
         let size = anchor.inner_size();
         let anchor_surface =
             create_window_surface(&config, raw_handle(&anchor)?, size.width, size.height)?;
@@ -242,6 +283,19 @@ impl Shared {
         })
         .ok_or(GlError::NoInterface)
         .map_err(|e| e.to_string())?;
+        let reset_query = if robust {
+            let gles = matches!(context.context_api(), ContextApi::Gles(_));
+            // The extension decides, not the pointer: see the stubs above.
+            reset_function(gles, |e| interface.has_extension(e))
+                .map(|name| ResetQuery {
+                    name,
+                    function: display.get_proc_address(name),
+                })
+                .filter(|q| !q.function.is_null())
+                .ok_or("the driver has no robustness extension")
+        } else {
+            Err("no context with reset notification")
+        };
         let mut skia = direct_contexts::make_gl(interface, None)
             .ok_or(GlError::NoContext)
             .map_err(|e| e.to_string())?;
@@ -255,6 +309,8 @@ impl Shared {
             current: Cell::new(0),
             next_id: Cell::new(1),
             lost: Cell::new(false),
+            reset_query,
+            resets,
         })
     }
 
@@ -275,6 +331,45 @@ impl Shared {
         }
         self.current.set(id);
         Ok(())
+    }
+
+    /// Fails if the driver was reset, and with it this context lost. The
+    /// driver may tell only once; `lose` keeps it.
+    fn check_reset(&self) -> Result<(), String> {
+        let answer = self.ask_driver();
+        if answer.is_some() {
+            self.resets.asked.set(self.resets.asked.get() + 1);
+        }
+        let pretend = self.resets.pretend.borrow_mut().pop_front();
+        let found = [answer, pretend].into_iter().flatten().find_map(reset_loss);
+        match found {
+            None => Ok(()),
+            Some(why) => {
+                self.lose();
+                Err(why)
+            }
+        }
+    }
+
+    /// The driver's reset status, or `None` if it cannot be asked. The
+    /// module's third unsafe operation.
+    #[allow(unsafe_code)]
+    fn ask_driver(&self) -> Option<u32> {
+        let query = self.reset_query.as_ref().ok()?;
+        if !self.context.is_current() {
+            return None;
+        }
+        // SAFETY: `function` is not null, and the driver gave it for `name`
+        // while this very context was current, listing the extension that
+        // defines `name` (`Shared::new`, `reset_function`). Every one of
+        // those names is `GLenum f(void)` with GL's calling convention,
+        // which is `extern "system"`. The pointer is good while its context
+        // lives, which `self` owns, and that context is current on this
+        // thread (checked above). The function only reads the status.
+        unsafe {
+            let status: extern "system" fn() -> u32 = std::mem::transmute(query.function);
+            Some(status())
+        }
     }
 
     fn lose(&self) {
@@ -362,7 +457,8 @@ impl GlWindow {
     }
 
     /// The context is gone: making it current, flushing or swapping failed,
-    /// Skia noticed a lost device, or the host called [GlShare::lose].
+    /// Skia noticed a lost device, the driver reported a reset, or the host
+    /// called [GlShare::lose].
     /// Nothing drawn here shows any more. Drop this `GlWindow` and every GPU
     /// image made with it, then [GlShare::attach] its window again.
     pub fn is_lost(&self) -> bool {
@@ -377,6 +473,16 @@ impl GlWindow {
     /// The GL implementation behind the window.
     pub fn info(&self) -> &GlInfo {
         &self.info
+    }
+
+    /// Whether [GlWindow::present] can ask the driver if it was reset: the
+    /// GL function it asks, or why it cannot. Without it a reset shows only
+    /// as a failed call.
+    pub fn reset_check(&self) -> Result<&'static str, &'static str> {
+        match &self.shared.reset_query {
+            Ok(q) => Ok(q.name.to_str().unwrap_or("")),
+            Err(why) => Err(why),
+        }
     }
 
     /// The Skia Surface: lend a painter or an offscreen renderer for a pass.
@@ -411,7 +517,9 @@ impl GlWindow {
         self.shared.make_current(self.id, &self.surface)
     }
 
-    /// Send the pass to GL and swap buffers. Nothing is read back.
+    /// Send the pass to GL and swap buffers. Nothing is read back. In
+    /// between, the driver is asked whether it was reset
+    /// ([GlWindow::reset_check]); if so the context is lost.
     pub fn present(&mut self) -> Result<(), String> {
         if self.is_lost() {
             return Err("the GL context was lost".into());
@@ -420,6 +528,7 @@ impl GlWindow {
             self.shared.lose();
             return Err("Skia could not flush to GL".into());
         }
+        self.shared.check_reset()?;
         self.surface
             .swap_buffers(&self.shared.context)
             .map_err(|e| {
@@ -468,25 +577,80 @@ fn raw_handle(window: &Window) -> Result<RawWindowHandle, String> {
 }
 
 /// Create the GL context (desktop OpenGL, else OpenGL ES) for the anchor
-/// window `raw`. One of the module's two unsafe operations.
+/// window `raw`. Each is asked for with reset notification first, where the
+/// platform offers it, and without if that fails; the `bool` says which it
+/// is. One of the module's three unsafe operations.
 #[allow(unsafe_code)]
-fn create_context(config: &Config, raw: RawWindowHandle) -> Result<NotCurrentContext, String> {
+fn create_context(
+    config: &Config,
+    raw: RawWindowHandle,
+) -> Result<(NotCurrentContext, bool), String> {
     let display = config.display();
-    let desktop = ContextAttributesBuilder::new().build(Some(raw));
-    let gles = ContextAttributesBuilder::new()
-        .with_context_api(ContextApi::Gles(None))
-        .build(Some(raw));
+    let offers = display
+        .supported_features()
+        .contains(DisplayFeatures::CONTEXT_ROBUSTNESS);
     // SAFETY: `raw` is the handle of a live window that the only caller
     // (`Shared::new`) moves into the returned `Shared`, whose field order
     // drops this context before that window (on an early return the locals
     // drop in reverse order: context first). `config` came from the same
     // display, so the context is compatible with it.
-    unsafe { display.create_context(config, &desktop) }
-        .or_else(|_| unsafe { display.create_context(config, &gles) })
-        .map_err(|e| format!("GL context: {e}"))
+    let create = |attrs| unsafe { display.create_context(config, &attrs) };
+    let mut failed = String::new();
+    for api in [None, Some(ContextApi::Gles(None))] {
+        for robust in [true, false] {
+            if robust && !offers {
+                continue;
+            }
+            let mut attrs = ContextAttributesBuilder::new();
+            if let Some(api) = api {
+                attrs = attrs.with_context_api(api);
+            }
+            if robust {
+                attrs = attrs.with_robustness(Robustness::RobustLoseContextOnReset);
+            }
+            match create(attrs.build(Some(raw))) {
+                Ok(context) => return Ok((context, robust)),
+                Err(e) => failed = format!("GL context: {e}"),
+            }
+        }
+    }
+    Err(failed)
 }
 
-/// Create the window surface for `raw`. The module's other unsafe
+/// The name of `glGetGraphicsResetStatus` in a context with these
+/// extensions, if one of them defines it.
+fn reset_function(gles: bool, has: impl Fn(&str) -> bool) -> Option<&'static CStr> {
+    let names = if gles {
+        [
+            ("GL_KHR_robustness", c"glGetGraphicsResetStatusKHR"),
+            ("GL_EXT_robustness", c"glGetGraphicsResetStatusEXT"),
+        ]
+    } else {
+        [
+            ("GL_KHR_robustness", c"glGetGraphicsResetStatus"),
+            ("GL_ARB_robustness", c"glGetGraphicsResetStatusARB"),
+        ]
+    };
+    let found = names.into_iter().find(|(extension, _)| has(extension));
+    found.map(|(_, name)| name)
+}
+
+/// What a reset status says about the context: `None` that it is alive,
+/// else why it is lost.
+fn reset_loss(status: u32) -> Option<String> {
+    let cause = match status {
+        0 => return None, // GL_NO_ERROR
+        0x8253 => "this context caused it (GL_GUILTY_CONTEXT_RESET)".into(),
+        0x8254 => "another context caused it (GL_INNOCENT_CONTEXT_RESET)".into(),
+        0x8255 => "cause unknown (GL_UNKNOWN_CONTEXT_RESET)".into(),
+        // GL_PURGED_CONTEXT_RESET_NV and anything newer: no context that is
+        // well answers anything but GL_NO_ERROR.
+        other => format!("status {other:#06x}"),
+    };
+    Some(format!("the GL driver was reset: {cause}"))
+}
+
+/// Create the window surface for `raw`. The module's second unsafe
 /// operation.
 #[allow(unsafe_code)]
 fn create_window_surface(
@@ -507,4 +671,50 @@ fn create_window_surface(
     // surface drops before the window, which was bound earlier.
     unsafe { config.display().create_window_surface(config, &attrs) }
         .map_err(|e| format!("GL window surface: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_reset_status_is_a_loss() {
+        for (status, name) in [
+            (0x8253, "GL_GUILTY_CONTEXT_RESET"),
+            (0x8254, "GL_INNOCENT_CONTEXT_RESET"),
+            (0x8255, "GL_UNKNOWN_CONTEXT_RESET"),
+            (0x92BB, "0x92bb"), // GL_PURGED_CONTEXT_RESET_NV
+            (1, "0x0001"),
+        ] {
+            let why = reset_loss(status).expect(name);
+            assert!(why.contains(name), "{status:#x}: {why}");
+        }
+    }
+
+    #[test]
+    fn no_error_is_not_a_loss() {
+        assert_eq!(reset_loss(0), None);
+    }
+
+    #[test]
+    fn the_reset_function_follows_the_extension() {
+        fn named(gles: bool, listed: &[&str]) -> Option<&'static str> {
+            reset_function(gles, |e| listed.contains(&e)).map(|n| n.to_str().unwrap())
+        }
+        let (khr, arb, ext) = (
+            "GL_KHR_robustness",
+            "GL_ARB_robustness",
+            "GL_EXT_robustness",
+        );
+        let core = Some("glGetGraphicsResetStatus");
+        assert_eq!(named(false, &[khr]), core);
+        assert_eq!(named(false, &[arb, khr]), core);
+        assert_eq!(named(false, &[arb]), Some("glGetGraphicsResetStatusARB"));
+        assert_eq!(named(true, &[khr]), Some("glGetGraphicsResetStatusKHR"));
+        assert_eq!(named(true, &[ext]), Some("glGetGraphicsResetStatusEXT"));
+        // The other API's extension, or none, gives no function to call.
+        assert_eq!(named(false, &[ext]), None);
+        assert_eq!(named(true, &[arb]), None);
+        assert_eq!(named(false, &[]), None);
+    }
 }
