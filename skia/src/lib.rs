@@ -25,10 +25,11 @@
 //! - [RetainedFrame] keeps the last CPU frame and repaints only its
 //!   [Damage](stavro_graphics::Damage), to the same pixels as a full paint.
 //!
-//! No first-party unsafe code, except two glutin calls in the `desktop-gl`
-//! module (GL context and window surface creation; docs/DESKTOP-GPU.md).
+//! No first-party unsafe code, except three functions in the `desktop-gl`
+//! module (GL context creation, window surface creation, and the driver's
+//! reset status; docs/DESKTOP-GPU.md).
 //! Without that feature the crate is `forbid(unsafe_code)`; with it, it is
-//! `deny(unsafe_code)` and only that one function allows it.
+//! `deny(unsafe_code)` and only those functions allow it.
 #![cfg_attr(
     not(all(feature = "desktop-gl", any(windows, target_os = "linux"))),
     forbid(unsafe_code)

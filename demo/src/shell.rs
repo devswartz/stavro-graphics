@@ -598,6 +598,11 @@ impl App {
             self.sync_geometry(i);
             self.paint(i)?;
         }
+        // The new context may be lost already, after some windows took it:
+        // each of them finds out at its next paint.
+        for pane in self.panes.iter().filter(|p| p.target.is_lost()) {
+            pane.window.request_redraw();
+        }
         Ok(())
     }
 
@@ -663,6 +668,7 @@ impl App {
                 "backend": "Skia Ganesh GL", "platform": i.platform, "api": i.api,
                 "version": i.version, "samples": i.samples,
                 "stencil_bits": i.stencil_bits, "vsync": i.vsync,
+                "reset_check": gl.reset_check().unwrap_or_else(|why| why),
             }));
         }
         Ok((gl.window().clone(), Target::Gpu(Box::new(gl))))

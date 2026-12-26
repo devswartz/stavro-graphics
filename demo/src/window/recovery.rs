@@ -9,7 +9,8 @@
 //!
 //! The loss is simulated ([GlShare::lose] abandons Skia's `DirectContext`
 //! and the host makes a new GL context), and so is the refusal of a new
-//! context ([GlShare::refuse]). Where this machine has no GL at all, the
+//! context ([GlShare::refuse]). In further walks the paint finds a driver
+//! reset status instead ([GlShare::pretend_reset]). Where this machine has no GL at all, the
 //! same walk checks the real fallback instead.
 //!
 //! The comparisons have negative controls that run every time: recoveries
@@ -23,6 +24,16 @@ use serde_json::{json, Value};
 const STAGES: [&str; 5] = ["ink", "board", "desk", "book", "document"];
 const BOARD: usize = 1;
 const DOCUMENT: usize = 4;
+/// Reset statuses the driver may answer. The last is not one of the three
+/// that OpenGL defines.
+const RESETS: [(&str, u32); STAGES.len()] = [
+    ("GL_GUILTY_CONTEXT_RESET", 0x8253),
+    ("GL_INNOCENT_CONTEXT_RESET", 0x8254),
+    ("GL_UNKNOWN_CONTEXT_RESET", 0x8255),
+    ("GL_PURGED_CONTEXT_RESET_NV", 0x92BB),
+    ("GL_GUILTY_CONTEXT_RESET", 0x8253),
+];
+const NOT_NOTICED: &str = "a paint on a lost GL context did not report it";
 const REFUSED: &str = "refused by the smoke test";
 /// Script clock: one frame.
 const FRAME_MS: f64 = 16.;
@@ -42,6 +53,9 @@ struct Loss {
     /// No new context can be made after it.
     refuse: bool,
     broken: Option<Broken>,
+    /// Not given up by the host: the next presents find these driver reset
+    /// statuses.
+    resets: &'static [u32],
 }
 
 /// One walk: which renderer, what goes wrong, and where it ends.
@@ -96,6 +110,8 @@ struct Stage {
 struct Walked {
     stages: Vec<Stage>,
     contexts: u64,
+    /// How often the driver answered whether it was reset.
+    queries: u64,
     why: Option<String>,
 }
 
@@ -138,8 +154,12 @@ impl Host {
     /// if a comparison fails or a negative control passes.
     pub(super) fn recovery_check(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
         self.rss_mb = resident_mb();
-        let done = if self.active == "gpu" {
-            gpu_walks(event_loop, &self.book)
+        let reset_check = match self.gfx.as_ref().map(|g| &g.target) {
+            Some(Target::Gpu(gl)) => Some(gl.reset_check()),
+            _ => None,
+        };
+        let done = if let Some(reset_check) = reset_check {
+            gpu_walks(event_loop, &self.book, reset_check)
         } else if self.renderer == Renderer::Auto {
             real_fallback(event_loop, &self.book)
         } else {
@@ -267,10 +287,14 @@ impl Host {
         if loss.refuse {
             self.share.refuse(Some(REFUSED.into()));
         }
-        self.share.lose();
+        if loss.resets.is_empty() {
+            self.share.lose();
+        } else {
+            self.share.pretend_reset(loss.resets);
+        }
         self.paint();
         if !self.lost {
-            return Err("a paint on a lost GL context did not report it".into());
+            return Err(NOT_NOTICED.into());
         }
         match loss.broken {
             None => self.recover(event_loop),
@@ -323,6 +347,7 @@ fn walk(event_loop: &ActiveEventLoop, book: &FontBook, walk: &Walk) -> Result<Wa
     Ok(Walked {
         stages,
         contexts: host.share.contexts_made(),
+        queries: host.share.reset_queries(),
         why: host.renderer_why.take(),
     })
 }
@@ -388,12 +413,17 @@ fn must_refuse(got: Result<Walked, String>, text: &str) -> Result<String, String
     }
 }
 
-fn gpu_walks(event_loop: &ActiveEventLoop, book: &FontBook) -> Result<(), String> {
+fn gpu_walks(
+    event_loop: &ActiveEventLoop,
+    book: &FontBook,
+    reset_check: Result<&'static str, &'static str>,
+) -> Result<(), String> {
     let run = |w: &Walk| walk(event_loop, book, w);
     let loss = |stage, refuse, broken| Loss {
         stage,
         refuse,
         broken,
+        resets: &[],
     };
     let gpu = run(&Walk::new(Renderer::Gpu))?;
     let cpu = run(&Walk::new(Renderer::Cpu))?;
@@ -418,6 +448,65 @@ fn gpu_walks(event_loop: &ActiveEventLoop, book: &FontBook) -> Result<(), String
     judge(ok, "loss, new context");
     let contexts = lost.contexts - 1;
     judge(contexts == STAGES.len() as u64, "one new context per loss");
+
+    // The driver reports a reset, in every state again: the same recovery.
+    let mut w = Walk::new(Renderer::Gpu);
+    w.losses = (0..STAGES.len())
+        .map(|s| Loss {
+            resets: std::slice::from_ref(&RESETS[s].1),
+            ..loss(s, false, None)
+        })
+        .collect();
+    let reset = run(&w)?;
+    let (ok, mut reset_rows) = rows(&reset, &gpu, 0, "gpu");
+    judge(ok, "driver reset, new context");
+    let reset_contexts = reset.contexts - 1;
+    judge(
+        reset_contexts == RESETS.len() as u64,
+        "one new context per driver reset",
+    );
+    for (row, (name, _)) in reset_rows.iter_mut().zip(RESETS) {
+        row["status"] = json!(name);
+    }
+
+    // The driver is still down: the new context is lost in its first frame.
+    let mut w = Walk::new(Renderer::Auto);
+    w.losses = vec![Loss {
+        resets: &[0x8253, 0x8255],
+        ..loss(BOARD, false, None)
+    }];
+    let twice = run(&w)?;
+    let (ok, twice_rows) = rows(&twice, &cpu, BOARD, "cpu");
+    judge(ok, "driver reset twice, CPU fallback");
+    judge(
+        twice.contexts == 2
+            && twice.why.as_deref() == Some("GPU lost: the new GL context was lost at once"),
+        "the reason for the CPU fallback after two resets",
+    );
+
+    // Negative controls: GL_NO_ERROR loses nothing, neither pretended nor
+    // from this machine's driver, which was asked in every frame if it can be.
+    let no_error = run(&Walk::losing(
+        Renderer::Gpu,
+        Loss {
+            resets: &[0],
+            ..loss(BOARD, false, None)
+        },
+    ));
+    let no_error = match no_error {
+        Err(e) if e.contains(NOT_NOTICED) => json!({"caught": true, "seen": e}),
+        Err(e) => json!({"caught": false, "seen": e}),
+        Ok(_) => json!({"caught": false, "seen": "the host recovered"}),
+    };
+    judge(
+        no_error["caught"] == true,
+        "GL_NO_ERROR was taken for a reset",
+    );
+    judge(gpu.contexts == 1, "a walk without a loss kept its context");
+    judge(
+        (gpu.queries > 0) == reset_check.is_ok(),
+        "the driver is asked for its reset status exactly where it can be",
+    );
 
     // A loss with no new context to be had: the CPU from there on.
     let mut to_cpu = Vec::new();
@@ -502,6 +591,16 @@ fn gpu_walks(event_loop: &ActiveEventLoop, book: &FontBook) -> Result<(), String
             "new_contexts": contexts,
             "loss_new_context": new_context,
             "loss_cpu_fallback": to_cpu,
+            "driver_reset": {
+                "injected": true,
+                "check": reset_check.unwrap_or_else(|why| why),
+                "check_available": reset_check.is_ok(),
+                "driver_queries_without_loss": gpu.queries,
+                "new_contexts": reset_contexts,
+                "new_context": reset_rows,
+                "twice_cpu_fallback": {"renderer_why": twice.why, "states": twice_rows},
+                "no_error": no_error,
+            },
             "start_cpu_fallback": {"injected": true, "renderer_why": start.why, "states": at_start},
             "renderer_gpu_refuses": [forced_start, forced_loss],
             "negative_controls": controls,

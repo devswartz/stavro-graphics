@@ -47,6 +47,9 @@ allow = [
     "Zlib",
     "CC0-1.0",
     "0BSD",
+    # Only the bundled fonts (skia/assets/fonts, each with its OFL.txt); see
+    # skia/Cargo.toml. Not used by any Rust dependency.
+    "OFL-1.1",
 ]
 
 [bans]

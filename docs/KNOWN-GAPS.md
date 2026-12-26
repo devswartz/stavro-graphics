@@ -91,12 +91,20 @@ Logged, not fixed in M0.
   yet. It is informational: the judged Windows M11 run is the CPU fallback,
   which passes. Results on real devices are pending
   ([DEVICE-RESULTS.md](DEVICE-RESULTS.md)).
-- **A real GL driver reset may go unnoticed on the desktop.** The shell
-  recovers when making the context current, presenting or Skia reports a
-  loss. Asking the driver directly (`glGetGraphicsResetStatus`) would need a
-  new `unsafe` call. The tests simulate the loss: they abandon Skia's
-  `DirectContext` and the host makes a new GL context. No test resets a
-  driver.
+- **No test resets a real GL driver on the desktop.** A real reset is detected
+  where the driver supports robustness: every present asks it
+  (`glGetGraphicsResetStatus`), and a reset is handled as a lost context. The
+  tests ask Mesa llvmpipe, which answers that nothing happened, and inject the
+  reset statuses; or they abandon Skia's `DirectContext`. Where the driver
+  has no robustness, the check is unavailable (`reset_check` in the smoke
+  reports says why) and a reset shows only when making the context current,
+  presenting or Skia fails. A window that draws nothing notices a reset at
+  its next frame.
+- **Repeated GPU resets are not counted.** A window whose new GL context is
+  lost in its first frame goes on with the CPU (`auto`). If each new context
+  first presents a frame and is reset later, every reset makes another new
+  context, without a limit. Only a driver that keeps reporting real resets can
+  cause this.
 - **Desktop context loss is judged only on a software GL.** CI judges it on
   Mesa llvmpipe on Linux and Windows: the M0 window's `--smoke` losses and CPU
   fallbacks, three shell windows sharing a lost context, and the loss rows of

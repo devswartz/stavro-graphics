@@ -341,6 +341,7 @@ mod gpu {
         let window = gl.window().clone();
         let scale = window.scale_factor();
         let info = gl.info().clone();
+        let reset_check = gl.reset_check().unwrap_or_else(|why| why);
         let mut host = GpuHost {
             book: book.clone(),
             event_loop,
@@ -354,6 +355,7 @@ mod gpu {
         v["gl"] = serde_json::json!({
             "platform": info.platform, "api": info.api, "version": info.version,
             "contexts_made": host.share.contexts_made(),
+            "reset_check": reset_check, "reset_queries": host.share.reset_queries(),
         });
         Ok(v)
     }

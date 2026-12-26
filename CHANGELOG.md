@@ -7,12 +7,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - `GlShare::refuse` in `stavro-graphics-skia` (feature `desktop-gl`): makes new GL contexts fail, to test a host's fallback to the CPU. The demo's `--smoke` uses it, and now checks the document, the annotations, the draw ops and the pixels after a lost context and after a fallback.
+- Windows and Linux: a GPU driver reset is detected where the driver supports robustness. Every present asks for the driver's reset status, and a reset is recovered from like any lost GL context. New in `stavro-graphics-skia` (feature `desktop-gl`): `GlWindow::reset_check`, `GlShare::reset_queries`, and `GlShare::pretend_reset` for tests. The demo reports the check as `reset_check`.
 - iPad: a memory warning now drops the cached page images and layouts and redraws; the document, ink and view state stay. New in the FFI and `StavroGraphicsKit`: `ChartEngine.purge` and `ChartController.purge`.
 - macOS: `ChartNSView` drops the same caches on a memory-pressure warning or critical event.
 
+### Changed
+
+- `stavro-graphics-skia` now declares its licence as `(MIT OR Apache-2.0) AND OFL-1.1`, because it compiles in SIL OFL 1.1 fonts (`skia/assets/fonts/README.md`).
+
 ### Fixed
 
-- Windows: an open native menu tells UI Automation the control type and state of its check and radio rows, and .NET clients see its rows (it was an unnamed pane to them). Its rows no longer carry their shortcut text or mnemonic letter. Not yet tried with Narrator or NVDA.
+- The M0 window on `--renderer=auto` goes on with the CPU when a new GL context is lost in its first frame. It closed with an error.
 
 ## [0.2.0] - Unreleased
 
