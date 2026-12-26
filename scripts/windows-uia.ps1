@@ -88,22 +88,6 @@ public static class StavroUser32 {
       if ((GetMenuState(bar, (uint)i, MF_BYPOSITION) & MF_HILITE) != 0) return i;
     return -1;
   }
-  // TEMPORARY: every popup menu window and the GUI state of h's thread.
-  public static string[] MenuState(IntPtr h) {
-    var all = new System.Collections.Generic.List<string>();
-    uint pid; IntPtr w = IntPtr.Zero;
-    while ((w = FindWindowEx(IntPtr.Zero, w, "#32768", null)) != IntPtr.Zero) {
-      GetWindowThreadProcessId(w, out pid);
-      all.Add("popup " + w.ToString("x") + " pid " + pid + " visible " + IsWindowVisible(w) + " menu " + SendMessage(w, MN_GETHMENU, IntPtr.Zero, IntPtr.Zero).ToString("x"));
-    }
-    foreach (uint thread in new uint[] { GetWindowThreadProcessId(h, out pid), 0 }) {
-      var i = new GuiThreadInfo(); i.size = Marshal.SizeOf(typeof(GuiThreadInfo));
-      bool ok = GetGUIThreadInfo(thread, ref i);
-      all.Add("thread " + thread + " ok " + ok + " flags " + i.flags.ToString("x") + " active " + i.active.ToString("x") + " focus " + i.focus.ToString("x") + " capture " + i.capture.ToString("x") + " menuOwner " + i.menuOwner.ToString("x"));
-    }
-    all.Add("foreground " + GetForegroundWindow().ToString("x") + " main " + h.ToString("x"));
-    return all.ToArray();
-  }
   // The visible popup menu window (class #32768), or zero.
   public static IntPtr PopupWindow() {
     IntPtr w = IntPtr.Zero;
@@ -184,67 +168,11 @@ public static class StavroMsaa {
 
 # The same popup through the COM UI Automation client (UIAutomationCore),
 # the one Narrator uses. The managed System.Windows.Automation client
-# above has its own, older proxies for system windows. Only the vtable
-# slots up to the last one called are declared, in UIAutomationClient.idl
-# order. If this fails to compile the probe says so.
+# above has its own, older proxies for system windows. If this fails to
+# compile the probe says so.
 $com = $true
-try {
-  Add-Type -TypeDefinition @'
-using System;
-using System.Collections.Generic;
-using System.Runtime.InteropServices;
-[ComImport, Guid("30cbe57d-d9d0-452a-ab13-7ac5ac4825ee"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-public interface IStavroUia {
-  void CompareElements(); void CompareRuntimeIds(); void GetRootElement();
-  [return: MarshalAs(UnmanagedType.Interface)] IStavroUiaElement ElementFromHandle(IntPtr hwnd);
-  void ElementFromPoint();
-  [return: MarshalAs(UnmanagedType.Interface)] IStavroUiaElement GetFocusedElement();
-  void GetRootElementBuildCache(); void ElementFromHandleBuildCache(); void ElementFromPointBuildCache();
-  void GetFocusedElementBuildCache(); void CreateTreeWalker(); void get_ControlViewWalker(); void get_ContentViewWalker();
-  [return: MarshalAs(UnmanagedType.Interface)] IStavroUiaWalker get_RawViewWalker();
-}
-[ComImport, Guid("d22108aa-8ac5-49a5-837b-37bbb3d7591e"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-public interface IStavroUiaElement {
-  void SetFocus(); void GetRuntimeId(); void FindFirst(); void FindAll(); void FindFirstBuildCache();
-  void FindAllBuildCache(); void BuildUpdatedCache();
-  [return: MarshalAs(UnmanagedType.Struct)] object GetCurrentPropertyValue(int id);
-}
-[ComImport, Guid("4042c624-389c-4afc-a630-9df854a541fc"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-public interface IStavroUiaWalker {
-  void GetParentElement();
-  [return: MarshalAs(UnmanagedType.Interface)] IStavroUiaElement GetFirstChildElement([MarshalAs(UnmanagedType.Interface)] IStavroUiaElement e);
-  void GetLastChildElement();
-  [return: MarshalAs(UnmanagedType.Interface)] IStavroUiaElement GetNextSiblingElement([MarshalAs(UnmanagedType.Interface)] IStavroUiaElement e);
-}
-public static class StavroUiaCom {
-  static IStavroUia Client() {
-    return (IStavroUia)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("ff48dba4-60ef-4201-aa87-54103eef594e")));
-  }
-  // "control type id|name" of one element (30003, 30005).
-  static string Say(IStavroUiaElement e) {
-    return e.GetCurrentPropertyValue(30003) + "|" + e.GetCurrentPropertyValue(30005);
-  }
-  // The element of hwnd, then its raw-view children.
-  public static string[] Window(IntPtr hwnd) {
-    var uia = Client();
-    var top = uia.ElementFromHandle(hwnd);
-    var walker = uia.get_RawViewWalker();
-    var all = new List<string> { Say(top) };
-    for (var c = walker.GetFirstChildElement(top); c != null && all.Count < 40; c = walker.GetNextSiblingElement(c))
-      all.Add(Say(c));
-    return all.ToArray();
-  }
-  // TEMPORARY: class, hwnd, pid, runtime framework and provider of the focus.
-  public static string FocusedDetail() {
-    var e = Client().GetFocusedElement(); string s = "";
-    foreach (int id in new int[] { 30003, 30005, 30012, 30020, 30002, 30024, 30008, 30107 })
-      s += id + "=" + e.GetCurrentPropertyValue(id) + " ";
-    return s;
-  }
-  public static string Focused() { return Say(Client().GetFocusedElement()); }
-}
-'@
-} catch { $com = "probe did not compile: $($_.Exception.Message)" }
+$comSource = Join-Path $PSScriptRoot 'windows-uia-com.cs'
+try { Add-Type -Path $comSource } catch { $com = "probe did not compile: $($_.Exception.Message)" }
 
 # Every focus-changed event as "control type id|name", in order: what makes
 # a screen reader speak. The handler runs on a UI Automation thread, which
@@ -360,23 +288,69 @@ function Key([string]$keys) {
   Start-Sleep -Milliseconds 150
 }
 
+# The COM client in a process of its own, which answers one line per
+# question. The managed client cannot say what has the focus in a menu: in
+# menu mode it never asks the application and answers with the desktop
+# (HwndProxyElementProvider.GetFocusedProvider in dotnet/wpf). It also
+# registers that provider for its whole process, so a COM client here would
+# get the desktop too.
+$script:comClient = $null
+function Start-ComClient {
+  $code = @"
+Add-Type -Path '$comSource'
+[StavroUiaCom]::Listen()
+[Console]::Out.WriteLine('ready')
+while (`$null -ne (`$q = [Console]::In.ReadLine())) {
+  `$a = ''
+  try {
+    switch (`$q -replace '[^a-z]', '') {
+      'focused' { `$a = [StavroUiaCom]::Focused() }
+      'source' { `$a = [StavroUiaCom]::FocusedSource() }
+      'said' { `$a = [StavroUiaCom]::TakeSaid() -join "``t" }
+    }
+  } catch { `$a = "error: `$(`$_.Exception.Message)" }
+  [Console]::Out.WriteLine((`$a -replace '[\r\n]+', ' '))
+}
+"@
+  $i = New-Object Diagnostics.ProcessStartInfo
+  $i.FileName = 'powershell'
+  $i.Arguments = '-NoProfile -MTA -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
+  $i.UseShellExecute = $false; $i.CreateNoWindow = $true
+  $i.RedirectStandardInput = $true; $i.RedirectStandardOutput = $true
+  $script:comClient = [Diagnostics.Process]::Start($i)
+  $t = $script:comClient.StandardOutput.ReadLineAsync()
+  if (-not $t.Wait(30000) -or $t.Result -ne 'ready') { throw "the COM client did not start: $(if ($t.IsCompleted) { $t.Result })" }
+}
+
+function Ask-Com([string]$question) {
+  if ($script:comClient.HasExited) { return 'error: the COM client is gone' }
+  $script:comClient.StandardInput.WriteLine($question)
+  $t = $script:comClient.StandardOutput.ReadLineAsync()
+  if ($t.Wait(5000)) { return [string]$t.Result }
+  $script:comClient.Kill()   # a late answer would be taken for the next one
+  return 'error: no answer in 5 s'
+}
+
+# The focus events the COM client got since the last call.
+function Take-Said { return @((Ask-Com 'said') -split "`t" | Where-Object { $_ }) }
+
 # The UIA focused element while Windows highlights row `name` of the popup
-# `pw`, through both clients. Waits up to 1.5 s for the row, then records
-# what is there.
+# `pw`. Waits up to 1.5 s for the row, then records what is there.
 function Read-Step([IntPtr]$pw, [string]$name) {
-  $s = [ordered]@{ row = $name; com = $null; managed = $null; inside_popup = $false }
+  $s = [ordered]@{ row = $name; focused = $null; inside_popup = $false }
   $sw = [Diagnostics.Stopwatch]::StartNew()
   do {
-    try { $s.com = $(if ($com -eq $true) { [StavroUiaCom]::Focused() } else { $com }) } catch { $s.com = "error: $($_.Exception.Message)" }
-    try {
-      $f = $A::FocusedElement
-      $s.managed = "$($f.Current.ControlType.Id)|$($f.Current.Name)"
-      $b = $f.Current.BoundingRectangle
-      $s.inside_popup = [StavroUser32]::Inside($pw, $b.X, $b.Y, $b.Width, $b.Height)
-    } catch { $s.managed = "error: $($_.Exception.Message)" }
-    if ("$($s.com)".EndsWith("|$name") -and "$($s.managed)".EndsWith("|$name")) { break }
+    $f = (Ask-Com 'focused') -split '\|'
+    $s.focused = ($f | Select-Object -First 2) -join '|'
+    $s.inside_popup = $false
+    if ($f.Count -eq 6 -and $f[5]) {
+      $b = @($f[2..5] | ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) })
+      $s.inside_popup = [StavroUser32]::Inside($pw, $b[0], $b[1], $b[2], $b[3])
+    }
+    if ($s.focused.EndsWith("|$name")) { return $s }
     Start-Sleep -Milliseconds 50
   } while ($sw.ElapsedMilliseconds -lt 1500)
+  $s.source = Ask-Com 'source'
   return $s
 }
 
@@ -384,8 +358,14 @@ function Read-Step([IntPtr]$pw, [string]$name) {
 # its control type (`types`: row name to id) and a place inside the popup.
 function Wrong-Steps($steps, $types) {
   return @($steps | Where-Object {
-    $want = "$($types[$_.row])|$($_.row)"
-    $_.com -cne $want -or $_.managed -cne $want -or -not $_.inside_popup })
+    $_.focused -cne "$($types[$_.row])|$($_.row)" -or -not $_.inside_popup })
+}
+
+# The focus events of a walk that name a row of its menu, in order, each run
+# of the same one once.
+function Said-Rows($walk, $types) {
+  $rows = @($walk.rows | ForEach-Object { "$($types[$_])|$_" }); $last = $null
+  return @($walk.said | Where-Object { $rows -ccontains $_ } | ForEach-Object { if ($_ -cne $last) { $_ }; $last = $_ })
 }
 
 # A walk is right when it saw every row of the popup, each one right.
@@ -396,7 +376,13 @@ function Add-WalkCheck([string]$name, $types) {
   $wrong = @(Wrong-Steps $steps $types)
   $unseen = @($rows | Where-Object { @($steps | ForEach-Object { $_.row }) -cnotcontains $_ })
   Add-Check $name ($rows.Count -ge 3 -and $steps.Count -eq $rows.Count -and $unseen.Count -eq 0 -and $wrong.Count -eq 0) @{
-    rows = $rows.Count; focused = @($steps | ForEach-Object { $_.com }); wrong = $wrong; unseen = $unseen }
+    rows = $rows.Count; focused = @($steps | ForEach-Object { $_.focused }); wrong = $wrong; unseen = $unseen }
+  # What it speaks: an event for each row, from the one highlighted first.
+  $said = @(if ($walk) { Said-Rows $walk $types })
+  $due = @($steps | ForEach-Object { "$($types[$_.row])|$($_.row)" })
+  Add-Check "$name, each with its focus event in order" (
+    $due.Count -ge 3 -and (($said | Select-Object -First $due.Count) -join "`t") -ceq ($due -join "`t")) @{
+    said = $(if ($walk) { @($walk.said) } else { @() }) }
 }
 
 # Choose `item` in the open popup menu with real arrow keys, reading the
@@ -411,28 +397,14 @@ function Choose-PopupItem([string]$item, [switch]$Probe) {
   $rows = @([StavroUser32]::PopupRows($m))
   if ($rows -notcontains $item) { Key '{ESC}'; Key '{ESC}'; throw "no row '$item' in the open menu ($($rows -join ', '))" }
   $pw = [StavroUser32]::PopupWindow()
-  # TEMPORARY: which element UIA calls focused, and which messages it sends.
-  Key '{DOWN}'
-  $say = { param($t) Add-Content $env:STAVRO_MENU_TRACE $t -ErrorAction SilentlyContinue }
-  try {
-    [StavroUser32]::MenuState($proc.MainWindowHandle) | ForEach-Object { & $say "state: $_" }
-    & $say '-- com focused'
-    & $say "com: $([StavroUiaCom]::FocusedDetail())"
-    & $say '-- managed focused'
-    $f = $A::FocusedElement; $c = $f.Current
-    & $say "managed: $($c.ClassName) hwnd $($c.NativeWindowHandle.ToString('x')) pid $($c.ProcessId) $($c.FrameworkId) rect $($c.BoundingRectangle) id $($f.GetRuntimeId() -join '.')"
-    $w = [System.Windows.Automation.TreeWalker]::RawViewWalker
-    & $say "raw children: $(@(Raw-Children $f) -join '; ')"
-    $u = $f; for ($k = 0; $k -lt 4 -and $u; $k++) { $u = $w.GetParent($u); if ($u) { & $say "parent: $($u.Current.ClassName) $($u.Current.Name) $($u.Current.ControlType.ProgrammaticName)" } }
-    & $say '-- end'
-  } catch { & $say "probe error: $($_.Exception.Message)" }
   $steps = @()
   if ($null -eq [StavroUser32]::PopupHilite($m)) { Key '{DOWN}' }
   for ($i = 0; $i -lt $rows.Count; $i++) {
     $steps += Read-Step $pw ([StavroUser32]::PopupHilite($m))
     Key '{DOWN}'
   }
-  $script:walk = @{ rows = $rows; steps = $steps }
+  Start-Sleep -Milliseconds 200   # let the last event arrive
+  $script:walk = @{ rows = $rows; steps = $steps; said = @(Take-Said) }
   for ($i = 0; $i -le $rows.Count; $i++) {
     if ([StavroUser32]::PopupHilite($m) -eq $item) {
       if ($Probe) {
@@ -440,9 +412,7 @@ function Choose-PopupItem([string]$item, [switch]$Probe) {
         $f = $null; try { $f = $A::FocusedElement } catch { }
         $script:popupProbe.focused_type = $(if ($f) { $f.Current.ControlType.ProgrammaticName } else { $null })
         $script:popupProbe.focused_name = $(if ($f) { $f.Current.Name } else { $null })
-        if ($com -eq $true) {
-          try { $script:popupProbe.com_focused = [StavroUiaCom]::Focused() } catch { $script:popupProbe.com_focused = "error: $($_.Exception.Message)" }
-        }
+        $script:popupProbe.com_focused = Ask-Com 'focused'
       }
       Key '{ENTER}'; Start-Sleep -Milliseconds 350; return
     }
@@ -473,7 +443,7 @@ function Get-RowTypes($win, $names) {
 # names of its MenuItem rows (what Narrator and NVDA read).
 function Probe-Popup {
   $out = [ordered]@{ uia_type = $null; uia_class = $null; uia_items = @(); uia_raw_children = @()
-    msaa = $null; focused_type = $null; focused_name = $null; com = $null; com_focused = $null; has_provider = $null; }
+    msaa = $null; focused_type = $null; focused_name = $null; com = $null; com_focused = $null; has_provider = $null }
   $pw = [StavroUser32]::PopupWindow()
   Start-Sleep -Milliseconds 300   # let the popup finish opening
   try {
@@ -575,6 +545,7 @@ function Invoke-MenuItem($hwnd, [string]$menu, [string]$item, [switch]$Probe) {
   if ($null -eq $on) { throw 'F10 did not enter menu mode' }
   for ($i = 0; $i -lt 16 -and [StavroUser32]::BarHilite($hwnd) -ne $target; $i++) { Key '{RIGHT}' }
   if ([StavroUser32]::BarHilite($hwnd) -ne $target) { Key '{ESC}'; throw "could not highlight menu '$menu'" }
+  Take-Said | Out-Null
   Key '{DOWN}'
   Choose-PopupItem $item -Probe:$Probe
 }
@@ -588,6 +559,7 @@ $proc = Start-Process -FilePath $exePath -PassThru
 $null = $proc.Handle   # keeps ExitCode readable after exit
 $decoy = $null
 try {
+  Start-ComClient
   # 1. The window and its native menu bar.
   $win = Wait-For { (Get-Windows $proc)[0] } 20000
   Add-Check 'window "Stavro Graphics M0" appears' ($null -ne $win) @{ pid = $proc.Id }
@@ -648,7 +620,8 @@ try {
   $steps = @(if ($script:walk) { $script:walk.steps })
   $wrong = @(Wrong-Steps $steps @{ 'Zoom In' = $CT::MenuItem.Id; 'Zoom Out' = $CT::MenuItem.Id; 'Actual Size' = $CT::MenuItem.Id })
   Add-Check 'control: the walk finds no focused row in a native menu without a provider' (
-    $null -eq $err -and $steps.Count -eq 3 -and $wrong.Count -eq 3) @{ error = $err; steps = $steps }
+    $null -eq $err -and $steps.Count -eq 3 -and $wrong.Count -eq 3) @{ error = $err; steps = $steps
+    said = @(if ($script:walk) { $script:walk.said }) }
   Stop-Process -Id $decoy.Id -Force -ErrorAction SilentlyContinue; $decoy = $null
 
   $front = Focus-Window $win
@@ -779,6 +752,7 @@ try {
   $wc = Width (Get-Word $win $wordName)
   [StavroUser32]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + [Math]::Min($r.Height / 2, 200))) | Out-Null
   Start-Sleep -Milliseconds 150
+  Take-Said | Out-Null
   [StavroUser32]::mouse_event(0x8, 0, 0, 0, [UIntPtr]::Zero)
   [StavroUser32]::mouse_event(0x10, 0, 0, 0, [UIntPtr]::Zero)
   $err = $null
@@ -853,6 +827,7 @@ try {
   Add-Check 'script ran to the end' $false @{ error = $_.Exception.Message; at = $_.InvocationInfo.PositionMessage }
 } finally {
   if ($decoy) { Stop-Process -Id $decoy.Id -Force -ErrorAction SilentlyContinue }
+  if ($script:comClient -and -not $script:comClient.HasExited) { $script:comClient.Kill() }
   if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
 }
 

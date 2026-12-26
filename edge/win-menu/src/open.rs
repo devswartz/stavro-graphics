@@ -85,11 +85,12 @@ impl ActionHandler for NoActions {
     fn do_action(&mut self, _: ActionRequest) {}
 }
 
-struct Initial(Option<TreeUpdate>);
+/// The adapter gets its tree from [`idle`], never on request.
+struct NoTree;
 
-impl ActivationHandler for Initial {
+impl ActivationHandler for NoTree {
     fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
-        self.0.take()
+        None
     }
 }
 
@@ -272,26 +273,33 @@ fn idle(owner: HWND, hwnd: HWND) {
     let Some(menu) = found else { return };
     let known = POPUP.with_borrow(|p| {
         p.as_ref()
-            .filter(|p| p.hwnd == hwnd && p.source.menu == menu)
-            .map(|p| p.source.clone())
+            .is_some_and(|p| p.hwnd == hwnd && p.source.menu == menu)
     });
-    if let Some(source) = known {
-        let update = read(hwnd, &source);
-        let events = POPUP.with_borrow_mut(|p| p.as_mut()?.adapter.update_if_active(|| update));
-        trace(format_args!("update active={}", events.is_some()));
-        if let Some(events) = events {
-            events.raise();
-        }
-        return;
+    if !known {
+        close();
+        let found = source(owner, menu);
+        trace(format_args!("source={:?}", found.as_ref().map(|s| &s.name)));
+        let Some(source) = found else { return };
+        open(owner, hwnd, source);
     }
-    close();
-    let found = source(owner, menu);
-    trace(format_args!("source={:?}", found.as_ref().map(|s| &s.name)));
-    let Some(source) = found else {
+    let Some(source) = POPUP.with_borrow(|p| p.as_ref().map(|p| p.source.clone())) else {
         return;
     };
+    let update = read(hwnd, &source);
+    let events = POPUP.with_borrow_mut(|p| p.as_mut()?.adapter.update_if_active(|| update));
+    trace(format_args!("update active={}", events.is_some()));
+    if let Some(events) = events {
+        events.raise();
+    }
+}
+
+/// Give the popup `hwnd`, which shows `source`, its provider.
+fn open(owner: HWND, hwnd: HWND, source: Source) {
     // The open menu has the keyboard, so its window counts as focused.
-    let adapter = Adapter::new(hwnd, true, NoActions);
+    let mut adapter = Adapter::new(hwnd, true, NoActions);
+    // An adapter raises no events before it was asked for once. Ask here, or
+    // the row highlighted first would be missed. The answer goes nowhere.
+    let _ = adapter.handle_wm_getobject(WPARAM(0), LPARAM(UiaRootObjectId as isize), &mut NoTree);
     POPUP.set(Some(Popup {
         hwnd,
         owner,
@@ -332,9 +340,6 @@ unsafe extern "system" fn owner_proc(
     _id: usize,
     _data: usize,
 ) -> LRESULT {
-    if msg == WM_GETOBJECT && POPUP.with_borrow(|p| p.is_some()) {
-        trace(format_args!("owner getobject {}", lparam.0 as i32));
-    }
     if msg == WM_ENTERIDLE && wparam.0 == MSGF_MENU as usize {
         idle(hwnd, HWND(lparam.0 as _));
     }
@@ -360,22 +365,13 @@ unsafe extern "system" fn popup_proc(
     }
     // The object id is 32 bits; senders differ in how they extend it.
     if msg == WM_GETOBJECT && lparam.0 as i32 == UiaRootObjectId {
-        let source = POPUP.with_borrow(|p| {
-            let p = p.as_ref().filter(|p| p.hwnd == hwnd)?;
-            Some(p.source.clone())
+        let answer = POPUP.with_borrow_mut(|p| {
+            let p = p.as_mut().filter(|p| p.hwnd == hwnd)?;
+            p.adapter.handle_wm_getobject(wparam, lparam, &mut NoTree)
         });
-        if let Some(source) = source {
-            let mut initial = Initial(Some(read(hwnd, &source)));
-            let answer = POPUP.with_borrow_mut(|p| {
-                let adapter = &mut p.as_mut()?.adapter;
-                adapter.handle_wm_getobject(wparam, lparam, &mut initial)
-            });
-            // Converted after the borrow: UI Automation can ask again.
-            if let Some(answer) = answer {
-                let answer: LRESULT = answer.into();
-                trace(format_args!("answered {}", answer.0));
-                return answer;
-            }
+        // Converted after the borrow: UI Automation can ask again.
+        if let Some(answer) = answer {
+            return answer.into();
         }
     } else if msg == WM_NCDESTROY {
         close();
