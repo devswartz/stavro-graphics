@@ -79,7 +79,10 @@ Logged, not fixed in M0.
   offscreen caches are never printed: print draws every view directly.
 - **Desktop GPU is proven only on a software GL in CI.** The Windows and
   Linux windows render with Skia Ganesh over OpenGL (falling back to the
-  CPU). CI runs that path on Mesa llvmpipe; real drivers, vsync feel and
+  CPU). CI runs that path on Mesa llvmpipe. One real Windows driver has been
+  measured (NVIDIA RTX A2000, 2026-12-26: the M11 shell passes, M10 misses its
+  peak memory by 4.36 MB, [DESKTOP-GPU.md](DESKTOP-GPU.md#real-gpu-run-2026-12-26));
+  other drivers, vsync feel and
   multi-monitor scale changes are hands-on rows ([DESKTOP-GPU.md](DESKTOP-GPU.md)).
   The winit demo on macOS stays on the CPU (Metal is the Apple hosts' task).
   On llvmpipe the M11 shell on `--renderer=gpu` misses the shell budgets:
@@ -88,8 +91,8 @@ Logged, not fixed in M0.
 
   The cause was a fresh GL context per window. The windows now share one, and
   the shell passes on Linux llvmpipe locally; Windows is not measured again
-  yet. It is informational: the judged Windows M11 run is the CPU fallback,
-  which passes. Results on real devices are pending
+  on llvmpipe. It is informational: the judged Windows M11 run is the CPU
+  fallback, which passes. Results on other real devices are pending
   ([DEVICE-RESULTS.md](DEVICE-RESULTS.md)).
 - **A real GL driver reset may go unnoticed on the desktop.** The shell
   recovers when making the context current, presenting or Skia reports a
@@ -97,7 +100,7 @@ Logged, not fixed in M0.
   new `unsafe` call. The tests simulate the loss: they abandon Skia's
   `DirectContext` and the host makes a new GL context. No test resets a
   driver.
-- **Desktop context loss is judged only on a software GL.** CI judges it on
+- **Desktop context loss is judged only on a software GL in CI.** CI judges it on
   Mesa llvmpipe on Linux and Windows: the M0 window's `--smoke` losses and CPU
   fallbacks, three shell windows sharing a lost context, and the loss rows of
   `--renderer=gpu --perf-check`
@@ -149,7 +152,8 @@ Logged, not fixed in M0.
   and results are for that path. `--renderer=gpu --perf-check` runs the suite
   on the GPU: on llvmpipe its speed passes, and its peak memory (about 420 MB
   against 192) and growth (about 55 MB against 8) do not, because a software driver
-  keeps textures in the process's memory. The judged M11
+  keeps textures in the process's memory. On an NVIDIA RTX A2000 the peak is
+  196.36 MB (still a miss) and the growth 0.32 MB. The judged M11
   Windows shell runs on `auto`, which on the runner's GDI GL is the CPU
   fallback; the shell on Mesa llvmpipe is an informational CI step. Only the context
   loss rows of those GPU runs are judged.

@@ -148,15 +148,19 @@ Before is the CI build of `fb2609c`; after is the same tree with the limit. Deve
 | | after | 5 | — | — | — | 0.01 (all) | pass |
 
 - **The limit halves the GPU cache and the live heap falls by about 70 MB, but the Linux GL row still fails.** Fragmentation takes most of the saving back by run 3. Only an allocator setting removes that part, and setting it from the program needs `unsafe`, which is not approved here. The peak would miss its budget even without fragmentation: with large blocks mapped separately, run 1 still ended at 266 MB.
-- A graphics card's driver may keep textures outside the process. There the limit saves graphics memory, and this growth may not appear; the rows under [Named devices](#named-devices) will show it.
+- A graphics card's driver may keep textures outside the process. On the one card measured so far it does not appear: growth 0.32 MB, though the peak is still 4.36 MB over the budget ([Named devices](#named-devices)).
 - Frame times did not change: over five before and after runs side by side, the frame medians were 10.6, 11.1, 13.6, 17.0 and 20.3 ms before and 11.1, 11.1, 13.7, 15.7 and 20.7 ms after. The machine was busy, so only the pairs compare; for the same reason some of these runs missed the frame-time budget, and "Result" is about memory.
 
 ### Named devices
 
-Empty until someone runs them.
+Rows with no figures are empty until someone runs them. The Windows desktop PC rows are from 2026-12-26; [what was measured](#windows-desktop-pc-2026-12-26) is below.
 
 | Device | Identity (GPU, CPU, OS) | Suite and renderer | Frame | Latency | Create | Peak memory / growth | Result | Date, commit |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Windows desktop PC | NVIDIA RTX A2000 12GB (driver 597.21), Intel i9-14900, 64 GB, Windows 11 Pro 10.0.26300 | M10, GPU | 0.28 / 5.91 / 8.47 | 9.63 / 0.37 | — | 196.36 MB (GPU cache 97.78) / 0.32 MB | **FAIL** (peak 196.36 > 192) | 2026-12-26, `800e8c6` |
+| | | M11 shell, GPU | 0.51 / 2.88 / 3.54 | 1.84 / 0.48 | cold 200.19; warm 35.05 / 43.38 | — / 0.5 MB | pass | 2026-12-26, `800e8c6` |
+| | | M10, CPU | 7.16 / 11.16 / 13.40 | 12.81 / 5.77 | — | 155.34 MB / 0.59 MB | pass | 2026-12-26, `800e8c6` |
+| | | M11 shell, CPU | 1.18 / 4.03 / 5.07 | 1.65 / 0.42 | cold 64.34; warm 32.84 / 41.67 | — / −4.88 MB | pass | 2026-12-26, `800e8c6` |
 | Intel laptop | | M10, GPU | | | | | | |
 | | | M11 shell, GPU | | | | | | |
 | | | M10, CPU | | | | | | |
@@ -171,6 +175,16 @@ Empty until someone runs them.
 | | | M11 areas, CPU | | | | | | |
 
 The Mac and the iPad have CPU rows only: the Apple hosts have no Metal renderer yet ([METAL-PROPOSAL.md](METAL-PROPOSAL.md)).
+
+#### Windows desktop PC, 2026-12-26
+
+The Windows x64 demo from CI run 51795928331 (commit `800e8c6`), not built locally. Frame is median / p95 / p99 and latency is first p95 / steady median, in ms. Main display 2560 × 1440 at 143 Hz and 100 % scale. The PC was not used during the runs (no keyboard or mouse input), but it was not empty: a game client and a remote-desktop service stayed running.
+
+- **The GPU rows ran on the graphics card.** The program's reports name only the GL platform (`WGL`), not `GL_RENDERER`, so this was checked from outside. Each GPU process loaded NVIDIA's GL driver (`nvoglv64.dll`) and was listed by `nvidia-smi pmon`; the CPU processes did neither. A separate WGL context on the same PC reported `NVIDIA RTX A2000 12GB/PCIe/SSE2`, version `4.6.0 NVIDIA 597.21`.
+- **M10 on the GPU misses one budget:** peak resident memory 196.36 MB against 192, reached in the first of the three runs (runs 2 and 3 ended at 178.59 and 178.91 MB). Growth is 0.32 MB against 8. On llvmpipe the same suite peaked near 420 MB and grew about 55 MB.
+- **Graphics memory:** Skia's own count peaked at 97.78 MB and stayed flat over the runs (98.02, 98.08, 98.08 MB). Windows' per-process counter, sampled once a second, read 136.8 MB dedicated and 23.4 MB shared in the one sample that fell inside the M10 run, so that is not a measured peak. The budgets have no separate figure for graphics memory on the desktop.
+- **Idle:** 0 frames requested at rest in all four suites.
+- **Context loss:** `scripts/recovery-summary.py` passes on the GPU shell and M10 reports: a new GL context per loss (1 in the shell, 3 in M10) with the same pixels, and the CPU fallback keeps the state.
 
 ## To measure
 

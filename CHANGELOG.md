@@ -4,6 +4,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Documentation
+
+- First results on a real graphics card (NVIDIA RTX A2000, Windows): the M11 shell passes on the GPU and the CPU, and M10 on the GPU misses its peak memory budget (196.36 MB against 192) with 0.32 MB growth ([DEVICE-RESULTS.md](docs/DEVICE-RESULTS.md#windows-desktop-pc-2026-12-26)).
+
 ### Added
 
 - `GlShare::refuse` in `stavro-graphics-skia` (feature `desktop-gl`): makes new GL contexts fail, to test a host's fallback to the CPU. The demo's `--smoke` uses it, and now checks the document, the annotations, the draw ops and the pixels after a lost context and after a fallback.
