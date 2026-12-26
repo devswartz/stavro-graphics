@@ -81,7 +81,7 @@ Logged, not fixed in M0.
   Linux windows render with Skia Ganesh over OpenGL (falling back to the
   CPU). CI runs that path on Mesa llvmpipe. One real Windows driver has been
   measured (NVIDIA RTX A2000, 2026-12-26: M11 GPU cold create missed 500 ms in 2
-  of 4 runs on the later build; M10 peaked at 196.36 MB on the earlier one,
+  of 4 runs on the later build and passed in 14 later runs, cause not known; M10 peaked at 196.36 MB on the earlier one,
   over the 192 MB set for the CPU renderer; GPU budget not yet decided, [DESKTOP-GPU.md](DESKTOP-GPU.md#real-gpu-run-2026-12-26));
   other drivers, vsync feel and
   multi-monitor scale changes are hands-on rows ([DESKTOP-GPU.md](DESKTOP-GPU.md)).

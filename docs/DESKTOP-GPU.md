@@ -431,7 +431,7 @@ For the figures, run `stavro-graphics-demo --device-check`
 | Interactive feel with vsync: fade, zoom easing, fling, the M5 slide | PENDING | PENDING |
 | Resize, and a move between monitors with different scale factors (the surface follows; text stays sharp) | PENDING | PENDING |
 | A machine with no usable GL falls back to the CPU and is usable | PENDING | PENDING |
-| **Devon's PC (real GPU):** `stavro-graphics-demo.exe --shell-smoke <dir> --renderer=gpu`, then `--renderer=cpu`. Record the `gpu` object, frame p95 and p99, warm and cold create, and memory growth against the M11 budgets; then use Ctrl+N and Ctrl+W with several windows open | Figures measured 2026-12-26: every M11 row passed on both on build `800e8c6`; on `9f27c0e` GPU cold create **missed** 500 ms in 2 of 4 runs. Ctrl+N and Ctrl+W by hand: PENDING | — |
+| **Devon's PC (real GPU):** `stavro-graphics-demo.exe --shell-smoke <dir> --renderer=gpu`, then `--renderer=cpu`. Record the `gpu` object, frame p95 and p99, warm and cold create, and memory growth against the M11 budgets; then use Ctrl+N and Ctrl+W with several windows open | Figures measured 2026-12-26: every M11 row passed on both on build `800e8c6`; on `9f27c0e` GPU cold create **missed** 500 ms in 2 of 4 runs (14 later runs passed; cause not known). Ctrl+N and Ctrl+W by hand: PENDING | — |
 | M11 shell on a real GPU: several windows open, resize, close, and the fallback when GL is missing | PENDING | PENDING (winit shell) |
 
 ## Real GPU run, 2026-12-26
@@ -443,7 +443,7 @@ NVIDIA RTX A2000 12GB, driver 597.21 (32.0.15.9721), Intel i9-14900, Windows 11 
 - M0 window smoke, GPU against CPU: draw median 0.72 against 3.19 ms, steady latency median 0.68 against 3.21 ms, resident memory 153.5 against 64.5 MB, 0 idle frames requested on both.
 - In the shell's fallback without a GPU, the document window differs from its GPU picture by up to 2 levels in a flat area (llvmpipe: 1). That comparison is not judged; the judged one, against a fresh CPU area, is exact.
 
-A second run used CI run 51965403102 (commit `9f27c0e`): the reset check reports `glGetGraphicsResetStatus`, the GPU smoke and M10 checks pass, and M11 cold create missed its budget in 2 of 4 runs ([figures](DEVICE-RESULTS.md#windows-desktop-pc-2026-12-26-second-build)).
+A second run used CI run 51965403102 (commit `9f27c0e`): the reset check reports `glGetGraphicsResetStatus`, the GPU smoke and M10 checks pass, and M11 cold create missed its budget in 2 of 4 runs ([figures](DEVICE-RESULTS.md#windows-desktop-pc-2026-12-26-second-build)). 28 further runs of both builds passed (231 to 347 ms), so the miss is open and unexplained ([figures](DEVICE-RESULTS.md#cold-create-28-more-runs)).
 
 ## Known limits
 

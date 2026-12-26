@@ -216,7 +216,55 @@ The M11 shell GPU check ran four times. Once was planned; the first missed, so i
 | 3 | **573.21** | 91.75 / 117.96 | 1.49 / 5.19 / 7.95 | 1.83 / 0.54 | −0.50 | **FAIL** (cold create) |
 | 4 | 256.47 | 82.70 / 102.94 | 1.33 / 5.25 / 10.57 | 3.59 / 1.51 | −0.23 | pass |
 
-**Cold create on the GPU missed in two of four runs.** Every other check passed in all four. The first build's one run measured 200.19 ms. The cause is not known; other processes' load or a cold driver cache are guesses.
+**Cold create on the GPU missed in two of four runs.** Every other check passed in all four. The first build's one run measured 200.19 ms. The cause is not known; [28 more runs](#cold-create-28-more-runs) did not repeat it.
+
+##### Cold create, 28 more runs
+
+A follow-up on the two misses above: the same check (`--shell-smoke --renderer=gpu`), a fresh process each time, on the CI builds of `800e8c6` and `9f27c0e` in turn (old, new, old, new). Holds 1 and 2 ran the two builds from where they were unpacked; hold 3 also ran each build from a new copy of its folder, then from that copy again. A casa runner update fell between holds 2 and 3 and cut no run.
+
+"Other cores" is all CPU time on the PC except the demo process, in cores, over the 2 s before the launch and over the run; it includes the antivirus scanner, the driver and the sampling tool. "GPU %" is the mean over the 2 s before and the highest sample during the run (every 200 ms, the demo included). Defender is its CPU time over the run in seconds.
+
+| Run | Hold | Build | Launched from | Cold create ms (budget 500) | Other cores before / during | GPU % before / during | Defender CPU s |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 1 | `800e8c6` | installed path | 273.8 | 0.47 / 2.46 | 7 / 13 | 1.09 |
+| 2 | 1 | `9f27c0e` | installed path | 231.2 | 1.60 / 2.37 | 4 / 14 | 1.45 |
+| 3 | 1 | `800e8c6` | installed path | 254.8 | 2.42 / 2.68 | 3 / 13 | 0.98 |
+| 4 | 1 | `9f27c0e` | installed path | 250.3 | 1.85 / 2.60 | 2 / 12 | 0.41 |
+| 5 | 1 | `800e8c6` | installed path | 244.1 | 1.82 / 2.65 | 1 / 22 | 0.84 |
+| 6 | 1 | `9f27c0e` | installed path | 232.5 | 0.91 / 2.62 | 3 / 12 | 0.67 |
+| 7 | 1 | `800e8c6` | installed path | 252.1 | 0.65 / 2.21 | 2 / 13 | 0.97 |
+| 8 | 1 | `9f27c0e` | installed path | 235.3 | 1.63 / 2.55 | 2 / 13 | 1.31 |
+| 9 | 2 | `800e8c6` | installed path | 272.7 | 1.26 / 2.28 | 7 / 16 | 0.86 |
+| 10 | 2 | `9f27c0e` | installed path | 248.5 | 1.77 / 2.43 | 2 / 12 | 0.64 |
+| 11 | 2 | `800e8c6` | installed path | 237.0 | 1.32 / 2.46 | 1 / 12 | 0.66 |
+| 12 | 2 | `9f27c0e` | installed path | 232.1 | 1.64 / 2.27 | 4 / 12 | 0.59 |
+| 13 | 2 | `800e8c6` | installed path | 249.6 | 0.86 / 2.29 | 2 / 16 | 0.89 |
+| 14 | 2 | `9f27c0e` | installed path | 265.0 | 2.09 / 2.62 | 2 / 12 | 1.23 |
+| 15 | 2 | `800e8c6` | installed path | 231.4 | 1.77 / 2.35 | 4 / 12 | 0.64 |
+| 16 | 2 | `9f27c0e` | installed path | 244.8 | 1.77 / 2.64 | 2 / 12 | 0.94 |
+| 17 | 3 | `800e8c6` | new copy, 1st launch | 347.1 | 4.65 / 6.44 | 7 / 9 | 8.31 |
+| 18 | 3 | `9f27c0e` | new copy, 1st launch | 243.9 | 1.66 / 3.55 | 5 / 12 | 4.97 |
+| 19 | 3 | `800e8c6` | same copy, 2nd launch | 242.0 | 2.93 / 4.10 | 4 / 10 | 6.73 |
+| 20 | 3 | `9f27c0e` | same copy, 2nd launch | 284.2 | 1.67 / 3.55 | 5 / 12 | 4.19 |
+| 21 | 3 | `800e8c6` | new copy, 1st launch | 275.4 | 2.34 / 3.34 | 4 / 17 | 4.39 |
+| 22 | 3 | `9f27c0e` | new copy, 1st launch | 251.2 | 1.57 / 3.52 | 3 / 11 | 4.19 |
+| 23 | 3 | `800e8c6` | same copy, 2nd launch | 268.5 | 1.42 / 2.68 | 5 / 14 | 1.92 |
+| 24 | 3 | `9f27c0e` | same copy, 2nd launch | 275.9 | 1.19 / 2.96 | 3 / 13 | 3.48 |
+| 25 | 3 | `800e8c6` | new copy, 1st launch | 264.6 | 2.54 / 2.78 | 3 / 12 | 3.23 |
+| 26 | 3 | `9f27c0e` | new copy, 1st launch | 302.2 | 1.33 / 3.98 | 2 / 16 | 6.45 |
+| 27 | 3 | `800e8c6` | same copy, 2nd launch | 274.5 | 3.00 / 4.61 | 2 / 14 | 7.66 |
+| 28 | 3 | `9f27c0e` | same copy, 2nd launch | 253.3 | 2.44 / 3.49 | 5 / 12 | 4.02 |
+
+What the runs show:
+
+- **The miss did not recur.** All 28 runs pass, 231.2 to 347.1 ms, and every other shell check passed in them. This does not clear the two misses: they **stay recorded as FAIL** and their cause is not known.
+- **Build:** no sign that the newer build is slower. In the 16 alternating runs the median is 250.9 ms for `800e8c6` and 240.1 ms for `9f27c0e`. In all, `9f27c0e` has missed in 2 of 18 shell runs on this PC and `800e8c6` in 0 of 15; that is too few to tell the builds apart.
+- **Load:** the slowest run here (347.1 ms) was also the most loaded (6.44 other cores, the most Defender time), and over the 28 runs cold create rises with the other cores during the run (correlation 0.72), so load seems to add to it (inference). It did not produce a miss. The PC was not quiet: every run had at least 2.2 other cores busy.
+- **Run order and first launch:** neither the first launch after download of each build (runs 1 and 2) nor the first launch of a new copy came near the budget.
+- **Driver shader cache:** no file in NVIDIA's `GLCache` folder was written during any run. Whether the driver caches these programs somewhere else is not known.
+- **GPU clocks:** the card was in its idle state (P8) before every run, so that state alone does not explain a miss.
+
+What the timer covers, read from the code (`App::open_window`): creating the window, the GL display, context and surfaces, Skia's GL interface, the drawing area, and the first paint and present. Process start is outside it. The reset check added after `800e8c6` falls inside it: the context is asked for with reset notification, one extension and one function are looked up, and the driver is asked once before the first swap. The reports carry one total and no phases, so which step was slow in the two misses cannot be told. Recording a time for each step in the shell report would show it at the next miss; that is a code change and is not made here.
 
 ##### Where the 196 MB peak comes from
 
