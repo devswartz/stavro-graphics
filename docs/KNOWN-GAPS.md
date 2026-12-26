@@ -392,8 +392,13 @@ Logged, not fixed in M0.
   - **GSK is still most of the frame.** GTK/GSK take 13.96 ms of the median
     frame, and the rest of warm create is mostly GSK's first frame per new
     GL context.
-  - **The margin on a slower runner is unknown.** The fixed code has not run
-    on an EPYC 7763. A real GPU is a pending hands-on row. Details in
+  - **The scale-2 warm create can miss its budget on the slowest runner.**
+    Run 51981085117 (`56477f9`, Intel Xeon Platinum 8573C) measured a median
+    of 153.2 ms (≤ 150) and failed. It is the one miss in 61 runs since
+    `6c9052d`. The figure follows the CPU: middle values from 98 ms (EPYC
+    9V45) to 143 ms (8573C, 9 runs, 137.7–153.2). No commit was found that
+    raised it. The budget is unchanged, so it can fail there again. A real
+    GPU is a pending hands-on row. Details in
     [M11-ACCEPTANCE.md](M11-ACCEPTANCE.md).
 - **The GTK first create on an empty Mesa shader cache is slow (M11).** On a
   fresh llvmpipe cache the first area takes 936–2022 ms to its first

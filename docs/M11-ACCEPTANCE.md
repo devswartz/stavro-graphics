@@ -265,6 +265,52 @@ The unjudged empty-cache first create was 936.3 ms (2022.1 on `b0c925c`). Dispos
 
 In earlier runs, a change of CPU moved the same code by up to about 30%. A 7763 is therefore expected to pass, but this has not been measured. A measured run is never rerun for a pass.
 
+**Later runs, 2026-12-26: one miss.** Run 51981085117 (`56477f9`, Intel Xeon Platinum 8573C) failed the scale-2 warm create: median **153.2 ms** against 150 (p95 157.2 against 250). That made the M0 workflow fail. The run was not rerun, and the budget, the condition and the calculation are unchanged. The commit changes only documentation.
+
+*Measured.* The 61 M0 runs from `6c9052d` to `56477f9` that have the report (17 to 26 December), by CPU. This is the only one of them over 150 ms. All use the same runner image, Mesa (25.2.8) and GTK (4.14.5) where the log could be read (60 of 63 runs in that period).
+
+| Runner CPU | Runs | Warm median: lowest / middle / highest | p95 range | Over 150 |
+| --- | --- | --- | --- | --- |
+| AMD EPYC 9V45 | 8 | 93.1 / 97.7 / 109.8 | 99.5–120.1 | 0 |
+| Intel Xeon 6975P-C | 14 | 99.3 / 108.0 / 112.5 | 102.0–120.1 | 0 |
+| AMD EPYC 9V74 | 12 | 110.5 / 115.3 / 142.2 | 113.5–155.3 | 0 |
+| Intel Xeon 6973P-C | 5 | 112.5 / 117.5 / 122.3 | 124.0–136.3 | 0 |
+| AMD EPYC 7763 | 13 | 132.8 / 135.7 / 143.5 | 138.5–157.6 | 0 |
+| Intel Xeon Platinum 8573C | 9 | 137.7 / 143.4 / 153.2 | 145.1–157.2 | **1** |
+
+The runs since `800e8c6` (all branches, newest first; "Result" is this row only):
+
+| Run | Revision | Runner CPU | Warm median / p95 | Result |
+| --- | --- | --- | --- | --- |
+| 51981085117 | `56477f9` | Intel Xeon Platinum 8573C | **153.2** / 157.2 | **FAIL** |
+| 51978777137 | `936ce88` | AMD EPYC 9V74 | 114.1 / 125.5 | pass |
+| 51970907255 | `cdf27dc` | AMD EPYC 9V45 | 105.9 / 115.2 | pass |
+| 51969393448 | `7a993c2` | Intel Xeon Platinum 8573C | 139.6 / 146.1 | pass |
+| 51968636577 | `9f27c0e` | AMD EPYC 7763 | 143.5 / 157.6 | pass |
+| 51967064258 | `3887445` | AMD EPYC 9V74 | 121.3 / 132.1 | pass |
+| 51966751070 | `1830b55` | AMD EPYC 9V74 | 125.7 / 137.1 | pass |
+| 51965403102 | `9f27c0e` | Intel Xeon Platinum 8573C | 142.4 / 146.4 | pass |
+| 51965367697 | `be9f81b` | Intel Xeon Platinum 8573C | 146.8 / 151.2 | pass |
+| 51964210010 | `9be134e` | AMD EPYC 9V45 | 107.5 / 120.1 | pass |
+| 51962166792 | `7d41fc7` | AMD EPYC 9V74 | 142.2 / 155.3 | pass |
+| 51961251790 | `5546602` | Intel Xeon 6975P-C | 99.3 / 102.0 | pass |
+| 51959889203 | `9b1ff89` | Intel Xeon 6975P-C | 110.5 / 114.0 | pass |
+| 51957501849 | `be9f81b` | Intel Xeon Platinum 8573C | 143.4 / 148.5 | pass |
+| 51957385082 | `9514464` | Intel Xeon 6973P-C | 117.5 / 124.0 | pass |
+| 51957340766 | `456f8f3` | AMD EPYC 7763 | 135.6 / 146.4 | pass |
+| 51956896661 | `e06d873` | AMD EPYC 7763 | 140.3 / 151.4 | pass |
+| 51955326784 | `dbf46e9` | AMD EPYC 7763 | 138.2 / 150.8 | pass |
+| 51795928331 | `800e8c6` | Intel Xeon 6975P-C | 108.0 / 112.1 | pass |
+
+- **It follows the CPU.** The CPU model accounts for 87% of the variance of the median.
+- **The same code varies on the same CPU.** `9f27c0e` and `56477f9` differ only in documentation and the Windows test scripts. On the 8573C they gave 142.4 and 153.2.
+- **No rise at the driver reset check** (`9514464`, merged in `9f27c0e`). Within each CPU, runs with it differ from runs without it by −0.1 ms (permutation test, p = 0.97). The GTK host does not use that code.
+- **A small rise after `800e8c6`, not tied to a commit.** Within each CPU, the 18 later runs are 3.9 ms slower (p = 0.04). All are from 26 December and sit on three separate branches. One of them (`dbf46e9` to `be9f81b`) changes only licence metadata, yet its two runs on the 7763 (138.2 and 140.3) are also above the earlier middle there (134.6). A search over every split by date finds nothing significant (p = 0.14).
+
+*Inferred.* The miss is the slowest runner CPU plus normal variation between runs, not a change in the code. On the 8573C the usual margin is about 7 ms, so the row can miss again there. The small rise on 26 December is probably the runners of that day, but that is not proven.
+
+The 7763 has now been measured for this row: 13 runs, all passing.
+
 ## Pass criteria
 
 | Condition | Windows | macOS | Linux | Web GL | Web CPU | iPad (extra) | Evidence |
