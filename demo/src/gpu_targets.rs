@@ -1,7 +1,12 @@
 //! Memory **targets** of the desktop GPU's M10 run (`docs/M10-BUDGETS.md`,
-//! "Desktop GPU memory targets"). A target is reported, never judged: these
-//! rows are added to a report that already has its verdict, under a key of
-//! their own, and nothing that decides `pass` or an exit code reads them.
+//! "Desktop GPU memory targets"). These rows only report: they are added to a
+//! report that already has its verdict, under a key of their own, and nothing
+//! that decides `pass` or an exit code reads them.
+//!
+//! The process peak is judged all the same, by the suite's own `peak_rss`
+//! check at the same 192 MB, in GPU reports too. Its row says so, so that "not
+//! met" is not taken for a miss that passes. The GPU resources row has no
+//! check behind it.
 
 use serde_json::{json, Value};
 
@@ -9,6 +14,8 @@ use serde_json::{json, Value};
 pub const KEY: &str = "gpu_targets";
 /// Peak resident memory of the process, MiB.
 pub const PROCESS_MB: u32 = 192;
+/// The judged check on the same figure.
+const PROCESS_CHECK: &str = "peak_rss";
 /// Peak bytes Skia holds in GPU resources, MiB.
 pub const GPU_MB: u32 = 128;
 
@@ -29,13 +36,18 @@ impl Peaks {
 
     fn rows(self) -> Value {
         json!([
-            row("peak process memory", self.process, PROCESS_MB),
-            row("peak GPU resources", self.gpu, GPU_MB),
+            row(
+                "peak process memory",
+                self.process,
+                PROCESS_MB,
+                Some(PROCESS_CHECK)
+            ),
+            row("peak GPU resources", self.gpu, GPU_MB, None),
         ])
     }
 }
 
-fn row(name: &str, measured: Option<usize>, target_mb: u32) -> Value {
+fn row(name: &str, measured: Option<usize>, target_mb: u32, judged_by: Option<&str>) -> Value {
     // A process or a GL context that holds nothing was not read.
     let measured = measured.filter(|b| *b > 0);
     let result = match measured {
@@ -49,6 +61,7 @@ fn row(name: &str, measured: Option<usize>, target_mb: u32) -> Value {
         "measured_bytes": measured,
         "target_mb": target_mb,
         "result": result,
+        "judged_by": judged_by,
     })
 }
 
@@ -56,7 +69,7 @@ fn row(name: &str, measured: Option<usize>, target_mb: u32) -> Value {
 pub fn attach(report: &mut Value, peaks: Peaks) {
     report[KEY] = json!({
         "judged": false,
-        "note": "targets, not budgets: no effect on pass or the exit code",
+        "note": "these rows do not decide pass or the exit code; a row with judged_by is judged by that check",
         "rows": peaks.rows(),
     });
 }
@@ -71,8 +84,12 @@ pub fn lines(report: &Value) -> Vec<String> {
             let measured = r["measured_mb"]
                 .as_f64()
                 .map_or("—".into(), |v| format!("{v:.2} MB"));
+            let judged = r["judged_by"].as_str().map_or_else(
+                || "report only".into(),
+                |check| format!("judged by the {check} check"),
+            );
             format!(
-                "{}: {measured}, target {} MB: {}",
+                "{}: {measured}, target {} MB: {} ({judged})",
                 r["target"].as_str().unwrap_or("?"),
                 r["target_mb"],
                 r["result"].as_str().unwrap_or("not measured"),
@@ -119,7 +136,7 @@ mod tests {
         let mut r = json!({});
         attach(&mut r, Peaks::default());
         assert_eq!(r[KEY]["rows"][0]["measured_mb"], Value::Null);
-        assert!(lines(&r).iter().all(|l| l.ends_with(": not measured")));
+        assert!(lines(&r).iter().all(|l| l.contains(": not measured (")));
     }
 
     #[test]
@@ -159,6 +176,21 @@ mod tests {
     }
 
     #[test]
+    fn the_process_target_is_the_figure_and_the_limit_the_suite_judges() {
+        use stavro_graphics_chart::perf_check::Target;
+        for t in [Target::Windows, Target::Linux] {
+            assert_eq!(PROCESS_CHECK, format!("peak_{}", t.memory_kind()));
+            assert_eq!(t.budget().memory_mb, f64::from(PROCESS_MB));
+            // No check stands behind the other row.
+            assert_eq!(t.budget().gpu_mb, None);
+        }
+        let mut r = json!({});
+        attach(&mut r, Peaks::default());
+        assert_eq!(r[KEY]["rows"][0]["judged_by"], PROCESS_CHECK);
+        assert_eq!(r[KEY]["rows"][1]["judged_by"], Value::Null);
+    }
+
+    #[test]
     fn a_report_without_targets_has_no_lines() {
         assert!(lines(&json!({"pass": true})).is_empty());
         let mut r = json!({});
@@ -168,8 +200,8 @@ mod tests {
         assert_eq!(
             lines(&r),
             [
-                "peak process memory: 193.00 MB, target 192 MB: not met",
-                "peak GPU resources: 64.00 MB, target 128 MB: met",
+                "peak process memory: 193.00 MB, target 192 MB: not met (judged by the peak_rss check)",
+                "peak GPU resources: 64.00 MB, target 128 MB: met (report only)",
             ]
         );
     }

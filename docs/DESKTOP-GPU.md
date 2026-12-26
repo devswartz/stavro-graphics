@@ -171,7 +171,11 @@ Nothing is read back. The shell smoke report adds `renderer`,
 
 `--perf-check` (M10) measures the CPU renderer, the path its budgets were set
 for. `--renderer=gpu --perf-check` runs the same suite on the GPU and writes
-`m10-perf-<os>-gpu.json`; it fails if there is no GPU renderer.
+`m10-perf-<os>-gpu.json`; it fails if there is no GPU renderer. **The GPU report
+is judged by the same budgets**, the 192 MB process peak (`peak_rss`) included,
+although that budget's text describes the CPU renderer. The 128 MB figure for
+GPU resources is a target and report only
+([M10-BUDGETS.md](M10-BUDGETS.md#desktop-gpu-memory-targets-not-budgets)).
 
 The GTK host has no GL context of its own. It draws on the CPU and gives GTK
 each frame as a texture, so there is nothing for it to share.
@@ -427,7 +431,7 @@ For the figures, run `stavro-graphics-demo --device-check`
 | Row | Windows | Linux |
 |---|---|---|
 | GPU renderer starts on a real driver (`--smoke --renderer=gpu`, check the `gpu` object) | PASS, 2026-12-26 ([below](#real-gpu-run-2026-12-26)) | PENDING (X11 and Wayland) |
-| Frame time, latency and memory on that GPU against `--renderer=cpu` | Measured 2026-12-26; M10 peak memory 196.36 MB on one build, over the 192 MB set for the CPU renderer, which is now also the desktop GPU target (not yet a budget) (129.50 to 141.84 MiB on a later build) | PENDING |
+| Frame time, latency and memory on that GPU against `--renderer=cpu` | Measured 2026-12-26; M10 peak memory 196.36 MB on one build, over the judged 192 MB budget, so it fails (129.50 to 141.84 MiB on a later build) | PENDING |
 | Interactive feel with vsync: fade, zoom easing, fling, the M5 slide | PENDING | PENDING |
 | Resize, and a move between monitors with different scale factors (the surface follows; text stays sharp) | PENDING | PENDING |
 | A machine with no usable GL falls back to the CPU and is usable | PENDING | PENDING |
@@ -456,7 +460,8 @@ A second run used CI run 51965403102 (commit `9f27c0e`): the reset check reports
   textures in the process's memory, and glibc's heap fragments when a lost
   context is replaced. The live heap does not grow, and the use levels off
   over repeated runs. Skia's GPU cache is limited to 96 MiB. The budget was
-  set for the CPU renderer. Measurements:
+  set for the CPU renderer, and GPU reports are judged at the same 192 MB
+  (`peak_rss`), so such a run fails. Measurements:
   [DEVICE-RESULTS.md](DEVICE-RESULTS.md#where-the-memory-growth-comes-from).
 - The whole window is redrawn each frame, on both renderers. Damage regions
   are M10 work.

@@ -741,7 +741,7 @@ fn perf_check(dir: Option<&str>, renderer: Renderer) -> ExitCode {
     }
     println!("{text}");
     for line in stavro_graphics_demo::gpu_targets::lines(&report) {
-        eprintln!("target (not judged): {line}");
+        eprintln!("target: {line}");
     }
     if report["pass"] == true {
         ExitCode::SUCCESS

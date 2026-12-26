@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Documentation
 
-- First results on a real graphics card (NVIDIA RTX A2000, Windows): the M11 shell passes on the GPU and the CPU, and M10 on the GPU peaked at 196.36 MB, over the 192 MB set for the CPU renderer, which is now also the desktop GPU target (not yet a budget), with 0.32 MB growth ([DEVICE-RESULTS.md](docs/DEVICE-RESULTS.md#windows-desktop-pc-2026-12-26)). On a later build (`9f27c0e`) the GL reset check reports `glGetGraphicsResetStatus`, five M10 GPU processes peaked at 129.50 to 141.84 MiB, and M11 GPU cold create missed 500 ms in 2 of 4 runs. 28 further runs of that build and the one before it passed (231 to 347 ms); the two misses stay open and unexplained. In Chrome on the same PC the web device check passes on WebGL 2 and on the CPU.
+- First results on a real graphics card (NVIDIA RTX A2000, Windows): the M11 shell passes on the GPU and the CPU, and M10 on the GPU peaked at 196.36 MB, over the judged 192 MB, with 0.32 MB growth ([DEVICE-RESULTS.md](docs/DEVICE-RESULTS.md#windows-desktop-pc-2026-12-26)). On a later build (`9f27c0e`) the GL reset check reports `glGetGraphicsResetStatus`, five M10 GPU processes peaked at 129.50 to 141.84 MiB, and M11 GPU cold create missed 500 ms in 2 of 4 runs. 28 further runs of that build and the one before it passed (231 to 347 ms); the two misses stay open and unexplained. In Chrome on the same PC the web device check passes on WebGL 2 and on the CPU.
 
 ### Added
 
@@ -14,7 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Windows and Linux: a GPU driver reset is detected where the driver supports robustness. Every present asks for the driver's reset status, and a reset is recovered from like any lost GL context. New in `stavro-graphics-skia` (feature `desktop-gl`): `GlWindow::reset_check`, `GlShare::reset_queries`, and `GlShare::pretend_reset` for tests. The demo reports the check as `reset_check`.
 - iPad: a memory warning now drops the cached page images and layouts and redraws; the document, ink and view state stay. New in the FFI and `StavroGraphicsKit`: `ChartEngine.purge` and `ChartController.purge`.
 - macOS: `ChartNSView` drops the same caches on a memory-pressure warning or critical event.
-- `--renderer=gpu --perf-check` reports two memory targets for the desktop GPU, 192 MB for the process and 128 MB for GPU resources, under `gpu_targets`. They are not budgets and do not change the result ([M10-BUDGETS.md](docs/M10-BUDGETS.md#desktop-gpu-memory-targets-not-budgets)).
+- `--renderer=gpu --perf-check` reports two memory targets for the desktop GPU, 192 MB for the process and 128 MB for GPU resources, under `gpu_targets`. The rows do not decide the result. The process peak is also judged, as before, by the `peak_rss` check at the same 192 MB; the GPU resources figure is report only ([M10-BUDGETS.md](docs/M10-BUDGETS.md#desktop-gpu-memory-targets-not-budgets)).
 
 ### Changed
 

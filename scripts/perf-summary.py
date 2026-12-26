@@ -5,8 +5,8 @@
 
 Prints one table per report: every check with its measured value, its
 budget and pass/FAIL, then the frame, latency, memory, cache and growth
-figures. A desktop GPU report also has a table of targets, which are not
-judged. Exits 1 if a report is missing, unreadable or did not pass, so a
+figures. A desktop GPU report also has a table of targets: those rows do not
+decide the result, but the process peak is also a judged check (peak_rss). Exits 1 if a report is missing, unreadable or did not pass, so a
 CI step can both summarise and gate.
 """
 import json
@@ -78,11 +78,11 @@ def main(paths):
         print()
         targets = (r.get("gpu_targets") or {}).get("rows") or []
         if targets:
-            print("Targets, not judged (no effect on the result above):\n")
-            print("| Target | Measured MB | Target MB | Result |\n| --- | --- | --- | --- |")
+            print("Targets (these rows do not decide the result; one with a check named is judged by it above):\n")
+            print("| Target | Measured MB | Target MB | Result | Judged by |\n| --- | --- | --- | --- | --- |")
             for t in targets:
                 mb = t.get("measured_mb")
-                print(f"| {t.get('target')} | {'—' if mb is None else mb} | {t.get('target_mb')} | {t.get('result')} |")
+                print(f"| {t.get('target')} | {'—' if mb is None else mb} | {t.get('target_mb')} | {t.get('result')} | {t.get('judged_by') or 'report only'} |")
             print()
         for k in ("frame_ms", "before_present_ms", "latency_ms", "memory", "idle"):
             if k in r:

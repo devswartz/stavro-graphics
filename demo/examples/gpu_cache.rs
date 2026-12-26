@@ -32,7 +32,7 @@ mod scenario {
 
     const PIXELS: (u32, u32) = (2240, 1300);
     const SCALE: f64 = 2.;
-    const ROUNDS: usize = 2;
+    const ROUNDS: usize = 4;
     /// Frames an eased movement may take before the scenario gives up.
     const SETTLE: usize = 2000;
 
@@ -52,8 +52,9 @@ mod scenario {
 
     struct Scenario {
         book: FontBook,
-        gl: GlWindow,
+        /// Before `gl`: its cached images must go before the context.
         chart: FixtureChart,
+        gl: GlWindow,
         limit: usize,
         now: Duration,
         phases: Vec<(&'static str, Phase)>,
@@ -63,6 +64,10 @@ mod scenario {
 
     impl Scenario {
         fn phase(&mut self, name: &'static str) {
+            if let Some((last, p)) = self.phases.last() {
+                let ms: f64 = p.frames.iter().sum();
+                eprintln!("{last}: {} frames, {ms:.0} ms so far", p.frames.len());
+            }
             if self.phases.iter().all(|(n, _)| *n != name) {
                 self.phases.push((name, Phase::default()));
             }

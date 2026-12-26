@@ -390,7 +390,7 @@ pub fn main(dir: Option<&Path>) -> ExitCode {
     }
     println!("{text}\n\n{}", rows(&suites));
     for line in suites.iter().flat_map(gpu_targets::lines) {
-        println!("Target (not judged): {line}");
+        println!("Target: {line}");
     }
     if report["identity"]["gl_renderer_is_software"] == true {
         println!(
@@ -483,7 +483,7 @@ mod tests {
         gpu_targets::attach(&mut report, peaks);
         let mut r = m10(&report);
         assert_eq!(r["failures"], json!([]));
-        assert!(gpu_targets::lines(&r)[0].ends_with(": not met"));
+        assert!(gpu_targets::lines(&r)[0].contains(": not met (judged by the peak_rss check)"));
         r["status"] = "pass".into();
         assert!(passed(&[r]));
     }
