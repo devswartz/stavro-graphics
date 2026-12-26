@@ -100,6 +100,11 @@ Logged, not fixed in M0.
   reports says why) and a reset shows only when making the context current,
   presenting or Skia fails. A window that draws nothing notices a reset at
   its next frame.
+- **Repeated GPU resets are not counted.** A window whose new GL context is
+  lost in its first frame goes on with the CPU (`auto`). If each new context
+  first presents a frame and is reset later, every reset makes another new
+  context, without a limit. Only a driver that keeps reporting real resets can
+  cause this.
 - **Desktop context loss is judged only on a software GL.** CI judges it on
   Mesa llvmpipe on Linux and Windows: the M0 window's `--smoke` losses and CPU
   fallbacks, three shell windows sharing a lost context, and the loss rows of
