@@ -20,6 +20,8 @@ using System;
 using System.Runtime.InteropServices;
 using System.Text;
 public static class StavroUser32 {
+  // Whether window h answers UI Automation's WM_GETOBJECT with a provider.
+  [DllImport("uiautomationcore.dll")] public static extern bool UiaHasServerSideProvider(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
@@ -433,7 +435,7 @@ function Get-RowTypes($win, $names) {
 # names of its MenuItem rows (what Narrator and NVDA read).
 function Probe-Popup {
   $out = [ordered]@{ uia_type = $null; uia_class = $null; uia_items = @(); uia_raw_children = @()
-    msaa = $null; focused_type = $null; focused_name = $null; com = $null; com_focused = $null }
+    msaa = $null; focused_type = $null; focused_name = $null; com = $null; com_focused = $null; has_provider = $null; trace = $null }
   $pw = [StavroUser32]::PopupWindow()
   Start-Sleep -Milliseconds 300   # let the popup finish opening
   try {
@@ -449,6 +451,8 @@ function Probe-Popup {
   if ($com -eq $true) {
     try { $out.com = @([StavroUiaCom]::Window($pw)) } catch { $out.com = "error: $($_.Exception.Message)" }
   } else { $out.com = $com }
+  try { $out.has_provider = [StavroUser32]::UiaHasServerSideProvider($pw) } catch { $out.has_provider = "error: $($_.Exception.Message)" }
+  $out.trace = @(Get-Content $env:STAVRO_MENU_TRACE -ErrorAction SilentlyContinue | Select-Object -First 60)
   return $out
 }
 
@@ -540,6 +544,9 @@ function Invoke-MenuItem($hwnd, [string]$menu, [string]$item, [switch]$Probe) {
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $exePath = (Resolve-Path $Exe).Path
+# TEMPORARY: what edge/win-menu does while a menu is open.
+$env:STAVRO_MENU_TRACE = Join-Path ([IO.Path]::GetTempPath()) 'stavro-menu-trace.txt'
+Remove-Item $env:STAVRO_MENU_TRACE -ErrorAction SilentlyContinue
 $proc = Start-Process -FilePath $exePath -PassThru
 $null = $proc.Handle   # keeps ExitCode readable after exit
 $decoy = $null
@@ -816,6 +823,7 @@ $pass = @($checks | Where-Object { -not $_.pass }).Count -eq 0
 $report = [ordered]@{ target = 'windows'; api = 'UI Automation (System.Windows.Automation)'; native_menu = $true; pass = $pass; checks = $checks; screen_reader = $(if (Test-Path variable:screenReader) { $screenReader } else { $null }) }
 $out = Join-Path $OutDir 'm11-windows-uia.json'
 [IO.File]::WriteAllText($out, ($report | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
+Get-Content $env:STAVRO_MENU_TRACE -ErrorAction SilentlyContinue | Select-Object -First 400 | ForEach-Object { Write-Host "menu trace: $_" }
 Write-Host "screen reader: $($report.screen_reader | ConvertTo-Json -Depth 5 -Compress)"
 Write-Host "UIA report: $out ($(if ($pass) { 'pass' } else { 'FAIL' }))"
 if (-not $pass) { exit 1 }

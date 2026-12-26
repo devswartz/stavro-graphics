@@ -23,9 +23,23 @@ use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::Accessibility::UiaRootObjectId;
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetMenuItemRect, GetMenuState, SendMessageW, HMENU, MF_BYPOSITION, MF_HILITE,
-    MN_GETHMENU, MSGF_MENU, WM_ENTERIDLE, WM_GETOBJECT, WM_NCDESTROY,
+    GetClassNameW, GetMenu, GetMenuItemRect, GetMenuState, GetSubMenu, SendMessageW, HMENU,
+    MF_BYPOSITION, MF_HILITE, MN_GETHMENU, MSGF_MENU, WM_ENTERIDLE, WM_GETOBJECT, WM_NCDESTROY,
 };
+
+// TEMPORARY diagnostic trace, only with STAVRO_MENU_TRACE=<file>.
+fn trace(line: std::fmt::Arguments) {
+    use std::io::Write;
+    if let Some(path) = std::env::var_os("STAVRO_MENU_TRACE") {
+        if let Ok(mut f) = std::fs::File::options()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(f, "{line}");
+        }
+    }
+}
 
 /// This crate's subclass id (muda uses 200 to 202 with its own procedure).
 const SUBCLASS: usize = 0x57A7;
@@ -129,27 +143,55 @@ pub fn set_context(hwnd: isize, context: Option<(Menu, String)>) {
 
 /// The menu with the handle `menu`, if it is one of `owner`'s. The window's
 /// system menu is not: it stays as Windows shows it.
+///
+/// muda keeps two handles for a submenu and tells only one of them, so a
+/// submenu is found by its position in the menu that opens it.
 fn source(owner: HWND, menu: isize) -> Option<Source> {
-    fn submenu(items: Vec<MenuItemKind>, menu: isize) -> Option<(String, Vec<MenuItemKind>)> {
-        items.into_iter().find_map(|item| match item {
-            MenuItemKind::Submenu(s) if s.hpopupmenu() == menu => Some((s.text(), s.items())),
-            MenuItemKind::Submenu(s) => submenu(s.items(), menu),
-            _ => None,
+    fn find(
+        at: HMENU,
+        name: String,
+        items: Vec<MenuItemKind>,
+        menu: isize,
+    ) -> Option<(String, Vec<MenuItemKind>)> {
+        if at.0 as isize == menu {
+            return Some((name, items));
+        }
+        items.iter().enumerate().find_map(|(i, item)| {
+            let MenuItemKind::Submenu(s) = item else {
+                return None;
+            };
+            // SAFETY: reads the handle at one position; for a menu or a row
+            // that does not exist it returns null.
+            let sub = unsafe { GetSubMenu(at, i as i32) };
+            (!sub.is_invalid())
+                .then(|| find(sub, s.text(), s.items(), menu))
+                .flatten()
         })
     }
-    OWNERS.with_borrow(|owners| {
+    let (root, name, items, is_radio) = OWNERS.with_borrow(|owners| {
         let o = owners.iter().find(|o| o.hwnd == owner)?;
-        let (name, items) = match &o.context {
-            Some((m, name)) if m.hpopupmenu() == menu => (name.clone(), m.items()),
-            Some((m, _)) => submenu(m.items(), menu)?,
-            None => submenu(o.bar.items(), menu)?,
-        };
-        Some(Source {
-            menu,
-            name,
-            items,
-            is_radio: o.is_radio,
+        Some(match &o.context {
+            Some((m, name)) => (
+                HMENU(m.hpopupmenu() as _),
+                name.clone(),
+                m.items(),
+                o.is_radio,
+            ),
+            // SAFETY: `owner` is a live window: it is handling a message.
+            None => (
+                unsafe { GetMenu(owner) },
+                String::new(),
+                o.bar.items(),
+                o.is_radio,
+            ),
         })
+    })?;
+    let (name, items) = find(root, name, items, menu)?;
+    Some(Source {
+        menu,
+        name,
+        items,
+        is_radio,
     })
 }
 
@@ -225,7 +267,9 @@ fn read(hwnd: HWND, source: &Source) -> TreeUpdate {
 /// The menu loop of `owner` is idle with `hwnd` open: give the popup its
 /// provider, or tell the one it has which row is highlighted now.
 fn idle(owner: HWND, hwnd: HWND) {
-    let Some(menu) = menu_of(hwnd) else { return };
+    let found = menu_of(hwnd);
+    trace(format_args!("idle popup={:?} menu={found:x?}", hwnd.0));
+    let Some(menu) = found else { return };
     let known = POPUP.with_borrow(|p| {
         p.as_ref()
             .filter(|p| p.hwnd == hwnd && p.source.menu == menu)
@@ -234,13 +278,16 @@ fn idle(owner: HWND, hwnd: HWND) {
     if let Some(source) = known {
         let update = read(hwnd, &source);
         let events = POPUP.with_borrow_mut(|p| p.as_mut()?.adapter.update_if_active(|| update));
+        trace(format_args!("update active={}", events.is_some()));
         if let Some(events) = events {
             events.raise();
         }
         return;
     }
     close();
-    let Some(source) = source(owner, menu) else {
+    let found = source(owner, menu);
+    trace(format_args!("source={:?}", found.as_ref().map(|s| &s.name)));
+    let Some(source) = found else {
         return;
     };
     // The open menu has the keyboard, so its window counts as focused.
@@ -255,7 +302,9 @@ fn idle(owner: HWND, hwnd: HWND) {
     // belong to the thread of the loop, this one. `popup_proc` has the
     // signature Windows calls, uses no reference data, and removes itself
     // when the window is destroyed.
-    if !unsafe { SetWindowSubclass(hwnd, Some(popup_proc), SUBCLASS, 0) }.as_bool() {
+    let hooked = unsafe { SetWindowSubclass(hwnd, Some(popup_proc), SUBCLASS, 0) }.as_bool();
+    trace(format_args!("popup subclassed={hooked}"));
+    if !hooked {
         drop(POPUP.take());
     }
 }
@@ -303,6 +352,9 @@ unsafe extern "system" fn popup_proc(
     _id: usize,
     _data: usize,
 ) -> LRESULT {
+    if msg == WM_GETOBJECT {
+        trace(format_args!("popup getobject {}", lparam.0 as i32));
+    }
     // The object id is 32 bits; senders differ in how they extend it.
     if msg == WM_GETOBJECT && lparam.0 as i32 == UiaRootObjectId {
         let source = POPUP.with_borrow(|p| {
@@ -317,7 +369,9 @@ unsafe extern "system" fn popup_proc(
             });
             // Converted after the borrow: UI Automation can ask again.
             if let Some(answer) = answer {
-                return answer.into();
+                let answer: LRESULT = answer.into();
+                trace(format_args!("answered {}", answer.0));
+                return answer;
             }
         }
     } else if msg == WM_NCDESTROY {
