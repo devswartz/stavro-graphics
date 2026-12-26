@@ -10,6 +10,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - iPad: a memory warning now drops the cached page images and layouts and redraws; the document, ink and view state stay. New in the FFI and `StavroGraphicsKit`: `ChartEngine.purge` and `ChartController.purge`.
 - macOS: `ChartNSView` drops the same caches on a memory-pressure warning or critical event.
 
+### Changed
+
+- `stavro-graphics-skia` now declares its licence as `(MIT OR Apache-2.0) AND OFL-1.1`, because it compiles in SIL OFL 1.1 fonts (`skia/assets/fonts/README.md`).
+
 ## [0.2.0] - Unreleased
 
 ### Added
