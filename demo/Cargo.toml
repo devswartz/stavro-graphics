@@ -56,3 +56,8 @@ optional = true
 [[bin]]
 name = "stavro-graphics-demo"
 path = "src/main.rs"
+
+# Report-only: what the GPU cache limit costs and saves.
+[[example]]
+name = "gpu_cache"
+required-features = ["window"]
