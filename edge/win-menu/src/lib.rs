@@ -9,32 +9,18 @@
 //! `HWND` is valid. Its `Drop` detaches the menu (muda removes its window
 //! subclass and calls `SetMenu(hwnd, NULL)`) before that `Rc` is released.
 //!
-//! While one of these menus is open, the module `open` gives its window a UI
-//! Automation provider, so a screen reader hears the highlighted row.
-//!
-//! This is the only first-party `unsafe` in the Windows host, in two audited
-//! modules: `win` has muda's three calls (`attach`, `NativeMenu::popup` and
-//! `Drop`), `open` the user32 and comctl32 calls that follow an open menu.
-//! The crate denies `unsafe_code` everywhere else. On every other platform it
-//! is empty.
+//! This is the only first-party `unsafe` in the Windows host, in one
+//! audited module: three calls (`attach`, `NativeMenu::popup` and `Drop`). The crate
+//! denies `unsafe_code` everywhere else. On every other platform it is empty.
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
-#[cfg(any(windows, test))]
-mod tree;
-
-// Follows an open menu for UI Automation: each call with its SAFETY argument.
-#[cfg(windows)]
-#[allow(unsafe_code)]
-mod open;
-
-// Holds the three muda calls that take a raw HWND (attach, popup, detach),
-// each with its SAFETY argument.
+// The one allowance: this module holds the three muda calls that take a raw
+// HWND (attach, popup, detach), each with its SAFETY argument.
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod win {
-    use crate::open;
-    use muda::{ContextMenu, Menu, MenuId};
+    use muda::{ContextMenu, Menu};
     use std::rc::Rc;
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use winit::window::Window;
@@ -44,8 +30,6 @@ mod win {
     pub enum Error {
         /// The window has no Win32 handle (it is not a Win32 window).
         NoHwnd,
-        /// Windows refused to subclass the window.
-        Subclass,
         /// muda refused to attach the menu.
         Muda(muda::Error),
     }
@@ -54,7 +38,6 @@ mod win {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             match self {
                 Error::NoHwnd => f.write_str("the window has no Win32 handle"),
-                Error::Subclass => f.write_str("the window cannot be subclassed"),
                 Error::Muda(e) => write!(f, "muda: {e}"),
             }
         }
@@ -78,15 +61,8 @@ mod win {
         }
     }
 
-    /// Attach `menu` as `window`'s menu bar. muda has no radio rows, only
-    /// check rows; `is_radio` says which of those are radio buttons for
-    /// assistive technology. `None` gives open menus no provider and leaves
-    /// them to Windows.
-    pub fn attach(
-        menu: Menu,
-        window: Rc<Window>,
-        is_radio: Option<fn(&MenuId) -> bool>,
-    ) -> Result<NativeMenu, Error> {
+    /// Attach `menu` as `window`'s menu bar.
+    pub fn attach(menu: Menu, window: Rc<Window>) -> Result<NativeMenu, Error> {
         let hwnd = hwnd_of(&window)?;
         // SAFETY: `hwnd` comes from winit's raw-window-handle for `window`,
         // and `window` (an `Rc`) is moved into the returned `NativeMenu`, so
@@ -96,14 +72,7 @@ mod win {
         unsafe {
             menu.init_for_hwnd(hwnd).map_err(Error::Muda)?;
         }
-        // From here `Drop` undoes the attachment, on the error path too.
-        let native = NativeMenu { menu, hwnd, window };
-        if let Some(is_radio) = is_radio {
-            if !open::watch(hwnd, native.menu.clone(), is_radio) {
-                return Err(Error::Subclass);
-            }
-        }
-        Ok(native)
+        Ok(NativeMenu { menu, hwnd, window })
     }
 
     impl NativeMenu {
@@ -117,25 +86,20 @@ mod win {
             &self.window
         }
 
-        /// Show `items` as a context menu, called `name` for assistive
-        /// technology, at `at` (physical pixels from the window's top-left),
-        /// or at the cursor. Blocks in the system's menu loop; returns true if
-        /// an item was chosen (its `MenuEvent` is delivered through muda's
-        /// receiver as usual).
-        pub fn popup(&self, items: &Menu, name: &str, at: Option<(i32, i32)>) -> bool {
+        /// Show `items` as a context menu at `at` (physical pixels from the
+        /// window's top-left), or at the cursor. Blocks in the system's menu
+        /// loop; returns true if an item was chosen (its `MenuEvent` is
+        /// delivered through muda's receiver as usual).
+        pub fn popup(&self, items: &dyn ContextMenu, at: Option<(i32, i32)>) -> bool {
             let position = at.map(|(x, y)| muda::dpi::PhysicalPosition::new(x, y).into());
-            open::set_context(self.hwnd, Some((items.clone(), name.to_owned())));
             // SAFETY: `self.hwnd` is the HWND of `self.window`, which this
             // value keeps alive (see `attach`).
-            let chosen = unsafe { items.show_context_menu_for_hwnd(self.hwnd, position) };
-            open::set_context(self.hwnd, None);
-            chosen
+            unsafe { items.show_context_menu_for_hwnd(self.hwnd, position) }
         }
     }
 
     impl Drop for NativeMenu {
         fn drop(&mut self) {
-            open::unwatch(self.hwnd);
             // SAFETY: `self.window` is still alive here (fields drop after
             // this body), so `self.hwnd` names a live window.
             unsafe {
