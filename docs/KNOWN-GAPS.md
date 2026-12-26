@@ -411,6 +411,15 @@ Logged, not fixed in M0.
     raised it. The budget is unchanged, so it can fail there again. A real
     GPU is a pending hands-on row. Details in
     [M11-ACCEPTANCE.md](M11-ACCEPTANCE.md).
+- **The macOS app's cold create sometimes misses its budget in CI (M11).** 3 of
+  the 71 Apple runs from 17 to 26 December are over 600 ms: 697.87
+  (50112336558, `6be8a0a`), 624.33 (51337218308, `0cd0661`) and 688.28
+  (51996077362, `34de05a`, a documentation commit). The median is 323.59. No
+  commit was found that raised it, and the runner's machine is the same in
+  passing runs. The cause is not known, and nothing was changed to avoid it, so
+  it can fail again. The reports now split the create into steps, so a new miss
+  will show which step was slow. Details in
+  [M11-ACCEPTANCE.md](M11-ACCEPTANCE.md).
 - **The GTK first create on an empty Mesa shader cache is slow (M11).** On a
   fresh llvmpipe cache the first area takes 936–2022 ms to its first
   painted frame (budget 500; 2022 ms on `b0c925c`, 936 ms on `6c9052d`), almost all of it GSK

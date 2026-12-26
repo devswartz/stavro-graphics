@@ -18,6 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var opensInitialWindow = true
     /// False for the integration check, which closes every window it opens.
     var terminatesAfterLastWindow = true
+    /// The integration check's timer for the window being opened, else nil.
+    var createSteps: CreateSteps?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = Self.mainMenu(target: self)
@@ -50,7 +52,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSAlert(error: error).runModal()
             return nil
         }
-        let wc = ChartWindowController(controller: controller, frame: NSRect(origin: .zero, size: size))
+        createSteps?.mark("engine")
+        let wc = ChartWindowController(controller: controller, frame: NSRect(origin: .zero, size: size)) {
+            self.createSteps?.mark($0)
+        }
+        if createSteps != nil { timeFirstFrame(wc) }
         if let last = windows.last?.window, let window = wc.window {
             window.setFrameTopLeftPoint(window.cascadeTopLeft(from: NSPoint(x: last.frame.minX, y: last.frame.maxY)))
         } else {
@@ -60,9 +66,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.windows.removeAll { $0 === closed }
         }
         windows.append(wc)
+        createSteps?.mark("placement")
         wc.showWindow(nil)
+        createSteps?.mark("show_window")
         wc.window?.makeKeyAndOrderFront(nil)
+        createSteps?.mark("make_key_and_order_front")
         return wc
+    }
+
+    /// Mark the first frame when it has been drawn, wherever AppKit asks for
+    /// it (while the window is being shown or later from the run loop).
+    private func timeFirstFrame(_ wc: ChartWindowController) {
+        let shown = wc.chart.onFrameShown
+        var first = true
+        wc.chart.onFrameShown = { [weak self] in
+            if first { self?.createSteps?.mark("until_first_frame_drawn") }
+            shown()
+            if first { self?.createSteps?.mark("controls_after_first_frame") }
+            first = false
+        }
     }
 
     // MARK: Main menu

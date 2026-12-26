@@ -143,6 +143,32 @@ The scale-2 warm create split at the median, by phase:
 | 50160720070 (`1397b46`, Intel Xeon 6975P-C) | 124.08 (pass) | 17.76 | 14.17 | 4.16 | 9.71 | 77.67: present after realize 3.67, wait for the first clock frame 1.37, clock frame to after-paint minus render 72.49 |
 | 50164047058 (`6c9052d`, AMD EPYC 9V45) | 95.26 (pass) | 4.62 | 10.33 | 1.89 | 9.71 | 68.62: 2.93, 1.44 and 64.27 |
 
+**The macOS app's cold create: 3 misses of 71 runs.** The budget is 600 ms. The latest miss is Apple run 51996077362 (`34de05a`, 2026-12-26): **688.28 ms** in the job macos-15, step "M11 integration and regression checks". The commit changes only documentation. No run was repeated for a pass, and the budget and the condition are unchanged.
+
+*Measured.* The 71 Apple runs from `26efb25` to `34de05a` (17 to 26 December) whose report still exists:
+
+| | Cold create |
+| --- | --- |
+| lowest / median / 90th percentile | 185.54 / 323.59 / 453.84 |
+| highest pass | 598.54 (run 51783983266, `0273f5c`) |
+| misses | **697.87** (run 50112336558, `6be8a0a`, 17 December), **624.33** (run 51337218308, `0cd0661`, 23 December), **688.28** (run 51996077362, `34de05a`, 26 December) |
+
+- In each of the three runs it was the only failure of that check.
+- **No commit owns a rise.** The median was 328.83 on 17 December (18 runs), 352.74 on 23 and 24 December (18), and 314.81 on 25 and 26 December (35). In the 13 runs since `9f27c0e` it is 292.63.
+- **The same code passes.** `4e9cbf3` gave 266.1 and 266.2, `ee24eb8` 246.9 and `9363807` 323.6. They differ from `34de05a` only in documentation.
+- **The runner does not separate the misses.** Every report that names its machine says Apple M1 (Virtual), 3 cores, 7 GB, macOS 15.8.3. The last miss ran on the same image version (20261215.0602.1) as 59 other runs.
+- **That job was slow in other rows too.** Its warm median (113.1) and warm p95 (176.4) are each the fourth highest of the 71, and its lifecycle section took the longest (23.2 s). Over all runs the cold create rises and falls with the warm median (rank correlation 0.69).
+
+*Inferred.* A slow virtual machine probably contributed. That is not proven, and the cause of the misses is not known: those reports do not say which step was slow.
+
+**Where the time goes.** From this revision the reports split each create into steps. The steps and "other" add up to the judged time, which is taken as before.
+- **Desktop shell:** `breakdown` in the detail of the two create checks. The run also checks that the steps add up.
+- **macOS app:** `create_breakdown` in the lifecycle section, with the same check.
+- **iPad Device Check:** `create_breakdown` in its M11 part.
+- **GTK:** `other` in the first create's `split_ms`, and `cycles_by_step_ms` for the warm create.
+
+The warm rows are single cycles (the median, the 95th percentile and the slowest), because medians of steps do not add up. A step ends when the thing it names is done. AppKit asks for the first frame when it chooses to, so `until_first_frame_drawn` holds the wait and the drawing together.
+
 ### Live resources, growth and idle
 
 | Target | Live after every dispose | Growth over 50 cycles (≤ 8 MB) | Idle: frames in 2 s at rest (0) | Result |

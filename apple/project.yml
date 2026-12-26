@@ -51,6 +51,8 @@ targets:
     platform: macOS
     sources:
       - path: App/macOS
+      # Internal to the Kit and to this app, so in neither's public API.
+      - path: StavroGraphicsKit/Sources/StavroGraphicsKit/CreateSteps.swift
     dependencies:
       - package: StavroGraphicsKit
         product: StavroGraphicsKit

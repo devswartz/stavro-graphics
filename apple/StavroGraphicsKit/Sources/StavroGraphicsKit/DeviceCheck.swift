@@ -112,21 +112,31 @@ public enum DeviceCheck {
         let baseline = liveCounts()
         let views = KitLive.views.value
         var create: [Double] = []
+        // The same creates by step (report only).
+        var timed: [(ms: Double, steps: CreateSteps)] = []
         var dispose: [Double] = []
         var samples: [String] = []
         for cycle in 0 ..< 55 {
+            var steps = CreateSteps()
             let start = ChartController.now()
+            steps.start(at: start)
             var shown = false
             autoreleasepool {
                 guard let controller = try? ChartController(page: .ipadPortrait, size: host.bounds.size, scale: scale) else { return }
+                steps.mark("engine")
                 let view = ChartUIView(controller: controller)
+                steps.mark("chart_view")
                 view.frame = host.bounds
                 host.addSubview(view)
                 view.layoutIfNeeded()
+                steps.mark("add_and_layout")
                 view.layer.displayIfNeeded()
+                steps.mark("draw_first_frame")
                 CATransaction.flush()
+                steps.mark("commit_first_frame")
                 shown = view.layer.contents != nil
                 create.append(shown ? (ChartController.now() - start) * 1000 : .infinity)
+                if shown, let ms = create.last { timed.append((ms, steps)) }
                 turn()
             }
             let close = ChartController.now()
@@ -150,7 +160,12 @@ public enum DeviceCheck {
             check("dispose_p95", percentile(gone, 0.95), 50),
             ["check": "memory_growth", "measured": growth["growth_mb"] ?? NSNull(), "budget": 8, "pass": growth["pass"] as? Bool == true],
         ]
-        return ["cycles": warm.count, "checks": checks, "pass": warm.count == 50 && checks.allSatisfy { $0["pass"] as? Bool == true }]
+        // A cycle without a frame ends the loop, so these are the same cycles.
+        let breakdown = CreateSteps.summary(
+            cold: timed.first, warm: Array(timed.dropFirst(5)),
+            median: percentile(warm, 0.5), p95: percentile(warm, 0.95)
+        )
+        return ["cycles": warm.count, "checks": checks, "create_breakdown": breakdown, "pass": warm.count == 50 && checks.allSatisfy { $0["pass"] as? Bool == true }]
     }
 
     /// Let the main run loop deliver what the views posted.

@@ -132,6 +132,13 @@ glyph atlases and the GPU cache are shared.
 - `GlShare::contexts_made()` counts the contexts. The smoke run checks that
   it stays at one however many windows open.
 
+**Where a window's create time went.** `GlShare::create_steps()` gives the times
+of the last completed `window` or `attach`, step by step. The first window has
+nine steps, from the GL display to Skia's surface; a later one has the last
+three. The steps do not overlap and take no longer than the call. The list is
+empty before the first window and after a failed one. It is a diagnostic for
+reports: the names are not a stable contract.
+
 **When the context is lost**, no window can use it any more:
 1. The failing call reports it, and `GlWindow::is_lost()` is true for every
    window.

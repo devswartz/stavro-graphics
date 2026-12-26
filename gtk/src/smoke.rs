@@ -214,6 +214,38 @@ fn pct(v: &[f64], p: f64) -> f64 {
     v[i]
 }
 
+/// What of `total` no part covers, so parts and other add up to it.
+/// Negative if parts overlap.
+fn other(total: f64, parts: &[f64]) -> f64 {
+    total - parts.iter().sum::<f64>()
+}
+
+/// The steps of one warm create, in the order they run.
+const CREATE_STEPS: [&str; 7] = [
+    "stavro_area_construct",
+    "gtk_window_widgets",
+    "window_realize_incl_gsk_renderer",
+    "present_after_realize",
+    "wait_for_first_clock_frame",
+    "stavro_first_render_rgba_and_texture",
+    "clock_frame_to_after_paint_minus_render",
+];
+
+/// The cycle that took `total` ms, by step.
+fn cycle_split(creates: &[f64], steps: &[[f64; 7]], total: f64) -> Value {
+    let Some((_, s)) = creates.iter().zip(steps).find(|(c, _)| **c == total) else {
+        return Value::Null;
+    };
+    let mut row: serde_json::Map<String, Value> = CREATE_STEPS
+        .iter()
+        .zip(s)
+        .map(|(n, v)| (n.to_string(), json!(v)))
+        .collect();
+    row.insert("other".into(), json!(other(total, s)));
+    row.insert("total".into(), json!(total));
+    Value::Object(row)
+}
+
 fn rss_mb() -> Option<f64> {
     memory_stats::memory_stats().map(|m| m.physical_mem as f64 / (1024. * 1024.))
 }
@@ -1379,14 +1411,30 @@ impl Launch {
         let realized = self.window_realized.get();
         let render = c.first_render.map(|r| ms(r.1 - r.0));
         let total = d(Some(self.asked), c.first_present);
+        let parts = [
+            d(Some(self.asked), c.created),
+            d(c.created, Some(self.built)),
+            d(Some(self.present_began), realized),
+            d(
+                realized.or(Some(self.present_began)),
+                Some(self.present_returned),
+            ),
+            d(Some(self.present_returned), c.first_clock_frame),
+            render,
+            d(c.first_clock_frame, c.first_present)
+                .zip(render)
+                .map(|(f, r)| f - r),
+        ];
+        let known: Vec<f64> = parts.iter().flatten().copied().collect();
         json!({
-            "stavro_area_construct": d(Some(self.asked), c.created),
-            "gtk_window_widgets": d(c.created, Some(self.built)),
-            "window_realize_incl_gsk_renderer": d(Some(self.present_began), realized),
-            "present_rest": d(realized.or(Some(self.present_began)), Some(self.present_returned)),
-            "wait_for_first_clock_frame": d(Some(self.present_returned), c.first_clock_frame),
-            "stavro_first_render_rgba_and_texture": render,
-            "clock_frame_to_after_paint_minus_render": d(c.first_clock_frame, c.first_present).zip(render).map(|(f, r)| f - r),
+            "stavro_area_construct": parts[0],
+            "gtk_window_widgets": parts[1],
+            "window_realize_incl_gsk_renderer": parts[2],
+            "present_rest": parts[3],
+            "wait_for_first_clock_frame": parts[4],
+            "stavro_first_render_rgba_and_texture": parts[5],
+            "clock_frame_to_after_paint_minus_render": parts[6],
+            "other": total.map(|t| other(t, &known)),
             "total": total,
         })
     }
@@ -1537,6 +1585,12 @@ async fn lifecycle(
     sleep(100).await;
     let rss_end = rss_mb();
     let growth = rss_end.zip(rss_warm).map(|(e, w)| e - w);
+    let steps: Vec<[f64; 7]> = parts
+        .iter()
+        .zip(&rest_parts)
+        .map(|(p, r)| [p[0], p[1], p[2], r[0], r[1], p[3], r[2]])
+        .collect();
+    let slowest = create.iter().copied().fold(0., f64::max);
     r.check("warm_create_to_first_frame", pct(&create, 50.) <= WARM_MEDIAN_MS && pct(&create, 95.) <= WARM_P95_MS,
         json!({"cycles": create.len(), "median": pct(&create, 50.), "p95": pct(&create, 95.),
             "max": create.iter().copied().fold(0., f64::max), "budget": [WARM_MEDIAN_MS, WARM_P95_MS],
@@ -1552,6 +1606,13 @@ async fn lifecycle(
                     "wait_for_first_clock_frame": stats(rest_parts.iter().map(|p| p[1])),
                     "clock_frame_to_after_paint_minus_render": stats(rest_parts.iter().map(|p| p[2])),
                 },
+            },
+            // Each is one cycle (nearest rank), so its steps and "other"
+            // add up to its time; medians of steps would not.
+            "cycles_by_step_ms": {
+                "median": cycle_split(&create, &steps, pct(&create, 50.)),
+                "p95": cycle_split(&create, &steps, pct(&create, 95.)),
+                "slowest": cycle_split(&create, &steps, slowest),
             }}));
     r.check("dispose", pct(&dispose, 50.) <= DISPOSE_MEDIAN_MS && pct(&dispose, 95.) <= DISPOSE_P95_MS,
         json!({"median": pct(&dispose, 50.), "p95": pct(&dispose, 95.), "max": dispose.iter().copied().fold(0., f64::max),
@@ -1709,4 +1770,30 @@ fn tile_seams(
         }
     }
     Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cycles_steps_and_other_add_up_to_its_time() {
+        let steps = [[1., 2., 3., 4., 5., 6., 7.], [2.; 7]];
+        let creates = [28.5, 15.];
+        let sum = |v: &Value| {
+            let row = v.as_object().unwrap();
+            let parts = row.iter().filter(|(n, _)| *n != "total");
+            parts.filter_map(|(_, v)| v.as_f64()).sum::<f64>()
+        };
+        let mut row = cycle_split(&creates, &steps, 28.5);
+        assert_eq!(row["other"], json!(0.5));
+        assert_eq!(row["gtk_window_widgets"], json!(2.));
+        assert!((sum(&row) - 28.5).abs() < 1e-9, "{row}");
+        // Negative controls: a lost step no longer adds up, overlapping
+        // steps leave less than nothing, and no such cycle gives no row.
+        row["gtk_window_widgets"] = json!(0.);
+        assert!((sum(&row) - 28.5).abs() > 1.);
+        assert!(other(10., &[6., 6.]) < 0.);
+        assert!(cycle_split(&creates, &steps, 99.).is_null());
+    }
 }
