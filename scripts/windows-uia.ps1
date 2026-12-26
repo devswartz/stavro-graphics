@@ -88,6 +88,22 @@ public static class StavroUser32 {
       if ((GetMenuState(bar, (uint)i, MF_BYPOSITION) & MF_HILITE) != 0) return i;
     return -1;
   }
+  // TEMPORARY: every popup menu window and the GUI state of h's thread.
+  public static string[] MenuState(IntPtr h) {
+    var all = new System.Collections.Generic.List<string>();
+    uint pid; IntPtr w = IntPtr.Zero;
+    while ((w = FindWindowEx(IntPtr.Zero, w, "#32768", null)) != IntPtr.Zero) {
+      GetWindowThreadProcessId(w, out pid);
+      all.Add("popup " + w.ToString("x") + " pid " + pid + " visible " + IsWindowVisible(w) + " menu " + SendMessage(w, MN_GETHMENU, IntPtr.Zero, IntPtr.Zero).ToString("x"));
+    }
+    foreach (uint thread in new uint[] { GetWindowThreadProcessId(h, out pid), 0 }) {
+      var i = new GuiThreadInfo(); i.size = Marshal.SizeOf(typeof(GuiThreadInfo));
+      bool ok = GetGUIThreadInfo(thread, ref i);
+      all.Add("thread " + thread + " ok " + ok + " flags " + i.flags.ToString("x") + " active " + i.active.ToString("x") + " focus " + i.focus.ToString("x") + " capture " + i.capture.ToString("x") + " menuOwner " + i.menuOwner.ToString("x"));
+    }
+    all.Add("foreground " + GetForegroundWindow().ToString("x") + " main " + h.ToString("x"));
+    return all.ToArray();
+  }
   // The visible popup menu window (class #32768), or zero.
   public static IntPtr PopupWindow() {
     IntPtr w = IntPtr.Zero;
@@ -217,6 +233,13 @@ public static class StavroUiaCom {
     for (var c = walker.GetFirstChildElement(top); c != null && all.Count < 40; c = walker.GetNextSiblingElement(c))
       all.Add(Say(c));
     return all.ToArray();
+  }
+  // TEMPORARY: class, hwnd, pid, runtime framework and provider of the focus.
+  public static string FocusedDetail() {
+    var e = Client().GetFocusedElement(); string s = "";
+    foreach (int id in new int[] { 30003, 30005, 30012, 30020, 30002, 30024, 30008, 30107 })
+      s += id + "=" + e.GetCurrentPropertyValue(id) + " ";
+    return s;
   }
   public static string Focused() { return Say(Client().GetFocusedElement()); }
 }
@@ -388,6 +411,21 @@ function Choose-PopupItem([string]$item, [switch]$Probe) {
   $rows = @([StavroUser32]::PopupRows($m))
   if ($rows -notcontains $item) { Key '{ESC}'; Key '{ESC}'; throw "no row '$item' in the open menu ($($rows -join ', '))" }
   $pw = [StavroUser32]::PopupWindow()
+  # TEMPORARY: which element UIA calls focused, and which messages it sends.
+  Key '{DOWN}'
+  $say = { param($t) Add-Content $env:STAVRO_MENU_TRACE $t -ErrorAction SilentlyContinue }
+  try {
+    [StavroUser32]::MenuState($proc.MainWindowHandle) | ForEach-Object { & $say "state: $_" }
+    & $say '-- com focused'
+    & $say "com: $([StavroUiaCom]::FocusedDetail())"
+    & $say '-- managed focused'
+    $f = $A::FocusedElement; $c = $f.Current
+    & $say "managed: $($c.ClassName) hwnd $($c.NativeWindowHandle.ToString('x')) pid $($c.ProcessId) $($c.FrameworkId) rect $($c.BoundingRectangle) id $($f.GetRuntimeId() -join '.')"
+    $w = [System.Windows.Automation.TreeWalker]::RawViewWalker
+    & $say "raw children: $(@(Raw-Children $f) -join '; ')"
+    $u = $f; for ($k = 0; $k -lt 4 -and $u; $k++) { $u = $w.GetParent($u); if ($u) { & $say "parent: $($u.Current.ClassName) $($u.Current.Name) $($u.Current.ControlType.ProgrammaticName)" } }
+    & $say '-- end'
+  } catch { & $say "probe error: $($_.Exception.Message)" }
   $steps = @()
   if ($null -eq [StavroUser32]::PopupHilite($m)) { Key '{DOWN}' }
   for ($i = 0; $i -lt $rows.Count; $i++) {
@@ -435,7 +473,7 @@ function Get-RowTypes($win, $names) {
 # names of its MenuItem rows (what Narrator and NVDA read).
 function Probe-Popup {
   $out = [ordered]@{ uia_type = $null; uia_class = $null; uia_items = @(); uia_raw_children = @()
-    msaa = $null; focused_type = $null; focused_name = $null; com = $null; com_focused = $null; has_provider = $null; trace = $null }
+    msaa = $null; focused_type = $null; focused_name = $null; com = $null; com_focused = $null; has_provider = $null; }
   $pw = [StavroUser32]::PopupWindow()
   Start-Sleep -Milliseconds 300   # let the popup finish opening
   try {
@@ -452,7 +490,6 @@ function Probe-Popup {
     try { $out.com = @([StavroUiaCom]::Window($pw)) } catch { $out.com = "error: $($_.Exception.Message)" }
   } else { $out.com = $com }
   try { $out.has_provider = [StavroUser32]::UiaHasServerSideProvider($pw) } catch { $out.has_provider = "error: $($_.Exception.Message)" }
-  $out.trace = @(Get-Content $env:STAVRO_MENU_TRACE -ErrorAction SilentlyContinue | Select-Object -First 60)
   return $out
 }
 
@@ -823,7 +860,7 @@ $pass = @($checks | Where-Object { -not $_.pass }).Count -eq 0
 $report = [ordered]@{ target = 'windows'; api = 'UI Automation (System.Windows.Automation)'; native_menu = $true; pass = $pass; checks = $checks; screen_reader = $(if (Test-Path variable:screenReader) { $screenReader } else { $null }) }
 $out = Join-Path $OutDir 'm11-windows-uia.json'
 [IO.File]::WriteAllText($out, ($report | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
-Get-Content $env:STAVRO_MENU_TRACE -ErrorAction SilentlyContinue | Select-Object -First 400 | ForEach-Object { Write-Host "menu trace: $_" }
+Get-Content $env:STAVRO_MENU_TRACE -ErrorAction SilentlyContinue | Select-Object -First 1500 | ForEach-Object { Write-Host "menu trace: $_" }
 Write-Host "screen reader: $($report.screen_reader | ConvertTo-Json -Depth 5 -Compress)"
 Write-Host "UIA report: $out ($(if ($pass) { 'pass' } else { 'FAIL' }))"
 if (-not $pass) { exit 1 }

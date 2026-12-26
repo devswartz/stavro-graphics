@@ -332,6 +332,9 @@ unsafe extern "system" fn owner_proc(
     _id: usize,
     _data: usize,
 ) -> LRESULT {
+    if msg == WM_GETOBJECT && POPUP.with_borrow(|p| p.is_some()) {
+        trace(format_args!("owner getobject {}", lparam.0 as i32));
+    }
     if msg == WM_ENTERIDLE && wparam.0 == MSGF_MENU as usize {
         idle(hwnd, HWND(lparam.0 as _));
     }
