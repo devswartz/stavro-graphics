@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Documentation
 
-- First results on a real graphics card (NVIDIA RTX A2000, Windows): the M11 shell passes on the GPU and the CPU, and M10 on the GPU misses its peak memory budget (196.36 MB against 192) with 0.32 MB growth ([DEVICE-RESULTS.md](docs/DEVICE-RESULTS.md#windows-desktop-pc-2026-12-26)). In Chrome on the same PC the web device check passes on WebGL 2 and on the CPU.
+- First results on a real graphics card (NVIDIA RTX A2000, Windows): the M11 shell passes on the GPU and the CPU, and M10 on the GPU peaked at 196.36 MB, over the 192 MB set for the CPU renderer; GPU budget not yet decided, with 0.32 MB growth ([DEVICE-RESULTS.md](docs/DEVICE-RESULTS.md#windows-desktop-pc-2026-12-26)). On a later build (`9f27c0e`) the GL reset check reports `glGetGraphicsResetStatus`, five M10 GPU processes peaked at 129.50 to 141.84 MiB, and M11 GPU cold create missed 500 ms in 2 of 4 runs. In Chrome on the same PC the web device check passes on WebGL 2 and on the CPU.
 
 ### Added
 

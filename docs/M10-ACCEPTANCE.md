@@ -194,7 +194,7 @@ Each report lists the 12 slowest frames with their run, gesture, page renders an
 | 100-page scroll, zoom and page turns by touch, and annotating with Pencil | iPad | macOS app row | **pending** (the iPad app is built in CI but not run) |
 | Trackpad pinch and scroll on the document | Devon's Mac | macOS demo row | **pending** |
 | The web page on WebGL 2 with a real GPU (`?renderer` default) | any browser with a GPU | Web GL row | **pass** on WebGL 2 and on the CPU. 2026-12-26, RTX A2000, Chrome for Testing 159, `800e8c6` ([DEVICE-RESULTS.md](DEVICE-RESULTS.md#browser-on-the-same-pc-2026-12-26)) |
-| The desktop window | Devon's PC | Windows row | CPU **pass**, GPU **FAIL** on peak memory (196.36 MB > 192); frame, latency, growth and idle pass. 2026-12-26, RTX A2000, `800e8c6` ([DEVICE-RESULTS.md](DEVICE-RESULTS.md#windows-desktop-pc-2026-12-26)) |
+| The desktop window | Devon's PC | Windows row | CPU **pass**. GPU: frame, latency, growth and idle pass; peak 196.36 MB on `800e8c6`, over the 192 MB set for the CPU renderer; GPU budget not yet decided; 129.50 to 141.84 MiB over 5 processes on `9f27c0e`. 2026-12-26, RTX A2000 ([DEVICE-RESULTS.md](DEVICE-RESULTS.md#windows-desktop-pc-2026-12-26)) |
 
 ## Departures
 

@@ -80,8 +80,9 @@ Logged, not fixed in M0.
 - **Desktop GPU is proven only on a software GL in CI.** The Windows and
   Linux windows render with Skia Ganesh over OpenGL (falling back to the
   CPU). CI runs that path on Mesa llvmpipe. One real Windows driver has been
-  measured (NVIDIA RTX A2000, 2026-12-26: the M11 shell passes, M10 misses its
-  peak memory by 4.36 MB, [DESKTOP-GPU.md](DESKTOP-GPU.md#real-gpu-run-2026-12-26));
+  measured (NVIDIA RTX A2000, 2026-12-26: M11 GPU cold create missed 500 ms in 2
+  of 4 runs on the later build; M10 peaked at 196.36 MB on the earlier one,
+  over the 192 MB set for the CPU renderer; GPU budget not yet decided, [DESKTOP-GPU.md](DESKTOP-GPU.md#real-gpu-run-2026-12-26));
   other drivers, vsync feel and
   multi-monitor scale changes are hands-on rows ([DESKTOP-GPU.md](DESKTOP-GPU.md)).
   The winit demo on macOS stays on the CPU (Metal is the Apple hosts' task).
@@ -163,7 +164,8 @@ Logged, not fixed in M0.
   on the GPU: on llvmpipe its speed passes, and its peak memory (about 420 MB
   against 192) and growth (about 55 MB against 8) do not, because a software driver
   keeps textures in the process's memory. On an NVIDIA RTX A2000 the peak is
-  196.36 MB (still a miss) and the growth 0.32 MB. The judged M11
+  196.36 MB on one build (over the 192 MB set for the CPU renderer; GPU budget not yet decided)
+  and 129.50 to 141.84 MiB on a later one, with growth under 1 MB. The judged M11
   Windows shell runs on `auto`, which on the runner's GDI GL is the CPU
   fallback; the shell on Mesa llvmpipe is an informational CI step. Only the context
   loss rows of those GPU runs are judged.

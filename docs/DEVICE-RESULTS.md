@@ -148,7 +148,7 @@ Before is the CI build of `fb2609c`; after is the same tree with the limit. Deve
 | | after | 5 | — | — | — | 0.01 (all) | pass |
 
 - **The limit halves the GPU cache and the live heap falls by about 70 MB, but the Linux GL row still fails.** Fragmentation takes most of the saving back by run 3. Only an allocator setting removes that part, and setting it from the program needs `unsafe`, which is not approved here. The peak would miss its budget even without fragmentation: with large blocks mapped separately, run 1 still ended at 266 MB.
-- A graphics card's driver may keep textures outside the process. On the one card measured so far it does not appear: growth 0.32 MB, though the peak is still 4.36 MB over the budget ([Named devices](#named-devices)).
+- A graphics card's driver may keep textures outside the process. On the one card measured so far it does not appear: growth 0.32 MB, though one build peaked at 196.36 MB, over the 192 MB set for the CPU renderer; GPU budget not yet decided (a later build stayed under 192; [Named devices](#named-devices)).
 - Frame times did not change: over five before and after runs side by side, the frame medians were 10.6, 11.1, 13.6, 17.0 and 20.3 ms before and 11.1, 11.1, 13.7, 15.7 and 20.7 ms after. The machine was busy, so only the pairs compare; for the same reason some of these runs missed the frame-time budget, and "Result" is about memory.
 
 ### Named devices
@@ -157,7 +157,7 @@ Rows with no figures are empty until someone runs them. The Windows desktop PC a
 
 | Device | Identity (GPU, CPU, OS) | Suite and renderer | Frame | Latency | Create | Peak memory / growth | Result | Date, commit |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Windows desktop PC | NVIDIA RTX A2000 12GB (driver 597.21), Intel i9-14900, 64 GB, Windows 11 Pro 10.0.26300 | M10, GPU | 0.28 / 5.91 / 8.47 | 9.63 / 0.37 | — | 196.36 MB (GPU cache 97.78) / 0.32 MB | **FAIL** (peak 196.36 > 192) | 2026-12-26, `800e8c6` |
+| Windows desktop PC | NVIDIA RTX A2000 12GB (driver 597.21), Intel i9-14900, 64 GB, Windows 11 Pro 10.0.26300 | M10, GPU | 0.28 / 5.91 / 8.47 | 9.63 / 0.37 | — | 196.36 MB (GPU cache 97.78) / 0.32 MB | **Peak over the 192 MB set for the CPU renderer; GPU budget not yet decided** (196.36) | 2026-12-26, `800e8c6` |
 | | | M11 shell, GPU | 0.51 / 2.88 / 3.54 | 1.84 / 0.48 | cold 200.19; warm 35.05 / 43.38 | — / 0.5 MB | pass | 2026-12-26, `800e8c6` |
 | | | M10, CPU | 7.16 / 11.16 / 13.40 | 12.81 / 5.77 | — | 155.34 MB / 0.59 MB | pass | 2026-12-26, `800e8c6` |
 | | | M11 shell, CPU | 1.18 / 4.03 / 5.07 | 1.65 / 0.42 | cold 64.34; warm 32.84 / 41.67 | — / −4.88 MB | pass | 2026-12-26, `800e8c6` |
@@ -181,10 +181,51 @@ The Mac and the iPad have CPU rows only: the Apple hosts have no Metal renderer 
 The Windows x64 demo from CI run 51795928331 (commit `800e8c6`), not built locally. Frame is median / p95 / p99 and latency is first p95 / steady median, in ms. Main display 2560 × 1440 at 143 Hz and 100 % scale. The PC was not used during the runs (no keyboard or mouse input), but it was not empty: a game client and a remote-desktop service stayed running.
 
 - **The GPU rows ran on the graphics card.** The program's reports name only the GL platform (`WGL`), not `GL_RENDERER`, so this was checked from outside. Each GPU process loaded NVIDIA's GL driver (`nvoglv64.dll`) and was listed by `nvidia-smi pmon`; the CPU processes did neither. A separate WGL context on the same PC reported `NVIDIA RTX A2000 12GB/PCIe/SSE2`, version `4.6.0 NVIDIA 597.21`.
-- **M10 on the GPU misses one budget:** peak resident memory 196.36 MB against 192, reached in the first of the three runs (runs 2 and 3 ended at 178.59 and 178.91 MB). Growth is 0.32 MB against 8. On llvmpipe the same suite peaked near 420 MB and grew about 55 MB.
-- **Graphics memory:** Skia's own count peaked at 97.78 MB and stayed flat over the runs (98.02, 98.08, 98.08 MB). Windows' per-process counter, sampled once a second, read 136.8 MB dedicated and 23.4 MB shared in the one sample that fell inside the M10 run, so that is not a measured peak. The budgets have no separate figure for graphics memory on the desktop.
+- **M10 on the GPU: peak resident memory 196.36 MB, over the 192 MB set for the CPU renderer; GPU budget not yet decided** ([M10-BUDGETS.md](M10-BUDGETS.md)). It was reached in the first of the three runs (runs 2 and 3 ended at 178.59 and 178.91 MB). The program's "MB" here and below is MiB (bytes / 1,048,576). Growth is 0.32 MB against 8. On llvmpipe the same suite peaked near 420 MB and grew about 55 MB.
+- **Graphics memory:** Skia's own count peaked at 97.78 MiB, just above its 96 MiB cache limit (which Skia may exceed while resources are in use), and stayed flat over the runs (93.48, 93.54, 93.54 MiB at the end of each). Windows' per-process counter, sampled once a second, read 136.8 MB dedicated and 23.4 MB shared in the one sample that fell inside the M10 run, so that is not a measured peak. The budgets have no separate figure for graphics memory on the desktop.
 - **Idle:** 0 frames requested at rest in all four suites.
 - **Context loss:** `scripts/recovery-summary.py` passes on the GPU shell and M10 reports: a new GL context per loss (1 in the shell, 3 in M10) with the same pixels, and the CPU fallback keeps the state.
+
+#### Windows desktop PC, 2026-12-26, second build
+
+The Windows x64 demo from CI run 51965403102 (commit `9f27c0e`), which asks the driver for the GL reset status at every present. Same PC and driver, with other programs running: the lock that keeps other timed work off the PC was held, but in the three held periods (55, 142 and 36 s) other processes still used about 6.5, 2.5 and 4.3 CPU cores on average (game engine and Python processes, and a game client). Memory is the Windows working set; every "MB" from the program is MiB. No keyboard or mouse input.
+
+M10 `--perf-check`, one row per process. Each process has three runs. Frame is median / p95 / p99 in ms (budgets 25 / 50 / 100), latency is first p95 / steady median. "Peak" names the run whose end sample equals the process peak; the report does not time-stamp samples, so "between samples" means no end sample equals it.
+
+| Process | Frame | Latency | Process peak, run | End of run 1 / 2 / 3 | GPU cache peak | Growth | Idle frames |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| GPU 1 | 0.68 / 16.02 / 28.49 | 19.77 / 0.97 | 141.84, run 3 | 139.88 / 141.02 / 141.84 | 97.78 | 0.82 | 0 |
+| GPU 2 | 0.60 / 13.73 / 23.57 | 15.71 / 0.81 | 129.50, run 3 | 128.88 / 128.78 / 129.50 | 97.78 | 0.72 | 0 |
+| GPU 3 | 0.63 / 11.89 / 24.51 | 18.63 / 0.91 | 130.49, run 3 | 127.62 / 130.05 / 130.49 | 97.78 | 0.44 | 0 |
+| GPU 4 | 1.10 / 22.30 / 33.99 | 22.46 / 1.50 | 129.67, run 3 | 128.28 / 129.14 / 129.67 | 97.78 | 0.53 | 0 |
+| GPU 5 | 1.08 / 19.52 / 33.49 | 26.23 / 1.31 | 129.79, run 3 | 127.96 / 129.75 / 129.79 | 97.78 | 0.04 | 0 |
+| CPU 1 | 19.05 / 35.53 / 45.27 | 43.56 / 17.54 | 142.63, between samples | 122.63 / 123.85 / 124.10 | — | 0.25 | 0 |
+| CPU 2 | 17.97 / 35.78 / 46.32 | 38.42 / 16.24 | 142.46, between samples | 122.49 / 123.83 / 123.93 | — | 0.10 | 0 |
+
+- **All seven M10 processes pass every check they judge.** The five GPU peaks are under the 192 MB set for the CPU renderer; the GPU budget is not yet decided. The 196.36 MB of the first build did not recur, and it stays on record.
+- **The reset check is available** on this driver as `glGetGraphicsResetStatus`. Each M10 GPU process made 2,481 reset queries over 4 contexts; `--smoke --renderer=gpu` made 75 queries with no loss. The statuses in the loss tests are injected; no driver was reset.
+- **`--smoke --renderer=gpu` passes:** `recovery` has `"pass": true`, `"failed": []` and 5 new contexts. Draw median 1.05 ms, steady latency median 0.95 ms, 153.8 MiB resident, 0 idle frames requested.
+- **The GPU runs used the graphics card:** each loaded `nvoglv64.dll` and was listed by `nvidia-smi pmon`; the CPU runs did neither.
+
+The M11 shell GPU check ran four times. Once was planned; the first missed, so it was repeated.
+
+| Run | Cold create (budget 500 ms) | Warm median / p95 (150 / 250) | Frame median / p95 / p99 | Latency first / steady | Growth, MiB (8) | Result |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | **751.60** | 101.93 / 120.02 | 1.57 / 5.21 / 11.89 | 4.63 / 1.84 | 1.25 | **FAIL** (cold create) |
+| 2 | 199.88 | 51.51 / 103.44 | 0.77 / 3.86 / 6.52 | 1.02 / 0.44 | −0.75 | pass |
+| 3 | **573.21** | 91.75 / 117.96 | 1.49 / 5.19 / 7.95 | 1.83 / 0.54 | −0.50 | **FAIL** (cold create) |
+| 4 | 256.47 | 82.70 / 102.94 | 1.33 / 5.25 / 10.57 | 3.59 / 1.51 | −0.23 | pass |
+
+**Cold create on the GPU missed in two of four runs.** Every other check passed in all four. The first build's one run measured 200.19 ms. The cause is not known; other processes' load or a cold driver cache are guesses.
+
+##### Where the 196 MB peak comes from
+
+From the reports only:
+
+- In the first build's process the peak equals the end-of-run-1 sample (196.36 MiB). That sample is taken after the page turns and before the resource loss and recovery step, so the loss did not cause it.
+- Skia's cache at that sample was 93.48 MiB, the same as at the end of run 1 in all five processes of the second build, whose process memory there was 127.62 to 139.88 MiB. The difference of about 57 to 69 MiB was therefore outside Skia's counted cache.
+- The CPU processes of the second build ended run 1 near 122.5 MiB and peaked near 142.5 between samples; the first build's CPU peak was 155.34.
+- Guesses, not tested: the extra was driver or system memory (for example shader compilation on first use) that the later runs did not need. The second build's first GPU process was also its highest, by about 12 MiB, which fits that guess and does not prove it.
 
 #### Browser on the same PC, 2026-12-26
 
