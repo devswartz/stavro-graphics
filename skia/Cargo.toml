@@ -9,7 +9,7 @@ keywords = ["graphics", "skia", "pdf", "text-layout", "2d"]
 categories = ["graphics", "rendering", "text-processing"]
 # The fonts are compiled in (src/fonts.rs) and carry their own OFL.txt.
 include = ["/src/**", "/assets/**", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
-license.workspace = true
+license = "(MIT OR Apache-2.0) AND OFL-1.1"
 description = "Skia backend for Stavro Graphics: raster and PDF surfaces, HarfBuzz shaping."
 
 [package.metadata.docs.rs]
