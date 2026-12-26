@@ -427,7 +427,7 @@ For the figures, run `stavro-graphics-demo --device-check`
 | Row | Windows | Linux |
 |---|---|---|
 | GPU renderer starts on a real driver (`--smoke --renderer=gpu`, check the `gpu` object) | PASS, 2026-12-26 ([below](#real-gpu-run-2026-12-26)) | PENDING (X11 and Wayland) |
-| Frame time, latency and memory on that GPU against `--renderer=cpu` | Measured 2026-12-26; M10 peak memory 196.36 MB on one build, over the 192 MB set for the CPU renderer; GPU budget not yet decided (129.50 to 141.84 MiB on a later build) | PENDING |
+| Frame time, latency and memory on that GPU against `--renderer=cpu` | Measured 2026-12-26; M10 peak memory 196.36 MB on one build, over the 192 MB set for the CPU renderer, which is now also the desktop GPU target (not yet a budget) (129.50 to 141.84 MiB on a later build) | PENDING |
 | Interactive feel with vsync: fade, zoom easing, fling, the M5 slide | PENDING | PENDING |
 | Resize, and a move between monitors with different scale factors (the surface follows; text stays sharp) | PENDING | PENDING |
 | A machine with no usable GL falls back to the CPU and is usable | PENDING | PENDING |

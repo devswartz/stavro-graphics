@@ -106,6 +106,35 @@ deep zoom cannot blow the budget.
 | Web GL | wasm heap ≤ 256 MB; GPU resources ≤ 160 MB | M9 106 MB heap; Skia's GPU budget plus cached page textures |
 | Web CPU | wasm heap ≤ 288 MB | M9 108 MB + the cache held in the heap |
 
+### Desktop GPU memory targets (not budgets)
+
+**These are targets. Nothing passes or fails on them yet.** The owner set them
+on 2026-12-26 for the desktop GPU renderer (Windows and Linux,
+`--renderer=gpu --perf-check`). They change no budget in this file: the 192 MB
+process budget above stays the judged one, and it was set for the CPU renderer.
+
+| Figure | Target | What is measured |
+| --- | --- | --- |
+| Process peak | ≤ 192 MB | Resident memory of the process (`memory-stats`; the working set on Windows), the largest sample |
+| GPU resources peak | ≤ 128 MB | What Skia counts in its GPU resource cache, in use or not, the largest sample. The driver's own memory and the window's buffers are not in it |
+
+- **Units** are the reports' units: "MB" is MiB (bytes / 1,048,576). The peaks
+  come from the same samples as the peak-memory budget, and are compared in
+  bytes: exactly at the target is met, one byte over is not.
+- **In the report** they are under `gpu_targets`, apart from `checks`, each
+  with the measured value, the target and `met`, `not met` or `not measured`.
+  They are added after the verdict, so they cannot change `pass` or the exit
+  code. `scripts/perf-summary.py` and `--device-check` print them apart too.
+- **What makes them firm:** a run on the Intel laptop, whose graphics share
+  the PC's memory. After it the owner makes them budgets, tighter if the
+  results allow it.
+- **On record:** the RTX A2000 peaked at 196.36 MB on build `800e8c6`, which
+  **would miss** the 192 MB target (cause not known). On `9f27c0e` five
+  processes peaked at 129.50 to 141.84 MB, which meets it. The GPU resources
+  peaked at 97.78 MB on both ([DEVICE-RESULTS.md](DEVICE-RESULTS.md#windows-desktop-pc-2026-12-26)).
+- A software GL (llvmpipe in CI) keeps textures in the process's memory. It
+  prints the rows too, and they say nothing about a graphics card.
+
 ### Growth, cache and idle (every target)
 
 - **Plateau**: across runs 2…N (run 1 warms caches), the cache's entries,

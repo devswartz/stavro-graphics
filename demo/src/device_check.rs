@@ -12,6 +12,7 @@
 //! The identity names hardware and OS versions only: no host, user or
 //! network name, serial number or path.
 
+use crate::gpu_targets;
 use crate::perf_window::GPU_UNAVAILABLE;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -98,6 +99,7 @@ fn m10(r: &Value) -> Value {
         "peak_gpu_mb": m["peak_gpu_mb"],
         "device_scale": r["device_scale"],
         "failures": failures,
+        gpu_targets::KEY: r[gpu_targets::KEY],
     })
 }
 
@@ -387,6 +389,9 @@ pub fn main(dir: Option<&Path>) -> ExitCode {
         return ExitCode::FAILURE;
     }
     println!("{text}\n\n{}", rows(&suites));
+    for line in suites.iter().flat_map(gpu_targets::lines) {
+        println!("Target (not judged): {line}");
+    }
     if report["identity"]["gl_renderer_is_software"] == true {
         println!(
             "Note: OpenGL runs in software here, so the GPU rows do not describe a graphics card."
@@ -459,6 +464,8 @@ mod tests {
             "failures": [],
         }));
         assert_eq!(r["latency_ms"], json!([18., 1.5]));
+        // A CPU report has no targets.
+        assert!(gpu_targets::lines(&r).is_empty());
         assert_eq!(
             r["failures"],
             json!([
@@ -466,6 +473,19 @@ mod tests {
                 "growth 66.00 (budget 8.00)"
             ])
         );
+    }
+
+    #[test]
+    fn a_missed_target_is_kept_and_is_not_a_failure() {
+        let mut report = json!({"checks": [], "failures": []});
+        let mut peaks = gpu_targets::Peaks::default();
+        peaks.sample(Some(200 << 20), Some(1 << 20));
+        gpu_targets::attach(&mut report, peaks);
+        let mut r = m10(&report);
+        assert_eq!(r["failures"], json!([]));
+        assert!(gpu_targets::lines(&r)[0].ends_with(": not met"));
+        r["status"] = "pass".into();
+        assert!(passed(&[r]));
     }
 
     #[test]

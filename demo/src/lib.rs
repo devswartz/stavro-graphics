@@ -9,6 +9,7 @@ pub use stavro_graphics_chart::*;
 
 #[cfg(feature = "window")]
 pub mod device_check;
+pub mod gpu_targets;
 #[cfg(feature = "window")]
 pub mod ime;
 #[cfg(feature = "window")]

@@ -207,6 +207,7 @@ fn commit_to_compositor() {}
 #[cfg(any(windows, target_os = "linux"))]
 mod gpu {
     use super::*;
+    use crate::gpu_targets;
     use stavro_graphics_skia::{GlShare, GlWindow};
     use std::time::{Duration, Instant};
 
@@ -219,6 +220,8 @@ mod gpu {
         pub gl: Option<GlWindow>,
         pub size: (f64, f64),
         pub scale: f64,
+        /// The largest memory samples, for the targets.
+        pub peaks: gpu_targets::Peaks,
     }
 
     impl GpuHost<'_> {
@@ -317,10 +320,12 @@ mod gpu {
         }
         fn memory(&mut self) -> Memory {
             let s = self.gl.as_ref().map(GlWindow::surface_ref);
+            let process = memory_stats::memory_stats().map(|m| m.physical_mem);
+            let gpu_bytes = s.map(|s| s.gpu_resource_bytes());
+            self.peaks.sample(process, gpu_bytes);
             Memory {
-                process_mb: memory_stats::memory_stats()
-                    .map(|m| m.physical_mem as f64 / 1_048_576.),
-                gpu_bytes: s.map(|s| s.gpu_resource_bytes()),
+                process_mb: process.map(|b| b as f64 / 1_048_576.),
+                gpu_bytes,
                 gpu_count: s.map(|s| s.gpu_resource_count()),
             }
         }
@@ -350,6 +355,7 @@ mod gpu {
             gl: Some(gl),
             size: VIEW,
             scale,
+            peaks: gpu_targets::Peaks::default(),
         };
         let mut v = perf_check::run(&mut host, &book, perf_check::runs_from_env())?;
         v["gl"] = serde_json::json!({
@@ -357,6 +363,8 @@ mod gpu {
             "contexts_made": host.share.contexts_made(),
             "reset_check": reset_check, "reset_queries": host.share.reset_queries(),
         });
+        // After the suite has judged the run.
+        gpu_targets::attach(&mut v, host.peaks);
         Ok(v)
     }
 }

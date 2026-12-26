@@ -5,7 +5,8 @@
 
 Prints one table per report: every check with its measured value, its
 budget and pass/FAIL, then the frame, latency, memory, cache and growth
-figures. Exits 1 if a report is missing, unreadable or did not pass, so a
+figures. A desktop GPU report also has a table of targets, which are not
+judged. Exits 1 if a report is missing, unreadable or did not pass, so a
 CI step can both summarise and gate.
 """
 import json
@@ -75,6 +76,14 @@ def main(paths):
             measured = json.dumps(c.get("measured"), separators=(", ", ": ")) if c.get("check") == "growth" else short(c.get("measured"))
             print(f"| {c.get('check')} | `{measured}` | `{short(c.get('budget'))}` | {res} |")
         print()
+        targets = (r.get("gpu_targets") or {}).get("rows") or []
+        if targets:
+            print("Targets, not judged (no effect on the result above):\n")
+            print("| Target | Measured MB | Target MB | Result |\n| --- | --- | --- | --- |")
+            for t in targets:
+                mb = t.get("measured_mb")
+                print(f"| {t.get('target')} | {'—' if mb is None else mb} | {t.get('target_mb')} | {t.get('result')} |")
+            print()
         for k in ("frame_ms", "before_present_ms", "latency_ms", "memory", "idle"):
             if k in r:
                 print(f"- **{k}**: `{short(r[k])}`")
