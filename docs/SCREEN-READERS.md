@@ -13,17 +13,20 @@ Navigate menu or the card menu.
 
 ## Windows: Narrator and NVDA
 
-The menu bar, the open native menus and the text ranges are new in the UI
-Automation tree. CI run 51969393448 (commit 7a993c2) judged them on Windows:
-`scripts/windows-uia.ps1` passed 44 of 44. It finds one UIA MenuBar with File, Edit, View, Navigate and Pen, expands and collapses each through ExpandCollapse, compares every row's
+The menu bar and the text ranges are new in the UI Automation tree. CI run
+51724619659 (commit 846c61e) judged them on Windows: `scripts/windows-uia.ps1`
+passed 20 of 20. It finds one UIA MenuBar with File, Edit, View, Navigate and
+Pen, expands and collapses each through ExpandCollapse, compares every row's
 name, check state and enabled state with the native menu, and runs rows
 through Invoke, Toggle and SelectionItem. It also finds a text block whose
 Text pattern equals its Value, reads the caret (0 after focus, 2 after two
-Right presses) and reads the whole sentence after Ctrl+A. In the open View and
-Pen menus and the context menu, every arrow step raises a UIA focus event for
-the highlighted row, with its name, control type and state. It does not carry
-the row's shortcut ([KNOWN-GAPS.md](KNOWN-GAPS.md)). Those are automated
-checks, not screen-reader results, so check these rows first. **Narrator and NVDA by hand: pending.**
+Right presses) and reads the whole sentence after Ctrl+A. CI run 51978777137
+(commit 936ce88, 34 of 34) also judged the open native menus: in the View and
+Pen menus and the context menu, a native UIA client gets a focus event for
+each highlighted row, with its name, shortcut and enabled state. The check
+mark is there only as an MSAA state ([KNOWN-GAPS.md](KNOWN-GAPS.md)). Those are
+automated checks, not screen-reader results, so check these rows first.
+**Narrator and NVDA by hand: pending.**
 
 | # | Do | Expect | Narrator | NVDA |
 | --- | --- | --- | --- | --- |
@@ -33,8 +36,8 @@ checks, not screen-reader results, so check these rows first. **Narrator and NVD
 | W4 | Move item by item to the menu bar | "File", "Edit", "View", "Navigate" and "Pen", each a menu item that is collapsed | | |
 | W5 | Activate "View" there, then move into it | It is expanded; its rows are read with check mark. The shortcut may not be read ([KNOWN-GAPS.md](KNOWN-GAPS.md)) | | |
 | W6 | Activate a row with a check mark, then open the menu again | The command ran and the check mark changed | | |
-| W7 | Press F10, then use the arrow keys and Enter | Each row is read by name, once, as the arrows move, and the command runs. The shortcut may not be read ([KNOWN-GAPS.md](KNOWN-GAPS.md)) | | |
-| W8 | Press Shift+F10 | The context menu's rows are read by name as the arrows move | | |
+| W7 | Press F10, then use the arrow keys and Enter | Each menu and row is read, with its shortcut, as the arrows move, and the command runs. Note whether check marks are read ([KNOWN-GAPS.md](KNOWN-GAPS.md)) | | |
+| W8 | Press Shift+F10 | The context menu's rows are read as the arrows move | | |
 | W9 | Put the caret in a text block and press Left and Right | Each character is read, once | | |
 | W10 | Ctrl+Left and Ctrl+Right, then Up and Down | The word, then the line, at the caret is read | | |
 | W11 | Hold Shift with the arrow keys | The newly selected text is read | | |
