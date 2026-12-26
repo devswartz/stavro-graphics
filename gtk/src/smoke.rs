@@ -73,6 +73,12 @@ impl Report {
     fn info(&mut self, name: &str, v: Value) {
         self.data.insert(name.into(), v);
     }
+    /// The detail of a check made before, to add a figure that is only
+    /// worked out later. Its verdict stays as judged.
+    fn detail(&mut self, name: &str) -> Option<&mut Value> {
+        let c = self.checks.iter_mut().find(|c| c["name"] == name)?;
+        c.get_mut("detail")
+    }
 }
 
 async fn sleep(ms: u64) {
@@ -218,6 +224,71 @@ fn pct(v: &[f64], p: f64) -> f64 {
 /// Negative if parts overlap.
 fn other(total: f64, parts: &[f64]) -> f64 {
     total - parts.iter().sum::<f64>()
+}
+
+/// Add "other" to a `Launch::split`: what of its total no step covers.
+fn add_other(split: &mut Value) {
+    let Some(row) = split.as_object_mut() else {
+        return;
+    };
+    let steps = row.iter().filter(|(n, _)| *n != "total");
+    let known: Vec<f64> = steps.filter_map(|(_, v)| v.as_f64()).collect();
+    let rest = row["total"].as_f64().map(|t| other(t, &known));
+    row.insert("other".into(), json!(rest));
+}
+
+/// The latency samples, ms: the first of each gesture, and the others.
+fn first_and_steady(latencies: &[(u64, u64)]) -> (Vec<f64>, Vec<f64>) {
+    let mut first = Vec::new();
+    let mut steady = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (g, us) in latencies {
+        let v = *us as f64 / 1000.;
+        if seen.insert(*g) {
+            first.push(v)
+        } else {
+            steady.push(v)
+        }
+    }
+    (first, steady)
+}
+
+/// Each gesture's first sample by name and part (report only). The own
+/// parts add up to `stavro_own`, and that with the two others to `total`.
+fn first_samples(c: &area::AreaCounters) -> Vec<Value> {
+    let sum = |v: &[u64], (from, to): (usize, usize)| {
+        v.get(from..to).map_or(0, |v| v.iter().sum::<u64>()) as i64
+    };
+    let ms = |us: i64| us as f64 / 1000.;
+    let mut rows = Vec::new();
+    for f in &c.first_inputs {
+        let Some(p) = f.sample else { continue };
+        let render = sum(&c.render_micros, p.renders);
+        let raster = sum(&c.raster_micros, p.renders);
+        let (total, own) = (p.total_us as i64, p.own_us as i64);
+        let (work, handlers) = (p.work_us as i64, p.handlers_us as i64);
+        rows.push(json!({
+            "gesture": if f.name.is_empty() { "before the first marked gesture" } else { f.name },
+            "total": ms(total),
+            "stavro_own": ms(own),
+            "own_parts": {
+                "input_handlers": ms(handlers),
+                "frame_t": ms(own - handlers - render),
+                "engine_render_rgba": ms(raster),
+                "tile_diff_and_textures": ms(render - raster),
+            },
+            "gtk_gsk_in_frame": ms(work - own),
+            "delivery_and_clock_wait": ms(total - work),
+            "renders": p.renders.1 - p.renders.0,
+        }));
+    }
+    rows
+}
+
+/// The slowest of `first_samples`, ms.
+fn slowest_sample(rows: &[Value]) -> f64 {
+    let totals = rows.iter().filter_map(|r| r["total"].as_f64());
+    totals.fold(0., f64::max)
 }
 
 /// The steps of one warm create, in the order they run.
@@ -677,6 +748,9 @@ async fn steps(
     if first_only {
         // `--first-create-only`: the process exists to time its first create
         // on the cache it found; the rest of the smoke is not run.
+        if let Some(d) = r.detail(name) {
+            add_other(&mut d["split_ms"]);
+        }
         return Ok(());
     }
     let renderer = b
@@ -1079,13 +1153,13 @@ async fn steps(
     let before = strokes(&a).len();
     click_widget(&heard, &scr, &b.tools[1]).await?;
     click_widget(&heard, &scr, &b.colours[0]).await?;
-    a.begin_gesture();
+    a.begin_gesture("pen drag, first colour");
     drag(&heard, &scr, &a, (120., 360.), (520., 380.), 30).await?;
     click_widget(&heard, &scr, &b.colours[1]).await?;
-    a.begin_gesture();
+    a.begin_gesture("pen drag, second colour");
     drag(&heard, &scr, &a, (120., 420.), (520., 440.), 30).await?;
     click_widget(&heard, &scr, &b.tools[2]).await?;
-    a.begin_gesture();
+    a.begin_gesture("highlighter drag");
     drag(&heard, &scr, &a, (120., 480.), (520., 480.), 30).await?;
     settle(&a).await;
     let got = strokes(&a);
@@ -1158,8 +1232,13 @@ async fn steps(
 
     // Wheel and Ctrl+wheel gestures (latency samples).
     move_to(scr.root(&a, 400., 300.)).await?;
-    for (mods, button) in [("", "5"), ("", "4"), ("ctrl", "4"), ("ctrl", "5")] {
-        a.begin_gesture();
+    for (name, mods, button) in [
+        ("wheel down", "", "5"),
+        ("wheel up", "", "4"),
+        ("Ctrl+wheel up", "ctrl", "4"),
+        ("Ctrl+wheel down", "ctrl", "5"),
+    ] {
+        a.begin_gesture(name);
         let mut args = Vec::new();
         if !mods.is_empty() {
             args.extend([s("keydown"), s(mods)]);
@@ -1181,9 +1260,13 @@ async fn steps(
     a.command(Command::ZoomActual);
     settle(&a).await;
     // Clicks on words (selection) through the real pointer.
-    for wd in ["lamp", "Morning", "table"] {
+    for (name, wd) in [
+        ("click on lamp", "lamp"),
+        ("click on Morning", "Morning"),
+        ("click on table", "table"),
+    ] {
         if let Some(p) = word_point(&a, wd) {
-            a.begin_gesture();
+            a.begin_gesture(name);
             let q = scr.root(&a, p.0, p.1);
             xdo(&[s("mousemove"), s(q.0), s(q.1), s("click"), s("1")]).await?;
             settle(&a).await;
@@ -1291,17 +1374,7 @@ async fn steps(
             "input_to_present_ms_info": {"count": waits.len(), "median": pct(&waits, 50.), "p95": pct(&waits, 95.)},
             "gsk_renderer": a.native().and_then(|n| n.renderer()).map(|r| r.type_().name().to_string()),
             "device_scale": a.device_scale(), "area_px": [a.width() * a.scale_factor(), a.height() * a.scale_factor()]}));
-    let mut first = Vec::new();
-    let mut steady = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for (g, us) in &c.latencies {
-        let v = *us as f64 / 1000.;
-        if seen.insert(*g) {
-            first.push(v)
-        } else {
-            steady.push(v)
-        }
-    }
+    let (first, steady) = first_and_steady(&c.latencies);
     let first_max = first.iter().copied().fold(0., f64::max);
     let steady_med = pct(&steady, 50.);
     r.check("input_latency", !first.is_empty() && !steady.is_empty() && first_max <= LATENCY_FIRST_MS && steady_med <= LATENCY_STEADY_MS,
@@ -1311,6 +1384,20 @@ async fn steps(
             "from_delivery_not_event_time": c.latency_from_delivery,
             "budget": {"first": LATENCY_FIRST_MS, "steady": LATENCY_STEADY_MS},
             "definition": "X server event time (CLOCK_MONOTONIC ms, XTEST injection) to the frame clock after-paint of the frame that shows it"}));
+
+    // Judged; now what only explains a figure: the first create's "other",
+    // and which gesture a slow first input was. None of this runs earlier.
+    if let Some(d) = r.detail(name) {
+        add_other(&mut d["split_ms"]);
+    }
+    let rows = first_samples(&c);
+    let slowest = slowest_sample(&rows);
+    println!("INFO input_latency first samples, ms: {}", json!(rows));
+    if let Some(d) = r.detail("input_latency") {
+        d["first_samples_ms"] = json!({"rows": rows, "slowest": slowest,
+            "slowest_is_first_max": slowest == first_max,
+            "note": "report only. frame_t is the rest of stavro_own, which has no clock reads of its own there; Stavro's handlers are timed together"});
+    }
 
     // Lifecycle: 5 warm-up and 50 measured windows.
     lifecycle(app, b.window.upcast_ref(), r).await?;
@@ -1411,30 +1498,14 @@ impl Launch {
         let realized = self.window_realized.get();
         let render = c.first_render.map(|r| ms(r.1 - r.0));
         let total = d(Some(self.asked), c.first_present);
-        let parts = [
-            d(Some(self.asked), c.created),
-            d(c.created, Some(self.built)),
-            d(Some(self.present_began), realized),
-            d(
-                realized.or(Some(self.present_began)),
-                Some(self.present_returned),
-            ),
-            d(Some(self.present_returned), c.first_clock_frame),
-            render,
-            d(c.first_clock_frame, c.first_present)
-                .zip(render)
-                .map(|(f, r)| f - r),
-        ];
-        let known: Vec<f64> = parts.iter().flatten().copied().collect();
         json!({
-            "stavro_area_construct": parts[0],
-            "gtk_window_widgets": parts[1],
-            "window_realize_incl_gsk_renderer": parts[2],
-            "present_rest": parts[3],
-            "wait_for_first_clock_frame": parts[4],
-            "stavro_first_render_rgba_and_texture": parts[5],
-            "clock_frame_to_after_paint_minus_render": parts[6],
-            "other": total.map(|t| other(t, &known)),
+            "stavro_area_construct": d(Some(self.asked), c.created),
+            "gtk_window_widgets": d(c.created, Some(self.built)),
+            "window_realize_incl_gsk_renderer": d(Some(self.present_began), realized),
+            "present_rest": d(realized.or(Some(self.present_began)), Some(self.present_returned)),
+            "wait_for_first_clock_frame": d(Some(self.present_returned), c.first_clock_frame),
+            "stavro_first_render_rgba_and_texture": render,
+            "clock_frame_to_after_paint_minus_render": d(c.first_clock_frame, c.first_present).zip(render).map(|(f, r)| f - r),
             "total": total,
         })
     }
@@ -1795,5 +1866,70 @@ mod tests {
         assert!((sum(&row) - 28.5).abs() > 1.);
         assert!(other(10., &[6., 6.]) < 0.);
         assert!(cycle_split(&creates, &steps, 99.).is_null());
+    }
+
+    #[test]
+    fn other_completes_the_first_creates_split() {
+        let mut split = json!({"a": 2., "b": null, "c": 3.5, "total": 7.});
+        add_other(&mut split);
+        assert_eq!(split["other"], json!(1.5));
+        // Negative control: a create that never presented has no total.
+        let mut split = json!({"a": 2., "total": null});
+        add_other(&mut split);
+        assert!(split["other"].is_null());
+    }
+
+    #[test]
+    fn the_slowest_first_sample_is_the_judged_maximum() {
+        let mut c = area::AreaCounters {
+            render_micros: vec![900, 1_500, 700, 800],
+            raster_micros: vec![600, 1_100, 500, 650],
+            ..Default::default()
+        };
+        let sample = |total_us, renders| area::InputSample {
+            total_us,
+            work_us: 9_000,
+            own_us: 4_000,
+            handlers_us: 1_200,
+            renders,
+        };
+        c.first_inputs[1].name = "wheel down";
+        c.first_inputs[2].name = "click on lamp";
+        c.close_input(0, sample(12_000, (0, 1)));
+        c.close_input(1, sample(133_509, (1, 3)));
+        // Steady samples are slower than some firsts, and not first ones.
+        c.close_input(1, sample(200_000, (3, 4)));
+        c.close_input(2, sample(10_164, (3, 4)));
+
+        let judged = |c: &area::AreaCounters| {
+            let (first, steady) = first_and_steady(&c.latencies);
+            assert_eq!((first.len(), steady.len()), (3, 1));
+            first.into_iter().fold(0., f64::max)
+        };
+        let rows = first_samples(&c);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(slowest_sample(&rows), judged(&c));
+        assert_eq!(rows[0]["gesture"], "before the first marked gesture");
+        assert_eq!(rows[1]["gesture"], "wheel down");
+        assert_eq!(rows[1]["total"], json!(133.509));
+        assert_eq!(rows[1]["own_parts"]["engine_render_rgba"], json!(1.6));
+        assert_eq!(rows[1]["own_parts"]["tile_diff_and_textures"], json!(0.6));
+        assert_eq!(rows[1]["own_parts"]["frame_t"], json!(0.6));
+        for r in &rows {
+            let v = |v: &Value| v.as_f64().unwrap();
+            let own: f64 = r["own_parts"].as_object().unwrap().values().map(v).sum();
+            assert!((own - v(&r["stavro_own"])).abs() < 1e-9, "{r}");
+            let whole = own + v(&r["gtk_gsk_in_frame"]) + v(&r["delivery_and_clock_wait"]);
+            assert!((whole - v(&r["total"])).abs() < 1e-9, "{r}");
+        }
+
+        // Negative controls: a slow sample that is lost, or changed, no
+        // longer gives the judged maximum.
+        let mut lost = c.clone();
+        lost.first_inputs[1].sample = None;
+        assert_ne!(slowest_sample(&first_samples(&lost)), judged(&lost));
+        let mut changed = c.clone();
+        changed.first_inputs[1].sample = Some(sample(133_508, (1, 3)));
+        assert_ne!(slowest_sample(&first_samples(&changed)), judged(&changed));
     }
 }

@@ -79,6 +79,31 @@ pub fn now() -> Duration {
 const WHEEL_ZOOM_STEP: f64 = 1.1;
 const WHEEL_PAN_LINE: f64 = 24.;
 
+/// Gestures whose first input is kept with its parts.
+const FIRST_INPUTS: usize = 16;
+
+/// One latency sample by part, microseconds: values the frame has read
+/// anyway, stored raw. The smoke run formats them after its gestures.
+#[derive(Debug, Clone, Copy)]
+pub struct InputSample {
+    /// The latency: from the input's event time to the after-paint.
+    pub total_us: u64,
+    /// The frame's time as in `frame_micros`, and Stavro's share of it.
+    pub work_us: u64,
+    pub own_us: u64,
+    /// The input handlers' part of `own_us`.
+    pub handlers_us: u64,
+    /// The frame's renders: a range of `render_micros`.
+    pub renders: (usize, usize),
+}
+
+/// A gesture's name ("" before the first one) and its first sample.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct FirstInput {
+    pub name: &'static str,
+    pub sample: Option<InputSample>,
+}
+
 /// Counters the smoke run reads.
 #[derive(Debug, Default, Clone)]
 pub struct AreaCounters {
@@ -127,11 +152,27 @@ pub struct AreaCounters {
     /// Stavro's own share of the frame each latency sample closed on,
     /// microseconds (parallel to `latencies`).
     pub latency_own_micros: Vec<u64>,
+    /// The first sample of each gesture, by gesture. In place, so that
+    /// storing one allocates nothing.
+    pub first_inputs: [FirstInput; FIRST_INPUTS],
+    /// How many of `render_micros` earlier frames have presented.
+    pub renders_presented: usize,
     /// First-frame timeline: area realized, first render began and ended,
     /// the frame clock frame of the first present began.
     pub realized: Option<Instant>,
     pub first_render: Option<(Instant, Instant)>,
     pub first_clock_frame: Option<Instant>,
+}
+
+impl AreaCounters {
+    /// Record the input a frame showed.
+    pub fn close_input(&mut self, gesture: u64, sample: InputSample) {
+        self.latencies.push((gesture, sample.total_us));
+        self.latency_own_micros.push(sample.own_us);
+        if let Some(f) = self.first_inputs.get_mut(gesture as usize) {
+            f.sample.get_or_insert(sample);
+        }
+    }
 }
 
 /// Microseconds on the monotonic clock (the X server's time base on Linux).
@@ -531,16 +572,28 @@ impl StavroArea {
             c.input_to_present_micros
                 .push(now.duration_since(began).as_micros() as u64);
         }
+        let renders = (c.renders_presented, c.render_micros.len());
+        c.renders_presented = renders.1;
         if let Some((gesture, at)) = imp.rendered_input.take() {
-            c.latencies.push((gesture, (mono_us() - at).max(0) as u64));
-            c.latency_own_micros.push(own.as_micros() as u64);
+            let sample = InputSample {
+                total_us: (mono_us() - at).max(0) as u64,
+                work_us: work.as_micros() as u64,
+                own_us: own.as_micros() as u64,
+                handlers_us: input.as_micros() as u64,
+                renders,
+            };
+            c.close_input(gesture, sample);
         }
     }
 
     /// Start a new gesture for the latency split (first vs steady).
-    pub fn begin_gesture(&self) {
+    pub fn begin_gesture(&self, name: &'static str) {
         let g = &self.imp().gesture;
         g.set(g.get() + 1);
+        let mut c = self.imp().counters.borrow_mut();
+        if let Some(f) = c.first_inputs.get_mut(g.get() as usize) {
+            f.name = name;
+        }
     }
 
     /// An input arrived with GDK event time `event_ms` (0 if unknown).

@@ -50,6 +50,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `--renderer=gpu --perf-check`: the performance suite on the desktop GPU renderer.
 - `GlShare::create_steps`: how long each step of the last completed `window` or `attach` took. It is a diagnostic: the step names are not a stable contract.
 - The M11 reports split window creation into named steps and an "other" that add up to the judged time, for the cold create and for the median, 95th percentile and slowest warm cycles: the desktop shell, the macOS app, **Device Check** on iPad and the GTK host. Report only: what is judged, and against which budget, is unchanged.
+- The GTK host's M11 report names each gesture's first input sample and splits it into input handlers, `frame(t)`, raster, tiles, GTK and waiting. Report only.
 
 ### Changed
 
