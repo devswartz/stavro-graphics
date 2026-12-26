@@ -2861,7 +2861,10 @@ dependencies = [
 name = "stavro-win-menu"
 version = "0.2.0"
 dependencies = [
+ "accesskit",
+ "accesskit_windows",
  "muda",
+ "windows",
  "winit",
 ]
 

@@ -74,6 +74,11 @@ pub fn parse(id: &MenuId) -> Option<(Item, u64)> {
     Some((find(item)?, window.parse().ok()?))
 }
 
+/// Whether the row `id` is one of a group (muda draws it as a check row).
+fn is_radio(id: &MenuId) -> bool {
+    parse(id).is_some_and(|(item, _)| item.kind() == Kind::Radio)
+}
+
 impl PaneMenu {
     pub fn attach(window: Rc<Window>, seq: u64) -> Result<Self, String> {
         let bar = Menu::new();
@@ -105,7 +110,7 @@ impl PaneMenu {
             context.append(as_item(&r)).map_err(|e| e.to_string())?;
             rows.push((item, r));
         }
-        let native = stavro_win_menu::attach(bar, window).map_err(|e| e.to_string())?;
+        let native = stavro_win_menu::attach(bar, window, is_radio).map_err(|e| e.to_string())?;
         Ok(Self {
             native,
             context,
@@ -124,6 +129,6 @@ impl PaneMenu {
     /// Show the right-click menu at the cursor; the chosen row arrives as a
     /// menu event like the bar's.
     pub fn popup(&self) -> bool {
-        self.native.popup(&self.context, None)
+        self.native.popup(&self.context, "Context", None)
     }
 }

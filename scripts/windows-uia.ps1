@@ -93,6 +93,14 @@ public static class StavroUser32 {
       if (IsWindowVisible(w) && SendMessage(w, MN_GETHMENU, IntPtr.Zero, IntPtr.Zero) != IntPtr.Zero) return w;
     return IntPtr.Zero;
   }
+  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int left, top, right, bottom; }
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Rect r);
+  // Whether the screen rectangle is a real one inside window h.
+  public static bool Inside(IntPtr h, double x, double y, double width, double height) {
+    Rect r;
+    return GetWindowRect(h, out r) && width > 0 && height > 0 &&
+      x >= r.left && y >= r.top && x + width <= r.right && y + height <= r.bottom;
+  }
   // The HMENU of that popup, or zero.
   public static IntPtr OpenPopup() {
     IntPtr w = PopupWindow();
@@ -213,6 +221,27 @@ public static class StavroUiaCom {
 '@
 } catch { $com = "probe did not compile: $($_.Exception.Message)" }
 
+# Every focus-changed event as "control type id|name", in order: what makes
+# a screen reader speak. The handler runs on a UI Automation thread, which
+# cannot run PowerShell, so it is C#.
+Add-Type -ReferencedAssemblies UIAutomationClient, UIAutomationTypes, WindowsBase -TypeDefinition @'
+using System.Collections.Generic;
+using System.Windows.Automation;
+public static class StavroFocusLog {
+  static readonly List<string> said = new List<string>();
+  static readonly AutomationFocusChangedEventHandler handler = OnFocus;
+  static void OnFocus(object sender, AutomationFocusChangedEventArgs e) {
+    string s;
+    try { var c = ((AutomationElement)sender).Current; s = c.ControlType.Id + "|" + c.Name; }
+    catch (System.Exception x) { s = "error: " + x.Message; }
+    lock (said) said.Add(s);
+  }
+  public static void Start() { lock (said) said.Clear(); Automation.AddAutomationFocusChangedEventHandler(handler); }
+  public static void Stop() { Automation.RemoveAutomationFocusChangedEventHandler(handler); }
+  public static string[] Said() { lock (said) return said.ToArray(); }
+}
+'@
+
 $A = [System.Windows.Automation.AutomationElement]
 $CT = [System.Windows.Automation.ControlType]
 $TS = [System.Windows.Automation.TreeScope]
@@ -306,14 +335,64 @@ function Key([string]$keys) {
   Start-Sleep -Milliseconds 150
 }
 
+# The UIA focused element while Windows highlights row `name` of the popup
+# `pw`, through both clients. Waits up to 1.5 s for the row, then records
+# what is there.
+function Read-Step([IntPtr]$pw, [string]$name) {
+  $s = [ordered]@{ row = $name; com = $null; managed = $null; inside_popup = $false }
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  do {
+    try { $s.com = $(if ($com -eq $true) { [StavroUiaCom]::Focused() } else { $com }) } catch { $s.com = "error: $($_.Exception.Message)" }
+    try {
+      $f = $A::FocusedElement
+      $s.managed = "$($f.Current.ControlType.Id)|$($f.Current.Name)"
+      $b = $f.Current.BoundingRectangle
+      $s.inside_popup = [StavroUser32]::Inside($pw, $b.X, $b.Y, $b.Width, $b.Height)
+    } catch { $s.managed = "error: $($_.Exception.Message)" }
+    if ("$($s.com)".EndsWith("|$name") -and "$($s.managed)".EndsWith("|$name")) { break }
+    Start-Sleep -Milliseconds 50
+  } while ($sw.ElapsedMilliseconds -lt 1500)
+  return $s
+}
+
+# The steps of a walk where the focus was not the highlighted row: its name,
+# its control type (`types`: row name to id) and a place inside the popup.
+function Wrong-Steps($steps, $types) {
+  return @($steps | Where-Object {
+    $want = "$($types[$_.row])|$($_.row)"
+    $_.com -cne $want -or $_.managed -cne $want -or -not $_.inside_popup })
+}
+
+# A walk is right when it saw every row of the popup, each one right.
+function Add-WalkCheck([string]$name, $types) {
+  $walk = $script:walk
+  $steps = @(if ($walk) { $walk.steps })
+  $rows = @(if ($walk) { $walk.rows })
+  $wrong = @(Wrong-Steps $steps $types)
+  $unseen = @($rows | Where-Object { @($steps | ForEach-Object { $_.row }) -cnotcontains $_ })
+  Add-Check $name ($rows.Count -ge 3 -and $steps.Count -eq $rows.Count -and $unseen.Count -eq 0 -and $wrong.Count -eq 0) @{
+    rows = $rows.Count; focused = @($steps | ForEach-Object { $_.com }); wrong = $wrong; unseen = $unseen }
+}
+
 # Choose `item` in the open popup menu with real arrow keys, reading the
-# highlighted row from the popup's own HMENU, then Enter.
+# highlighted row from the popup's own HMENU, then Enter. Before that, Down
+# goes once through every row and `$script:walk` keeps what UIA said had the
+# focus at each.
 function Choose-PopupItem([string]$item, [switch]$Probe) {
+  $script:walk = $null
   $m = Wait-For { $x = [StavroUser32]::OpenPopup(); if ($x -ne [IntPtr]::Zero) { $x } } 5000
   if (-not $m) { throw "no popup menu opened" }
   if ($Probe) { $script:popupProbe = Probe-Popup }
   $rows = @([StavroUser32]::PopupRows($m))
   if ($rows -notcontains $item) { Key '{ESC}'; Key '{ESC}'; throw "no row '$item' in the open menu ($($rows -join ', '))" }
+  $pw = [StavroUser32]::PopupWindow()
+  $steps = @()
+  if ($null -eq [StavroUser32]::PopupHilite($m)) { Key '{DOWN}' }
+  for ($i = 0; $i -lt $rows.Count; $i++) {
+    $steps += Read-Step $pw ([StavroUser32]::PopupHilite($m))
+    Key '{DOWN}'
+  }
+  $script:walk = @{ rows = $rows; steps = $steps }
   for ($i = 0; $i -le $rows.Count; $i++) {
     if ([StavroUser32]::PopupHilite($m) -eq $item) {
       if ($Probe) {
@@ -331,6 +410,23 @@ function Choose-PopupItem([string]$item, [switch]$Probe) {
   }
   Key '{ESC}'; Key '{ESC}'
   throw "could not highlight '$item'"
+}
+
+# The control type id of every row of the UIA menus `names`, by row name,
+# from the window's own tree (built from the command table, not from the
+# native menus).
+function Get-RowTypes($win, $names) {
+  $types = @{}
+  foreach ($name in $names) {
+    $menu = Get-BarMenu $win $name
+    if (-not $menu) { throw "no UIA menu '$name'" }
+    (Get-Expander $menu).Expand()
+    $els = Wait-For { $x = @(Get-Rows $menu); if ($x.Count) { ,$x } } 5000
+    foreach ($e in @($els)) { $types[$e.Current.Name] = $e.Current.ControlType.Id }
+    (Get-Expander $menu).Collapse()
+    $null = Wait-For { (Expand-State $menu) -eq 'Collapsed' } 5000
+  }
+  return $types
 }
 
 # How UIA sees the open popup menu window: its control type and the
@@ -427,11 +523,10 @@ function Raw-Children($el) {
 }
 
 # Open `menu` on the window's menu bar from the keyboard (F10, arrows,
-# Down) and choose `item`. The native menu bar is not in the UIA tree
-# (AccessKit provides the window's tree, with menu nodes of its own that do
-# not follow the keyboard), so the HMENU tells which menu and row are
-# highlighted; the keys and the menu itself are real.
+# Down) and choose `item`. The HMENU tells which menu and row are
+# highlighted, independently of UIA; the keys and the menu itself are real.
 function Invoke-MenuItem($hwnd, [string]$menu, [string]$item, [switch]$Probe) {
+  $script:walk = $null
   $target = [StavroUser32]::BarIndex($hwnd, $menu)
   if ($target -lt 0) { throw "no menu '$menu' in the HMENU" }
   Key '{F10}'
@@ -488,7 +583,7 @@ try {
   # decoy is another process with its own message loop: SendKeys.SendWait
   # waits for the foreground window to take the key, so a form owned by
   # this (non-pumping) thread would deadlock it.
-  $decoyCmd = "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object System.Windows.Forms.Form; `$f.Text = 'stavro-uia-decoy'; [System.Windows.Forms.Application]::Run(`$f)"
+  $decoyCmd = "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object System.Windows.Forms.Form; `$f.Text = 'stavro-uia-decoy'; `$v = New-Object System.Windows.Forms.MenuItem 'View'; foreach (`$t in 'Zoom In', 'Zoom Out', 'Actual Size') { [void]`$v.MenuItems.Add(`$t) }; `$f.Menu = New-Object System.Windows.Forms.MainMenu; [void]`$f.Menu.MenuItems.Add(`$v); [System.Windows.Forms.Application]::Run(`$f)"
   $decoy = Start-Process -FilePath 'powershell' -ArgumentList @('-NoProfile', '-Command', $decoyCmd) -PassThru
   $decoyWin = Wait-For { $A::RootElement.FindFirst($TS::Children, ($PC::new($A::NameProperty, 'stavro-uia-decoy'))) } 20000
   $decoyFront = $false
@@ -498,6 +593,18 @@ try {
   $w1 = Width (Get-Word $win $wordName)
   Add-Check 'a key sent while another window has focus does not reach the area' ($decoyFront -and $w1 -eq $w0) @{
     decoy_foreground = $decoyFront; width_before = $w0; width_after = $w1 }
+  # Negative control for the menu walks below: the decoy has a native menu
+  # with rows of the same names and no provider of its own, so every step of
+  # the same walk has to be judged wrong.
+  $err = $null; $script:walk = $null
+  try {
+    if (-not $decoyFront) { throw 'the decoy is not in front' }
+    Invoke-MenuItem ([IntPtr]$decoyWin.Current.NativeWindowHandle) 'View' 'Zoom In'
+  } catch { $err = $_.Exception.Message }
+  $steps = @(if ($script:walk) { $script:walk.steps })
+  $wrong = @(Wrong-Steps $steps @{ 'Zoom In' = $CT::MenuItem.Id; 'Zoom Out' = $CT::MenuItem.Id; 'Actual Size' = $CT::MenuItem.Id })
+  Add-Check 'control: the walk finds no focused row in a native menu without a provider' (
+    $null -eq $err -and $steps.Count -eq 3 -and $wrong.Count -eq 3) @{ error = $err; steps = $steps }
   Stop-Process -Id $decoy.Id -Force -ErrorAction SilentlyContinue; $decoy = $null
 
   $front = Focus-Window $win
@@ -516,7 +623,10 @@ try {
   $wa = Width (Get-Word $win $wordName)
   $err = $null
   $uiaBars = @(Find-All $win ($CT::MenuBar)).Count
-  $script:popupProbe = $null
+  $script:popupProbe = $null; $script:walk = $null
+  $want = @('File', 'Edit', 'View', 'Navigate', 'Pen')
+  $rowTypes = Get-RowTypes $win $want
+  [StavroFocusLog]::Start()
   try { Invoke-MenuItem $hwnd 'View' 'Zoom In' -Probe } catch { $err = $_.Exception.Message }
   $wb = Wait-For { $x = Width (Get-Word $win $wordName); if ($x -gt $wa * 1.05) { $x } } 3000
   Add-Check 'menu View > Zoom In zooms the area' ($null -eq $err -and $null -ne $wb) @{
@@ -524,13 +634,16 @@ try {
     width_before = $wa; width_after = $(Width (Get-Word $win $wordName)) }
 
   # What a screen reader gets from the native menus. The drop-down is a
-  # system popup window (#32768) that UIA exposes through its MSAA proxy.
-  # Judged: what holds (the MSAA menu bar, the path NVDA and Narrator's
-  # MSAA bridge read, and the menu bar of the window's UIA tree). Recorded,
-  # not judged: the known gap, the native drop-down as UIA sees it.
+  # system popup window (#32768): edge/win-menu gives it a UIA provider and
+  # leaves its MSAA object to Windows.
+  Add-WalkCheck 'screen reader: the UIA focus is each highlighted row of the F10 drop-down (name, type, bounds)' $rowTypes
+  $walked = @(if ($script:walk) { $script:walk.rows })
+  $unsaid = @($walked | Where-Object { [StavroFocusLog]::Said() -cnotcontains "$($rowTypes[$_])|$_" })
+  Add-Check 'screen reader: each row of the F10 drop-down raises a UIA focus event' (
+    $walked.Count -ge 3 -and $unsaid.Count -eq 0) @{ events = @([StavroFocusLog]::Said()); unsaid = $unsaid }
+  [StavroFocusLog]::Stop()
   $pp = $script:popupProbe
   $msaaBar = $(if ($msaa -eq $true) { try { @([StavroMsaa]::MenuBar($hwnd)) } catch { @("error: $($_.Exception.Message)") } } else { @($msaa) })
-  $want = @('File', 'Edit', 'View', 'Navigate', 'Pen')
   $missing = @($want | Where-Object { $msaaBar -notcontains $_ })
   Add-Check 'screen reader: MSAA exposes the menu bar (OBJID_MENU) with every menu by name' (
     $msaaBar.Count -gt 0 -and $msaaBar[0] -eq 'role 2' -and $missing.Count -eq 0) @{ msaa_objid_menu = $msaaBar; missing = $missing }
@@ -546,8 +659,10 @@ try {
   $missingRows = @('Zoom In', 'Zoom Out', 'Actual Size' | Where-Object { $n = $_; -not @($ppMsaa | Where-Object { $_ -is [string] -and $_.Split("`t")[0] -eq $n }) })
   Add-Check 'screen reader: MSAA exposes the F10 drop-down (MENUPOPUP) with its rows by name' (
     $ppMsaa.Count -gt 0 -and $ppMsaa[0] -eq 'role 11' -and $missingRows.Count -eq 0) @{ msaa_dropdown = $ppMsaa; missing = $missingRows }
-  $uiaPopupOk = $null -ne $pp -and $pp.uia_type -eq 'ControlType.Menu' -and
-    @(@($pp.uia_items) | Where-Object { $_ -like 'Zoom In*' }).Count -ge 1
+  $missingRows = @('Zoom In', 'Zoom Out', 'Actual Size' | Where-Object { $null -eq $pp -or @($pp.uia_items) -cnotcontains $_ })
+  $uiaPopupOk = $null -ne $pp -and $pp.uia_type -eq 'ControlType.Menu' -and $missingRows.Count -eq 0
+  Add-Check 'screen reader: UIA exposes the F10 drop-down as a Menu with its rows by name' $uiaPopupOk @{
+    type = $(if ($pp) { $pp.uia_type } else { $null }); items = $(if ($pp) { @($pp.uia_items) } else { @() }); missing = $missingRows }
   $screenReader = [ordered]@{
     gap_uia_menu_bar = ($uiaBars -eq 0)
     gap_uia_dropdown_items = (-not $uiaPopupOk)
@@ -563,6 +678,7 @@ try {
   $penAfter = [StavroUser32]::Checked($hwnd, 'Pen', 'Pen')
   Add-Check 'menu Pen > Highlighter picks the highlighter (radio)' ($null -eq $err -and $hi -eq 1 -and $penAfter -eq 0) @{
     error = $err; highlighter_checked = $hi; pen_checked = $penAfter }
+  Add-WalkCheck 'screen reader: the UIA focus is each highlighted row of the Pen menu (radio buttons)' $rowTypes
 
   # The menus of the window's UIA tree open and close through
   # ExpandCollapse, and their rows are read and run as a screen reader does
@@ -626,6 +742,7 @@ try {
   $wd = Wait-For { $x = Width (Get-Word $win $wordName); if ($x -lt $wc * 0.95) { $x } } 3000
   Add-Check 'right-click context menu > Zoom Out zooms the area out' ($null -eq $err -and $null -ne $wd) @{
     error = $err; width_before = $wc; width_after = $(Width (Get-Word $win $wordName)) }
+  Add-WalkCheck 'screen reader: the UIA focus is each highlighted row of the context menu (name, type, bounds)' $rowTypes
 
   # 7. A text block of the rich-text card: the UIA Text pattern gives its
   # text, and the caret and selection that real keys make.
