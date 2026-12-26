@@ -91,8 +91,9 @@ Logged, not fixed in M0.
   - Linux: memory growth.
 
   The cause was a fresh GL context per window. The windows now share one, and
-  the shell passes on Linux llvmpipe locally; Windows is not measured again
-  on llvmpipe. It is informational: the judged Windows M11 run is the CPU
+  the shell passes on Linux llvmpipe locally and in CI. On Windows llvmpipe only
+  the cold create still misses, in most runs (653.87 ms on `99b97b1`, of which
+  the first present took 442.65). It is informational: the judged Windows M11 run is the CPU
   fallback, which passes. Results on other real devices are pending
   ([DEVICE-RESULTS.md](DEVICE-RESULTS.md)).
 - **No test resets a real GL driver on the desktop.** A real reset is detected

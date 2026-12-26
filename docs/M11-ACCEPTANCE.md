@@ -155,7 +155,7 @@ The scale-2 warm create split at the median, by phase:
 
 - In each of the three runs it was the only failure of that check.
 - **No commit owns a rise.** The median was 328.83 on 17 December (18 runs), 352.74 on 23 and 24 December (18), and 314.81 on 25 and 26 December (35). In the 13 runs since `9f27c0e` it is 292.63.
-- **The same code passes.** `4e9cbf3` gave 266.1 and 266.2, `ee24eb8` 246.9 and `9363807` 323.6. They differ from `34de05a` only in documentation.
+- **The same commit passes.** A later run of `34de05a` itself (52005520511) gave 357.39. That run is not among the 71. `4e9cbf3` gave 266.1 and 266.2, `ee24eb8` 246.9 and `9363807` 323.6. They differ from `34de05a` only in documentation.
 - **The runner does not separate the misses.** Every report that names its machine says Apple M1 (Virtual), 3 cores, 7 GB, macOS 15.8.3. The last miss ran on the same image version (20261215.0602.1) as 59 other runs.
 - **That job was slow in other rows too.** Its warm median (113.1) and warm p95 (176.4) are each the fourth highest of the 71, and its lifecycle section took the longest (23.2 s). Over all runs the cold create rises and falls with the warm median (rank correlation 0.69).
 
@@ -168,6 +168,20 @@ The scale-2 warm create split at the median, by phase:
 - **GTK:** `other` in the first create's `split_ms`, and `cycles_by_step_ms` for the warm create.
 
 The warm rows are single cycles (the median, the 95th percentile and the slowest), because medians of steps do not add up. A step ends when the thing it names is done. AppKit asks for the first frame when it chooses to, so `until_first_frame_drawn` holds the wait and the drawing together.
+
+*One real breakdown per host, CI on `99b97b1`* (Apple run 52005578141, M0 run 52005578115), in ms. Steps under 3 ms are summed as "small steps". None of these runs missed a judged budget, so they do not explain an earlier miss.
+
+| Host | Create | Total | Steps |
+| --- | --- | --- | --- |
+| macOS app | cold | 251.56 | toolbar and controls 84.93, until the first frame is drawn 46.47, show window 37.68, engine 31.09, NSWindow 28.25, chart view 8.29, small steps 0.74, other 14.11 |
+| macOS app | warm, median cycle | 92.13 | engine 39.92, toolbar and controls 13.49, until the first frame is drawn 13.32, show window 11.30, NSWindow 3.58, small steps 0.68, other 9.84 |
+| Windows shell, CPU (judged) | cold | 118.76 | drawing area 49.68, show window 37.53, GPU attempt that falls back 12.60, first paint and present 7.48, native menu 6.54, small steps 4.93, other 0.01 |
+| Windows shell, llvmpipe (informational) | cold | **653.87** (over 500) | **first present 442.65**, GL display and hidden window 74.36, drawing area 48.42, show window 40.23, GL context 27.49, first paint 8.27, native menu 5.44, accessibility adapter 3.10, small steps 3.88, other 0.04 |
+| Linux shell, llvmpipe (informational) | cold | 115.03 | first present 41.24, drawing area 30.54, GL display and hidden window 23.91, GL context 13.93, small steps 5.40, other 0.01 |
+| Linux GTK, scale 2 (judged) | warm, median cycle | 142.07 | clock frame to after-paint minus render 95.97, drawing area 16.89, window realize with GSK's renderer 13.39, GTK window and widgets 6.87, present after realize 4.17, small steps 4.77, other 0.00 |
+
+- **Windows on llvmpipe** misses the cold budget in most runs: 9 of the 12 earlier reports from this step that were read, 611 to 667 ms. The new steps put two thirds of the time in the first present. The present includes Skia's flush, so the first compile of its GL programs falls there.
+- **Informational macOS device check.** In the same job its cold create was 185.69, but its warm p95 was **313.70** (over 300), the highest of the 42 device-check reports that were read (the next is 189.79). In that cycle every step over 1 ms was longer than in the median cycle, the engine included (99.15 against 38.05). The judged run in the same job gave 114.75. One sample; the cause is not known.
 
 ### Live resources, growth and idle
 
