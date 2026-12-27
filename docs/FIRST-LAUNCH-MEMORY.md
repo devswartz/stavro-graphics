@@ -346,7 +346,7 @@ Both settings would have passed. 60 launches were counted, and one round of 8 wa
 
 Written on 2026-12-27, after the second comparison and before any launch of this one. It decides, whichever way it goes, and no launch made before counts.
 
-**The same as in the second comparison:** the figure (the highest working set as Windows counts it), 189 MB in every launch, more than 3 MB saved in every round, all other conditions and the outcomes, the rotation, and the program files. SHA-256 of these: `base` `d6c956087dab`, `both` `90a32f1dc681`, `small` `9523ee31361e`, `lto` `15480e49a4b5` (first 12 digits). As the files are the same, their frames are not compared again; the result from the second comparison (identical) stands. The stage is called `repeat`.
+**The same as in the second comparison:** the figure (the highest working set as Windows counts it), 189 MB in every launch, more than 3 MB saved in every round, all other conditions, the rotation, and the program files. SHA-256 of these: `base` `d6c956087dab`, `both` `90a32f1dc681`, `small` `9523ee31361e`, `lto` `15480e49a4b5` (first 12 digits). As the files are the same, their frames are not compared again; the result from the second comparison (identical) stands. The stage is called `repeat`.
 
 **What is new: a limit for other programs.** During the hold nobody runs commands: no other project, and we ourselves only the one command that measures. What runs all the same is judged by this limit. For each launch, the runner looks four times a second at every program of every account and adds up the processor time it used while the launch ran. A launch is disturbed if
 
@@ -358,13 +358,23 @@ Written on 2026-12-27, after the second comparison and before any launch of this
 | Free memory | less than 4 GB at any look | Only when memory is short does Windows take pages from programs, which would lower the figure |
 
 - **Windows' background services** (`svchost`, the search index, updates) come under the second limit but not the first: they start by themselves and one of them may use a core for a long time. The kernel, the screen's compositor and the virus scanner are recorded and not judged, because they work for the launch itself. Our own runner is not judged either, as it is the same for every build.
-- **The GPU** must be at 20 percent or less just before the first and just after the last launch, else there is no decision. During a launch the load of others cannot be told from the demo's. A program that draws a lot is seen by its processor time only.
+- **The GPU** must be at 20 percent or less just before the first and just after the last launch, else the result is "not shown". During a launch the load of others cannot be told from the demo's. A program that draws a lot is seen by its processor time only.
 - **What can be missed:** a program that starts and ends between two looks, a quarter of a second apart.
 
 **A whole round is left out if one of its launches is disturbed, cut off or in the wrong cache state.** It stops there and runs again after all the others, at most twice. The runner decides this by itself, from the table above; what a launch measured plays no part, and one that failed a check counts and is not run again.
 
-**Where the limits come from.** From what could change the figure, not from earlier results. When they were written, the process log of the second comparison was known, and so was one look at the PC between launches, in which a service of Windows used 0.6 to 1.0 of a core; the exception for services was made because of that look.
+**Where the limits come from.** From what could change the figure, not from earlier results. **But they were set after the figures of the second comparison were known, and before any figure of this one.** Its process log was known too, and so was one look at the PC between launches, in which a service of Windows used 0.6 to 1.0 of a core; the exception for services was made because of that look.
 
-**Time and outcome.** One quiet period, at most 10 minutes of waiting and 6 of measuring. If a setting passes, it is adopted as before: `small`, or else `lto`. If none passes, `small` is taken out again. If there is no decision, the project's lead decides; there is no further comparison by default.
+**Time.** One quiet period, at most 10 minutes of waiting and 6 of measuring. Repeated rounds count inside the 6 minutes. The script starts no round that it cannot finish in that time, going by the longest pair so far, and stops a launch at the end of it, so it never overruns the period.
+
+**Outcome**
+
+| At the end | What is done |
+| --- | --- |
+| Fewer than 9 undisturbed rounds, or the GPU was busy, `base` is off by more than 3 MB, or `both` is seldom over 189 MB | "Not shown": `small` is taken out again. This is not left open for anyone to decide afterwards |
+| `small` passes, or only `lto` does | That one is adopted, if CI passes with it |
+| Neither passes | `small` is taken out again |
+
+There is no further comparison by default.
 
 **For the record only:** the time from starting the program to its window being visible, seen from outside by a look about every 10 ms. That is not the first frame: the demo does not report when that is shown.

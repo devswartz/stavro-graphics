@@ -67,6 +67,7 @@ REPEAT = "repeat"
 ONE_PROGRAM = 0.5  # any other program
 ALL_PROGRAMS = 2.0  # all of them together
 FREE_MB = 4096.0  # below this Windows may take memory from programs
+GPU_LOOK = 8.0  # seconds kept for the last look at it
 GPU_IDLE = 20  # percent, just before and after the launches
 JOBS = ("cargo", "rustc", "link", "cl", "msbuild", "dotnet", "ffmpeg", "blender", "godot")  # none may run at all
 SERVICES = ("svchost.exe", "services.exe", "SearchIndexer.exe", "TiWorker.exe", "WmiPrvSE.exe")  # Windows' own background work: under ALL_PROGRAMS only
@@ -246,6 +247,12 @@ def gpu_load():
     return statistics.median(seen)
 
 
+def fits(todo, longest, left):
+    """Whether the rest of the round that comes next can end within `left` seconds."""
+    pairs = sum(x[0] == todo[0][0] and x[2] == todo[0][2] for x in todo)
+    return pairs * longest * 1.1 + GPU_LOOK <= left
+
+
 def attempts(rows):
     """{round: {attempt: its launches}} of the stage "repeat"."""
     out = {}
@@ -375,7 +382,8 @@ def run(a):
             note_gpu(out)
         while todo := pending_rounds(load(out), arms) if a.stage == REPEAT else pending(load(out), a.stage, arms):
             rnd, arm, *attempt = todo[0]
-            if time.monotonic() + longest * 1.3 > end:
+            left = end - time.monotonic()
+            if not fits(todo, longest, left) if a.stage == REPEAT else longest * 1.3 > left:
                 if a.stage == REPEAT:
                     note_gpu(out)
                 print(f"time is up: {len(todo)} pairs left, run the same command in the next hold")
@@ -389,7 +397,7 @@ def run(a):
                 shots = a.stage == "screen" and state == "warm" and arm != "demo"
                 shots = shots and (rnd == 0 or (rnd == 1 and arm == "stock"))
                 name = f"{arm}-{rnd}.frames"
-                row = launch(exe, arm, Path(tmp), folder, out / name if shots else None, min(90.0, end + GRACE - time.monotonic()), a.stage == REPEAT)
+                row = launch(exe, arm, Path(tmp), folder, out / name if shots else None, min(90.0, end + (0 if a.stage == REPEAT else GRACE) - time.monotonic()), a.stage == REPEAT)
                 row |= {"stage": a.stage, "round": rnd, "arm": arm, "state": state}
                 if attempt:
                     row["attempt"] = attempt[0]
@@ -644,8 +652,11 @@ def judge_repeat(rows, shots, gpu):
                 lines.append(f"round {r}, attempt {n + 1} left out: " + "; ".join(why))
             else:
                 count += launches
+    whole = {r["round"] for r in count if r["arm"] == "lto"} & {r["round"] for r in count if r["arm"] == "both"} & {r["round"] for r in count if r["arm"] == "small"}
+    if len(whole) < BUILD_ROUNDS:
+        return lines + [f"NOT SHOWN: {len(whole)} undisturbed rounds, not {BUILD_ROUNDS}; no setting is adopted"], None
     if len(gpu) < 2 or any(g is None or g > GPU_IDLE for g in gpu):
-        return lines + [f"NO DECISION: the GPU was at {gpu} percent before and after, not at {GPU_IDLE} or less"], None
+        return lines + [f"NOT SHOWN: the GPU was at {gpu} percent before and after, not at {GPU_IDLE} or less; no setting is adopted"], None
     more, adopted = judge_settings(count, shots, REPEAT)
     return lines + more, adopted
 
@@ -662,7 +673,8 @@ def judge_settings(rows, shots, stage="settings"):
         if len(base) < len(BASE_AT) or any(abs(p - BASE_PEAK) > SAME for p in base):
             why.append(f"base peaked at {base}, not {len(BASE_AT)} times within {SAME:.0f} MB of {BASE_PEAK}")
     if why:
-        return lines + ["NO DECISION: " + "; ".join(why)], None
+        end = "NOT SHOWN: " if stage == REPEAT else "NO DECISION: "
+        return lines + [end + "; ".join(why)], None
     adopted = None
     for b in SETTINGS[1:]:
         no, line = keep(good, shots, b, "both")
@@ -821,15 +833,20 @@ def self_test():
     again = [r | {"stage": REPEAT, "attempt": 0, "others": calm} for r in set_up()]
     assert judge_repeat(again, seen, [7, 5])[1] == "small" and pending_rounds(again, SETTINGS) == []
     assert judge_repeat(again, seen, [7, 21])[1] is judge_repeat(again, seen, [7])[1] is judge_repeat(again, seen, [7, None])[1] is None
+    assert "NOT SHOWN" in judge_repeat(again, seen, [7, 21])[0][-1]
+    assert "NOT SHOWN" in judge_repeat([r | {"system_peak_mb": 190.0} if r["arm"] == "base" else r for r in again], seen, [7, 5])[0][-1]
     whole = [(3, arm, 1) for r, arm in schedule(REPEAT, SETTINGS) if r == 3]
     for bad in ({"programs": [["a.exe", 0.51]]}, {"all": 2.1}, {"jobs": ["cargo.exe"]}, {"free_mb": 4000}, None):
         off = [r | {"others": bad and calm | bad} if (r["round"], r["arm"], r["state"]) == (3, "lto", "warm") else r for r in again]
-        assert pending_rounds(off, SETTINGS) == whole and "NO DECISION" in judge_repeat(off, seen, [7, 5])[0][-1]
+        assert pending_rounds(off, SETTINGS) == whole and "NOT SHOWN" in judge_repeat(off, seen, [7, 5])[0][-1]
         redone = off + [r | {"attempt": 1} for r in again if r["round"] == 3]
         assert judge_repeat(redone, seen, [7, 5])[1] == "small" and pending_rounds(redone, SETTINGS) == []
         # Good launches of a round that is left out do not count beside the new ones.
-        assert "NO DECISION" in judge_repeat([r for r in redone if r["attempt"] == 0 or r["arm"] != "both"], seen, [7, 5])[0][-1]
+        assert "NOT SHOWN" in judge_repeat([r for r in redone if r["attempt"] == 0 or r["arm"] != "both"], seen, [7, 5])[0][-1]
         assert pending_rounds(off + [r | {"attempt": n} for r in off if r["round"] == 3 for n in (1, 2)], SETTINGS) == []
+    # No round starts that cannot end in time.
+    todo = [(0, a, 0) for a in SETTINGS] + [(0, a, 1) for a in SETTINGS]
+    assert fits(todo, 10.0, 41.1) and not fits(todo, 10.0, 40.9) and fits(todo[2:], 10.0, 19.1)
     # It never runs again for what it measured.
     high = [r | {"system_peak_mb": 230.0} if r["round"] == 3 else r for r in again]
     assert pending_rounds(high, SETTINGS) == [] and judge_repeat(high, seen, [7, 5])[1] is None
@@ -840,18 +857,31 @@ def self_test():
     assert stop[0] == (0, "base", 0) and [x[2] for x in stop[-3:]] == [1, 1, 1] and len(stop) == 30
     assert is_job("Godot_v4.exe") and is_job("cl.exe") and not is_job("clock.exe")
     if os.name == "nt":
-        with tempfile.TemporaryDirectory() as t:  # a program that works for 2 s is seen
-            busy = subprocess.Popen([sys.executable, "-I", "-c", "import time\ne=time.time()+20\nwhile time.time()<e: pass"])
+        # Real programs that go over each limit, and the same check without them.
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+            assert "others" in launch(sys.executable, "stock", Path(t), t, None, 1.5, True)  # refuses the arguments
+            job = Path(t) / "cargo.exe"
+            shutil.copy2(Path(os.environ["SystemRoot"]) / "System32" / "ping.exe", job)
+            spin = "import time\ne=time.time()+20\nwhile time.time()<e: pass"
+            busy = [subprocess.Popen([sys.executable, "-I", "-c", spin]) for _ in range(3)]
+            busy.append(subprocess.Popen([str(job), "-n", "20", "127.0.0.1"], stdout=subprocess.DEVNULL))
             try:
-                got = launch(sys.executable, "stock", Path(t), t, None, 1.5, True)  # refuses the arguments
                 w = Watch(0, time.perf_counter())
                 w.start()
                 time.sleep(2)
-                seen_now = w.result()["others"]
+                found = w.result()["others"]
             finally:
-                busy.kill()
-            assert "others" in got and seen_now["free_mb"] > 0
-            assert any("python" in n and c > ONE_PROGRAM for n, c in seen_now["programs"]), seen_now
+                for p in busy:
+                    p.kill()
+                    p.wait()
+            why = " / ".join(disturbed({"others": found}))
+            assert "python" in why and "cores together" in why and "cargo.exe ran" in why, why
+            assert "memory free" in " ".join(disturbed({"others": found | {"free_mb": found["free_mb"] % FREE_MB}}))
+            w = Watch(0, time.perf_counter())
+            w.start()
+            time.sleep(0.5)
+            mine = {k[0] for k in w.result() and w.last}
+            assert not mine & {p.pid for p in busy}
 
     # A pair comes again for its cache state or a cut, never for its figures,
     # and not for ever.
