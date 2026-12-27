@@ -504,7 +504,7 @@ For the record only:
 
 ##### First launch: the demo's build settings
 
-Is a demo built for size (`small`, `opt-level = "s"`) or with fat LTO (`lto`) really lower than `both`, when the three run among each other? **Every launch of both stayed under 189 MB as Windows counts it, but the comparison was disturbed under the letter of its rule, so it does not decide (see below the tables).** What it means: [FIRST-LAUNCH-MEMORY.md](FIRST-LAUNCH-MEMORY.md#results-of-the-second-comparison-2026-12-27).
+Is a demo built for size (`small`, `opt-level = "s"`) or with fat LTO (`lto`) really lower than `both`, when the three run among each other? **Every launch of both stayed under 189 MB as Windows counts it, but the comparison was disturbed under the letter of its rule, so it does not decide (see below the tables); [the next one](#first-launch-the-build-settings-undisturbed) does, and agrees.** What it means: [FIRST-LAUNCH-MEMORY.md](FIRST-LAUNCH-MEMORY.md#results-of-the-second-comparison-2026-12-27).
 
 One quiet period on 2026-12-27, times in UTC, the program files and columns as above. Lowest / **median** / highest of 9 launches each, 3 for `base`:
 
@@ -629,6 +629,98 @@ Every launch that counts. Round 0 is the repeated one:
 - **Short steps of others in rounds that count.** The other project later gave exact times for what its people did meanwhile: searches, file reads, two small scripted edits and looks at the state of the lock, seconds each, on one core, without the GPU. The log is taken every 5 s from 0.1 of a core and cannot show such steps for certain. By their times they overlap these launches that count: round 1 `both` warm (an edit); round 5 `small` cold and warm (searches); round 8 `lto` warm and `both` cold and warm (searches); and, looks at the lock only, `lto` cold in round 1, `small` warm in 3, `lto` cold and warm in 7 and `lto` cold in 8. Besides these, one look at the lock about every 15 s, two idle scripts and now and then a file read ran through nearly the whole period, so through every round. Some small commands of our own read the results too.
 - **So the comparison is disturbed under the letter of its rule** and decides nothing. The rule leaves out a round if another team's work ran, "by its start times and the process log", and names no smallest size: rounds 1, 3, 5, 7 and 8 fall out, and with the regular looks at the lock all of them. We had counted the rounds in which the process log shows no work of the other project, a reading not written down beforehand. [A third comparison](FIRST-LAUNCH-MEMORY.md#the-build-settings-once-more-undisturbed) decides.
 - **No page snapshots:** they were planned for the time left and failed to start, so the cause of the lower peak stays unknown.
+
+##### First launch: the build settings, undisturbed
+
+The deciding comparison, by the rule in [FIRST-LAUNCH-MEMORY.md](FIRST-LAUNCH-MEMORY.md#the-build-settings-once-more-undisturbed), committed and pushed before it. **`small` passes on memory and on speed and stays.** `lto` passes too.
+
+One quiet period on 2026-12-27, 23:25 to 23:31 UTC, with the program files of the comparison before. 60 launches and 3 timing rounds; **none was left out, cut off or repeated.** MB, lowest / **median** / highest of 9 launches each, 3 for `base`; p95 in ms on the graphics card; the last two columns count the launches at 192 MB or less on the figure Windows counts, which is not judged:
+
+| Build | Windows, cold | Judged, cold | Windows, warm | Judged, warm | p95, cold | p95, warm | 192 on Windows' figure, cold | Warm |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `base` | 201.23 / **202.96** / 203.58 | 195.20 / **196.94** / 197.55 | 136.32 / **136.33** / 136.75 | 129.93 / **130.01** / 130.57 | 5.38 | 5.30 | 0 of 3 | 3 of 3 |
+| `both` | 191.19 / **191.96** / 193.40 | 185.18 / **185.95** / 187.39 | 125.52 / **126.04** / 126.88 | 119.24 / **119.65** / 120.52 | 5.38 | 5.36 | 5 of 9 | 9 of 9 |
+| `small` | 180.22 / **181.61** / 182.84 | 174.15 / **175.54** / 176.77 | 125.21 / **126.04** / 127.16 | 119.08 / **119.58** / 121.10 | 5.48 | 5.39 | 9 of 9 | 9 of 9 |
+| `lto` | 179.42 / **180.82** / 182.27 | 173.35 / **174.76** / 176.20 | 125.25 / **125.62** / 126.48 | 119.07 / **119.19** / 119.89 | 5.42 | 5.35 | 9 of 9 | 9 of 9 |
+
+- **Saved against `both` in each round, cold, on Windows' figure:** `small` 8.98 to 13.05 MB (median 10.35), `lto` 9.69 to 13.62 (11.14).
+- **Other programs** used 0.23 to 1.32 cores together during a launch or timing round (limit 2), and no single one more than 0.22 (limit 0.5). At least 44 GB of memory were free. The GPU was at 7 % before and 1 % after.
+- **From start to visible window** (seen from outside, not the first frame), median ms, cold / warm: `base` 488 / 35, `both` 446 / 30, `small` 427 / 33, `lto` 420 / 35. No setting makes the window appear clearly later.
+- **Opening the 100-page document**, median ms, cold / warm: `both` 28.79 / 14.32, `small` 29.69 / 15.74, `lto` 28.59 / 14.81.
+
+**Frame p95 on the CPU renderer**, the three builds side by side, in ms, with the pair of cores in brackets. These only compare the builds with each other:
+
+| Round | Start | `both` | `small` | `lto` | Cores used by others |
+| --- | --- | --- | --- | --- | --- |
+| 0 | 23:29:53 | 11.06 (1) | 10.93 (2) | 10.84 (3) | 0.56 |
+| 1 | 23:30:13 | 11.12 (2) | 11.16 (3) | 11.43 (1) | 0.80 |
+| 2 | 23:30:34 | 11.11 (3) | 11.41 (1) | 11.14 (2) | 0.77 |
+| **Median** | | **11.11** | **11.16** (+0.5 %) | **11.14** (+0.3 %) | |
+
+Every launch, in the order they ran:
+
+| Round | Start | Build | Cache | Windows | Judged peak | p95 ms | Cores used by others | New files | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 23:25:16 | `base` | cold | 203.58 | 197.55 | 5.38 | 0.58 | 2 | **FAIL** `peak_rss` |
+| 0 | 23:25:22 | `base` | warm | 136.32 | 130.01 | 5.30 | 0.25 | 0 | pass |
+| 0 | 23:25:26 | `both` | cold | 193.04 | 187.02 | 5.36 | 0.43 | 2 | pass |
+| 0 | 23:25:31 | `both` | warm | 126.88 | 120.52 | 5.41 | 1.32 | 0 | pass |
+| 0 | 23:25:35 | `small` | cold | 182.29 | 176.22 | 5.44 | 0.32 | 2 | pass |
+| 0 | 23:25:40 | `small` | warm | 126.71 | 120.30 | 5.28 | 0.40 | 0 | pass |
+| 0 | 23:25:44 | `lto` | cold | 179.42 | 173.35 | 5.42 | 0.94 | 2 | pass |
+| 0 | 23:25:49 | `lto` | warm | 125.41 | 119.09 | 5.25 | 0.27 | 0 | pass |
+| 1 | 23:25:53 | `small` | cold | 180.35 | 174.29 | 5.42 | 0.35 | 2 | pass |
+| 1 | 23:25:58 | `small` | warm | 126.02 | 119.80 | 5.42 | 0.52 | 0 | pass |
+| 1 | 23:26:02 | `both` | cold | 193.40 | 187.39 | 5.38 | 0.47 | 2 | pass |
+| 1 | 23:26:07 | `both` | warm | 125.61 | 119.36 | 5.29 | 1.02 | 0 | pass |
+| 1 | 23:26:11 | `lto` | cold | 180.82 | 174.76 | 5.36 | 0.67 | 2 | pass |
+| 1 | 23:26:16 | `lto` | warm | 125.25 | 119.07 | 5.35 | 0.50 | 0 | pass |
+| 2 | 23:26:20 | `lto` | cold | 181.48 | 175.41 | 5.51 | 0.60 | 2 | pass |
+| 2 | 23:26:25 | `lto` | warm | 125.84 | 119.83 | 5.38 | 0.45 | 0 | pass |
+| 2 | 23:26:29 | `both` | cold | 191.19 | 185.18 | 5.38 | 0.52 | 2 | pass |
+| 2 | 23:26:34 | `both` | warm | 126.04 | 120.01 | 5.45 | 0.58 | 0 | pass |
+| 2 | 23:26:39 | `small` | cold | 180.31 | 174.24 | 5.48 | 0.50 | 2 | pass |
+| 2 | 23:26:43 | `small` | warm | 125.56 | 119.47 | 5.46 | 0.41 | 0 | pass |
+| 3 | 23:26:48 | `both` | cold | 191.30 | 185.28 | 5.42 | 0.47 | 2 | pass |
+| 3 | 23:26:53 | `both` | warm | 126.11 | 119.46 | 5.42 | 0.30 | 0 | pass |
+| 3 | 23:26:57 | `lto` | cold | 180.87 | 174.80 | 5.46 | 0.52 | 2 | pass |
+| 3 | 23:27:02 | `lto` | warm | 125.64 | 119.58 | 5.31 | 0.49 | 0 | pass |
+| 3 | 23:27:06 | `small` | cold | 181.99 | 175.93 | 5.49 | 0.30 | 2 | pass |
+| 3 | 23:27:11 | `small` | warm | 127.16 | 121.10 | 5.36 | 1.08 | 0 | pass |
+| 4 | 23:27:15 | `small` | cold | 182.52 | 176.45 | 5.48 | 0.45 | 2 | pass |
+| 4 | 23:27:20 | `small` | warm | 126.12 | 119.58 | 5.47 | 0.72 | 0 | pass |
+| 4 | 23:27:24 | `base` | cold | 201.23 | 195.20 | 5.36 | 0.45 | 2 | **FAIL** `peak_rss` |
+| 4 | 23:27:29 | `base` | warm | 136.33 | 129.93 | 5.46 | 0.61 | 0 | pass |
+| 4 | 23:27:33 | `lto` | cold | 181.17 | 175.11 | 5.32 | 0.62 | 2 | pass |
+| 4 | 23:27:38 | `lto` | warm | 125.75 | 119.18 | 5.40 | 0.62 | 0 | pass |
+| 4 | 23:27:42 | `both` | cold | 191.50 | 185.93 | 5.44 | 0.32 | 2 | pass |
+| 4 | 23:27:47 | `both` | warm | 126.04 | 119.67 | 5.36 | 0.44 | 0 | pass |
+| 5 | 23:27:51 | `lto` | cold | 180.36 | 174.29 | 5.43 | 0.57 | 2 | pass |
+| 5 | 23:27:56 | `lto` | warm | 126.48 | 119.89 | 5.35 | 0.38 | 0 | pass |
+| 5 | 23:28:01 | `small` | cold | 180.44 | 174.37 | 5.37 | 0.23 | 2 | pass |
+| 5 | 23:28:05 | `small` | warm | 125.23 | 119.22 | 5.33 | 0.37 | 0 | pass |
+| 5 | 23:28:10 | `both` | cold | 191.79 | 185.78 | 5.42 | 0.38 | 2 | pass |
+| 5 | 23:28:14 | `both` | warm | 125.52 | 119.24 | 5.25 | 0.47 | 0 | pass |
+| 6 | 23:28:18 | `both` | cold | 192.58 | 186.56 | 5.37 | 0.52 | 2 | pass |
+| 6 | 23:28:23 | `both` | warm | 125.81 | 119.80 | 5.36 | 0.43 | 0 | pass |
+| 6 | 23:28:27 | `small` | cold | 181.61 | 175.54 | 5.55 | 0.26 | 2 | pass |
+| 6 | 23:28:32 | `small` | warm | 125.21 | 119.08 | 5.39 | 0.55 | 0 | pass |
+| 6 | 23:28:36 | `lto` | cold | 180.18 | 174.11 | 5.43 | 0.59 | 2 | pass |
+| 6 | 23:28:41 | `lto` | warm | 125.51 | 119.17 | 5.36 | 0.35 | 0 | pass |
+| 7 | 23:28:46 | `small` | cold | 182.84 | 176.77 | 5.52 | 0.65 | 2 | pass |
+| 7 | 23:28:50 | `small` | warm | 126.04 | 119.60 | 5.34 | 0.80 | 0 | pass |
+| 7 | 23:28:55 | `both` | cold | 192.73 | 186.71 | 5.42 | 0.51 | 2 | pass |
+| 7 | 23:28:59 | `both` | warm | 126.17 | 119.65 | 5.53 | 0.45 | 0 | pass |
+| 7 | 23:29:04 | `lto` | cold | 180.07 | 174.01 | 5.40 | 0.24 | 2 | pass |
+| 7 | 23:29:09 | `lto` | warm | 125.62 | 119.41 | 5.29 | 0.56 | 0 | pass |
+| 8 | 23:29:13 | `lto` | cold | 182.27 | 176.20 | 5.40 | 0.24 | 2 | pass |
+| 8 | 23:29:18 | `lto` | warm | 125.61 | 119.19 | 5.30 | 0.32 | 0 | pass |
+| 8 | 23:29:22 | `both` | cold | 191.96 | 185.95 | 5.36 | 0.68 | 2 | pass |
+| 8 | 23:29:27 | `both` | warm | 125.60 | 119.37 | 5.35 | 0.50 | 0 | pass |
+| 8 | 23:29:31 | `small` | cold | 180.22 | 174.15 | 5.49 | 0.55 | 2 | pass |
+| 8 | 23:29:36 | `small` | warm | 126.11 | 119.50 | 5.41 | 0.50 | 0 | pass |
+| 8 | 23:29:40 | `base` | cold | 202.96 | 196.94 | 5.43 | 0.33 | 2 | **FAIL** `peak_rss` |
+| 8 | 23:29:45 | `base` | warm | 136.75 | 130.57 | 5.29 | 0.59 | 0 | pass |
 
 ##### GPU cache size on this PC
 

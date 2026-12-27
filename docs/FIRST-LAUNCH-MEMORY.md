@@ -2,7 +2,7 @@
 
 On the RTX A2000 (Windows, driver 597.21) a launch with a cold driver shader cache peaks at 184.84 to 198.09 MB and fails the judged 192 MB in 8 of 9 launches; later launches peak near 130 MB ([figures](DEVICE-RESULTS.md#first-launch-driver-shader-cache-cold-against-warm)). The aim is to use less memory. The limit, what it measures and when it is measured stay as they are.
 
-This page has the [results on that PC](#results-on-the-rtx-a2000-2026-12-27), what was found out without it before, the candidates, and the plan as it was carried out. **`early` and `renew` were measured there and do not lower the peak enough. A demo without duplicated assets and without a copy of its fonts peaks 11 MB lower ([results](#results-of-the-first-comparison-2026-12-27)): a cold launch then passes the judged 192 MB, but not the stricter aim of 189 MB for the whole process. Built for size as well it peaks at up to 182.68 MB and would meet that too, but that comparison was disturbed ([results](#results-of-the-second-comparison-2026-12-27)) and [a third one](#the-build-settings-once-more-undisturbed) decides.** Each statement is marked **[measured]**, **[source]** (read in this repository, or in `skia-safe` 0.159.0 and the Skia it pins) or **[inferred]**.
+This page has the [results on that PC](#results-on-the-rtx-a2000-2026-12-27), what was found out without it before, the candidates, and the plan as it was carried out. **`early` and `renew` were measured there and do not lower the peak enough. A demo without duplicated assets and without a copy of its fonts peaks 11 MB lower ([results](#results-of-the-first-comparison-2026-12-27)): a cold launch then passes the judged 192 MB, but not the stricter aim of 189 MB for the whole process. Built for size as well it peaks at up to 182.84 MB as Windows counts it, in 9 of 9 cold launches, and meets that too ([results](#results-of-the-third-comparison-2026-12-27)).** Each statement is marked **[measured]**, **[source]** (read in this repository, or in `skia-safe` 0.159.0 and the Skia it pins) or **[inferred]**.
 
 ## Results on the RTX A2000, 2026-12-27
 
@@ -324,7 +324,7 @@ If time is left in the quiet period, page snapshots of `both` and of a setting a
 
 ### Results of the second comparison, 2026-12-27
 
-**This comparison was disturbed under the letter of its rule, so it does not decide; [a third one](#the-build-settings-once-more-undisturbed) does.** The rule leaves out every round during which another team's work ran and names no smallest size. Short steps of another project, seconds each and too small for the process log to show for certain, ran during rounds 1, 3, 5, 7 and 8, and one look at the state of a lock every 15 s during all of them. [Which launches](DEVICE-RESULTS.md#first-launch-the-demos-build-settings). The figures were known when this was noticed. They stay here in full, and "passes" below means: had all rounds counted.
+**This comparison was disturbed under the letter of its rule, so it does not decide; [the third one](#results-of-the-third-comparison-2026-12-27) does, and agrees.** The rule leaves out every round during which another team's work ran and names no smallest size. Short steps of another project, seconds each and too small for the process log to show for certain, ran during rounds 1, 3, 5, 7 and 8, and one look at the state of a lock every 15 s during all of them. [Which launches](DEVICE-RESULTS.md#first-launch-the-demos-build-settings). The figures were known when this was noticed. They stay here in full, and "passes" below means: had all rounds counted.
 
 Both settings would have passed. 60 launches were counted, and one round of 8 was left out and repeated; [every launch](DEVICE-RESULTS.md#first-launch-the-demos-build-settings). **[measured]**:
 
@@ -339,7 +339,7 @@ Both settings would have passed. 60 launches were counted, and one round of 8 wa
 - **Warm launches** gain nothing from the setting: 126.17 against 126.12.
 - **The cause is not known.** **[measured]** The program file is 1.0 MB smaller, far less than what is saved, and only cold launches gain. The page snapshots meant to show it failed to start. The figures hold for this PC and this driver; another build could lose the effect, so the peak has to be measured again when the demo changes a lot.
 - **What changed:** `[profile.demo]` in `Cargo.toml`, used by the three scripts for the desktop demo on Windows, Linux and macOS, and so for the downloads. A plain `cargo build --release` still gives the faster-compiled `both`.
-- **If the third comparison confirms both, `lto` is the fallback**, for the case that a speed budget fails in CI with `small`. It peaked at 182.16 MB at most and as Windows counts it, saved 10.80 MB (median) against `both`, drew the same pixels and showed no loss of speed here. It took 144 s to build against 65 s. To switch, replace `opt-level = "s"` in `[profile.demo]` with `lto = "fat"` and `codegen-units = 1`, and have CI judge it again.
+- **`lto` is the tested fallback** ([the third comparison](#results-of-the-third-comparison-2026-12-27) confirms both), for the case that a speed budget fails in CI with `small`. Here it peaked at 182.16 MB at most, as Windows counts it, saved 10.80 MB (median) against `both`, drew the same pixels and showed no loss of speed here. It took 144 s to build against 65 s. To switch, replace `opt-level = "s"` in `[profile.demo]` with `lto = "fat"` and `codegen-units = 1`, and have CI judge it again.
 - **Speed on this PC's GPU**, from the same launches and not part of the rule **[measured]**: frame p95 with `small` is 5.57 ms cold against 5.45 for `both`, and 5.34 against 5.35 warm. Opening the 100-page document takes 9 to 11 % longer, 1.3 ms warm and 2.5 ms cold. **The time from launch to the first frame was not recorded**, so nothing is known about it.
 
 ### The build settings once more, undisturbed
@@ -397,3 +397,19 @@ There is no further comparison by default.
 - **The end is fixed:** if the wait leaves too little time before the agreed end of the quiet period, the timing does not start, and the result is "not shown".
 
 **For the record only:** the time from starting the program to its window being visible, seen from outside by a look about every 10 ms. That is not the first frame: the demo does not report when that is shown.
+
+### Results of the third comparison, 2026-12-27
+
+**`small` passes both conditions and stays: the problem is solved by this rule.** Nothing disturbed the 60 launches and 3 timing rounds, so none was left out or repeated; [every launch](DEVICE-RESULTS.md#first-launch-the-build-settings-undisturbed). **[measured]**, MB:
+
+| Build | Cold peak, median / highest, as Windows counts it | As the suite judges it | Saved in every round | Frame p95 on the CPU, against `both` | By the rule |
+| --- | --- | --- | --- | --- | --- |
+| `both` | 191.96 / 193.40 | 185.95 / 187.39 | | 11.11 ms | Over 189 in 9 of 9 |
+| `small` | 181.61 / **182.84** | 175.54 / 176.77 | 8.98 to 13.05 | 11.16 ms, +0.5 % | **Stays** |
+| `lto` | 180.82 / **182.27** | 174.76 / 176.20 | 9.69 to 13.62 | 11.14 ms, +0.3 % | Passes; the fallback |
+
+- **The controls held.** `base` peaked at 201.23 to 203.58 MB cold, within 3 MB of 203.54, and `both` was over 189 MB in every cold launch.
+- **It agrees with the second comparison**, whose medians were 191.73, 181.91 and 180.93 MB.
+- **The slowdown in the first CI run is not seen here:** 0.5 % against the 10 % allowed.
+- **The judged 192 MB** is met by `small` in every launch. On the figure Windows counts, which nothing judges, `small` and `lto` stay under 192 MB in 9 of 9 cold launches, `both` in 5 of 9 and `base` in none of 3.
+- **Still not known:** why the build for size helps, and how other cards and drivers behave.

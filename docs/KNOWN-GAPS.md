@@ -88,11 +88,10 @@ Logged, not fixed in M0.
   [DEVICE-RESULTS.md](DEVICE-RESULTS.md#first-launch-driver-shader-cache-cold-against-warm);
   drawing early and replacing the GL context were measured there on 2026-12-27 and do not help;
   without a copy of the bundled fonts and with each asset in the program once, 9 of 9
-  cold launches pass at up to 187.04 MB, and built for size as well at up to 176.61;
-  Windows' own peak is then up to 182.68, under the 189 MB aimed at. (That comparison was
-  disturbed; [another](FIRST-LAUNCH-MEMORY.md#the-build-settings-once-more-undisturbed) decides.) Why the build for
+  cold launches pass at up to 187.04 MB, and built for size as well at up to 176.77;
+  Windows' own peak is then up to 182.84, under the 189 MB aimed at. Why the build for
   size helps is not known, and it is measured on this one card only:
-  [FIRST-LAUNCH-MEMORY.md](FIRST-LAUNCH-MEMORY.md#results-of-the-second-comparison-2026-12-27));
+  [FIRST-LAUNCH-MEMORY.md](FIRST-LAUNCH-MEMORY.md#results-of-the-third-comparison-2026-12-27));
   other drivers, vsync feel and
   multi-monitor scale changes are hands-on rows ([DESKTOP-GPU.md](DESKTOP-GPU.md)).
   The winit demo on macOS stays on the CPU (Metal is the Apple hosts' task).
