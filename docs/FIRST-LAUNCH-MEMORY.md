@@ -363,6 +363,8 @@ Written on 2026-12-27, after the second comparison and before any launch of this
 
 **A whole round is left out if one of its launches is disturbed, cut off or in the wrong cache state.** It stops there and runs again after all the others, at most twice. The runner decides this by itself, from the table above; what a launch measured plays no part, and one that failed a check counts and is not run again.
 
+**Known background, the same for every build:** 33 idle `tail.exe` processes left over from other work have been running on this PC since 15 to 23 December, so also during both earlier comparisons. Measured over 60 s on 2026-12-27, before this comparison: 0.019 cores together, at most 0.003 for one, and 45 MB of working set (201 MB private). They get no exemption: the runner counts each process by itself against the limit for one program, and all of them in the limit for all together. No rule goes by their name.
+
 **Where the limits come from.** From what could change the figure, not from earlier results. **But they were set after the figures of the second comparison were known, and before any figure of this one.** Its process log was known too, and so was one look at the PC between launches, in which a service of Windows used 0.6 to 1.0 of a core; the exception for services was made because of that look.
 
 **Time.** One quiet period, at most 10 minutes of waiting, 6 of measuring memory and then 4 of measuring speed. Repeated rounds count inside the 6 minutes. The script starts no round that it cannot finish in that time, going by the longest pair so far, and stops a launch at the end of it, so it never overruns the period.
@@ -380,7 +382,7 @@ There is no further comparison by default.
 
 #### Speed on the CPU: the second condition
 
-**Added after CI had shown `small` to be slower on the Windows CPU renderer, and before any figure of this comparison.** CI's frame p95 there was 20.82 ms, against 14.12 to 18.11 in the four runs before ([figures](DEVICE-RESULTS.md#first-launch-the-demos-build-settings)). Every budget passed, but CI has no control on Windows that would show whether the machine or the setting was slow. The condition on memory is unchanged.
+**Added after CI had shown `small` to be slower on the Windows CPU renderer, and before any figure of this comparison.** CI's frame p95 there was 20.82 ms, against 14.12 to 18.11 in the four runs before ([figures](DEVICE-RESULTS.md#first-launch-the-demos-build-settings)). Every budget passed, but CI has no control on Windows that would show whether the machine or the setting was slow. The condition on memory is unchanged. Two later CI runs with `small`, also before this comparison, did not repeat it (14.59 and 18.03 ms); the condition stays all the same.
 
 **A build that passes on memory is adopted only if its frame p95 on the CPU renderer is at most 10 % above that of `both`,** medians of the timing rounds, measured in the same quiet period.
 

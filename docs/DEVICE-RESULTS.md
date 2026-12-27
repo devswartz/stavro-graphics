@@ -528,24 +528,24 @@ One quiet period on 2026-12-27, times in UTC, the program files and columns as a
   | Opening the document | warm | 14.08 | 15.48 | 14.02 | +1.27 (+0.26 to +2.30) | −0.24 (−0.48 to +3.46) |
 
   So `small` draws at most about 2 % slower, and only on a cold start. It does open the 100-page document (making it, its first layouts and pages, and showing the first frame of it) about 9 to 11 % slower, once per opening: warm in 9 of 9 rounds, cold in 8 of 9. `lto` shows neither. The time from launch to the first frame was not recorded.
-- **Speed on the CPU renderer in CI, `small` against the four runs before it** (`f0a91a4`, `fa5aecb`, `4f1bf82`, `8c3bc69`; `small` is `26eb991`, one run). Every budget passes. **It points to slower drawing on the CPU with `small` on Windows and macOS; it does not prove it:**
+- **Speed on the CPU renderer in CI, `small` against the four runs before it** (`f0a91a4`, `fa5aecb`, `4f1bf82`, `8c3bc69`; `small` is `26eb991` and the two pushes after it, which build the same demo). Every budget passes. **The first run with `small` pointed to slower drawing on the CPU on Windows and macOS. The next two did not repeat it, so CI shows no slowdown and does not rule out a small one:**
 
-  | ms | The four runs before | `small` | Budget |
+  | ms | The four runs before | `small`, three runs | Budget |
   | --- | --- | --- | --- |
-  | Windows, frame p95 | 18.11, 14.12, 16.75, 17.95 | **20.82** | 50 |
-  | Windows, frame median | 11.89, 9.29, 10.46, 11.83 | 13.78 | |
-  | Windows, `--device-check` p95 | 17.49, 13.79, 16.30, 17.90 | 20.31 | 50 |
-  | Windows, frame p95 on llvmpipe | 18.87, 15.43, 16.67, 18.99 | 21.51 | |
-  | macOS, frame p95 | 15.23, 16.89, 17.97, 15.34 | **18.32** | 50 |
-  | macOS, frame median | 9.73, 9.85, 9.94, 9.59 | 10.75 | |
-  | macOS, opening the document (once per run) | 32.47, 26.01, 28.93, 31.21 | 73.16 | |
-  | macOS app, frame p95: not built with `small` | 17.20, 20.01, 18.82, 19.03 | 18.94 | 50 |
-  | Linux, frame p95 | 12.38, 10.79, 16.17, 12.62 | 10.04 | 50 |
-  | Windows, cold create | 114, 109, 89, 99 | 94 | 500 |
-  | Linux, cold create, CPU | 29.7, 27.1, 24.4, 17.2 | 15.7 | 500 |
-  | Linux, cold create, GPU | 92, 85, 103, 74 | 70 | 500 |
+  | Windows, frame p95 | 18.11, 14.12, 16.75, 17.95 | 20.82, 14.59, 18.03 | 50 |
+  | Windows, frame median | 11.89, 9.29, 10.46, 11.83 | 13.78, 9.78, 11.94 | |
+  | Windows, `--device-check` p95 | 17.49, 13.79, 16.30, 17.90 | 20.31, 14.49, 17.78 | 50 |
+  | Windows, frame p95 on llvmpipe | 18.87, 15.43, 16.67, 18.99 | 21.51, 15.91, 19.28 | |
+  | macOS, frame p95 | 15.23, 16.89, 17.97, 15.34 | 18.32, 12.60, 15.86 | 50 |
+  | macOS, frame median | 9.73, 9.85, 9.94, 9.59 | 10.75, 8.57, 9.64 | |
+  | macOS, opening the document (once per run) | 32.47, 26.01, 28.93, 31.21 | 73.16, 26.36, 28.31 | |
+  | macOS app, frame p95: not built with `small` | 17.20, 20.01, 18.82, 19.03 | 18.94, 13.43, 21.42 | 50 |
+  | Linux, frame p95 | 12.38, 10.79, 16.17, 12.62 | 10.04, 10.66, 10.89 | 50 |
+  | Windows, cold create | 114, 109, 89, 99 | 94, 74, 97 | 500 |
+  | Linux, cold create, CPU | 29.7, 27.1, 24.4, 17.2 | 15.7, 17.4, 16.9 | 500 |
+  | Linux, cold create, GPU | 92, 85, 103, 74 | 70, 76, 72 | 500 |
 
-  The runners differ by up to 50 % from run to run. On macOS the app is a control in the same run: it stayed level while the demo got slower. Windows has no such control. On Linux the controls of that run were faster too, so there a difference is not resolvable. The step that builds and packs the demo took 349 s on Linux, 207 s on Windows and 106 s on macOS, against 322, 233 and 99 s in the run before.
+  The runners differ by up to 50 % from run to run. On macOS the app is a control in the same run: in the first run with `small` it stayed level while the demo got slower, in the other two the demo's p95 was 0.94 and 0.74 of the app's, within or below the range before (0.81 to 0.95). Windows has no such control. On Linux the controls of the first run were faster too. So a difference is not resolvable on any of the three. In the first run with `small`, the step that builds and packs the demo took 349 s on Linux, 207 s on Windows and 106 s on macOS, against 322, 233 and 99 s in the run before.
 - **Pixels:** nine frames per build, no colour value differs.
 
 Every launch that counts. Round 0 is the repeated one:
