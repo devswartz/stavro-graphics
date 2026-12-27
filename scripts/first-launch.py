@@ -221,6 +221,7 @@ def named(text):
 
 def build_frames(out, examples):
     """The frames each build's own example draws, against those of base."""
+    examples = {n: str(Path(p).resolve()) for n, p in examples.items()}
     for name, exe in examples.items():
         subprocess.run([exe, "suite", "stock", str(out / f"{name}-report.json"), str(out / f"{name}-0.frames")], capture_output=True, timeout=120)
     frames(out, examples["base"], "base")
