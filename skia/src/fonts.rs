@@ -1,7 +1,7 @@
 //! Face registry. Every face comes from bytes the application bundles.
 
 use skia_safe::textlayout::{FontCollection, TypefaceFontProvider};
-use skia_safe::{FontMgr, Typeface};
+use skia_safe::{Data, FontMgr, Typeface};
 use stavro_graphics::FontId;
 
 /// Why a face could not be added to a [FontBook].
@@ -46,14 +46,18 @@ impl FontBook {
     pub fn from_bytes<'a>(
         faces: impl IntoIterator<Item = (&'a str, &'a [u8])>,
     ) -> Result<Self, FontError> {
+        Self::from_data(faces.into_iter().map(|(l, b)| (l, Data::new_copy(b))))
+    }
+
+    fn from_data<'a>(faces: impl IntoIterator<Item = (&'a str, Data)>) -> Result<Self, FontError> {
         // A font manager with no system fonts where available (FreeType
         // builds); elsewhere the platform manager is used only to parse bytes.
         let mgr = FontMgr::custom_empty().unwrap_or_default();
         let mut provider = TypefaceFontProvider::new();
         let mut out = Vec::new();
-        for (i, (label, bytes)) in faces.into_iter().enumerate() {
+        for (i, (label, data)) in faces.into_iter().enumerate() {
             let typeface = mgr
-                .new_from_data(skia_safe::Data::new_copy(bytes), None)
+                .new_from_data(data, None)
                 .ok_or_else(|| FontError::Unreadable {
                     label: label.to_owned(),
                 })?;
@@ -105,6 +109,7 @@ impl FontBook {
 /// The fonts shipped with Stavro Graphics (see `assets/fonts/README.md`).
 pub mod bundled {
     use super::{FontBook, FontError};
+    use skia_safe::Data;
     use stavro_graphics::FontId;
 
     /// A file's bytes as `&'static [u8]` at one address. A constant that owns
@@ -245,12 +250,12 @@ pub mod bundled {
     /// The bundled faces with the ids above.
     ///
     /// Loaded once per thread and cloned after that (a clone shares the
-    /// typefaces and the paragraph font collection). Each fresh load copies
-    /// about 4.5 MB of font bytes into new typefaces, and Skia's HarfBuzz
-    /// shaper keeps a process-wide cache of up to 100 faces keyed by
-    /// typeface id that holds each face's bytes after its book is dropped:
-    /// a host that loaded a book per drawing area retained one book per
-    /// closed area until that cache filled (M11).
+    /// typefaces and the paragraph font collection). The typefaces read the font bytes
+    /// where they lie in the program, without a copy. Each fresh load still
+    /// makes new typefaces, and Skia's HarfBuzz shaper keeps a process-wide
+    /// cache of up to 100 faces keyed by typeface id after their book is
+    /// dropped: a host that loaded a book per drawing area retained one book
+    /// per closed area until that cache filled (M11).
     pub fn book() -> Result<FontBook, FontError> {
         BOOK.with(|cell| {
             if let Some(book) = cell.get() {
@@ -264,7 +269,7 @@ pub mod bundled {
     /// Load a fresh, unshared copy of the bundled faces (new typeface ids).
     /// Prefer [book].
     pub fn load() -> Result<FontBook, FontError> {
-        FontBook::from_bytes([
+        let faces: [(&str, &'static [u8]); 10] = [
             ("Noto Sans (subset)", NOTO_SANS),
             ("Noto Sans KR (subset)", NOTO_SANS_KR),
             ("Bravura", BRAVURA),
@@ -275,13 +280,30 @@ pub mod bundled {
             ("Noto Sans Devanagari (subset)", NOTO_SANS_DEVANAGARI),
             ("Noto Emoji (subset)", NOTO_EMOJI),
             ("Noto Serif (subset)", NOTO_SERIF),
-        ])
+        ];
+        FontBook::from_data(faces.map(|(label, bytes)| (label, in_place(bytes))))
+    }
+
+    /// Skia's handle to bytes that live as long as the program; no copy.
+    pub(super) fn in_place(bytes: &'static [u8]) -> Data {
+        Data::new_with_owner(bytes)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::bundled;
+
+    #[test]
+    fn bundled_fonts_are_not_copied() {
+        let at = bundled::NOTO_SANS_KR.as_ptr();
+        assert_eq!(bundled::in_place(bundled::NOTO_SANS_KR).as_ptr(), at);
+        // The control: this is what a copy looks like.
+        assert_ne!(
+            skia_safe::Data::new_copy(bundled::NOTO_SANS_KR).as_ptr(),
+            at
+        );
+    }
 
     #[test]
     fn bundled_book_is_loaded_once_per_thread() {
