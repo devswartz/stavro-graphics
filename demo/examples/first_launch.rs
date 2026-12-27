@@ -30,8 +30,9 @@
 //! `CAPTURES` keeps the tour's frames, drawn after the suite; `compare` counts
 //! the pixels in which two such files differ.
 //!
-//! Only replacing the context needs `Interface::new_native`: on Windows WGL
-//! from the system's opengl32.dll, on Linux GLX. `stock` runs anywhere.
+//! Replacing the context needs its GL functions again: on Windows Skia finds
+//! them itself (WGL, the system's opengl32.dll); on Linux its build cannot, so
+//! they come from a second glutin display. `stock` needs neither.
 //!
 //! The suite's own figures include the readings: one per present, a few
 //! microseconds on Windows, more on Linux.
@@ -275,6 +276,41 @@ mod diagnostic {
 
     // ---- the window -----------------------------------------------------
 
+    /// The functions of the current GL context, for a second Skia context.
+    #[cfg(windows)]
+    fn gl_functions(_: &ActiveEventLoop, _: &str) -> Result<Option<Interface>, String> {
+        Ok(Interface::new_native())
+    }
+
+    /// As the library loads them (`desktop_gl.rs`): Skia's Linux build has no
+    /// `new_native` of its own (`GrGLMakeNativeInterface_none`).
+    #[cfg(target_os = "linux")]
+    fn gl_functions(
+        event_loop: &ActiveEventLoop,
+        platform: &str,
+    ) -> Result<Option<Interface>, String> {
+        use glutin::{config::ConfigTemplateBuilder, display::GetGlDisplay, prelude::GlDisplay};
+        let (_, config) = glutin_winit::DisplayBuilder::new()
+            .build(event_loop, ConfigTemplateBuilder::new(), |mut configs| {
+                configs.next().expect("glutin offers at least one config")
+            })
+            .map_err(|e| format!("GL display: {e}"))?;
+        let display = config.display();
+        let egl = matches!(display, glutin::display::Display::Egl(_));
+        if egl != (platform == "EGL") {
+            return Err(format!(
+                "the window uses {platform} and this display does not"
+            ));
+        }
+        // GLX hands out a pointer for any name: only EGL may answer for EGL.
+        Ok(Interface::new_load_with_cstr(|name| {
+            if !egl && name.to_bytes().starts_with(b"egl") {
+                return std::ptr::null();
+            }
+            display.get_proc_address(name)
+        }))
+    }
+
     struct Host<'a> {
         book: FontBook,
         event_loop: &'a ActiveEventLoop,
@@ -332,8 +368,8 @@ mod diagnostic {
             let gl = self.gl.as_mut().ok_or("no GL window")?;
             gl.make_current()?;
             let platform = gl.info().platform;
-            let interface = Interface::new_native().ok_or_else(|| {
-                format!("Skia finds no GL functions by itself here ({platform}): only the option stock works")
+            let interface = gl_functions(self.event_loop, platform)?.ok_or_else(|| {
+                format!("no GL functions for Skia here ({platform}): only the option stock works")
             })?;
             let mut context = direct_contexts::make_gl(interface, &self.options.context())
                 .ok_or("Skia refused the GL context")?;
