@@ -144,7 +144,9 @@ behind it: nothing passes or fails on it yet.
   ([figures](DEVICE-RESULTS.md#first-launch-driver-shader-cache-cold-against-warm)).
   Since the bundled fonts are read without a copy and each asset is in the
   program once, 9 of 9 such launches meet it, at up to 187.04 MB
-  ([figures](DEVICE-RESULTS.md#first-launch-a-smaller-demo)).
+  ([figures](DEVICE-RESULTS.md#first-launch-a-smaller-demo)), and with the demo
+  built for size at up to 176.61
+  ([figures](DEVICE-RESULTS.md#first-launch-the-demos-build-settings)).
 - A software GL (llvmpipe in CI) keeps textures in the process's memory. It
   prints the rows too, and they say nothing about a graphics card.
 

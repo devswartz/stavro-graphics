@@ -2,7 +2,7 @@
 
 On the RTX A2000 (Windows, driver 597.21) a launch with a cold driver shader cache peaks at 184.84 to 198.09 MB and fails the judged 192 MB in 8 of 9 launches; later launches peak near 130 MB ([figures](DEVICE-RESULTS.md#first-launch-driver-shader-cache-cold-against-warm)). The aim is to use less memory. The limit, what it measures and when it is measured stay as they are.
 
-This page has the [results on that PC](#results-on-the-rtx-a2000-2026-12-27), what was found out without it before, the candidates, and the plan as it was carried out. **`early` and `renew` were measured there and do not lower the peak enough. A demo without duplicated assets and without a copy of its fonts peaks 11 MB lower ([results](#results-of-the-first-comparison-2026-12-27)): a cold launch then passes the judged 192 MB, but not the stricter aim of 189 MB for the whole process.** Each statement is marked **[measured]**, **[source]** (read in this repository, or in `skia-safe` 0.159.0 and the Skia it pins) or **[inferred]**.
+This page has the [results on that PC](#results-on-the-rtx-a2000-2026-12-27), what was found out without it before, the candidates, and the plan as it was carried out. **`early` and `renew` were measured there and do not lower the peak enough. A demo without duplicated assets and without a copy of its fonts peaks 11 MB lower ([results](#results-of-the-first-comparison-2026-12-27)): a cold launch then passes the judged 192 MB, but not the stricter aim of 189 MB for the whole process. Built for size as well it peaks at up to 182.68 MB and meets that too ([results](#results-of-the-second-comparison-2026-12-27)).** Each statement is marked **[measured]**, **[source]** (read in this repository, or in `skia-safe` 0.159.0 and the Skia it pins) or **[inferred]**.
 
 ## Results on the RTX A2000, 2026-12-27
 
@@ -321,3 +321,19 @@ Written on 2026-12-27 after the four builds had been compared and before any lau
 **Scope.** The setting would go into a Cargo profile of its own, used for the demo only. The web build, the Apple framework, the GTK host and the published crates keep the ordinary `release` profile. A profile of this workspace never reaches those who use the crates.
 
 If time is left in the quiet period, page snapshots of `both` and of a setting are taken to look for the cause. They decide nothing.
+
+### Results of the second comparison, 2026-12-27
+
+**Both settings pass, and by the rule `small` is adopted.** 60 launches count, and one round of 8 was left out and repeated; [every launch](DEVICE-RESULTS.md#first-launch-the-demos-build-settings). **[measured]**:
+
+| Build | Cold peak, median / highest, as Windows counts it | As the suite judges it | Saved in every round | By the rule |
+| --- | --- | --- | --- | --- |
+| `both` | 191.73 / 193.18 | 185.71 / 187.17 | | over 189 in 9 of 9 |
+| `small` | 181.91 / **182.68** | 175.84 / 176.61 | 8.84 to 11.32 | **Passes, adopted** |
+| `lto` | 180.93 / **182.16** | 174.86 / 176.10 | 8.53 to 13.46 | Passes, but takes longer to build |
+
+- **The controls held.** The three cold launches of `base` peaked at 201.64 to 201.94, within 3 MB of 203.54. So neither the order nor the state of the PC explains the lower peak.
+- **The aim is met on the stricter figure:** 189 MB for the whole process, with 6 MB to spare. From `base` to `small` a cold launch peaks 20 MB lower. The judged 192 MB is met too.
+- **Warm launches** gain nothing from the setting: 126.17 against 126.12.
+- **The cause is not known.** **[measured]** The program file is 1.0 MB smaller, far less than what is saved, and only cold launches gain. The page snapshots meant to show it failed to start. The figures hold for this PC and this driver; another build could lose the effect, so the peak has to be measured again when the demo changes a lot.
+- **What changed:** `[profile.demo]` in `Cargo.toml`, used by the three scripts for the desktop demo on Windows, Linux and macOS, and so for the downloads. A plain `cargo build --release` still gives the faster-compiled `both`.
