@@ -106,7 +106,6 @@ first_launch() {
   MESA_SHADER_CACHE_DIR="$work/shaders-probe" "${run[@]}" probe 5 "$smoke_dir/smoke-first-launch-probe.json"
   "$bin" compare "$work/stock.frames" "$work/renew+reduced+paths.frames" | tee "$smoke_dir/smoke-first-launch-compare.json"
   python3 -I "$root/scripts/first-launch.py" self-test
-  mkdir -p "$m9_dir" && cp "$bin" "$m9_dir/first_launch.tmp" # TEMP: fetched once to count programs
 }
 
 check() {

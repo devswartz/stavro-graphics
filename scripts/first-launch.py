@@ -186,7 +186,7 @@ def describe(row):
         return head + row["error"]
     head += "" if valid(row) else f"LEFT OUT ({row['new_cache_files']} new cache files) "
     if row["arm"] == "probe":
-        return head + f"peak {row['report']['memory']['peak']}"
+        return head + f"peak {row['report']['memory']['peak']['resident_mb']} MB"
     fails = ", ".join(failed(row))
     return head + f"peak {peak(row):.2f} MB, p95 {row['report']['frame_ms']['p95']} ms, " + (f"FAIL {fails}" if fails else "pass")
 

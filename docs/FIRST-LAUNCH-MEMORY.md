@@ -59,12 +59,24 @@ At least 6.1 MB must go, and 9.1 with the margin of the rule below.
 | 1 | **`renew`**: draw a short tour of the kinds of drawing early, then replace the GL context before the real work | Up to -20 MB if the first context holds it; -3 MB or less if Windows is like Linux | Pictures: none expected. Cold create: the tour and a second context, to be timed; could move to the first idle moment | Peak against `stock`; the reading after "GL context destroyed" |
 | 2 | **`early`**: the same tour, same context | Only what the compiler uses briefly while the process is large; at most 4 MB on Linux | Cold create, as above | Peak against `stock` |
 | 3 | **Bundled fonts without a copy**: `FontBook` copies 4.5 MB of fonts that are already in the program; `Data::new_with_owner` can point at them instead **[source]** | Up to -4.5 MB, on every launch | None expected in pictures or speed. A private change, no new API | The reading after "fonts" (an upper bound), then a build with it |
-| 4 | **`reduced`** and **`paths`**: fewer kinds of program | -1 to -2 MB at 0.08 MB per program | Other code draws edges and paths, so pixels may differ and frames may be slower | Peak, `compare`, frame p95 |
+| 4 | **`reduced`** and **`paths`**: 20 and 22 programs instead of 26, 16 together **[measured, llvmpipe]** | Under -1 MB at 0.08 MB per program | **They change the picture** (below), so they fail condition 5 as they are | Peak, `compare`, frame p95 |
 | 5 | **Smaller program file**: about 11 MB of it is paged in at a first launch | A few MB; not worked out | Build settings only | The module snapshot of the earlier runs |
 | 6 | **Shader cache on disk**, ours or shipped | None at a true first launch, unless shipped for each card and driver version | A behaviour change, new unsafe code, stale files | Not built: **needs the owner's decision** |
 | 7 | Fewer compiler threads, releasing the compiler | None (Linux) | New unsafe code | The Linux probe already speaks against it |
 | 8 | Another process that fills the cache first | The window's process would pass | It moves the memory instead of saving it, close to going round the limit | Not recommended |
 | 9 | Another graphics API (Direct3D 12, ANGLE) | Not known; it has a compiler of its own | A large change of renderer | Only if the rest fails |
+
+**What the options do on Linux** (CI build of `2a9c750`, Mesa llvmpipe, one run each, **[measured]**; its memory says nothing about NVIDIA's driver):
+
+| Option | Different programs | Links, contexts | Colour values that differ from `stock`, of 28.3 million | Largest difference |
+| --- | --- | --- | --- | --- |
+| `stock`, `default`, `early` | 26 | 93 in 4 | 0 | 0 |
+| `renew` | 26 | 114 in 5 | 0 | 0 |
+| `reduced` | 20 | 75 in 4 | 18,342 | 33 of 255 |
+| `paths` | 22 | 78 in 4 | 129,963 | 107 of 255 |
+| `renew+reduced+paths` | 16 | 74 in 5 | 148,059 | 107 of 255 |
+
+That `default` equals `stock` is the control for the method. The links include the tour for the captures, which the demo's 82 do not. The tour of `early` and `renew` took 1.4 s before the first frame here, drawn on the CPU with no shader cache. A real card is faster, how much is not known; **condition 4 of the rule (70 ms) is the one they are most likely to fail**, and then a shorter tour or a later moment is the next step.
 
 **The null case.** If the probe shows one fixed step at the first program that neither a new context nor time gives back, the memory is the driver's. Then nothing on our side but using less ourselves (3 and 5) can help, and those two reach perhaps 5 to 8 MB. That is close to the 6.1 needed and may not hold in every launch.
 
@@ -79,9 +91,9 @@ At least 6.1 MB must go, and 9.1 with the margin of the rule below.
 - The files in the driver's cache folder are counted before and after, as evidence of a cold or warm launch.
 - **There is no count of compiled programs inside the report.** Skia has no public counter for it, and reading it from GL needs new unsafe code. The count above came from outside, on Linux.
 
-On Windows every option but `stock` needs the system's own `opengl32.dll`, so CI, which uses Mesa's, cannot run them there. **Nobody has run this example on Windows yet.** CI runs `stock`, a combination of all options, the comparison and the probe on Linux.
+Every option but `stock` loads the GL functions again. On Windows Skia does this itself, from the system's own `opengl32.dll`, so CI, which uses Mesa's, cannot run them there. On Linux Skia's build has no such loader and the example uses glutin's, as the library does. **Nobody has run this example on Windows yet.** CI runs `stock`, a combination of all options, the comparison and the probe on Linux.
 
-`scripts/first-launch.py` runs the plan and applies the rule. Its self-test has a negative control for each condition.
+`scripts/first-launch.py` runs the plan and applies the rule. Its self-test has a negative control for each condition. It was also run for 3 minutes on Linux with real programs. Mesa's cache ignores the file name, so no copy of the example was cold after the first program: the runner left those launches out, and `decide` refused to decide.
 
 ## Plan for the RTX A2000
 
@@ -100,7 +112,7 @@ If the trial fails, stop and mend the example first. That launch is not used.
 
 ```powershell
 # Screening: two periods expected
-python -I scripts\first-launch.py run results --demo "$x\stavro-graphics-demo.exe" --example "$x\examples\first_launch.exe" --stage screen
+python -I scripts\first-launch.py run results --demo "$x\stavro-graphics-demo.exe" --example "$x\examples\first_launch.exe" --stage screen --arms early,renew
 python -I scripts\first-launch.py show results
 
 # Deciding: name the candidates that are left; three or four periods expected for two of them
@@ -111,10 +123,11 @@ python -I scripts\first-launch.py decide results
 | | Screening | Deciding |
 | --- | --- | --- |
 | Controls | `demo` (control build), `stock`, `default` | the same |
-| Candidates | `early`, `renew`, `reduced`, `paths`, `renew+reduced+paths` | those kept, at most three |
-| Launches | 3 cold and 3 warm each, and 2 probes: 50 | 8 cold and 8 warm each: 80 with two candidates |
-| Expected time | about 10 minutes | about 16 minutes with two candidates |
+| Candidates | `early`, `renew` | those kept |
+| Launches | 3 cold and 3 warm each, and 2 probes: 32 | 8 cold and 8 warm each: 80 with two candidates |
+| Expected time | about 6.5 minutes | about 16 minutes with two candidates |
 
+- **`reduced` and `paths` are left out** because they already fail condition 5 and can save little. Without `--arms` the screening runs them too: 50 launches, about 10 minutes.
 - **Times** assume 12 s a launch: the suite's own 9.7 s in a Linux CI-build run, plus starting. They are not measured on this PC. If a launch takes longer, more periods are needed, not longer ones.
 - **Cold:** each launch gets a copy of the program under a new random name. The runner lists NVIDIA's `GLCache` folder before and after: a cold launch must add files. The same copy then starts again: a warm launch must add none. A launch that breaks this is listed and left out. The cache is never cleared and no driver setting is changed; each cold launch leaves its small files there.
 - **Order:** every arm once in each round; each round starts one arm further on and every second round runs backwards.
@@ -126,7 +139,7 @@ python -I scripts\first-launch.py decide results
 - A drop at "GL context destroyed": the context held it. A drop at "3 s after the programs": time gives it back, and `renew` has no merit of its own.
 - No step at the first program: the inference above is wrong. Look at the present where the `stock` trace jumps.
 
-**Who goes on to the deciding stage:** at most three candidates whose median cold peak in the screening is more than 3 MB below that of `stock`, the largest savings first. If there are none, stop: that is the null case.
+**Who goes on to the deciding stage:** the candidates whose median cold peak in the screening is more than 3 MB below that of `stock`. If there are none, stop: that is the null case.
 
 ## Decision rule
 
