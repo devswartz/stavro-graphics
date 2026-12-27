@@ -14,7 +14,8 @@ is over; the same command again goes on where it stopped. Each launch gets a
 copy of the program under a name never used before, which gives it a cold
 driver shader cache; then the same copy is started again, warm. Whether a
 launch really was cold or warm is read from the driver's cache folder, and a
-launch that was not is left out and listed. No budget is changed here.
+launch that was not is left out and listed; its pair is run again after the
+others, whatever the figures were. No budget is changed here.
 """
 import argparse
 import json
@@ -32,6 +33,8 @@ CONTROLS = ["demo", "stock", "default"]
 CANDIDATES = ["early", "renew", "reduced", "paths", "renew+reduced+paths"]
 SCREEN_ROUNDS, CONFIRM_ROUNDS = 3, 8
 PROBE = 20
+TRIES = 3  # of a pair with a launch in the wrong cache state
+GRACE = 15  # seconds past --minutes in which a launch may still end
 
 # The decision rule, fixed on 2026-12-26 before any of these launches.
 BUDGET = 192.0  # judged by the suite itself (peak_rss)
@@ -45,7 +48,33 @@ COLOUR = 2  # largest difference of a colour value from stock's frames
 
 
 def cache_files(folder):
-    return {str(p) for p in Path(folder).rglob("*") if p.is_file()}
+    """{path: size}"""
+    out = {}
+    for p in Path(folder).rglob("*"):
+        try:
+            if p.is_file():
+                out[str(p)] = p.stat().st_size
+        except OSError:
+            pass  # gone meanwhile
+    return out
+
+
+def system_peak(process):
+    """The highest working set of a process that has ended, in MB, as Windows
+    counted it: no sample can miss it. For the record. None off Windows."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes as w
+
+    class Counters(ctypes.Structure):
+        _fields_ = [("cb", w.DWORD), ("faults", w.DWORD)] + [(n, ctypes.c_size_t) for n in ("peak", "now", "a", "b", "c", "d", "pagefile", "pagefile_peak")]
+
+    c = Counters()
+    c.cb = ctypes.sizeof(c)
+    get = ctypes.WinDLL("kernel32").K32GetProcessMemoryInfo
+    get.argtypes = [w.HANDLE, ctypes.POINTER(Counters), w.DWORD]
+    return round(c.peak / 1048576, 2) if get(int(process._handle), ctypes.byref(c), c.cb) else None
 
 
 def cpu_times():
@@ -74,8 +103,23 @@ def schedule(stage, arms):
     return out
 
 
-def launch(exe, arm, work, folder, frames):
-    """One process. Returns what is recorded about it."""
+def pending(rows, stage, arms):
+    """What is left to run. A pair with a launch in the wrong cache state, or
+    cut off by the end of the hold, comes again after all the others. What the
+    launch measured plays no part, and one that failed is not run again."""
+    tries, again = {}, {}
+    for r in rows:
+        key = (r["round"], r["arm"])
+        if r["stage"] == stage:
+            if r["state"] == "cold":
+                tries[key], again[key] = tries.get(key, 0) + 1, False
+            again[key] |= r.get("cut", False) or ("report" in r and not valid(r))
+    todo = schedule(stage, arms)
+    return [x for x in todo if x not in tries] + [x for x in todo if again.get(x) and tries[x] < TRIES]
+
+
+def launch(exe, arm, work, folder, frames, seconds=90.0):
+    """One process, stopped after `seconds`. Returns what is recorded."""
     out = work / "report"
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir()
@@ -87,16 +131,24 @@ def launch(exe, arm, work, folder, frames):
     else:
         args = ["suite", arm, str(report)] + ([str(frames)] if frames else [])
     before, cpu, t0 = cache_files(folder), cpu_times(), time.time()
-    try:
-        p = subprocess.run([str(exe), *args], capture_output=True, text=True, errors="replace", timeout=90)
-        code, err = p.returncode, p.stderr[-2000:]
-    except subprocess.TimeoutExpired:
-        code, err = None, "stopped after 90 s"
-    row = {"exit": code, "started": t0, "seconds": round(time.time() - t0, 1)}
+    cut = False
+    with subprocess.Popen([str(exe), *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace") as p:
+        try:
+            err = p.communicate(timeout=max(seconds, 1.0))[1][-2000:]
+            code = p.returncode
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.communicate()
+            code, err, cut = None, f"stopped after {seconds:.0f} s", seconds < 90
+        row = {"exit": code, "started": t0, "seconds": round(time.time() - t0, 1), "system_peak_mb": system_peak(p)}
+    if cut:
+        row["cut"] = True
     after = cpu_times()
     if cpu and after and after[1] > cpu[1]:
         row["all_cpu_percent"] = round(100 * (1 - (after[0] - cpu[0]) / (after[1] - cpu[1])))
-    row["new_cache_files"] = len(cache_files(folder) - before)
+    now = cache_files(folder)
+    row["new_cache_files"] = len(now.keys() - before.keys())
+    row["grown_cache_files"] = sum(now[f] != before[f] for f in now.keys() & before.keys())
     found = sorted(out.glob("*.json"))
     try:
         row["report"] = json.loads(found[0].read_text(encoding="utf-8"))
@@ -113,13 +165,14 @@ def run(a):
     if not folder.is_dir():
         sys.exit(f"no shader cache folder {folder}: cold and warm could not be told apart")
     arms = CONTROLS + (a.arms.split(",") if a.arms else CANDIDATES if a.stage == "screen" else [])
-    done = {(r["stage"], r["round"], r["arm"]) for r in load(out)}
-    todo = [x for x in schedule(a.stage, arms) if (a.stage, *x) not in done]
     end, longest = time.monotonic() + a.minutes * 60, 30.0
-    with tempfile.TemporaryDirectory(prefix="first-launch-") as tmp:
-        for n, (rnd, arm) in enumerate(todo):
+    # A copy may still be open in the virus scanner when the folder goes.
+    with tempfile.TemporaryDirectory(prefix="first-launch-", ignore_cleanup_errors=True) as tmp:
+        n = 0
+        while todo := pending(load(out), a.stage, arms):
+            rnd, arm = todo[0]
             if time.monotonic() + longest * 1.3 > end:
-                print(f"time is up: {len(todo) - n} pairs left, run the same command in the next hold")
+                print(f"time is up: {len(todo)} pairs left, run the same command in the next hold")
                 return
             t0 = time.monotonic()
             src = Path(a.demo if arm == "demo" else a.example)
@@ -130,7 +183,7 @@ def run(a):
                 shots = a.stage == "screen" and state == "warm" and arm != "demo"
                 shots = shots and (rnd == 0 or (rnd == 1 and arm == "stock"))
                 name = f"{arm}-{rnd}.frames"
-                row = launch(exe, arm, Path(tmp), folder, out / name if shots else None)
+                row = launch(exe, arm, Path(tmp), folder, out / name if shots else None, min(90.0, end + GRACE - time.monotonic()))
                 row |= {"stage": a.stage, "round": rnd, "arm": arm, "state": state}
                 if shots:
                     row["frames"] = name
@@ -144,6 +197,7 @@ def run(a):
             except OSError:
                 pass  # the folder goes at the end
             longest = max(longest if n else 0.0, time.monotonic() - t0)
+            n += 1
     if a.stage == "screen":
         frames(out, a.example)
     print("stage complete")
@@ -174,6 +228,13 @@ def peak(row):
     return row["report"]["memory"]["peak_process_mb"]
 
 
+def whole_peak(row):
+    """The highest reading of the whole launch. The suite samples only while it
+    runs; an option's work before it must not hide a peak there."""
+    seen = row["report"].get("first_launch", {}).get("memory", {}).get("peak", {})
+    return max(peak(row), seen.get("resident_mb", 0.0))
+
+
 def failed(row):
     v = row["report"]
     names = [c["check"] for c in v["checks"] if not c["pass"]]
@@ -188,7 +249,7 @@ def describe(row):
     if row["arm"] == "probe":
         return head + f"peak {row['report']['memory']['peak']['resident_mb']} MB"
     fails = ", ".join(failed(row))
-    return head + f"peak {peak(row):.2f} MB, p95 {row['report']['frame_ms']['p95']} ms, " + (f"FAIL {fails}" if fails else "pass")
+    return head + f"peak {peak(row):.2f} MB (whole launch {whole_peak(row):.2f}, Windows {row.get('system_peak_mb')}), p95 {row['report']['frame_ms']['p95']} ms, " + (f"FAIL {fails}" if fails else "pass")
 
 
 def judge(rows, shots):
@@ -217,8 +278,9 @@ def judge(rows, shots):
                 why.append(f"{arm} has {n} good {state} launches, not {CONFIRM_ROUNDS}")
     if not why:
         fails = sum("peak_rss" in failed(r) for r in good["demo", "cold"])
-        if fails < MIN_FAILS:
-            why.append(f"the demo itself failed peak_rss in only {fails} cold launches")
+        n = len(good["demo", "cold"])  # over 8 if a pair was run again
+        if fails * CONFIRM_ROUNDS < MIN_FAILS * n:
+            why.append(f"the demo itself failed peak_rss in only {fails} of {n} cold launches")
         for x, y in (("stock", "demo"), ("default", "stock")):
             d = med(x, "cold") - med(y, "cold")
             if abs(d) > SAME:
@@ -235,7 +297,7 @@ def judge(rows, shots):
             bad = sorted({c for r in g for c in failed(r)})
             if bad:
                 no.append(f"{state}: fails {', '.join(bad)}")
-            top = max(map(peak, g))
+            top = max(map(whole_peak, g))
             if top > LIMIT:
                 no.append(f"{state}: peak up to {top:.2f} MB, over {LIMIT:.0f}")
             base = med("stock", state, p95)
@@ -280,7 +342,7 @@ def self_test():
     def row(arm, state, i, mb, **more):
         checks = [{"check": "peak_rss", "pass": mb <= BUDGET}]
         rep = {"pass": mb <= BUDGET, "checks": checks, "frame_ms": {"p95": more.get("p95", 5.0)},
-               "memory": {"peak_process_mb": mb}, "first_launch": {"added_ms": more.get("added", 0.0)}}
+               "memory": {"peak_process_mb": mb}, "first_launch": {"added_ms": more.get("added", 0.0), "memory": {"peak": {"resident_mb": more.get("tour", 0.0)}}}}
         return {"stage": "confirm", "round": i, "arm": arm, "state": state,
                 "new_cache_files": more.get("files", 2 if state == "cold" else 0), "report": rep}
 
@@ -302,11 +364,34 @@ def self_test():
     assert verdict(controls + arm("x", 176, n=7)) == "HELPS, NOT ENOUGH"
     assert verdict(controls + arm("x", 176), {"x-0": [{"largest": 3}]}) == "HELPS, NOT ENOUGH"
     assert verdict(controls + arm("x", 176), {}) == "HELPS, NOT ENOUGH"
+    # A peak before the suite, which the suite's own figure does not see.
+    assert verdict(controls + arm("x", 176, tour=188.9)) == "ADOPT"
+    assert verdict(controls + arm("x", 176, tour=189.1)) == "HELPS, NOT ENOUGH"
     # Launches that were not cold do not count.
     assert verdict(controls + arm("x", 176, files=0)) != "ADOPT"
     # No verdict at all when a control is off.
     assert judge(arm("demo", 180) + arm("stock", 180) + arm("default", 180) + arm("x", 150), same)[1] == {}
     assert judge(arm("demo", 195) + arm("stock", 195) + arm("default", 185) + arm("x", 176), same)[1] == {}
+    # A pair comes again for its cache state or a cut, never for its figures,
+    # and not for ever.
+    names = [*CONTROLS, "x"]
+    ran = [x for r, a in schedule("confirm", names) for x in (row(a, "cold", r, 195), row(a, "warm", r, 130))]
+    assert pending(ran, "confirm", names) == [] and pending(ran[2:], "confirm", names) == [(0, "demo")]
+    ran[2]["report"]["pass"] = False
+    del ran[4]["report"]
+    assert pending(ran, "confirm", names) == []
+    wrong = [row("stock", "cold", 0, 195), row("stock", "warm", 0, 195, files=2)]
+    ran[2:4] = wrong
+    assert pending(ran, "confirm", names) == [(0, "stock")] and pending(ran[2:], "confirm", names) == [(0, "demo"), (0, "stock")]
+    assert pending(ran + wrong, "confirm", names) == [(0, "stock")] and pending(ran + wrong * 2, "confirm", names) == []
+    assert pending(ran + [row("stock", "cold", 0, 195), row("stock", "warm", 0, 130)], "confirm", names) == []
+    ran[4]["cut"] = True
+    assert (0, ran[4]["arm"]) in pending(ran, "confirm", names)
+    # Real processes: Windows' own peak, and a launch that must be stopped.
+    with tempfile.TemporaryDirectory() as t:
+        got = launch(sys.executable, "demo", Path(t), t, None, 30)  # refuses the arguments
+        assert "report" not in got and got["exit"] and "cut" not in got
+        assert (got["system_peak_mb"] or 0) > 1 or os.name != "nt"
     for stage in ("screen", "confirm"):
         s = [x for x in schedule(stage, CONTROLS + CANDIDATES) if x[1] != "probe"]
         assert len(s) == len(set(s)) == 8 * (SCREEN_ROUNDS if stage == "screen" else CONFIRM_ROUNDS)

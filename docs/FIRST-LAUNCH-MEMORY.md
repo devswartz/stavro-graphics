@@ -108,7 +108,7 @@ python -I scripts\first-launch.py self-test
 
 If the trial fails, stop and mend the example first. That launch is not used.
 
-**Each quiet period** is at most 6 minutes. The runner stops by itself after 5.5, and the same command goes on where it stopped. Do not build, copy or browse during one.
+**Each quiet period** is at most 6 minutes. The runner stops by itself after 5.5 (a launch that hangs is ended by 5.75), and the same command goes on where it stopped. Do not build, copy or browse during one.
 
 ```powershell
 # Screening: two periods expected
@@ -129,9 +129,9 @@ python -I scripts\first-launch.py decide results
 
 - **`reduced` and `paths` are left out** because they already fail condition 5 and can save little. Without `--arms` the screening runs them too: 50 launches, about 10 minutes.
 - **Times** assume 12 s a launch: the suite's own 9.7 s in a Linux CI-build run, plus starting. They are not measured on this PC. If a launch takes longer, more periods are needed, not longer ones.
-- **Cold:** each launch gets a copy of the program under a new random name. The runner lists NVIDIA's `GLCache` folder before and after: a cold launch must add files. The same copy then starts again: a warm launch must add none. A launch that breaks this is listed and left out. The cache is never cleared and no driver setting is changed; each cold launch leaves its small files there.
+- **Cold:** each launch gets a copy of the program under a new random name. The runner lists NVIDIA's `GLCache` folder before and after: a cold launch must add files. The same copy then starts again: a warm launch must add none. A launch that breaks this is listed and left out, and its pair runs again after all the others, at most twice more. What it measured plays no part in that; a launch that crashed or failed a check is never run again. The cache is never cleared and no driver setting is changed; each cold launch leaves its small files there.
 - **Order:** every arm once in each round; each round starts one arm further on and every second round runs backwards.
-- **Kept for the record:** `results\launches.jsonl` with every report, the CPU use during each launch, and `frames.json`.
+- **Kept for the record:** `results\launches.jsonl` with every report, the CPU use during each launch, how many cache files grew, the highest working set as Windows itself counted it, and `frames.json`.
 
 **Reading the probes, before deciding:**
 
@@ -143,18 +143,18 @@ python -I scripts\first-launch.py decide results
 
 ## Decision rule
 
-Fixed on 2026-12-26, before any of these launches, and written into `scripts/first-launch.py`. Only the deciding stage counts; the screening launches are not used again.
+Fixed on 2026-12-26, before any of these launches, and written into `scripts/first-launch.py`. An independent reading that night, still before any launch, made two corrections. Condition 2 now covers the whole launch: the suite samples memory every 10 frames and only while it runs, so a peak in the tour of `early` or `renew` would have been missed. And a pair in the wrong cache state is run again, because one such launch would otherwise have made a decision impossible. The limits are the same. Only the deciding stage counts; the screening launches are not used again.
 
 **First the controls.** There is no decision unless all of this holds:
 
-- `demo`, `stock` and `default` each have 8 good cold and 8 good warm launches;
-- the demo fails `peak_rss` in at least 5 of its 8 cold launches, so the problem did occur;
+- `demo`, `stock` and `default` each have at least 8 good cold and 8 good warm launches;
+- the demo fails `peak_rss` in at least 5 of 8 cold launches, so the problem did occur;
 - the median cold peaks of `stock` and `demo`, and of `default` and `stock`, are within 3 MB.
 
 **A candidate is adopted only if all of this holds:**
 
-1. All 8 cold and all 8 warm launches pass every judged check of the suite.
-2. No peak is over **189 MB**: the 192 limit less 3 MB, the spread of the full-size cold peaks so far (195.38 to 198.09).
+1. All its cold and warm launches, at least 8 of each, pass every judged check of the suite.
+2. No peak is over **189 MB**: the 192 limit less 3 MB, the spread of the full-size cold peaks so far (195.38 to 198.09). This looks at the whole launch, the tour included, not only at the suite's own figure.
 3. Its median frame p95, cold and warm, is no more than 10 % or 0.5 ms (the larger) above that of `stock`.
 4. It adds at most **70 ms** before the first frame in every cold launch. That is the 500 ms budget for a cold create less the slowest cold-cache one, 429.7.
 5. No colour value of its frames differs from `stock` by more than 2 of 255.
