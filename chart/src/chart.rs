@@ -344,7 +344,7 @@ fn bundled_images() -> Result<(stavro_graphics::Image, stavro_graphics::Image), 
     Ok(IMAGES.with(|c| c.get_or_init(|| (photo, mask)).clone()))
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Smufl {
     pub(crate) stem_thickness: f64,
     pub(crate) staff_line_thickness: f64,
@@ -352,18 +352,20 @@ pub(crate) struct Smufl {
     pub(crate) half_down_nw: (f64, f64),
 }
 
-/// The SMuFL metrics in `json`. The bundled Bravura metadata (most of a
-/// megabyte of JSON, several ms to parse) is parsed once per process, since
-/// every new window's chart asks for it.
+/// Bravura's metrics, as in the bundled metadata.
+const BRAVURA: Smufl = Smufl {
+    stem_thickness: 0.12,
+    staff_line_thickness: 0.13,
+    black_up_se: (1.18, 0.168),
+    half_down_nw: (0., -0.168),
+};
+
+/// The SMuFL metrics in `json`. The bundled Bravura metadata is known and not
+/// read: parsing its 1.2 MB of JSON for six numbers costs several ms and
+/// brings all of it into memory. A test compares the numbers.
 pub(crate) fn smufl(json: &str) -> Result<Smufl, ChartError> {
-    use stavro_graphics_skia::fonts::bundled::BRAVURA_METADATA;
-    static BRAVURA: std::sync::OnceLock<Option<Smufl>> = std::sync::OnceLock::new();
-    match std::ptr::eq(json, BRAVURA_METADATA) {
-        true => match BRAVURA.get_or_init(|| parse_smufl(json).ok()) {
-            Some(m) => Ok(*m),
-            // Not kept: parse again for the error.
-            None => parse_smufl(json),
-        },
+    match std::ptr::eq(json, stavro_graphics_skia::fonts::bundled::BRAVURA_METADATA) {
+        true => Ok(BRAVURA),
         false => parse_smufl(json),
     }
 }
@@ -2328,5 +2330,21 @@ fn map_event<'a>(
             velocity: inv.apply_vector(velocity),
         },
         other => other,
+    }
+}
+
+#[cfg(test)]
+mod smufl_tests {
+    use super::{parse_smufl, smufl, BRAVURA};
+    use stavro_graphics_skia::fonts::bundled::BRAVURA_METADATA;
+
+    #[test]
+    fn known_metrics_are_those_of_the_metadata() {
+        assert_eq!(parse_smufl(BRAVURA_METADATA).unwrap(), BRAVURA);
+        assert_eq!(smufl(BRAVURA_METADATA).unwrap(), BRAVURA);
+        // Any other text is read, a copy of the same one too.
+        let other = BRAVURA_METADATA.replace("\"stemThickness\": 0.12", "\"stemThickness\": 0.5");
+        assert_eq!(smufl(&other).unwrap().stem_thickness, 0.5);
+        assert!(smufl("{}").is_err());
     }
 }
