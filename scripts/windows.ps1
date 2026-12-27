@@ -101,10 +101,19 @@ function Invoke-Check {
   Invoke-Native 'cargo' @('clippy', '--locked', '-p', 'stavro-graphics-demo', '--no-default-features', '--features', 'window', '--all-targets', '--', '-D', 'warnings')
 }
 
+# The demo has a Cargo profile of its own (Cargo.toml); its program then goes to
+# target/release, where everything here and in CI expects it.
+function Build-Demo {
+  Invoke-Native 'cargo' @('build', '--profile', 'demo', '--locked', '-p', 'stavro-graphics-demo')
+  $rel = Join-Path $targetDir 'release'
+  New-Item -ItemType Directory -Force -Path $rel | Out-Null
+  Copy-Item -Force (Join-Path $targetDir 'demo/stavro-graphics-demo.exe') $rel
+}
+
 # M11: every step runs even when an earlier one fails, so the report folder
 # holds all the evidence; the command fails if any step did.
 function Invoke-M11 {
-  Invoke-Native 'cargo' @('build', '--release', '--locked', '-p', 'stavro-graphics-demo')
+  Build-Demo
   $exe = Join-Path $targetDir 'release/stavro-graphics-demo.exe'
   New-Item -ItemType Directory -Force -Path $m11Dir | Out-Null
   $failed = @()
@@ -135,13 +144,13 @@ function Invoke-M11 {
 }
 
 function Invoke-Export {
-  Invoke-Native 'cargo' @('build', '--release', '--locked', '-p', 'stavro-graphics-demo')
+  Build-Demo
   Export-AndValidate (Join-Path $targetDir 'release/stavro-graphics-demo.exe') $pdf
   Write-Host "PDF: $pdf"
 }
 
 function Invoke-Package {
-  Invoke-Native 'cargo' @('build', '--release', '--locked', '-p', 'stavro-graphics-demo')
+  Build-Demo
   $name = 'stavro-graphics-demo'
   $work = Join-Path ([IO.Path]::GetTempPath()) ("stavro-pkg-" + [guid]::NewGuid())
   try {

@@ -33,3 +33,11 @@ default-members = [".", "host", "chart", "demo", "skia", "ffi"]
 [dependencies]
 # Grapheme clusters (UAX #29) for caret positions and selection.
 unicode-segmentation = "1.14"
+
+# The desktop demo only (docs/FIRST-LAUNCH-MEMORY.md): smaller code lowers the
+# memory peak of its first launch. scripts/windows.ps1, linux.sh and macos.sh
+# build with it. Everything else is built with `release`, and a profile of
+# this workspace never reaches those who use the crates.
+[profile.demo]
+inherits = "release"
+opt-level = "s"

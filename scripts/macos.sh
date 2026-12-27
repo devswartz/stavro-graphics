@@ -146,8 +146,18 @@ package() {
   echo "PDF: $pdf"
 }
 
+# The demo has a Cargo profile of its own (Cargo.toml); its program then goes to
+# target/release, where everything here and in CI expects it.
+build_demo() {
+  cargo build --profile demo --locked -p stavro-graphics-demo
+  local target="${CARGO_TARGET_DIR:-$root/target}"
+  mkdir -p "$target/release"
+  rm -f "$target/release/stavro-graphics-demo"
+  cp "$target/demo/stavro-graphics-demo" "$target/release/"
+}
+
 export_pdf() {
-  cargo build --release --locked -p stavro-graphics-demo
+  build_demo
   mkdir -p "$(dirname "$pdf")"
   rm -f "$pdf"
   tmp="$(mktemp -d)"
@@ -160,7 +170,7 @@ export_pdf() {
 }
 
 smoke() {
-  cargo build --release --locked -p stavro-graphics-demo
+  build_demo
   smoke_json="${STAVRO_SMOKE:-$root/dist/macos/smoke.json}"
   case "$smoke_json" in /*) ;; *) smoke_json="$root/$smoke_json" ;; esac
   mkdir -p "$(dirname "$smoke_json")"

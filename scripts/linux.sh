@@ -108,6 +108,16 @@ first_launch() {
   python3 -I "$root/scripts/first-launch.py" self-test
 }
 
+# The demo has a Cargo profile of its own (Cargo.toml); its program then goes to
+# target/release, where everything here and in CI expects it.
+build_demo() {
+  cargo build --profile demo --locked -p stavro-graphics-demo
+  local target="$root/target"
+  mkdir -p "$target/release"
+  rm -f "$target/release/stavro-graphics-demo"
+  cp "$target/demo/stavro-graphics-demo" "$target/release/"
+}
+
 check() {
   cargo fmt --all -- --check
   cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -116,7 +126,7 @@ check() {
 }
 
 export_pdf() {
-  cargo build --release --locked -p stavro-graphics-demo
+  build_demo
   mkdir -p "$(dirname "$pdf")"
   rm -f "$pdf"
   tmp="$(mktemp -d)"
@@ -131,7 +141,7 @@ package() {
   archive="${STAVRO_ARCHIVE:-dist/linux/stavro-graphics-demo-linux-x86_64.tar.gz}"
   case "$archive" in /*) ;; *) archive="$root/$archive" ;; esac
   case "$pdf" in /*) ;; *) pdf="$root/$pdf" ;; esac
-  cargo build --release --locked -p stavro-graphics-demo
+  build_demo
   work="$(mktemp -d)"
   trap 'rm -rf "$work"' EXIT
   name=stavro-graphics-demo
@@ -261,7 +271,8 @@ RUNEOF
 # M11: every check runs and leaves its report even if an earlier one failed;
 # the exit status is nonzero if any failed.
 m11() {
-  cargo build --release --locked -p stavro-graphics-demo -p stavro-graphics-gtk
+  build_demo
+  cargo build --release --locked -p stavro-graphics-gtk
   demo="$root/target/release/stavro-graphics-demo"
   gtk="$root/target/release/stavro-graphics-gtk"
   rm -rf "$m11_dir"
