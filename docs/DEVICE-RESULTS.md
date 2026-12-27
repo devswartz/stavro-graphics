@@ -402,6 +402,7 @@ Nine launches each cold and warm, three for `lto` and `small`; lowest / **median
 | `lto` | 26,081,792 | 180.17 / **181.19** / 181.66 | 174.10 / **175.13** / 175.59 | 0 of 3 | 124.70 / **125.06** / 125.55 | 118.61 / **118.82** / 119.36 |
 | `small` | 25,649,152 | 181.05 / **182.12** / 182.75 | 174.99 / **176.06** / 176.68 | 0 of 3 | 125.46 / **125.54** / 125.67 | 119.27 / **119.34** / 119.39 |
 
+- **192 MB on the figure Windows counts** (not judged, listed for comparison): cold, `base`, `fonts` and `exe` stay under it in 0 of 9 launches each, `both` in 3 of 9, `lto` and `small` in 3 of 3 each. Warm, every build does in every launch.
 - **Frame times** do not differ: the medians of p95 lie between 5.34 and 5.53 ms.
 - **Pixels:** nine frames per build; none of 28,311,552 colour values differs from `base` in `fonts`, `exe` or `both`.
 - **Nothing was left out.** No Godot, dotnet or cargo process ran during the period; no other program used more than about 0.2 of a core. Every cold launch added two cache files, no warm one added any.
