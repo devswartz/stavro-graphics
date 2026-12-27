@@ -470,7 +470,9 @@ A second run used CI run 51965403102 (commit `9f27c0e`): the reset check reports
   about 420 MB against 192, growth about 55 MB against 8). The driver keeps
   textures in the process's memory, and glibc's heap fragments when a lost
   context is replaced. The live heap does not grow, and the use levels off
-  over repeated runs. Skia's GPU cache is limited to 96 MiB. The budget was
+  over repeated runs. Skia's GPU cache is limited to 96 MiB; smaller limits
+  saved no process memory on an RTX A2000
+  ([figures](DEVICE-RESULTS.md#gpu-cache-size-on-this-pc)). The budget was
   set for the CPU renderer, and GPU reports are judged at the same 192 MB
   (`peak_rss`), so such a run fails. Measurements:
   [DEVICE-RESULTS.md](DEVICE-RESULTS.md#where-the-memory-growth-comes-from).

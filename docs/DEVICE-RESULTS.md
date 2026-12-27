@@ -323,6 +323,98 @@ M11 shell on the GPU (CI build of `99b97b1`), in ms; budget 500 for the cold cre
 - **A new miss: 560.3 ms (FAIL)** in the third folder copy, at 18:35:16 with 17 % other CPU load. Its shader cache was warm: no new `GLCache` file, and a first present of 41.2 ms. Every step was slower than in the usual run, most of all the GL display and hidden window (331.0 ms). Shader compiling did not cause this miss. Paging in a new file, the antivirus scan or load are guesses.
 - **The two older misses:** 751.60 was the first launch of a new build, so its shader cache was probably cold and may have added to it (inference). 573.21 was the third launch of the same build, so a cold shader cache does not explain it. Neither report has step times.
 
+##### GPU cache size on this PC
+
+Would a smaller limit on Skia's GPU cache save memory without making drawing less smooth? The shipped limit is 96 MiB (`GPU_CACHE_LIMIT`); 64, 48, 32 and, as a control, 0 were tried in local release builds of `5b26f59` that differ only in that constant. A fresh process per run, sizes interleaved, on 2026-12-26 between 16:11 and 20:55, in held quiet periods. Other programs still used 5 to 32 % of the CPU; the last rounds were the busiest, which shows in their frame times. MB is MiB.
+
+**M10 on the GPU** (`--renderer=gpu --perf-check`, the judged suite). Round 1 is each build's first launch, with a cold driver shader cache ([above](#first-launch-driver-shader-cache-cold-against-warm)). This suite reports no window create time.
+
+| Limit MiB | Round | Frame ms: median / p95 / p99 / worst | Process peak / end | Skia cache peak | Growth (budget 8) | Other CPU % | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 96 | 1 | 0.23 / 5.46 / 7.87 / 17.34 | 184.84 / 164.77 | 97.78 | -0.35 | 6 | pass |
+| 96 | 2 | 0.23 / 5.51 / 7.56 / 13.06 | 129.70 / 127.44 | 97.78 | 0.21 | 6 | pass |
+| 96 | 3 | 0.24 / 5.47 / 7.50 / 12.26 | 129.34 / 127.07 | 97.78 | 0.41 | 6 | pass |
+| 96 | 4 | 0.22 / 5.40 / 7.66 / 13.22 | 130.83 / 127.78 | 97.78 | 0.60 | 7 | pass |
+| 96 | 5 | 0.24 / 5.49 / 7.53 / 13.94 | 130.20 / 127.36 | 97.78 | 0.33 | 6 | pass |
+| 96 | 6 | 0.76 / 12.32 / 22.66 / 56.10 | 129.36 / 126.60 | 97.78 | -0.36 | 20 | pass |
+| 96 | 7 | 0.47 / 9.58 / 15.58 / 52.07 | 130.30 / 127.61 | 97.78 | 0.55 | 18 | pass |
+| 64 | 1 | 0.26 / 5.55 / 7.90 / 15.63 | 196.77 / 176.41 | 97.78 | 0.59 | 5 | **FAIL** (peak_rss) |
+| 64 | 2 | 0.25 / 5.46 / 7.36 / 29.35 | 129.46 / 126.95 | 97.78 | -0.22 | 7 | pass |
+| 64 | 3 | 0.27 / 5.55 / 7.32 / 13.12 | 130.19 / 127.13 | 97.78 | -0.14 | 7 | pass |
+| 64 | 4 | 0.26 / 5.51 / 7.42 / 12.46 | 130.19 / 127.09 | 97.78 | -0.75 | 7 | pass |
+| 64 | 5 | 0.26 / 5.47 / 7.32 / 12.79 | 129.71 / 127.06 | 97.78 | 0.66 | 6 | pass |
+| 64 | 6 | 0.34 / 7.27 / 11.78 / 33.27 | 130.13 / 127.76 | 97.78 | 0.79 | 12 | pass |
+| 64 | 7 | 0.57 / 12.90 / 23.03 / 39.94 | 129.86 / 127.13 | 97.78 | -0.32 | 21 | pass |
+| 48 | 1 | 0.25 / 5.59 / 7.68 / 15.01 | 196.37 / 177.39 | 97.78 | 0.66 | 6 | **FAIL** (peak_rss) |
+| 48 | 2 | 0.27 / 5.53 / 7.46 / 12.28 | 130.61 / 127.65 | 97.78 | 0.56 | 6 | pass |
+| 48 | 3 | 0.26 / 5.50 / 7.59 / 14.24 | 130.28 / 127.86 | 97.78 | -0.30 | 7 | pass |
+| 48 | 4 | 0.27 / 5.55 / 7.38 / 13.13 | 129.75 / 127.68 | 97.78 | 0.41 | 9 | pass |
+| 48 | 5 | 0.26 / 5.52 / 7.39 / 12.49 | 129.78 / 127.27 | 97.78 | 0.01 | 6 | pass |
+| 48 | 6 | 0.40 / 8.90 / 14.78 / 25.90 | 130.69 / 128.44 | 97.78 | 0.32 | 15 | pass |
+| 48 | 7 | 0.54 / 9.43 / 15.39 / 68.87 | 129.73 / 127.04 | 97.78 | 0.20 | 18 | pass |
+| 32 | 1 | 0.27 / 5.55 / 7.75 / 20.75 | 197.28 / 177.16 | 97.78 | 0.47 | 7 | **FAIL** (peak_rss) |
+| 32 | 2 | 0.27 / 5.56 / 7.45 / 12.06 | 129.30 / 126.51 | 97.78 | 0.42 | 6 | pass |
+| 32 | 3 | 0.27 / 5.42 / 7.47 / 12.15 | 129.80 / 127.39 | 97.78 | 0.68 | 6 | pass |
+| 32 | 4 | 0.25 / 5.43 / 7.46 / 12.58 | 129.64 / 127.07 | 97.78 | 0.47 | 5 | pass |
+| 32 | 5 | 0.26 / 5.57 / 7.70 / 38.60 | 129.59 / 126.89 | 97.78 | -0.28 | 7 | pass |
+| 32 | 6 | 0.54 / 8.73 / 13.75 / 34.90 | 129.29 / 126.92 | 97.78 | -0.08 | 16 | pass |
+| 32 | 7 | 0.75 / 10.52 / 18.47 / 101.43 | 129.38 / 126.70 | 97.78 | 0.24 | 19 | pass |
+| 0 (control) | 1 | 0.26 / 5.53 / 7.89 / 14.52 | 197.04 / 177.10 | 97.78 | 0.47 | 6 | **FAIL** (peak_rss) |
+| 0 (control) | 2 | 0.27 / 5.46 / 7.52 / 12.88 | 130.04 / 126.93 | 97.78 | -0.76 | 7 | pass |
+| 0 (control) | 3 | 0.25 / 5.43 / 7.23 / 95.61 | 129.59 / 127.12 | 97.78 | 0.41 | 5 | pass |
+| 0 (control) | 6 | 0.39 / 8.13 / 12.62 / 36.23 | 129.08 / 127.19 | 97.78 | 0.02 | 12 | pass |
+| 0 (control) | 7 | 0.60 / 9.46 / 14.50 / 35.19 | 129.40 / 126.42 | 97.78 | 0.15 | 18 | pass |
+
+- **No limit changed the process's memory, not even 0:** warm runs peak at 129.08 to 130.83 MB at every size, and Skia's cache at 97.78 MB.
+- **M10 does not exercise the limit, so it cannot justify a smaller one.** It scrolls once in one direction in a small window. Nearly all the counted memory is page pictures the demo holds; Skia cannot free resources that are in use, whatever the limit.
+
+**A heavier scenario** (example `gpu_cache`, a report without budgets): a 2240 × 1300 pixel window at scale 2, scrolling back over pages, zooming, pages drawn directly, page turns both ways, resizing, reopening; 4 rounds. "Resources made" is a lower bound, counted between frames. Every run drew 150 page pictures and dropped 94 from the demo's own page cache.
+
+| Limit MiB | Run | Frame ms: median / p95 / p99 / worst | Frames over 16.7 ms | Process peak | Skia peak | Graphics memory (Windows, dedicated) | Resources made | Other CPU % |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 96 | 1 | 0.44 / 2.56 / 7.31 / 35.82 | 2 | 123.6 | 114.9 | 198 | 164 | 14 |
+| 96 | 2 | 0.46 / 2.94 / 9.04 / 34.34 | 7 | 123.5 | 114.9 | 186 | 164 | 15 |
+| 96 | 3 | 0.62 / 3.41 / 9.82 / 47.47 | 14 | 124.2 | 114.9 | 191 | 164 | 24 |
+| 96 | 4 | 0.47 / 3.27 / 8.55 / 60.56 | 6 | 123.2 | 114.9 | 195 | 164 | 19 |
+| 96 | 5 | 0.47 / 2.30 / 8.29 / 44.43 | 10 | 123.4 | 114.9 | 188 | 164 | 18 |
+| 64 | 1 | 0.40 / 2.21 / 7.47 / 41.29 | 5 | 123.7 | 114.9 | 188 | 126 | 14 |
+| 64 | 2 | 0.37 / 2.24 / 7.58 / 38.53 | 2 | 123.4 | 114.9 | 197 | 126 | 11 |
+| 64 | 3 | 0.43 / 2.46 / 7.85 / 69.28 | 3 | 123.3 | 114.9 | 197 | 126 | 13 |
+| 64 | 4 | 0.49 / 2.83 / 8.72 / 35.02 | 4 | 123.9 | 114.9 | 195 | 126 | 17 |
+| 64 | 5 | 0.72 / 3.48 / 11.31 / 82.81 | 16 | 123.3 | 114.9 | 192 | 126 | 23 |
+| 48 | 1 | 0.37 / 2.30 / 6.53 / 26.20 | 2 | 123.5 | 114.9 | 188 | 112 | 13 |
+| 48 | 2 | 0.41 / 2.74 / 7.59 / 50.40 | 5 | 123.1 | 114.9 | 191 | 112 | 12 |
+| 48 | 3 | 0.41 / 2.45 / 7.10 / 52.07 | 2 | 123.6 | 114.9 | 186 | 112 | 12 |
+| 48 | 4 | 0.52 / 2.96 / 9.08 / 53.38 | 6 | 123.5 | 114.9 | 199 | 112 | 18 |
+| 48 | 5 | 0.47 / 2.73 / 7.81 / 44.06 | 5 | 123.2 | 114.9 | 195 | 112 | 17 |
+| 32 | 1 | 0.44 / 2.96 / 9.20 / 44.57 | 7 | 123.7 | 114.9 | 197 | 114 | 15 |
+| 32 | 2 | 0.41 / 2.57 / 7.19 / 38.55 | 1 | 123.1 | 114.9 | 197 | 114 | 11 |
+| 32 | 3 | 0.92 / 6.12 / 15.47 / 132.57 | 33 | 122.9 | 114.9 | 197 | 114 | 32 |
+| 32 | 4 | 0.46 / 3.26 / 7.48 / 78.04 | 7 | 123.6 | 114.9 | 190 | 114 | 19 |
+| 32 | 5 | 0.42 / 2.63 / 6.75 / 40.25 | 2 | 124.0 | 114.9 | 197 | 114 | 12 |
+| 0 (control) | 1 | 0.35 / 3.63 / 6.93 / 39.28 | 3 | 122.7 | 114.9 | 188 | 29 | 9 |
+| 0 (control) | 2 | 0.40 / 3.86 / 8.01 / 66.96 | 1 | 123.1 | 114.9 | 195 | 29 | 14 |
+| 0 (control) | 3 | 0.49 / 4.13 / 7.56 / 44.49 | 3 | 123.1 | 114.9 | 188 | 29 | 13 |
+| 0 (control) | 4 | 0.59 / 5.10 / 10.51 / 52.45 | 6 | 123.3 | 114.9 | 202 | 29 | 22 |
+| 0 (control) | 5 | 0.48 / 4.65 / 8.43 / 41.72 | 11 | 123.5 | 114.9 | 188 | 29 | 19 |
+
+By size:
+
+| Limit MiB | Runs | Median of p95 | Median of p99 | Lowest / highest p95 | Scroll back and forth p95 | Page turns p95 | Page turns, Skia peak MiB |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 96 | 5 | 2.94 | 8.55 | 2.30 / 3.41 | 3.34 | 1.06 | 95.9 |
+| 64 | 5 | 2.46 | 7.85 | 2.21 / 3.48 | 2.99 | 1.02 | 68.5 |
+| 48 | 5 | 2.73 | 7.59 | 2.30 / 2.96 | 2.86 | 1.14 | 68.5 |
+| 32 | 5 | 2.96 | 7.48 | 2.57 / 6.12 | 3.14 | 1.20 | 68.5 |
+| 0 (control) | 5 | 4.13 | 8.01 | 3.63 / 5.10 | 3.91 | 1.14 | 68.5 |
+
+- **The scenario does react to the limit:** the control, 0, has a higher p95 than every other size in the median (4.13 ms against 2.46 to 2.96). At 32, resources are freed and made again while scrolling back and forth (26 each in a run; none at 48 and above).
+- **96, 64, 48 and 32 cannot be told apart in smoothness.** The differences are smaller than the spread between runs, and follow the other CPU load.
+- **What a smaller limit saves here is graphics memory during page turns only:** Skia held at most 68.5 MiB instead of 95.9. The peak over the whole scenario is 114.9 MiB at every size, over every limit tried and under the 128 MB target, because those page pictures are in use.
+- **Process memory and graphics memory are separate on this card.** The process peaked at 122.7 to 124.2 MB at every size while Windows counted 186 to 202 MB of the card's own memory for it. On a laptop whose graphics share the PC's memory, the 27 MiB would come out of system memory (inference; not measured).
+
+**Recommendation: keep 96 MiB for now.** No smaller limit lowered the process's memory or either peak, so none helps with the 192 or 128 MB figures. 64 and 48 showed no cost either, so they are the sizes to try again on the Intel laptop. 32 already makes resources again while scrolling. The shipped constant is unchanged.
+
 ##### Where the 196 MB peak comes from
 
 From the reports of the first two builds:
