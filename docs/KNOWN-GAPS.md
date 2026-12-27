@@ -85,7 +85,8 @@ Logged, not fixed in M0.
   over the judged 192 MB, [DESKTOP-GPU.md](DESKTOP-GPU.md#real-gpu-run-2026-12-26));
   **a first launch, with a cold driver shader cache, fails the judged 192 MB in 8 of 9
   launches** (up to 198.09 MB; later launches peak near 130 MB,
-  [DEVICE-RESULTS.md](DEVICE-RESULTS.md#first-launch-driver-shader-cache-cold-against-warm));
+  [DEVICE-RESULTS.md](DEVICE-RESULTS.md#first-launch-driver-shader-cache-cold-against-warm);
+  candidates to lower it, none measured there yet: [FIRST-LAUNCH-MEMORY.md](FIRST-LAUNCH-MEMORY.md));
   other drivers, vsync feel and
   multi-monitor scale changes are hands-on rows ([DESKTOP-GPU.md](DESKTOP-GPU.md)).
   The winit demo on macOS stays on the CPU (Metal is the Apple hosts' task).

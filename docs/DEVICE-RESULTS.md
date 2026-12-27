@@ -260,7 +260,7 @@ What the runs show:
 - **The miss did not recur.** All 28 runs pass, 231.2 to 347.1 ms, and every other shell check passed in them. This does not clear the two misses: they **stay recorded as FAIL** and their cause is not known.
 - **Build:** no sign that the newer build is slower. In the 16 alternating runs the median is 250.9 ms for `800e8c6` and 240.1 ms for `9f27c0e`. In all, `9f27c0e` has missed in 2 of 18 shell runs on this PC and `800e8c6` in 0 of 15; that is too few to tell the builds apart.
 - **Load:** the slowest run here (347.1 ms) was also the most loaded (6.44 other cores, the most Defender time), and over the 28 runs cold create rises with the other cores during the run (correlation 0.72), so load seems to add to it (inference). It did not produce a miss. The PC was not quiet: every run had at least 2.2 other cores busy.
-- **Run order and first launch:** (these launches had a warm driver shader cache, see below) neither the first launch after download of each build (runs 1 and 2) nor the first launch of a new copy came near the budget.
+- **Run order and first launch:** (these launches probably had a warm driver shader cache, see below) neither the first launch after download of each build (runs 1 and 2) nor the first launch of a new copy came near the budget.
 - **Driver shader cache:** no file in NVIDIA's `GLCache` folder was written during any run. That fits the later finding that the driver knows a program by its file name and content, not its folder. So all 28 runs probably had a warm cache (inference; [first launch](#first-launch-driver-shader-cache-cold-against-warm)).
 - **GPU clocks:** the card was in its idle state (P8) before every run, so that state alone does not explain a miss.
 
@@ -299,7 +299,7 @@ M10 on the GPU (local release build of `5b26f59`), MB as in the reports; judged 
 
 - **A first launch does not reliably pass the judged 192 MB: 8 of 9 cold launches failed it** (exit code 1), by 3.4 to 6.1 MB. Speed and growth passed in all of them. The check is unchanged.
 - **What the extra is, as far as measured.** One snapshot each of the process's modules: 62.2 MB resident cold, 44.0 warm, 56.1 in a new folder. Of about 67 MB extra, about 11 is the demo's own file being paged in (any first launch of a file has it, which explains the 11 to 12 MB of the folder copies), about 6 is more of the driver's DLLs, and about 48 is private or mapped memory outside any module. It appears when drawing starts, and most of it stays to the end.
-- **Inference:** those 48 MB are the driver's shader compiler and its results. They come only with a cold cache and together with the new files; which allocation belongs to what was not traced.
+- **Inference:** those 48 MB are the driver's shader compiler and its results. They come only with a cold cache and together with the new files; which allocation belongs to what was not traced. The same programs on an NVIDIA T1000 under Linux support it: about 50 MB, nearly all of it taken when the first program is compiled ([FIRST-LAUNCH-MEMORY.md](FIRST-LAUNCH-MEMORY.md), with candidates to lower it and the plan to measure them here).
 
 M11 shell on the GPU (CI build of `99b97b1`), in ms; budget 500 for the cold create. Shell reports do not judge the process peak; it is given in MiB from Windows.
 
@@ -365,6 +365,7 @@ Would a smaller limit on Skia's GPU cache save memory without making drawing les
 | 0 (control) | 6 | 0.39 / 8.13 / 12.62 / 36.23 | 129.08 / 127.19 | 97.78 | 0.02 | 12 | pass |
 | 0 (control) | 7 | 0.60 / 9.46 / 14.50 / 35.19 | 129.40 / 126.42 | 97.78 | 0.15 | 18 | pass |
 
+- **The 0 (control) build has no rounds 4 and 5:** they are missing from the table, and no reason is recorded.
 - **No limit changed the process's memory, not even 0:** warm runs peak at 129.08 to 130.83 MB at every size, and Skia's cache at 97.78 MB.
 - **M10 does not exercise the limit, so it cannot justify a smaller one.** It scrolls once in one direction in a small window. Nearly all the counted memory is page pictures the demo holds; Skia cannot free resources that are in use, whatever the limit.
 

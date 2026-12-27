@@ -462,6 +462,7 @@ A second run used CI run 51965403102 (commit `9f27c0e`): the reset check reports
   a cold driver shader cache the M10 process peaked at 184.84 to 198.09 MB (8 of
   9 launches over); once the cache is filled it peaks near 130 MB
   ([DEVICE-RESULTS.md](DEVICE-RESULTS.md#first-launch-driver-shader-cache-cold-against-warm)).
+  Why, and what could lower it: [FIRST-LAUNCH-MEMORY.md](FIRST-LAUNCH-MEMORY.md).
 - **No test resets a real driver.** A real reset is detected where the driver
   supports robustness
   ([above](#the-m11-shell-several-windows)). CI injects the reset statuses

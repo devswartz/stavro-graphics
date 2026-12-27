@@ -61,3 +61,10 @@ path = "src/main.rs"
 [[example]]
 name = "gpu_cache"
 required-features = ["window"]
+
+# Report-only: where a first launch's memory goes, and options to lower it
+# (docs/FIRST-LAUNCH-MEMORY.md). Its unit tests run with the others.
+[[example]]
+name = "first_launch"
+required-features = ["window"]
+test = true

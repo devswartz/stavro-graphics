@@ -20,7 +20,8 @@
 #                               without a GPU) and on the CPU (--renderer=cpu), and once with GL
 #                               broken (GALLIUM_DRIVER=none) to prove the automatic CPU fallback;
 #                               saves the GPU run to $STAVRO_SMOKE and the others beside it
-#                               (smoke-cpu.json, smoke-fallback.json); with GTK 4 present
+#                               (smoke-cpu.json, smoke-fallback.json, and the unjudged
+#                               first-launch memory reports, smoke-first-launch-*.json); with GTK 4 present
 #                               (pkg-config gtk4; required when STAVRO_GTK=1) the archive
 #                               also carries the M11 GTK host, stavro-graphics-gtk
 #   ./scripts/linux.sh m11      the M11 checks into $STAVRO_M11 (default dist/linux/m11):
@@ -89,6 +90,22 @@ smoke() {
   [ "$renderer" = cpu ] || grep -q '^{"recovery": {' "$out" || {
     echo "smoke: no recovery line (--renderer=$renderer)" >&2; return 1
   }
+}
+
+# That the first-launch report still runs and its options still draw the same
+# (docs/FIRST-LAUNCH-MEMORY.md). Its memory figures say nothing about a
+# graphics card here: Mesa llvmpipe is a software driver.
+first_launch() {
+  cargo build --release --locked -p stavro-graphics-demo --example first_launch
+  bin="$root/target/release/examples/first_launch"
+  run=("$bin")
+  [ -n "${DISPLAY:-}" ] || run=(xvfb-run -a -s "-screen 0 1280x800x24" "$bin")
+  for o in stock renew+reduced+paths; do
+    MESA_SHADER_CACHE_DIR="$work/shaders-$o" "${run[@]}" suite "$o" "$smoke_dir/smoke-first-launch-$o.json" "$work/$o.frames"
+  done
+  MESA_SHADER_CACHE_DIR="$work/shaders-probe" "${run[@]}" probe 5 "$smoke_dir/smoke-first-launch-probe.json"
+  "$bin" compare "$work/stock.frames" "$work/renew+reduced+paths.frames" | tee "$smoke_dir/smoke-first-launch-compare.json"
+  python3 -I "$root/scripts/first-launch.py" self-test
 }
 
 check() {
@@ -232,6 +249,7 @@ RUNEOF
     (cd "$work/cwd" && smoke "$app" "$smoke_dir/smoke-cpu.json" cpu cpu)
     # GPU set-up fails for real (Mesa cannot load a driver): auto falls back.
     (cd "$work/cwd" && GALLIUM_DRIVER=none smoke "$app" "$smoke_dir/smoke-fallback.json" auto cpu)
+    first_launch
   else
     (cd "$work/cwd" && smoke "$app" "$smoke_json" cpu cpu)
   fi
