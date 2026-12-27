@@ -7,6 +7,7 @@ The plan is docs/FIRST-LAUNCH-MEMORY.md. Windows with an NVIDIA card:
     python -I first-launch.py run OUT --demo DEMO.exe --example EX.exe --stage confirm --arms renew,early
     python -I first-launch.py run OUT --stage builds --builds base=A.exe,fonts=B.exe,exe=C.exe,both=D.exe --examples base=E.exe,...
     python -I first-launch.py run OUT --stage repeat --builds base=A.exe,both=B.exe,small=C.exe,lto=D.exe
+    python -I first-launch.py run OUT --stage cpu --builds both=B.exe,small=C.exe,lto=D.exe --minutes 4
     python -I first-launch.py show OUT
     python -I first-launch.py decide OUT
     python -I first-launch.py self-test
@@ -63,6 +64,15 @@ COLOUR = 2  # largest difference of a colour value from stock's frames
 # of its launches. The stage "repeat" is that comparison once more, under the
 # same rule, with a limit for other programs that was missing before.
 REPEAT = "repeat"
+# A build that passes there must also draw fast enough on the CPU: the stage
+# "cpu" runs the suite in all three builds at the same moment, each on fast
+# cores of its own, which they exchange from round to round.
+CPU = "cpu"
+CPU_CHECK = "cpu-check"  # the same rounds once, to try the method on known builds; it decides nothing
+CPU_SAME = 1.05  # three copies of one build: highest median against the lowest
+CPU_ROUNDS = 3  # each build once on each group of cores, in a repeated round on the same one
+CPU_MORE = 1.10  # frame p95 against "both", medians of the rounds
+CPU_CORES = [0xF << 2, 0xF << 6, 0xF << 10]  # two cores each (four threads), of the eight fast ones of an i9-14900
 # While a launch runs, on average over it, in cores, of a PC with 32:
 ONE_PROGRAM = 0.5  # any other program
 ALL_PROGRAMS = 2.0  # all of them together
@@ -122,9 +132,10 @@ class Watch(threading.Thread):
     Windows only. A program is looked at four times a second, so one that ends
     earlier than that may be missed."""
 
-    def __init__(self, pid, start):
+    def __init__(self, pid, start, ours=()):
         super().__init__(daemon=True)
         self.pid, self.start_at, self.over = pid, start, threading.Event()
+        self.ours = {pid, os.getpid(), *ours}
         self.first, self.last, self.window_ms, self.free = {}, {}, None, float("inf")
 
     def programs(self):
@@ -203,7 +214,7 @@ class Watch(threading.Thread):
         self.join()
         self.look()
         seconds = time.perf_counter() - self.start_at
-        used = {k: (self.last[k] - self.first[k]) / seconds for k in self.last if k[0] not in (self.pid, os.getpid())}
+        used = {k: (self.last[k] - self.first[k]) / seconds for k in self.last if k[0] not in self.ours}
         most = sorted(used.items(), key=lambda x: -x[1])
         return {"window_visible_ms": self.window_ms, "others": {
             "programs": [[name, round(c, 3)] for (_, name), c in most if name not in SERVES and c >= 0.02],
@@ -364,9 +375,127 @@ def launch(exe, arm, work, folder, frames, seconds=90.0, watch=False):
     return row
 
 
+def full_speed(process, cores):
+    """Normal priority, no power throttling, and only these cores: a program
+    started from a background task would otherwise run slower than a user's."""
+    import ctypes
+    from ctypes import wintypes as w
+
+    class Throttling(ctypes.Structure):
+        _fields_ = [("version", w.DWORD), ("control", w.DWORD), ("state", w.DWORD)]
+
+    k, h = ctypes.WinDLL("kernel32"), w.HANDLE(int(process._handle))
+    off = Throttling(1, 1, 0)
+    return bool(k.SetProcessInformation(h, 4, ctypes.byref(off), w.DWORD(ctypes.sizeof(off))) and k.SetProcessAffinityMask(h, ctypes.c_size_t(cores)))
+
+
+def cpu_round(programs, n, work, seconds):
+    """The suite on the CPU renderer in every build at once. One row."""
+    row = {"stage": CPU, "round": n, "started": time.time(), "builds": {}}
+    began, running = time.perf_counter(), {}
+    for i, b in enumerate(SETTINGS):
+        out = work / f"cpu-{b}"
+        shutil.rmtree(out, ignore_errors=True)
+        out.mkdir()
+        p = subprocess.Popen([str(Path(programs[b]).resolve()), "--renderer=cpu", "--perf-check", str(out)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x20)
+        slot = (i + n) % len(CPU_CORES)
+        running[b] = p, out
+        row["builds"][b] = {"cores": slot, "full_speed": full_speed(p, CPU_CORES[slot])}
+    watcher = Watch(running["both"][0].pid, began, [p.pid for p, _ in running.values()])
+    watcher.start()
+    for b, (p, out) in running.items():
+        got = row["builds"][b]
+        try:
+            got["exit"] = p.wait(max(1.0, seconds - (time.perf_counter() - began)))
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+            row["cut"] = True
+    row |= {"others": watcher.result()["others"], "seconds": round(time.perf_counter() - began, 1)}
+    for b, (_, out) in running.items():
+        for f in out.glob("*.json"):
+            try:
+                row["builds"][b]["report"] = json.loads(f.read_text(encoding="utf-8"))
+            except ValueError:
+                pass
+    return row
+
+
+def cpu_broken(row):
+    """Why a timing round does not count. What it measured plays no part."""
+    why = disturbed(row) + (["cut off"] if row.get("cut") else [])
+    return why + [f"{b}: not at full speed" for b in SETTINGS if not row["builds"][b]["full_speed"]] + [f"{b}: no report" for b in SETTINGS if "report" not in row["builds"][b]]
+
+
+def cpu_pending(rows):
+    """The rounds of the stage "cpu" that still need a valid try."""
+    rows = [r for r in rows if r["stage"] == CPU]
+    return [n for n in range(CPU_ROUNDS) if all(cpu_broken(r) for r in rows if r["round"] == n)]
+
+
+def run_cpu(a, out):
+    programs, end, longest = named(a.builds), time.monotonic() + a.minutes * 60, 0.0
+    with tempfile.TemporaryDirectory(prefix="first-launch-", ignore_cleanup_errors=True) as tmp:
+        while todo := cpu_pending(load(out)):
+            left = end - time.monotonic()
+            if longest * 1.1 + 2 > left:
+                return print(f"time is up: {len(todo)} timing rounds have no valid try")
+            row = cpu_round(programs, todo[0], Path(tmp), left - 2)
+            longest = max(longest, row["seconds"])
+            with (out / "launches.jsonl").open("a", encoding="utf-8") as f:
+                f.write(json.dumps(row) + "\n")
+            print(describe_cpu(row), flush=True)
+    print("stage complete")
+
+
+def run_check(a, out):
+    """The method on builds whose answer is known, on a PC in use: every round
+    runs once and counts, disturbed or not."""
+    programs = named(a.builds)
+    with tempfile.TemporaryDirectory(prefix="first-launch-", ignore_cleanup_errors=True) as tmp:
+        rows = [cpu_round(programs, n, Path(tmp), 90) | {"stage": CPU_CHECK} for n in range(CPU_ROUNDS)]
+    with (out / "launches.jsonl").open("a", encoding="utf-8") as f:
+        f.writelines(json.dumps(r) + "\n" for r in rows)
+    print("\n".join([describe_cpu(r) for r in rows] + check_lines(rows)))
+
+
+def cpu_medians(rows):
+    return {b: statistics.median(r["builds"][b]["report"]["frame_ms"]["p95"] for r in rows) for b in SETTINGS}
+
+
+def check_lines(rows):
+    if any("report" not in b for r in rows for b in r["builds"].values()):
+        return ["check failed: a report is missing"]
+    mid = cpu_medians(rows)
+    spread = max(mid.values()) / min(mid.values())
+    lines = ["medians " + ", ".join(f"{b} {x:.2f}" for b, x in mid.items()), f"three copies of one build: {100 * (spread - 1):.1f} % apart, " + ("within 5 %" if spread <= CPU_SAME else "NOT within 5 %")]
+    return lines + [f"{b} against both: {100 * (mid[b] / mid['both'] - 1):+.1f} %, " + ("fast enough" if mid[b] <= CPU_MORE * mid["both"] else "TOO SLOW") for b in SETTINGS[1:]]
+
+
+def describe_cpu(row):
+    p95 = ", ".join(f"{b} {x['report']['frame_ms']['p95'] if 'report' in x else None} ms" for b, x in row["builds"].items())
+    why = cpu_broken(row)
+    return f"cpu {row['round']}: p95 {p95} ({row['seconds']} s)" + (" LEFT OUT: " + "; ".join(why) if why else "")
+
+
+def judge_cpu(rows):
+    """Returns (lines, the builds that draw fast enough on the CPU)."""
+    rows = [r for r in rows if r["stage"] == CPU]
+    lines, good = [describe_cpu(r) for r in rows], {r["round"]: r for r in rows if not cpu_broken(r)}
+    if len(good) < CPU_ROUNDS:
+        return lines + [f"NOT SHOWN: {len(good)} valid timing rounds, not {CPU_ROUNDS}"], []
+    mid = cpu_medians(good.values())
+    fast = [b for b in SETTINGS[1:] if mid[b] <= CPU_MORE * mid["both"]]
+    for b in SETTINGS[1:]:
+        lines.append(f"{b}: CPU frame p95 {mid[b]:.2f} ms against {mid['both']:.2f} ({100 * (mid[b] / mid['both'] - 1):+.1f} %): " + ("fast enough" if b in fast else "TOO SLOW"))
+    return lines, fast
+
+
 def run(a):
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
+    if a.stage in (CPU, CPU_CHECK):
+        return (run_cpu if a.stage == CPU else run_check)(a, out)
     log = out / "launches.jsonl"
     folder = Path(a.shader_cache or Path(os.environ.get("LOCALAPPDATA", "")) / "NVIDIA" / "GLCache")
     if not folder.is_dir():
@@ -657,12 +786,14 @@ def judge_repeat(rows, shots, gpu):
         return lines + [f"NOT SHOWN: {len(whole)} undisturbed rounds, not {BUILD_ROUNDS}; no setting is adopted"], None
     if len(gpu) < 2 or any(g is None or g > GPU_IDLE for g in gpu):
         return lines + [f"NOT SHOWN: the GPU was at {gpu} percent before and after, not at {GPU_IDLE} or less; no setting is adopted"], None
-    more, adopted = judge_settings(count, shots, REPEAT)
-    return lines + more, adopted
+    timing, fast = judge_cpu(rows)
+    more, adopted = judge_settings(count, shots, REPEAT, fast)
+    return lines + timing + more, adopted
 
 
-def judge_settings(rows, shots, stage="settings"):
-    """The rule for the build settings. Returns (lines, the one adopted or None)."""
+def judge_settings(rows, shots, stage="settings", fast=tuple(SETTINGS)):
+    """The rule for the build settings. Returns (lines, the one adopted or None).
+    `fast`: those that the stage "cpu" lets through."""
     lines, good, why = good_launches(rows, stage, SETTINGS)
     if not why:
         cold = [windows_peak(r) for r in good["both", "cold"]]
@@ -687,7 +818,9 @@ def judge_settings(rows, shots, stage="settings"):
             lines.append(f"    not more than {SAME:.0f} MB in every round")
         more, line = solved(good, shots, b, "both")
         lines.append(line)
-        if not no + more and not adopted:
+        if not no + more and b not in fast:
+            lines.append(f"    {b} passes on memory, but not on its speed on the CPU")
+        elif not no + more and not adopted:
             adopted = b
     return lines + [f"adopt {adopted}, if CI's suites pass with it" if adopted else "NOTHING ADOPTED: the null case"], adopted
 
@@ -695,7 +828,7 @@ def judge_settings(rows, shots, stage="settings"):
 def show(out):
     rows = load(out)
     for r in rows:
-        print(describe(r))
+        print(describe_cpu(r) if r["stage"] in (CPU, CPU_CHECK) else describe(r))
     print()
     for stage in ("screen", "confirm", "builds", "profiles", "settings", REPEAT):
         got = {}
@@ -831,6 +964,13 @@ def self_test():
     # The stage "repeat": the same rule over whole undisturbed rounds.
     calm = {"programs": [["svchost.exe", 0.9], ["a.exe", 0.4], ["b.exe", 0.4]], "all": 1.9, "windows": [["MsMpEng.exe", 3.0]], "jobs": [], "free_mb": 9000}
     again = [r | {"stage": REPEAT, "attempt": 0, "others": calm} for r in set_up()]
+
+    def timed(small=5.0, lto=5.0, **more):
+        p95 = {"both": 5.0, "small": small, "lto": lto}
+        return [{"stage": CPU, "round": n, "arm": "", "state": "", "attempt": 0, "seconds": 30.0, "others": calm, "builds": {b: {"full_speed": True, "report": {"frame_ms": {"p95": x + n * 0.1}}} for b, x in p95.items()}} | more for n in range(CPU_ROUNDS)]
+
+    memory = again
+    again = memory + timed()
     assert judge_repeat(again, seen, [7, 5])[1] == "small" and pending_rounds(again, SETTINGS) == []
     assert judge_repeat(again, seen, [7, 21])[1] is judge_repeat(again, seen, [7])[1] is judge_repeat(again, seen, [7, None])[1] is None
     assert "NOT SHOWN" in judge_repeat(again, seen, [7, 21])[0][-1]
@@ -844,6 +984,28 @@ def self_test():
         # Good launches of a round that is left out do not count beside the new ones.
         assert "NOT SHOWN" in judge_repeat([r for r in redone if r["attempt"] == 0 or r["arm"] != "both"], seen, [7, 5])[0][-1]
         assert pending_rounds(off + [r | {"attempt": n} for r in off if r["round"] == 3 for n in (1, 2)], SETTINGS) == []
+    # The speed on the CPU: up to 10 % slower than "both" passes, more fails.
+    def chosen(timing, launches=memory):
+        return judge_repeat(launches + timing, seen, [7, 5])[1]
+
+    slower = [r | {"stage": REPEAT, "attempt": 0, "others": calm} for r in set_up(small=187.5)]
+    assert chosen(timed(small=5.5)) == "small" and chosen(timed(small=5.52)) == chosen(timed(small=6.5)) == "lto"
+    assert chosen(timed(small=5.52, lto=5.52)) is chosen([]) is chosen(timed()[:2]) is None
+    assert chosen(timed(lto=6.0), slower) is None and chosen(timed(), slower) == "lto"  # small fails on memory
+    for bad in ({"others": calm | {"all": 2.1}}, {"cut": True}, {"others": None}):
+        assert chosen(timed(**bad)) is None and cpu_pending(timed(**bad)) == [0, 1, 2]
+        assert chosen(timed(**bad) + timed()) == "small" and cpu_pending(timed(**bad)[:1] + timed()) == []
+    lost = timed()
+    del lost[1]["builds"]["lto"]["report"]
+    assert chosen(lost) is None and cpu_pending(lost) == [1]
+    lost = timed()
+    lost[2]["builds"]["small"]["full_speed"] = False
+    assert cpu_pending(lost) == [2]
+    assert cpu_pending(timed(small=50.0)) == []  # never again for what it measured
+    # Trying the method: three copies at most 5 % apart, and a slowed one found.
+    assert "within 5 %" in check_lines(timed(small=5.2))[1] and "NOT" not in check_lines(timed(small=5.2))[1]
+    assert "NOT within" in check_lines(timed(small=5.4))[1] and "TOO SLOW" in check_lines(timed(small=6.0))[2]
+    assert chosen([r | {"stage": CPU_CHECK} for r in timed()]) is None  # it never decides
     # No round starts that cannot end in time.
     todo = [(0, a, 0) for a in SETTINGS] + [(0, a, 1) for a in SETTINGS]
     assert fits(todo, 10.0, 41.1) and not fits(todo, 10.0, 40.9) and fits(todo[2:], 10.0, 19.1)
@@ -917,7 +1079,7 @@ def main():
     p.add_argument("out", nargs="?")
     p.add_argument("--demo")
     p.add_argument("--example")
-    p.add_argument("--stage", choices=["screen", "confirm", "builds", "profiles", "settings", REPEAT])
+    p.add_argument("--stage", choices=["screen", "confirm", "builds", "profiles", "settings", REPEAT, CPU, CPU_CHECK])
     p.add_argument("--arms", help="candidates, with commas")
     p.add_argument("--builds", help="for the stage builds: base=EXE,fonts=EXE,exe=EXE,both=EXE")
     p.add_argument("--examples", help="the first_launch example of each build, to compare their frames at the end")
@@ -929,7 +1091,7 @@ def main():
     if not a.out:
         p.error("name the folder for the results")
     if a.mode == "run":
-        if names := {"builds": BUILDS, "profiles": PROFILES, "settings": ["base", *SETTINGS], REPEAT: ["base", *SETTINGS]}.get(a.stage):
+        if names := {"builds": BUILDS, "profiles": PROFILES, "settings": ["base", *SETTINGS], REPEAT: ["base", *SETTINGS], CPU: SETTINGS, CPU_CHECK: SETTINGS}.get(a.stage):
             if set(named(a.builds)) != set(names):
                 p.error(f"the stage {a.stage} needs --builds with " + ", ".join(names))
         elif not (a.demo and a.example and a.stage) or (a.stage == "confirm" and not a.arms):

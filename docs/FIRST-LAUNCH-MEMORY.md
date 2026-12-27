@@ -365,16 +365,33 @@ Written on 2026-12-27, after the second comparison and before any launch of this
 
 **Where the limits come from.** From what could change the figure, not from earlier results. **But they were set after the figures of the second comparison were known, and before any figure of this one.** Its process log was known too, and so was one look at the PC between launches, in which a service of Windows used 0.6 to 1.0 of a core; the exception for services was made because of that look.
 
-**Time.** One quiet period, at most 10 minutes of waiting and 6 of measuring. Repeated rounds count inside the 6 minutes. The script starts no round that it cannot finish in that time, going by the longest pair so far, and stops a launch at the end of it, so it never overruns the period.
+**Time.** One quiet period, at most 10 minutes of waiting, 6 of measuring memory and then 4 of measuring speed. Repeated rounds count inside the 6 minutes. The script starts no round that it cannot finish in that time, going by the longest pair so far, and stops a launch at the end of it, so it never overruns the period.
 
 **Outcome**
 
 | At the end | What is done |
 | --- | --- |
 | Fewer than 9 undisturbed rounds, or the GPU was busy, `base` is off by more than 3 MB, or `both` is seldom over 189 MB | "Not shown": `small` is taken out again. This is not left open for anyone to decide afterwards |
-| `small` passes, or only `lto` does | That one is adopted, if CI passes with it |
-| Neither passes | `small` is taken out again |
+| `small` passes, on memory and on [speed](#speed-on-the-cpu-the-second-condition) | It stays, if CI passes with it |
+| `small` does not, but `lto` passes on both | `lto` is adopted, if CI passes with it |
+| Neither passes on both | `small` is taken out again: the demo is built like `both` |
 
 There is no further comparison by default.
+
+#### Speed on the CPU: the second condition
+
+**Added after CI had shown `small` to be slower on the Windows CPU renderer, and before any figure of this comparison.** CI's frame p95 there was 20.82 ms, against 14.12 to 18.11 in the four runs before ([figures](DEVICE-RESULTS.md#first-launch-the-demos-build-settings)). Every budget passed, but CI has no control on Windows that would show whether the machine or the setting was slow. The condition on memory is unchanged.
+
+**A build that passes on memory is adopted only if its frame p95 on the CPU renderer is at most 10 % above that of `both`,** medians of the timing rounds, measured in the same quiet period.
+
+- **What runs:** `--renderer=cpu --perf-check`, the suite that CI judges, unchanged: 2,467 timed frames per build and round, presented in a window. It uses the same program files as the memory rounds.
+- **3 rounds, with the three builds side by side.** One suite takes too long for three builds one after another to give enough rounds in 4 minutes. So all three start at the same moment, and whatever else happens on the PC meets all of them. Each has two of the eight fast cores to itself, and they change places from round to round, so that each build runs exactly once on each pair of cores. A repeated round keeps its places. All three places must be valid.
+- **The figures only compare the builds with each other.** The three share the processor's L3 cache, the memory bandwidth and the power limit, so they are not the frame times of a build that runs alone.
+- **Normal speed:** the runner gives the three normal priority and switches Windows' power throttling off for them. Otherwise programs started from a background task run slower than a user's would.
+- **The limits for other programs apply to every timing round.** A disturbed round, or one that was cut off, lacks a report or did not get full speed, runs again as long as there is time. What it measured plays no part. The script starts no round that cannot end within the 4 minutes, going by the longest so far, and stops a round that would run over.
+- **Fewer than 3 valid rounds, or no timing at all, is "not shown":** no setting is adopted.
+- **Controls:** in the self-test a build 10.4 % slower fails and one 10 % slower passes. Before the quiet period the method itself is tried on the PC in use, 3 rounds each: three copies of `both` must have medians within 5 % of each other, and a copy of `both` built to spend 25 % more time on drawing must fail beside two unchanged ones. `small` and `lto` are not timed outside the quiet period.
+- **Both tries passed on 2026-12-27** (16:41 to 16:48 UTC, no `small` or `lto`), although other programs used 7 to 11 cores meanwhile, far over the limits that apply in the quiet period. Medians of 3 rounds: three copies of `both` 36.74, 36.89 and 38.34 ms, 4.4 % apart, so close to the limit of 5 %. The slowed copy took 45.69 ms beside 36.19 and 36.02 ms, 26.3 % more: too slow, as it should be.
+- **The end is fixed:** if the wait leaves too little time before the agreed end of the quiet period, the timing does not start, and the result is "not shown".
 
 **For the record only:** the time from starting the program to its window being visible, seen from outside by a look about every 10 ms. That is not the first frame: the demo does not report when that is shown.
