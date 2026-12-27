@@ -5,6 +5,7 @@ The plan is docs/FIRST-LAUNCH-MEMORY.md. Windows with an NVIDIA card:
 
     python -I first-launch.py run OUT --demo DEMO.exe --example EX.exe --stage screen
     python -I first-launch.py run OUT --demo DEMO.exe --example EX.exe --stage confirm --arms renew,early
+    python -I first-launch.py run OUT --stage builds --builds base=A.exe,fonts=B.exe,exe=C.exe,both=D.exe --examples base=E.exe,...
     python -I first-launch.py show OUT
     python -I first-launch.py decide OUT
     python -I first-launch.py self-test
@@ -32,6 +33,9 @@ from pathlib import Path
 CONTROLS = ["demo", "stock", "default"]
 CANDIDATES = ["early", "renew", "reduced", "paths", "renew+reduced+paths"]
 SCREEN_ROUNDS, CONFIRM_ROUNDS = 3, 8
+BUILDS = ["base", "fonts", "exe", "both"]  # four builds of the demo itself
+BUILD_ROUNDS = 9
+PROFILES = ["lto", "small"]  # "both" with other build settings; for the record only
 PROBE = 20
 TRIES = 3  # of a pair with a launch in the wrong cache state
 GRACE = 15  # seconds past --minutes in which a launch may still end
@@ -45,6 +49,9 @@ MIN_FAILS = 5  # of the demo's 8 cold launches: else the problem did not occur
 FRAME_MORE = (1.10, 0.5)  # p95 may grow by 10 % or 0.5 ms, the larger
 ADDED_MS = 70.0  # 500 ms for a cold create, less the worst cold one, 429.7
 COLOUR = 2  # largest difference of a colour value from stock's frames
+# The stage "builds" has a rule of its own (judge_builds), fixed on 2026-12-27
+# before any changed build was launched. It uses the figures above, except that
+# frames must be identical.
 
 
 def cache_files(folder):
@@ -93,7 +100,7 @@ def schedule(stage, arms):
     """(round, arm) in the order to run: every arm once per round, starting
     one further on each time and going backwards in every second round, so no arm
     is always early, late or after the same one."""
-    rounds = SCREEN_ROUNDS if stage == "screen" else CONFIRM_ROUNDS
+    rounds = {"screen": SCREEN_ROUNDS, "profiles": SCREEN_ROUNDS, "builds": BUILD_ROUNDS}.get(stage, CONFIRM_ROUNDS)
     out = []
     for r in range(rounds):
         way = -1 if r % 2 else 1
@@ -124,7 +131,7 @@ def launch(exe, arm, work, folder, frames, seconds=90.0):
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir()
     report = out / "report.json"
-    if arm == "demo":
+    if arm == "demo" or arm in BUILDS + PROFILES:
         args = ["--renderer=gpu", "--perf-check", str(out)]
     elif arm == "probe":
         args = ["probe", str(PROBE), str(report)]
@@ -164,7 +171,9 @@ def run(a):
     folder = Path(a.shader_cache or Path(os.environ.get("LOCALAPPDATA", "")) / "NVIDIA" / "GLCache")
     if not folder.is_dir():
         sys.exit(f"no shader cache folder {folder}: cold and warm could not be told apart")
-    arms = CONTROLS + (a.arms.split(",") if a.arms else CANDIDATES if a.stage == "screen" else [])
+    programs = named(a.builds)
+    fixed = {"builds": BUILDS, "profiles": PROFILES}
+    arms = fixed.get(a.stage) or CONTROLS + (a.arms.split(",") if a.arms else CANDIDATES if a.stage == "screen" else [])
     end, longest = time.monotonic() + a.minutes * 60, 30.0
     # A copy may still be open in the virus scanner when the folder goes.
     with tempfile.TemporaryDirectory(prefix="first-launch-", ignore_cleanup_errors=True) as tmp:
@@ -175,7 +184,7 @@ def run(a):
                 print(f"time is up: {len(todo)} pairs left, run the same command in the next hold")
                 return
             t0 = time.monotonic()
-            src = Path(a.demo if arm == "demo" else a.example)
+            src = Path(programs[arm] if programs else a.demo if arm == "demo" else a.example)
             exe = Path(tmp) / f"fl-{uuid.uuid4().hex[:12]}{src.suffix}"
             shutil.copy2(src, exe)
             rows = []
@@ -200,12 +209,26 @@ def run(a):
             n += 1
     if a.stage == "screen":
         frames(out, a.example)
+    if a.examples:
+        build_frames(out, named(a.examples))
     print("stage complete")
 
 
-def frames(out, example):
-    """Every arm's frames against stock's, by the example's own compare."""
-    base = out / "stock-0.frames"
+def named(text):
+    """{"base": "A.exe"} from "base=A.exe,..."."""
+    return dict(x.split("=", 1) for x in text.split(",")) if text else {}
+
+
+def build_frames(out, examples):
+    """The frames each build's own example draws, against those of base."""
+    for name, exe in examples.items():
+        subprocess.run([exe, "suite", "stock", str(out / f"{name}-report.json"), str(out / f"{name}-0.frames")], capture_output=True, timeout=120)
+    frames(out, examples["base"], "base")
+
+
+def frames(out, example, control="stock"):
+    """Every arm's frames against the control's, by the example's own compare."""
+    base = out / f"{control}-0.frames"
     result = {}
     for f in sorted(out.glob("*.frames")):
         if f != base:
@@ -318,23 +341,92 @@ def judge(rows, shots):
     return lines, verdicts
 
 
+def windows_peak(row):
+    """The highest working set of the whole process, counted by Windows. The
+    demo reports no reading before its suite, and no sample can miss this."""
+    return row.get("system_peak_mb") or float("inf")
+
+
+def quartile_range(values):
+    q = statistics.quantiles(values, n=4, method="inclusive")
+    return q[2] - q[0]
+
+
+def judge_builds(rows, shots):
+    """The rule for the four builds. Returns (lines, {change: kept}, solved)."""
+    lines, kept, good = [], {}, {}
+    for r in (r for r in rows if r["stage"] == "builds"):
+        if valid(r):
+            good.setdefault((r["arm"], r["state"]), []).append(r)
+        else:
+            lines.append("left out: " + describe(r))
+    why = [f"{b} has {len(good.get((b, s), []))} good {s} launches, not {BUILD_ROUNDS}" for b in BUILDS for s in ("cold", "warm") if len(good.get((b, s), [])) < BUILD_ROUNDS]
+    if not why:
+        cold = good["base", "cold"]
+        fails = sum("peak_rss" in failed(r) for r in cold)
+        if fails * CONFIRM_ROUNDS < MIN_FAILS * len(cold):
+            why.append(f"base failed peak_rss in only {fails} of {len(cold)} cold launches")
+    if why:
+        return lines + ["NO DECISION: " + "; ".join(why)], {}, False
+
+    def against_base(b):
+        no = []
+        for state in ("cold", "warm"):
+            g, base = good[b, state], good["base", state]
+            for c in sorted({c for r in g for c in failed(r)}):
+                share = [sum(c in failed(r) for r in x) / len(x) for x in (g, base)]
+                if share[0] > share[1]:
+                    no.append(f"{state}: fails {c} in {share[0]:.0%} of launches, base in {share[1]:.0%}")
+            p95 = [statistics.median(r["report"]["frame_ms"]["p95"] for r in x) for x in (g, base)]
+            if p95[0] > max(p95[1] * FRAME_MORE[0], p95[1] + FRAME_MORE[1]):
+                no.append(f"{state}: frame p95 {p95[0]:.2f} ms against {p95[1]:.2f}")
+        look = shots.get(f"{b}-0")
+        if not isinstance(look, list) or not look:
+            no.append("no frames compared")
+        elif max(f["largest"] for f in look) > 0:
+            no.append("frames are not identical")
+        return no
+
+    for change in ("fonts", "exe"):
+        a, b = ([windows_peak(r) for r in good[x, "cold"]] for x in ("base", change))
+        saved, spread = statistics.median(a) - statistics.median(b), max(SAME, quartile_range(a), quartile_range(b))
+        no = against_base(change)
+        if saved <= spread:
+            no.insert(0, f"not beyond the spread of {spread:.2f} MB")
+        kept[change] = not no
+        lines.append(f"{change}: {'KEEP' if not no else 'DROP'}, saves {saved:.2f} MB cold (median)" + "".join("\n    " + x for x in no))
+    build = "both" if all(kept.values()) else next((c for c in kept if kept[c]), None)
+    if not build:
+        return lines + ["NOT SOLVED: no change is kept"], kept, False
+    no = against_base(build)
+    for state in ("cold", "warm"):
+        g = good[build, state]
+        no += [f"{state}: fails {c}" for c in sorted({c for r in g for c in failed(r)})]
+        if (top := max(max(windows_peak(r), peak(r)) for r in g)) > LIMIT:
+            no.append(f"{state}: peak up to {top:.2f} MB, over {LIMIT:.0f}")
+    lines.append(f"build {build}: {'NOT SOLVED' if no else 'SOLVED'}" + "".join("\n    " + x for x in no))
+    return lines, kept, not no
+
+
 def show(out):
     rows = load(out)
     for r in rows:
         print(describe(r))
     print()
-    for stage in ("screen", "confirm"):
+    for stage in ("screen", "confirm", "builds", "profiles"):
         got = {}
         for r in rows:
             if r["stage"] == stage and r["arm"] != "probe" and valid(r):
-                got.setdefault((r["arm"], r["state"]), []).append(peak(r))
-        for (arm, state), p in got.items():
-            print(f"{stage} {arm} {state}: {len(p)} launches, peak {min(p):.2f} / {statistics.median(p):.2f} / {max(p):.2f} MB (lowest / median / highest)")
+                got.setdefault((r["arm"], r["state"]), []).append((peak(r), windows_peak(r)))
+        for (arm, state), both in got.items():
+            text = ["{:.2f} / {:.2f} / {:.2f}".format(min(p), statistics.median(p), max(p)) for p in zip(*both)]
+            print(f"{stage} {arm} {state}: {len(both)} launches, peak {text[0]} MB, by Windows {text[1]} (lowest / median / highest)")
 
 
 def decide(out):
     f = Path(out) / "frames.json"
-    lines, _ = judge(load(out), json.loads(f.read_text(encoding="utf-8")) if f.exists() else {})
+    rows, shots = load(out), json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    lines = (judge_builds if any(r["stage"] == "builds" for r in rows) else judge)(rows, shots)[0]
     print("\n".join(lines))
 
 
@@ -372,6 +464,44 @@ def self_test():
     # No verdict at all when a control is off.
     assert judge(arm("demo", 180) + arm("stock", 180) + arm("default", 180) + arm("x", 150), same)[1] == {}
     assert judge(arm("demo", 195) + arm("stock", 195) + arm("default", 185) + arm("x", 176), same)[1] == {}
+    # The four builds. 9 launches each, spread over 2.4 MB.
+    def built(warm_fails=(), n=BUILD_ROUNDS, files=2, p95=5.0, **peaks):
+        rows = []
+        for b in BUILDS:
+            for i in range(n if b == "both" else BUILD_ROUNDS):
+                for state, mb in (("cold", peaks[b] + i * 0.3), ("warm", 130.0)):
+                    r = row(b, state, i, mb - 6, p95=p95 if b == "fonts" else 5.0, files=(files if b == "both" else 2) if state == "cold" else 0)
+                    r |= {"stage": "builds", "system_peak_mb": mb}
+                    if state == "warm" and i == 0 and b in warm_fails:
+                        r["report"]["checks"].append({"check": "growth", "pass": False})
+                    rows.append(r)
+        return rows
+
+    look = {f"{b}-0": [{"largest": 0}] for b in BUILDS[1:]}
+    good = {"base": 201, "fonts": 196.5, "exe": 192, "both": 186}
+
+    def outcome(rows, shots=look):
+        _, kept, solved = judge_builds(rows, shots)
+        return "".join(c[0] for c in kept if kept[c]), solved
+
+    assert outcome(built(**good)) == ("fe", True)
+    assert outcome(built(**good | {"both": 186.7})) == ("fe", False)  # one launch at 189.1
+    assert outcome(built(**good | {"fonts": 198.1})) == ("e", False)  # saves 2.9; exe alone is at 194.4
+    assert outcome(built(**good | {"fonts": 198.1, "exe": 186})) == ("e", True)
+    assert outcome(built(**good, p95=6.0))[0] == "e"
+    assert outcome(built(("exe",), **good))[0] == "f"
+    assert outcome(built(("exe", "base"), **good))[0] == "fe"  # no worse than base
+    assert outcome(built(("both",), **good)) == ("fe", False)
+    assert outcome(built(**good), look | {"exe-0": [{"largest": 1}]})[0] == "f"
+    assert outcome(built(**good), look | {"both-0": "no such file"}) == ("fe", False)
+    assert outcome(built(**good), {}) == ("", False)
+    assert outcome(built(**good, n=8)) == outcome(built(**good, files=0)) == ("", False)
+    assert "NO DECISION" in judge_builds(built(**good | {"base": 190}), look)[0][-1]
+    unseen = built(**good)
+    del next(r for r in unseen if r["arm"] == "both")["system_peak_mb"]
+    assert outcome(unseen) == ("fe", False)
+    assert len(set(schedule("builds", BUILDS))) == 4 * BUILD_ROUNDS
+
     # A pair comes again for its cache state or a cut, never for its figures,
     # and not for ever.
     names = [*CONTROLS, "x"]
@@ -406,8 +536,10 @@ def main():
     p.add_argument("out", nargs="?")
     p.add_argument("--demo")
     p.add_argument("--example")
-    p.add_argument("--stage", choices=["screen", "confirm"])
+    p.add_argument("--stage", choices=["screen", "confirm", "builds", "profiles"])
     p.add_argument("--arms", help="candidates, with commas")
+    p.add_argument("--builds", help="for the stage builds: base=EXE,fonts=EXE,exe=EXE,both=EXE")
+    p.add_argument("--examples", help="the first_launch example of each build, to compare their frames at the end")
     p.add_argument("--minutes", type=float, default=5.5)
     p.add_argument("--shader-cache", help="the driver's folder, if not the usual one")
     a = p.parse_args()
@@ -416,7 +548,11 @@ def main():
     if not a.out:
         p.error("name the folder for the results")
     if a.mode == "run":
-        if not (a.demo and a.example and a.stage) or (a.stage == "confirm" and not a.arms):
+        if a.stage in ("builds", "profiles"):
+            names = BUILDS if a.stage == "builds" else PROFILES
+            if set(named(a.builds)) != set(names):
+                p.error(f"the stage {a.stage} needs --builds with " + ", ".join(names))
+        elif not (a.demo and a.example and a.stage) or (a.stage == "confirm" and not a.arms):
             p.error("run needs --demo, --example and --stage, and --arms to confirm")
         return run(a)
     return show(a.out) if a.mode == "show" else decide(a.out)

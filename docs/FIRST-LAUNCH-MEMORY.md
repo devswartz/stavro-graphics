@@ -212,3 +212,33 @@ Fixed on 2026-12-26, before any of these launches, and written into `scripts/fir
 One that saves more than 3 MB but fails a condition is reported as "helps, not enough" with the condition. If only the 70 ms stop it, a shorter tour, or one at the first idle moment, is the next thing to build and measure; it is not adopted on these figures. If none is adopted, candidate 3 comes next, in a build of its own under the same rule. If that fails too, report the null case to the owner. The limit is not raised.
 
 Adopting a candidate means a change in the library, which must pass CI and a new measurement of the ordinary demo.
+
+## A smaller demo: plan and decision rule
+
+Fixed on 2026-12-27, before any changed build of the demo was launched on that PC, and written into `scripts/first-launch.py` (`judge_builds`). It follows the rule above and is stricter in three places: the whole launch is what Windows counted, frames must be identical, and 9 launches are needed instead of 8. Only the baseline had been looked at, for its resident pages.
+
+**Four builds of the demo itself**, with the same tools and build settings:
+
+| Build | What it is |
+| --- | --- |
+| `base` | `fa5aecb` |
+| `fonts` | `base`, and the bundled fonts are read where they lie, without a copy |
+| `exe` | `base`, and each large asset is in the program once, and Bravura's metadata is not parsed for six known numbers |
+| `both` | all of it |
+
+**Launches.** 9 rounds; in each round every build once cold and then warm, in the order of `schedule`. A launch in the wrong cache state is left out and its pair run again, as before. What a launch measured plays no part in that. If another team's work ran during the hold, the whole round is left out by its start times and the process log, and run again. All in one quiet period if possible.
+
+**The figure** is the highest working set of the whole process as Windows counted it, which no sample can miss. It has been about 6 MB above the suite's own `peak_rss`, so this is the stricter reading. The judged `peak_rss` and its 192 MB stay as they are and are reported too.
+
+**First the control.** No decision unless each build has at least 9 good cold and 9 good warm launches, and `base` fails `peak_rss` in at least 5 of 8 cold launches (6 of 9).
+
+**A change (`fonts`, `exe`) is kept only if all of this holds against `base`:**
+
+1. Its median cold peak is lower by more than 3 MB, and by more than the spread between launches: the larger of the two builds' quartile ranges.
+2. No judged check fails in a larger share of its launches, cold or warm.
+3. Its median frame p95, cold and warm, is no more than 10 % or 0.5 ms (the larger) above.
+4. Its frames are identical: no colour value differs. Each build's own `first_launch` example draws them.
+
+**The problem is called solved only if** the build with what is kept also meets 2 to 4, passes every judged check in every launch, and has **no launch over 189 MB**, cold or warm. A change that is not kept is taken out again. If nothing is kept or the peak stays above, that is the result.
+
+**Other build settings are not part of the decision.** Two more builds of `both` run 3 cold and 3 warm launches each after the four, for the record: `lto` (fat LTO, one codegen unit) and `small` (`opt-level = "s"`). The baseline showed that the first 16 MB of the program are resident on a cold launch whatever they contain, so less code is expected to save little **[inferred]**. Neither is adopted on these figures.
