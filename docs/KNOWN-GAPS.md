@@ -81,8 +81,11 @@ Logged, not fixed in M0.
   Linux windows render with Skia Ganesh over OpenGL (falling back to the
   CPU). CI runs that path on Mesa llvmpipe. One real Windows driver has been
   measured (NVIDIA RTX A2000, 2026-12-26: M11 GPU cold create missed 500 ms in 2
-  of 4 runs on the later build and passed in 14 later runs, and in 6 of the next build, whose reports time each step; cause not known; M10 peaked at 196.36 MB on the earlier one,
+  of 4 runs on the later build and passed in 14 later runs, and in 6 of the next build, whose reports time each step; it missed once more later, 560.3 ms in 13 runs of that build; cause not known; M10 peaked at 196.36 MB on the earlier one,
   over the judged 192 MB, [DESKTOP-GPU.md](DESKTOP-GPU.md#real-gpu-run-2026-12-26));
+  **a first launch, with a cold driver shader cache, fails the judged 192 MB in 8 of 9
+  launches** (up to 198.09 MB; later launches peak near 130 MB,
+  [DEVICE-RESULTS.md](DEVICE-RESULTS.md#first-launch-driver-shader-cache-cold-against-warm));
   other drivers, vsync feel and
   multi-monitor scale changes are hands-on rows ([DESKTOP-GPU.md](DESKTOP-GPU.md)).
   The winit demo on macOS stays on the CPU (Metal is the Apple hosts' task).
@@ -166,7 +169,8 @@ Logged, not fixed in M0.
   against 192) and growth (about 55 MB against 8) do not, because a software driver
   keeps textures in the process's memory. On an NVIDIA RTX A2000 the peak is
   196.36 MB on one build (over the judged 192 MB, so that run fails)
-  and 129.50 to 141.84 MiB on a later one, with growth under 1 MB. The judged M11
+  and 129.50 to 141.84 MiB on a later one, with growth under 1 MB; first launches
+  usually go over 192 (above). The judged M11
   Windows shell runs on `auto`, which on the runner's GDI GL is the CPU
   fallback; the shell on Mesa llvmpipe is an informational CI step. Only the context
   loss rows of those GPU runs are judged.

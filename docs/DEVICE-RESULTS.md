@@ -260,8 +260,8 @@ What the runs show:
 - **The miss did not recur.** All 28 runs pass, 231.2 to 347.1 ms, and every other shell check passed in them. This does not clear the two misses: they **stay recorded as FAIL** and their cause is not known.
 - **Build:** no sign that the newer build is slower. In the 16 alternating runs the median is 250.9 ms for `800e8c6` and 240.1 ms for `9f27c0e`. In all, `9f27c0e` has missed in 2 of 18 shell runs on this PC and `800e8c6` in 0 of 15; that is too few to tell the builds apart.
 - **Load:** the slowest run here (347.1 ms) was also the most loaded (6.44 other cores, the most Defender time), and over the 28 runs cold create rises with the other cores during the run (correlation 0.72), so load seems to add to it (inference). It did not produce a miss. The PC was not quiet: every run had at least 2.2 other cores busy.
-- **Run order and first launch:** neither the first launch after download of each build (runs 1 and 2) nor the first launch of a new copy came near the budget.
-- **Driver shader cache:** no file in NVIDIA's `GLCache` folder was written during any run. Whether the driver caches these programs somewhere else is not known.
+- **Run order and first launch:** (these launches had a warm driver shader cache, see below) neither the first launch after download of each build (runs 1 and 2) nor the first launch of a new copy came near the budget.
+- **Driver shader cache:** no file in NVIDIA's `GLCache` folder was written during any run. That fits the later finding that the driver knows a program by its file name and content, not its folder. So all 28 runs probably had a warm cache (inference; [first launch](#first-launch-driver-shader-cache-cold-against-warm)).
 - **GPU clocks:** the card was in its idle state (P8) before every run, so that state alone does not explain a miss.
 
 What the timer covers, read from the code (`App::open_window`): creating the window, the GL display, context and surfaces, Skia's GL interface, the drawing area, and the first paint and present. Process start is outside it. The reset check added after `800e8c6` falls inside it: the context is asked for with reset notification, one extension and one function are looked up, and the driver is asked once before the first swap. The reports carry one total and no phases, so which step was slow in the two misses cannot be told. The shell report now records a time for each step ([below](#cold-create-step-by-step)), so the next miss will show it.
@@ -282,16 +282,55 @@ The same check on the CI build of `99b97b1` (M0 run 52005578115), the first with
 - **The GL display and its hidden window take most of it:** 57 to 67 % in every run. Run 1 was the first launch of this copy; it was the slowest, and most of the difference is in that step (271.7 against 116.6 to 143.2). The step creates the first window and the WGL display, so loading the graphics driver probably falls there (inference).
 - **The reset check's lookup took 2 to 4 µs,** and creating the context, which now asks for reset notification, 0.4 to 0.8 ms. The query before the first swap is part of the first present (12.7 to 28.5 ms) and is not timed alone.
 - **CPU, one run:** cold 166.4: show window 68.5, drawing area 53.9, window 21.6, native menu 9.5, first paint and present 8.1, accessibility adapter 3.7, small steps 0.4, other 0.7.
-- **This does not explain the two misses.** No run here missed. The misses came from a build without step times, so which step was slow in them is still not known.
+- **This does not explain the two misses.** No run here missed; a later run with step times did ([below](#first-launch-driver-shader-cache-cold-against-warm)). The misses came from a build without step times, so which step was slow in them is still not known.
+
+##### First launch: driver shader cache cold against warm
+
+A first launch is what a new user gets. NVIDIA's driver keeps compiled shaders per program on this PC. A new pair of files appears in its `GLCache` folder when the demo runs under a **new file name** (the same bytes) or with **new content** under a known name; a byte copy in a **new folder** under a known name writes none. So a fresh copy under a new name gives this process alone a cold cache. The shared cache was not cleared and no driver setting was changed. Fresh processes on 2026-12-26, 18:32 to 18:36, cold, warm and folder copy mixed; other programs used 9 to 32 % of the CPU.
+
+M10 on the GPU (local release build of `5b26f59`), MB as in the reports; judged budget 192 (`peak_rss`):
+
+| Launch | New `GLCache` files | Process peak | End of the run | Result |
+| --- | --- | --- | --- | --- |
+| Cold (new name), 4 runs | 2 each | 197.50, 195.38, 196.15, 198.09 | 176.30 to 176.71 | **FAIL, 4 of 4** |
+| Cold (first launch of the five builds of the [cache-size test](#gpu-cache-size-on-this-pc)) | 2 each | 184.84, 196.77, 196.37, 197.28, 197.04 | 164.77 to 177.39 | 1 pass, **4 FAIL** |
+| Warm (same file again), 5 runs | 0 | 129.80 to 130.87 | not listed | pass, 5 of 5 |
+| Known name in a new folder, 2 runs | 0 | 141.78, 141.06 | 139.83, 138.21 | pass, 2 of 2 |
+
+- **A first launch does not reliably pass the judged 192 MB: 8 of 9 cold launches failed it** (exit code 1), by 3.4 to 6.1 MB. Speed and growth passed in all of them. The check is unchanged.
+- **What the extra is, as far as measured.** One snapshot each of the process's modules: 62.2 MB resident cold, 44.0 warm, 56.1 in a new folder. Of about 67 MB extra, about 11 is the demo's own file being paged in (any first launch of a file has it, which explains the 11 to 12 MB of the folder copies), about 6 is more of the driver's DLLs, and about 48 is private or mapped memory outside any module. It appears when drawing starts, and most of it stays to the end.
+- **Inference:** those 48 MB are the driver's shader compiler and its results. They come only with a cold cache and together with the new files; which allocation belongs to what was not traced.
+
+M11 shell on the GPU (CI build of `99b97b1`), in ms; budget 500 for the cold create. Shell reports do not judge the process peak; it is given in MiB from Windows.
+
+| Launch | Cold create | GL display and hidden window | Drawing area | Show window | First paint | First present | Rest | Process peak |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Cold 1 | 429.7 | 156.0 | 37.0 | 35.1 | 6.1 | 172.1 | 23.4 | 210.6 |
+| Cold 2 | 388.6 | 138.5 | 28.1 | 93.2 | 5.3 | 109.2 | 14.3 | 212.1 |
+| Cold 3 | 276.7 | 134.3 | 27.2 | 14.5 | 3.9 | 82.9 | 13.9 | 211.9 |
+| Cold 4 | 409.5 | 214.4 | 33.3 | 23.1 | 6.2 | 114.4 | 18.2 | 212.4 |
+| Cold 5 | 302.1 | 141.3 | 26.6 | 23.1 | 5.2 | 91.7 | 14.3 | 211.2 |
+| Warm 1 | 203.7 | 125.5 | 25.8 | 20.9 | 4.6 | 13.7 | 13.2 | 165.8 |
+| Warm 2 | 412.1 | 234.0 | 57.6 | 42.7 | 9.4 | 39.6 | 28.8 | 164.4 |
+| Warm 3 | 280.8 | 176.5 | 35.3 | 27.4 | 5.9 | 17.0 | 18.7 | 164.2 |
+| Warm 4 | 237.7 | 145.8 | 27.4 | 29.0 | 4.5 | 15.4 | 15.6 | 164.9 |
+| Warm 5 | 207.2 | 120.9 | 26.1 | 23.9 | 5.1 | 15.6 | 15.7 | 165.2 |
+| New folder 1 | 422.4 | 244.0 | 49.1 | 42.2 | 14.4 | 39.9 | 32.8 | 175.1 |
+| New folder 2 | 293.0 | 206.6 | 28.3 | 17.5 | 6.1 | 17.0 | 17.5 | 173.8 |
+| New folder 3 | **560.3 FAIL** | 331.0 | 60.0 | 76.9 | 13.0 | 41.2 | 38.2 | 174.4 |
+
+- **A cold shader cache slows the first present:** 82.9 to 172.1 ms against 13.7 to 41.2 with a warm one. The median cold create was 388.6 ms cold and 237.7 warm. All five cold launches still pass 500 ms.
+- **A new miss: 560.3 ms (FAIL)** in the third folder copy, at 18:35:16 with 17 % other CPU load. Its shader cache was warm: no new `GLCache` file, and a first present of 41.2 ms. Every step was slower than in the usual run, most of all the GL display and hidden window (331.0 ms). Shader compiling did not cause this miss. Paging in a new file, the antivirus scan or load are guesses.
+- **The two older misses:** 751.60 was the first launch of a new build, so its shader cache was probably cold and may have added to it (inference). 573.21 was the third launch of the same build, so a cold shader cache does not explain it. Neither report has step times.
 
 ##### Where the 196 MB peak comes from
 
-From the reports only:
+From the reports of the first two builds:
 
 - In the first build's process the peak equals the end-of-run-1 sample (196.36 MiB). That sample is taken after the page turns and before the resource loss and recovery step, so the loss did not cause it.
 - Skia's cache at that sample was 93.48 MiB, the same as at the end of run 1 in all five processes of the second build, whose process memory there was 127.62 to 139.88 MiB. The difference of about 57 to 69 MiB was therefore outside Skia's counted cache.
 - The CPU processes of the second build ended run 1 near 122.5 MiB and peaked near 142.5 between samples; the first build's CPU peak was 155.34.
-- Guesses, not tested: the extra was driver or system memory (for example shader compilation on first use) that the later runs did not need. The second build's first GPU process was also its highest, by about 12 MiB, which fits that guess and does not prove it.
+- Tested since: a launch with a cold driver shader cache peaks at 184.84 to 198.09 MB and a warm one near 130 ([first launch](#first-launch-driver-shader-cache-cold-against-warm)). The 196.36 MB run was the first GPU M10 launch of its build, which fits; that its shader cache was cold is inference, because nobody looked at the time.
 
 #### Browser on the same PC, 2026-12-26
 

@@ -138,6 +138,10 @@ behind it: nothing passes or fails on it yet.
   **misses** the 192 MB target and fails the judged check. On `9f27c0e` five
   processes peaked at 129.50 to 141.84 MB, which meets it. The GPU resources
   peaked at 97.78 MB on both ([DEVICE-RESULTS.md](DEVICE-RESULTS.md#windows-desktop-pc-2026-12-26)).
+- **A first launch usually misses it:** with a cold driver shader cache, as a
+  new user has, 8 of 9 launches on that card peaked over 192 MB (184.84 to
+  198.09) and failed `peak_rss`. Later launches peak near 130 MB
+  ([figures](DEVICE-RESULTS.md#first-launch-driver-shader-cache-cold-against-warm)).
 - A software GL (llvmpipe in CI) keeps textures in the process's memory. It
   prints the rows too, and they say nothing about a graphics card.
 

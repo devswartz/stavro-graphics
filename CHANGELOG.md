@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Documentation
 
+- First launches on that graphics card: with a cold driver shader cache M10 on the GPU peaks at 184.84 to 198.09 MB and fails the judged 192 MB in 8 of 9 launches; later launches peak near 130 MB. The window cold create passes 500 ms in all five cold launches and missed once (560.3 ms) with a warm cache ([DEVICE-RESULTS.md](docs/DEVICE-RESULTS.md#first-launch-driver-shader-cache-cold-against-warm)).
 - First results on a real graphics card (NVIDIA RTX A2000, Windows): the M11 shell passes on the GPU and the CPU, and M10 on the GPU peaked at 196.36 MB, over the judged 192 MB, with 0.32 MB growth ([DEVICE-RESULTS.md](docs/DEVICE-RESULTS.md#windows-desktop-pc-2026-12-26)). On a later build (`9f27c0e`) the GL reset check reports `glGetGraphicsResetStatus`, five M10 GPU processes peaked at 129.50 to 141.84 MiB, and M11 GPU cold create missed 500 ms in 2 of 4 runs. 28 further runs of that build and the one before it passed (231 to 347 ms); the two misses stay open and unexplained. In Chrome on the same PC the web device check passes on WebGL 2 and on the CPU.
 
 ### Added

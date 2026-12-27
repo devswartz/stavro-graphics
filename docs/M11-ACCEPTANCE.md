@@ -143,7 +143,7 @@ The scale-2 warm create split at the median, by phase:
 | 50160720070 (`1397b46`, Intel Xeon 6975P-C) | 124.08 (pass) | 17.76 | 14.17 | 4.16 | 9.71 | 77.67: present after realize 3.67, wait for the first clock frame 1.37, clock frame to after-paint minus render 72.49 |
 | 50164047058 (`6c9052d`, AMD EPYC 9V45) | 95.26 (pass) | 4.62 | 10.33 | 1.89 | 9.71 | 68.62: 2.93, 1.44 and 64.27 |
 
-**The macOS app's cold create: 3 misses of 71 runs.** The budget is 600 ms. The latest miss is Apple run 51996077362 (`34de05a`, 2026-12-26): **688.28 ms** in the job macos-15, step "M11 integration and regression checks". The commit changes only documentation. No run was repeated for a pass, and the budget and the condition are unchanged.
+**The macOS app's cold create: 3 misses of 71 runs.** The budget is 600 ms. The latest miss is Apple run 51996077362 (`34de05a`, 2026-12-26): **688.28 ms** in the job macos-15, step "M11 integration and regression checks". The commit changes only documentation. The latest run was not repeated. Run 50112336558 was rerun three times on 17 December: two attempts were cancelled and the last failed before the M11 step, so no rerun gave another reading. The budget and the condition are unchanged.
 
 *Measured.* The 71 Apple runs from `26efb25` to `34de05a` (17 to 26 December) whose report still exists:
 

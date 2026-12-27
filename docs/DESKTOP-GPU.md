@@ -438,7 +438,7 @@ For the figures, run `stavro-graphics-demo --device-check`
 | Row | Windows | Linux |
 |---|---|---|
 | GPU renderer starts on a real driver (`--smoke --renderer=gpu`, check the `gpu` object) | PASS, 2026-12-26 ([below](#real-gpu-run-2026-12-26)) | PENDING (X11 and Wayland) |
-| Frame time, latency and memory on that GPU against `--renderer=cpu` | Measured 2026-12-26; M10 peak memory 196.36 MB on one build, over the judged 192 MB budget, so it fails (129.50 to 141.84 MiB on a later build) | PENDING |
+| Frame time, latency and memory on that GPU against `--renderer=cpu` | Measured 2026-12-26; M10 peak memory 196.36 MB on one build, over the judged 192 MB budget, so it fails (129.50 to 141.84 MiB on a later build). First launches with a cold driver shader cache fail it in 8 of 9 ([figures](DEVICE-RESULTS.md#first-launch-driver-shader-cache-cold-against-warm)) | PENDING |
 | Interactive feel with vsync: fade, zoom easing, fling, the M5 slide | PENDING | PENDING |
 | Resize, and a move between monitors with different scale factors (the surface follows; text stays sharp) | PENDING | PENDING |
 | A machine with no usable GL falls back to the CPU and is usable | PENDING | PENDING |
@@ -454,10 +454,14 @@ NVIDIA RTX A2000 12GB, driver 597.21 (32.0.15.9721), Intel i9-14900, Windows 11 
 - M0 window smoke, GPU against CPU: draw median 0.72 against 3.19 ms, steady latency median 0.68 against 3.21 ms, resident memory 153.5 against 64.5 MB, 0 idle frames requested on both.
 - In the shell's fallback without a GPU, the document window differs from its GPU picture by up to 2 levels in a flat area (llvmpipe: 1). That comparison is not judged; the judged one, against a fresh CPU area, is exact.
 
-A second run used CI run 51965403102 (commit `9f27c0e`): the reset check reports `glGetGraphicsResetStatus`, the GPU smoke and M10 checks pass, and M11 cold create missed its budget in 2 of 4 runs ([figures](DEVICE-RESULTS.md#windows-desktop-pc-2026-12-26-second-build)). 28 further runs of both builds passed (231 to 347 ms), so the miss is open and unexplained ([figures](DEVICE-RESULTS.md#cold-create-28-more-runs)).
+A second run used CI run 51965403102 (commit `9f27c0e`): the reset check reports `glGetGraphicsResetStatus`, the GPU smoke and M10 checks pass, and M11 cold create missed its budget in 2 of 4 runs ([figures](DEVICE-RESULTS.md#windows-desktop-pc-2026-12-26-second-build)). 28 further runs of both builds passed (231 to 347 ms), so the miss is open and unexplained ([figures](DEVICE-RESULTS.md#cold-create-28-more-runs)). A later run missed again (560.3 ms), with a warm driver shader cache and every step slow ([figures](DEVICE-RESULTS.md#first-launch-driver-shader-cache-cold-against-warm)).
 
 ## Known limits
 
+- **A first launch on a real NVIDIA card usually fails the judged 192 MB.** With
+  a cold driver shader cache the M10 process peaked at 184.84 to 198.09 MB (8 of
+  9 launches over); once the cache is filled it peaks near 130 MB
+  ([DEVICE-RESULTS.md](DEVICE-RESULTS.md#first-launch-driver-shader-cache-cold-against-warm)).
 - **No test resets a real driver.** A real reset is detected where the driver
   supports robustness
   ([above](#the-m11-shell-several-windows)). CI injects the reset statuses
