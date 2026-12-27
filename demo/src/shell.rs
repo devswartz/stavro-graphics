@@ -46,6 +46,7 @@ use stavro_graphics::{
 use stavro_graphics::{Painter, Rect, Transform};
 use stavro_graphics_demo::area::{ChartArea, DisposeReport, BACKDROP};
 use stavro_graphics_demo::commands::{Command, CommandInfo};
+use stavro_graphics_demo::create_steps::{Create, Laps};
 use stavro_graphics_demo::ime::WindowIme;
 use stavro_graphics_demo::ink::{PALETTE, WIDTHS};
 use stavro_graphics_demo::present::{Contents, Part, Presenter};
@@ -68,6 +69,8 @@ use winit::window::{Window, WindowId};
 pub const TITLE: &str = "Stavro Graphics M0";
 const WHEEL_ZOOM_STEP: f64 = 1.1;
 const WHEEL_PAN_LINE: f64 = 24.;
+/// The lap around [GlShare::window], which times its own steps.
+const GL_WINDOW: &str = "gl_window";
 const EXPORT_NAME: &str = "stavro-graphics-m0.pdf";
 
 /// Events from outside winit: AccessKit requests and menu choices.
@@ -377,6 +380,10 @@ pub(crate) struct App {
     paint_us: Vec<u64>,
     /// Create to first frame of every window, microseconds.
     open_us: Vec<u64>,
+    /// The same creates by step (report only).
+    pub(crate) open_steps: Vec<Create>,
+    /// Runs during a create, else off.
+    laps: Laps,
     /// The renderer asked for (`--renderer=`), and why the CPU runs when
     /// it does (`None` while every window is on the GPU).
     pub(crate) renderer: Renderer,
@@ -409,6 +416,8 @@ impl App {
             exit_code: 0,
             paint_us: Vec::new(),
             open_us: Vec::new(),
+            open_steps: Vec::new(),
+            laps: Laps::default(),
             renderer: Renderer::Auto,
             renderer_why: None,
             gpu_info: None,
@@ -439,13 +448,30 @@ impl App {
     /// Returns the pane's index.
     fn open_window(&mut self, el: &ActiveEventLoop) -> Result<usize, String> {
         let began = Instant::now();
+        self.laps = Laps::start(began);
+        let opened = self.open_pane(el);
+        let took = began.elapsed().as_micros() as u64;
+        // Off again: only creates are timed by step.
+        let laps = std::mem::take(&mut self.laps);
+        let i = opened?;
+        self.open_us.push(took);
+        #[cfg(any(windows, target_os = "linux"))]
+        let inside = self.share.create_steps();
+        #[cfg(not(any(windows, target_os = "linux")))]
+        let inside = [];
+        self.open_steps
+            .push(Create::new(took, &laps, GL_WINDOW, &inside));
+        Ok(i)
+    }
+
+    fn open_pane(&mut self, el: &ActiveEventLoop) -> Result<usize, String> {
         let pane = self.new_pane(el, None)?;
         self.panes.push(pane);
         let i = self.panes.len() - 1;
         // The window may have come up at another size or scale.
         self.sync_geometry(i);
+        self.laps.mark("geometry");
         self.paint(i)?;
-        self.open_us.push(began.elapsed().as_micros() as u64);
         Ok(i)
     }
 
@@ -477,6 +503,8 @@ impl App {
         #[cfg(windows)]
         let adapter =
             accesskit_winit::Adapter::with_event_loop_proxy(el, &window, self.proxy.clone());
+        #[cfg(windows)]
+        self.laps.mark("accessibility_adapter");
         #[cfg(all(windows, feature = "native-menu"))]
         let menu = match menu::PaneMenu::attach(window.clone(), seq) {
             Ok(m) => Some(m),
@@ -485,6 +513,8 @@ impl App {
                 None
             }
         };
+        #[cfg(all(windows, feature = "native-menu"))]
+        self.laps.mark("native_menu");
         #[cfg(all(windows, feature = "native-menu"))]
         let strip = menu.is_none();
         // The menu bar took its height from the client area. A window that
@@ -522,7 +552,9 @@ impl App {
             None => ChartArea::new(size, pane.scale(), self.book.clone())
                 .map_err(|e| format!("drawing area: {e}"))?,
         });
+        self.laps.mark("drawing_area");
         pane.window.set_visible(true);
+        self.laps.mark("show_window");
         Ok(pane)
     }
 
@@ -628,7 +660,11 @@ impl App {
                 .get_or_insert_with(|| "--renderer=cpu".into());
         }
         if self.renderer_why.is_none() {
-            match self.create_gpu(el, attrs.clone()) {
+            let made = self.create_gpu(el, attrs.clone());
+            if made.is_err() {
+                self.laps.mark("gpu_attempt");
+            }
+            match made {
                 Ok(t) => return Ok(t),
                 Err(e) if self.renderer == Renderer::Gpu => {
                     return Err(format!("GPU renderer (--renderer=gpu): {e}"));
@@ -645,11 +681,13 @@ impl App {
             el.create_window(attrs)
                 .map_err(|e| format!("create window: {e}"))?,
         );
+        self.laps.mark("window");
         let target = Target::Cpu(Box::new(CpuPane {
             presenter: Presenter::new(&window)?,
             strip: RetainedFrame::default(),
             look: Vec::new(),
         }));
+        self.laps.mark("software_presenter");
         Ok((window, target))
     }
 
@@ -662,6 +700,7 @@ impl App {
         // The smoke run swaps without waiting for vertical sync, so its
         // timings measure drawing rather than the display's refresh.
         let gl = self.share.window(el, attrs, self.smoke.is_none())?;
+        self.laps.mark(GL_WINDOW);
         if self.gpu_info.is_none() {
             let i = gl.info();
             self.gpu_info = Some(serde_json::json!({
@@ -670,6 +709,7 @@ impl App {
                 "stencil_bits": i.stencil_bits, "vsync": i.vsync,
                 "reset_check": gl.reset_check().unwrap_or_else(|why| why),
             }));
+            self.laps.mark("gpu_info");
         }
         Ok((gl.window().clone(), Target::Gpu(Box::new(gl))))
     }
@@ -1008,14 +1048,17 @@ impl App {
             Target::Gpu(gl) => {
                 let size = (w.get(), h.get());
                 draw_gpu(gl, book, toolbar, area, *strip, top, size, scale)?;
-                gl.present()?
+                self.laps.mark("first_paint");
+                gl.present()?;
+                self.laps.mark("first_present");
             }
             #[cfg(any(windows, target_os = "linux"))]
             Target::Lost => return Err("the GL context was lost".into()),
             Target::Cpu(cpu) => {
                 // No strip: nothing above the area.
                 let top_px = ((top * scale).round() as u32).min(h.get());
-                paint_cpu(cpu, book, toolbar, area, top_px, (w, h), scale)?
+                paint_cpu(cpu, book, toolbar, area, top_px, (w, h), scale)?;
+                self.laps.mark("first_paint_and_present");
             }
         }
         pane.paints += 1;

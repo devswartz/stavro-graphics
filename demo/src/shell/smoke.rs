@@ -19,6 +19,7 @@ use stavro_graphics::{
 };
 use stavro_graphics_demo::area::{self, ChartArea, LiveCounts};
 use stavro_graphics_demo::commands::{Command, Kind, ALTERNATE_SHORTCUTS, CATALOG};
+use stavro_graphics_demo::create_steps::{adds_up, Create};
 use stavro_graphics_demo::host::Session;
 use stavro_graphics_demo::ink::{Tool, PALETTE};
 #[cfg(any(windows, target_os = "linux"))]
@@ -201,7 +202,8 @@ pub(crate) fn script(app: &mut App, el: &ActiveEventLoop) {
         app,
         "lifecycle: create to first frame, cold",
         cold.is_some_and(|c| c <= COLD_MS),
-        json!({"ms": cold, "budget_ms": COLD_MS}),
+        json!({"ms": cold, "budget_ms": COLD_MS,
+               "breakdown": app.open_steps.first().map(Create::report)}),
     );
     type Step = fn(&mut App, &ActiveEventLoop) -> Result<(), String>;
     let steps: &[(&str, Step)] = &[
@@ -914,6 +916,7 @@ fn context_loss(app: &mut App, el: &ActiveEventLoop) -> Result<(), String> {
     let result = context_loss_steps(app, el);
     app.paint_us.truncate(samples.0);
     app.open_us.truncate(samples.1);
+    app.open_steps.truncate(samples.1);
     result
 }
 
@@ -925,6 +928,7 @@ fn context_loss_steps(app: &mut App, el: &ActiveEventLoop) -> Result<(), String>
     let alone = capture(app, 0)?;
     // The second window zooms and gets ink, the third opens the document.
     let zoomed = app.open_window(el)?;
+    let warm = app.share.create_steps();
     app.focus(zoomed, true);
     let now = app.now();
     app.panes[zoomed].area_mut().command(Command::ZoomIn, now);
@@ -1028,12 +1032,35 @@ fn context_loss_steps(app: &mut App, el: &ActiveEventLoop) -> Result<(), String>
         json!({"windows": diffs, "state_kept": kept}),
     );
 
-    // Leave one fresh GPU window for the rest of the run.
+    // Leave one fresh GPU window for the rest of the run. Before it, a window
+    // no context can be made for: it must leave no step times behind.
     while !app.panes.is_empty() {
         app.close_window(0);
     }
+    app.share.refuse(Some("refused by the smoke run".into()));
+    let hidden = winit::window::Window::default_attributes().with_visible(false);
+    let failed = app.share.window(el, hidden, false).is_err();
+    let after_failure = app.share.create_steps();
+    app.share.refuse(None);
     app.renderer_why = None;
+    let began = Instant::now();
     app.open_window(el)?;
+    let call = began.elapsed();
+    let first = app.share.create_steps();
+    let sum: Duration = first.iter().map(|s| s.1).sum();
+    let names = |v: &[(&'static str, Duration)]| v.iter().map(|s| s.0).collect::<Vec<_>>();
+    check(
+        app,
+        "GL window steps: of the last completed window only, within its call",
+        failed
+            && after_failure.is_empty()
+            && first.len() == 9
+            && names(&first).ends_with(&names(&warm))
+            && warm.len() == 3
+            && sum <= call,
+        json!({"first_window": names(&first), "later_window": names(&warm),
+               "after_a_failed_window": names(&after_failure)}),
+    );
     app.focus(0, true);
     Ok(())
 }
@@ -1052,6 +1079,8 @@ pub(crate) struct Life {
     drain: usize,
     warm_rss: Option<f64>,
     open: Vec<u64>,
+    /// Of the measured creates (report only).
+    steps: Vec<Create>,
     dispose: Vec<u64>,
     leaks: Vec<Value>,
 }
@@ -1065,6 +1094,7 @@ impl Life {
             drain: 0,
             warm_rss: None,
             open: Vec::new(),
+            steps: Vec::new(),
             dispose: Vec::new(),
             leaks: Vec::new(),
         }
@@ -1083,6 +1113,7 @@ impl Life {
             }
             if self.cycle >= WARM_UP {
                 self.open.extend(created);
+                self.steps.extend(app.open_steps.last().cloned());
                 self.dispose.push(took);
             }
             self.cycle += 1;
@@ -1118,11 +1149,37 @@ impl Life {
         let end_rss = rss_mb();
         let (o, d) = (sorted(&self.open), sorted(&self.dispose));
         let warm = [pct(&o, 0.5), pct(&o, 0.95)];
+        let of = |t: f64| {
+            let cycle = self.steps.iter().find(|c| ms(c.total_us) == t);
+            cycle.map(Create::report)
+        };
         check(
             app,
             "lifecycle: create to first frame, warm median / p95",
             o.len() == MEASURED && warm[0] <= WARM_MEDIAN_MS && warm[1] <= WARM_P95_MS,
-            json!({"cycles": o.len(), "ms": warm, "max_ms": o.last().copied().map(ms), "budget_ms": [WARM_MEDIAN_MS, WARM_P95_MS]}),
+            json!({"cycles": o.len(), "ms": warm, "max_ms": o.last().copied().map(ms), "budget_ms": [WARM_MEDIAN_MS, WARM_P95_MS],
+                   // Each of the three is one cycle of the run (nearest rank).
+                   "breakdown": {"median_cycle": of(warm[0]), "p95_cycle": of(warm[1]),
+                                 "slowest_cycle": of(pct(&o, 1.))}}),
+        );
+        let first = app.open_us.first().copied().zip(app.open_steps.first());
+        let creates = first
+            .into_iter()
+            .chain(self.open.iter().copied().zip(&self.steps));
+        let kept: Vec<(u64, Value)> = creates.map(|(us, c)| (us, c.report())).collect();
+        let wrong = kept.iter().filter(|(us, r)| !adds_up(r, *us)).count();
+        // The check itself: the same reports with a millisecond too much in
+        // "other" must all be refused.
+        let caught = kept.iter().all(|(us, r)| {
+            let mut r = r.clone();
+            r["other_ms"] = json!(r["other_ms"].as_f64().unwrap_or(0.) + 1.);
+            !adds_up(&r, *us)
+        });
+        check(
+            app,
+            "lifecycle: create steps and other add up to the judged times",
+            kept.len() == 1 + MEASURED && wrong == 0 && caught,
+            json!({"creates": kept.len(), "wrong": wrong, "tampered_reports_refused": caught}),
         );
         let disp = [pct(&d, 0.5), pct(&d, 0.95)];
         check(

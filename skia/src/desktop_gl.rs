@@ -41,6 +41,7 @@ use std::collections::VecDeque;
 use std::ffi::{c_void, CStr};
 use std::num::NonZeroU32;
 use std::rc::{Rc, Weak};
+use std::time::{Duration, Instant};
 use winit::dpi::PhysicalSize;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowAttributes};
@@ -66,6 +67,38 @@ struct Slot {
     made: Cell<u64>,
     refuse: RefCell<Option<String>>,
     resets: Rc<Resets>,
+    /// Of the last window made or attached ([GlShare::create_steps]).
+    steps: Cell<Option<Steps>>,
+}
+
+/// Where the time of one [GlShare::window] or [GlShare::attach] went: each
+/// step runs from the end of the one before, so none overlap. Clock reads
+/// into a fixed array, nothing else.
+#[derive(Clone, Copy)]
+struct Steps {
+    last: Instant,
+    done: [(&'static str, Duration); 9],
+    len: usize,
+}
+
+impl Steps {
+    fn start() -> Self {
+        Self {
+            last: Instant::now(),
+            done: [("", Duration::ZERO); 9],
+            len: 0,
+        }
+    }
+
+    /// The step `name` ends now.
+    fn done(&mut self, name: &'static str) {
+        let now = Instant::now();
+        if let Some(slot) = self.done.get_mut(self.len) {
+            *slot = (name, now.saturating_duration_since(self.last));
+            self.len += 1;
+        }
+        self.last = now;
+    }
 }
 
 /// What a share's contexts, one after the other, record about the driver's
@@ -172,10 +205,13 @@ impl GlShare {
         attrs: WindowAttributes,
         vsync: bool,
     ) -> Result<GlWindow, String> {
-        let shared = self.shared(event_loop)?;
-        let window = glutin_winit::finalize_window(event_loop, attrs, &shared.config)
-            .map_err(|e| format!("GL window: {e}"))?;
-        GlWindow::on(shared, Rc::new(window), vsync)
+        self.timed(|steps| {
+            let shared = self.shared(event_loop, steps)?;
+            let window = glutin_winit::finalize_window(event_loop, attrs, &shared.config)
+                .map_err(|e| format!("GL window: {e}"))?;
+            steps.done("window");
+            GlWindow::on(shared, Rc::new(window), vsync, steps)
+        })
     }
 
     /// Draw an existing window with the shared context: how a host gets a
@@ -187,7 +223,30 @@ impl GlShare {
         window: Rc<Window>,
         vsync: bool,
     ) -> Result<GlWindow, String> {
-        GlWindow::on(self.shared(event_loop)?, window, vsync)
+        self.timed(|steps| GlWindow::on(self.shared(event_loop, steps)?, window, vsync, steps))
+    }
+
+    /// Diagnostic: how long each step of the last completed
+    /// [GlShare::window] or [GlShare::attach] took, in the order they ran.
+    /// Steps do not overlap, and together they take no longer than the call
+    /// (a little of it belongs to no step). The steps that make the shared
+    /// context are there only if that call made one. Empty before the first
+    /// call and after one that failed, never an earlier window's times.
+    ///
+    /// The names are for people reading a report, not a stable contract:
+    /// they and the split may change in any version.
+    pub fn create_steps(&self) -> Vec<(&'static str, Duration)> {
+        let steps = self.0.steps.get();
+        steps.map_or_else(Vec::new, |s| s.done[..s.len].to_vec())
+    }
+
+    /// Run `make`, keeping its steps only if it succeeds.
+    fn timed<T>(&self, make: impl FnOnce(&mut Steps) -> Result<T, String>) -> Result<T, String> {
+        self.0.steps.set(None);
+        let mut steps = Steps::start();
+        let made = make(&mut steps)?;
+        self.0.steps.set(Some(steps));
+        Ok(made)
     }
 
     /// Give the context up: Skia drops its GPU objects without touching GL,
@@ -233,7 +292,11 @@ impl GlShare {
         self.0.shared.borrow().strong_count()
     }
 
-    fn shared(&self, event_loop: &ActiveEventLoop) -> Result<Rc<Shared>, String> {
+    fn shared(
+        &self,
+        event_loop: &ActiveEventLoop,
+        steps: &mut Steps,
+    ) -> Result<Rc<Shared>, String> {
         let live = self.0.shared.borrow().upgrade();
         if let Some(s) = live.filter(|s| !s.is_lost()) {
             return Ok(s);
@@ -241,7 +304,7 @@ impl GlShare {
         if let Some(reason) = self.0.refuse.borrow().clone() {
             return Err(reason);
         }
-        let s = Rc::new(Shared::new(event_loop, self.0.resets.clone())?);
+        let s = Rc::new(Shared::new(event_loop, self.0.resets.clone(), steps)?);
         self.0.made.set(self.0.made.get() + 1);
         *self.0.shared.borrow_mut() = Rc::downgrade(&s);
         Ok(s)
@@ -249,7 +312,11 @@ impl GlShare {
 }
 
 impl Shared {
-    fn new(event_loop: &ActiveEventLoop, resets: Rc<Resets>) -> Result<Self, String> {
+    fn new(
+        event_loop: &ActiveEventLoop,
+        resets: Rc<Resets>,
+        steps: &mut Steps,
+    ) -> Result<Self, String> {
         let template = ConfigTemplateBuilder::new()
             .with_alpha_size(8)
             .with_stencil_size(8);
@@ -263,13 +330,16 @@ impl Shared {
             .build(event_loop, template, pick_config)
             .map_err(|e| format!("GL display: {e}"))?;
         let anchor = window.ok_or("GL display made no window")?;
+        steps.done("gl_display_and_hidden_window");
         let (context, robust) = create_context(&config, raw_handle(&anchor)?)?;
+        steps.done("gl_context");
         let size = anchor.inner_size();
         let anchor_surface =
             create_window_surface(&config, raw_handle(&anchor)?, size.width, size.height)?;
         let context = context
             .make_current(&anchor_surface)
             .map_err(|e| format!("make GL context current: {e}"))?;
+        steps.done("gl_hidden_surface_and_make_current");
         let display = config.display();
         // GLX and WGL hand out a pointer for any name, so Skia would call a
         // bogus `eglGetCurrentDisplay` and crash listing EGL extensions;
@@ -283,6 +353,7 @@ impl Shared {
         })
         .ok_or(GlError::NoInterface)
         .map_err(|e| e.to_string())?;
+        steps.done("skia_gl_interface");
         let reset_query = if robust {
             let gles = matches!(context.context_api(), ContextApi::Gles(_));
             // The extension decides, not the pointer: see the stubs above.
@@ -296,10 +367,12 @@ impl Shared {
         } else {
             Err("no context with reset notification")
         };
+        steps.done("reset_check_lookup");
         let mut skia = direct_contexts::make_gl(interface, None)
             .ok_or(GlError::NoContext)
             .map_err(|e| e.to_string())?;
         skia.set_resource_cache_limit(GPU_CACHE_LIMIT);
+        steps.done("skia_context");
         Ok(Self {
             skia: RefCell::new(skia),
             anchor_surface,
@@ -402,7 +475,12 @@ impl GlWindow {
         GlShare::new().window(event_loop, attrs, vsync)
     }
 
-    fn on(shared: Rc<Shared>, window: Rc<Window>, vsync: bool) -> Result<Self, String> {
+    fn on(
+        shared: Rc<Shared>,
+        window: Rc<Window>,
+        vsync: bool,
+        steps: &mut Steps,
+    ) -> Result<Self, String> {
         let config = &shared.config;
         let size = window.inner_size();
         let surface = create_window_surface(config, raw_handle(&window)?, size.width, size.height)?;
@@ -416,6 +494,7 @@ impl GlWindow {
         };
         // Not every platform lets the interval change; the default is fine.
         let vsync = surface.set_swap_interval(&shared.context, interval).is_ok() && vsync;
+        steps.done("gl_window_surface_and_make_current");
         let (samples, stencil_bits) = (config.num_samples(), config.stencil_size());
         let context = shared.skia.borrow().clone();
         let skia = GlSurface::with_context(
@@ -434,6 +513,7 @@ impl GlWindow {
                 return Err(e.to_string());
             }
         };
+        steps.done("skia_window_surface");
         let display = config.display();
         let info = GlInfo {
             platform: platform_name(&display),
@@ -676,6 +756,59 @@ fn create_window_surface(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn create_steps_are_those_of_the_last_completed_call() {
+        let share = GlShare::new();
+        assert!(share.create_steps().is_empty(), "before any window");
+        let pause = || std::thread::sleep(Duration::from_millis(2));
+        let began = Instant::now();
+        share
+            .timed(|steps| {
+                pause();
+                steps.done("a");
+                pause();
+                steps.done("b");
+                pause(); // in no step
+                Ok(())
+            })
+            .unwrap();
+        let call = began.elapsed();
+        let steps = share.create_steps();
+        let names: Vec<_> = steps.iter().map(|s| s.0).collect();
+        assert_eq!(names, ["a", "b"]);
+        assert!(steps.iter().all(|s| s.1 >= Duration::from_millis(2)));
+        // Overlapping steps would come to more than the call left them.
+        let sum: Duration = steps.iter().map(|s| s.1).sum();
+        assert!(
+            sum + Duration::from_millis(2) <= call,
+            "{sum:?} of {call:?}"
+        );
+
+        let failed: Result<(), _> = share.timed(|steps| {
+            steps.done("a");
+            Err("no GL".into())
+        });
+        assert!(failed.is_err());
+        assert!(share.create_steps().is_empty(), "after a failed call");
+
+        // A later, shorter call leaves nothing of an earlier one.
+        share
+            .timed(|s| {
+                s.done("a");
+                s.done("b");
+                Ok(())
+            })
+            .unwrap();
+        share
+            .timed(|s| {
+                s.done("c");
+                Ok(())
+            })
+            .unwrap();
+        let names: Vec<_> = share.create_steps().iter().map(|s| s.0).collect();
+        assert_eq!(names, ["c"]);
+    }
 
     #[test]
     fn every_reset_status_is_a_loss() {

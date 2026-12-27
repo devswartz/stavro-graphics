@@ -81,7 +81,7 @@ Logged, not fixed in M0.
   Linux windows render with Skia Ganesh over OpenGL (falling back to the
   CPU). CI runs that path on Mesa llvmpipe. One real Windows driver has been
   measured (NVIDIA RTX A2000, 2026-12-26: M11 GPU cold create missed 500 ms in 2
-  of 4 runs on the later build and passed in 14 later runs, cause not known; M10 peaked at 196.36 MB on the earlier one,
+  of 4 runs on the later build and passed in 14 later runs, and in 6 of the next build, whose reports time each step; cause not known; M10 peaked at 196.36 MB on the earlier one,
   over the judged 192 MB, [DESKTOP-GPU.md](DESKTOP-GPU.md#real-gpu-run-2026-12-26));
   other drivers, vsync feel and
   multi-monitor scale changes are hands-on rows ([DESKTOP-GPU.md](DESKTOP-GPU.md)).
@@ -91,8 +91,9 @@ Logged, not fixed in M0.
   - Linux: memory growth.
 
   The cause was a fresh GL context per window. The windows now share one, and
-  the shell passes on Linux llvmpipe locally; Windows is not measured again
-  on llvmpipe. It is informational: the judged Windows M11 run is the CPU
+  the shell passes on Linux llvmpipe locally and in CI. On Windows llvmpipe only
+  the cold create still misses, in most runs (653.87 ms on `99b97b1`, of which
+  the first present took 442.65). It is informational: the judged Windows M11 run is the CPU
   fallback, which passes. Results on other real devices are pending
   ([DEVICE-RESULTS.md](DEVICE-RESULTS.md)).
 - **No test resets a real GL driver on the desktop.** A real reset is detected
@@ -411,6 +412,32 @@ Logged, not fixed in M0.
     raised it. The budget is unchanged, so it can fail there again. A real
     GPU is a pending hands-on row. Details in
     [M11-ACCEPTANCE.md](M11-ACCEPTANCE.md).
+- **One slow first input in the GTK host at scale 1 (M11).** M0 run 52016162881
+  (`2b6aca3`) failed `input_latency`: first max 133.51 ms (≤ 100). It is the
+  only scale-1 miss in 80 readable M0 runs; the next highest is 36.28. Of the
+  slowest sample, 104.84 ms was Stavro's own work, and the neighbouring
+  figures were ordinary. The report did not record which of the 11 gestures it
+  was, or which part of the own work. That build also did a little report
+  arithmetic once before the gestures. It now runs after them, which is not a
+  fix for the miss. The cause is not known, and a later passing run does not
+  explain it. The report now names each gesture's first sample and its parts.
+  Details in [M11-ACCEPTANCE.md](M11-ACCEPTANCE.md).
+- **F10 once did not open the menu bar in the Windows UIA script (M11).** M0
+  run 52005520572 (`34de05a`, a documentation commit) failed the check
+  "control, plain menu: its rows raise the same events, and they are judged
+  wrong for another menu" with "F10 did not enter menu mode" (limit 3 s). The
+  message is in 1 of 80 readable UIA reports; 13 of those runs have this
+  control. A later F10 in the same run worked. The cause is not known, and a
+  later passing run does not explain it.
+- **The macOS app's cold create sometimes misses its budget in CI (M11).** 3 of
+  the 71 Apple runs from 17 to 26 December are over 600 ms: 697.87
+  (50112336558, `6be8a0a`), 624.33 (51337218308, `0cd0661`) and 688.28
+  (51996077362, `34de05a`, a documentation commit). The median is 323.59. No
+  commit was found that raised it, and the runner's machine is the same in
+  passing runs. The cause is not known, and nothing was changed to avoid it, so
+  it can fail again. The reports now split the create into steps, so a new miss
+  will show which step was slow. Details in
+  [M11-ACCEPTANCE.md](M11-ACCEPTANCE.md).
 - **The GTK first create on an empty Mesa shader cache is slow (M11).** On a
   fresh llvmpipe cache the first area takes 936–2022 ms to its first
   painted frame (budget 500; 2022 ms on `b0c925c`, 936 ms on `6c9052d`), almost all of it GSK

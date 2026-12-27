@@ -8,6 +8,7 @@
 pub use stavro_graphics_chart::*;
 
 #[cfg(feature = "window")]
+pub mod create_steps;
 pub mod device_check;
 pub mod gpu_targets;
 #[cfg(feature = "window")]

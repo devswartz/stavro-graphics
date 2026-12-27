@@ -269,22 +269,31 @@ final class AppIntegrationCheck {
         var create: [Double] = []
         var dispose: [Double] = []
         var cold = Double.nan
+        // The same creates by step (report only).
+        var coldSteps: (ms: Double, steps: CreateSteps)?
+        var warmSteps: [(ms: Double, steps: CreateSteps)] = []
         var samples: [String] = []
         var countMisses = 0
         for cycle in 0..<55 {
             var wc: ChartWindowController?
             var first = Double.nan
+            app.createSteps = CreateSteps()
+            var steps: CreateSteps?
             autoreleasepool {
                 let t0 = Self.now()
+                app.createSteps?.start(at: t0)
                 wc = app.openWindow(page: .macWindow, size: CGSize(width: 900, height: 700))
                 guard let w = wc else { return }
                 if until(5, { w.chart.framesShown >= 1 }) { first = (Self.now() - t0) * 1000 }
+                steps = app.createSteps
+                app.createSteps = nil
                 let c = CGPoint(x: 450, y: 320)
                 mouse(.leftMouseDown, c, w)
                 mouse(.leftMouseUp, c, w)
                 key("2", [], w)
                 settle(w, 2)
             }
+            app.createSteps = nil
             guard wc != nil else {
                 failures.append("cycle \(cycle): no window")
                 break
@@ -304,6 +313,14 @@ final class AppIntegrationCheck {
                 }
             }
             if cycle == 0 { cold = first }
+            if let steps, first.isFinite {
+                check(
+                    CreateSteps.addsUp(steps.report(totalMs: first), judgedMs: first),
+                    "cycle \(cycle): create steps do not add up: \(steps.report(totalMs: first))"
+                )
+                if cycle == 0 { coldSteps = (first, steps) }
+                if cycle >= 5 { warmSteps.append((first, steps)) }
+            }
             if cycle >= 5 {
                 create.append(first)
                 dispose.append(back ? gone : .nan)
@@ -326,6 +343,10 @@ final class AppIntegrationCheck {
                 "warm_median": budget("create->first frame warm median", Self.median(create), max: 200),
                 "warm_p95": budget("create->first frame warm p95", Self.percentile(create, 0.95), max: 300),
             ],
+            "create_breakdown": CreateSteps.summary(
+                cold: coldSteps, warm: warmSteps,
+                median: Self.median(create), p95: Self.percentile(create, 0.95)
+            ),
             "dispose_ms": [
                 "median": budget("dispose median", Self.median(dispose), max: 20),
                 "p95": budget("dispose p95", Self.percentile(dispose, 0.95), max: 50),

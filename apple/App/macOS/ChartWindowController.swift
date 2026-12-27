@@ -52,8 +52,10 @@ final class ChartWindowController: NSWindowController, NSWindowDelegate, NSToolb
         "pen.highlighter": "highlighter", "pen.eraser": "eraser",
     ]
 
-    init(controller: ChartController, frame: NSRect) {
+    /// `mark` is told the name of each step as it ends (timing reports).
+    init(controller: ChartController, frame: NSRect, mark: (String) -> Void = { _ in }) {
         chart = ChartNSView(controller: controller)
+        mark("chart_view")
         let window = NSWindow(
             contentRect: frame,
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -63,6 +65,7 @@ final class ChartWindowController: NSWindowController, NSWindowDelegate, NSToolb
         window.title = "Stavro Graphics M0"
         window.tabbingMode = .disallowed
         window.contentMinSize = NSSize(width: 360, height: 300)
+        mark("ns_window")
         super.init(window: window)
         window.delegate = self
         window.contentView = chart
@@ -79,6 +82,7 @@ final class ChartWindowController: NSWindowController, NSWindowDelegate, NSToolb
         }
         chart.onFrameShown = { [weak self] in self?.syncControls() }
         syncControls()
+        mark("toolbar_and_controls")
     }
 
     @available(*, unavailable)

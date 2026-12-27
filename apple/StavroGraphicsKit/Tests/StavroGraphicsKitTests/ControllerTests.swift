@@ -670,6 +670,40 @@ final class ControllerTests: XCTestCase {
         XCTAssertFalse(try PrintCheck.run().isEmpty)
     }
 
+    func testCreateStepsAndOtherAddUpToTheJudgedTime() throws {
+        var s = CreateSteps()
+        s.mark("before any start", at: 1)
+        s.start(at: 10)
+        s.mark("engine", at: 10.050)
+        s.mark("window", at: 10.120)
+        let r = s.report(totalMs: 125.25)
+        XCTAssertTrue(CreateSteps.addsUp(r, judgedMs: 125.25), "\(r)")
+        XCTAssertEqual((r["steps"] as? [[String: Any]])?.compactMap { $0["step"] as? String }, ["engine", "window"])
+        XCTAssertEqual(try XCTUnwrap(r["other_ms"] as? Double), 5.25, accuracy: 0.03)
+        XCTAssertTrue(JSONSerialization.isValidJSONObject(r))
+        let all = CreateSteps.summary(cold: (125.25, s), warm: [(130, s), (140, s)], median: 130, p95: 140)
+        XCTAssertEqual((all["warm_median_cycle"] as? [String: Any])?["total_ms"] as? Double, 130)
+        XCTAssertEqual((all["warm_slowest_cycle"] as? [String: Any])?["total_ms"] as? Double, 140)
+    }
+
+    /// Negative controls: reports that do not account for the time.
+    func testAWrongCreateBreakdownIsCaught() {
+        var s = CreateSteps()
+        s.start(at: 10)
+        s.mark("engine", at: 10.050)
+        let good = s.report(totalMs: 60)
+        XCTAssertTrue(CreateSteps.addsUp(good, judgedMs: 60), "\(good)")
+        XCTAssertFalse(CreateSteps.addsUp(good, judgedMs: 61), "another total")
+        XCTAssertFalse(CreateSteps.addsUp(s.report(totalMs: 40), judgedMs: 40), "steps longer than the total")
+        var bad = good
+        bad["other_ms"] = nil
+        XCTAssertFalse(CreateSteps.addsUp(bad, judgedMs: 60), "no other")
+        bad = good
+        bad["steps"] = [["step": "engine", "ms": 0.0] as [String: Any]]
+        XCTAssertFalse(CreateSteps.addsUp(bad, judgedMs: 60), "a step lost its time")
+        XCTAssertFalse(CreateSteps.addsUp(CreateSteps().report(totalMs: 60), judgedMs: 60), "no steps")
+    }
+
     /// The device benchmark's report is shared: hardware and OS only.
     func testDeviceIdentityNamesNoPersonOrHost() throws {
         let identity = DeviceIdentity.current()

@@ -143,6 +143,47 @@ The scale-2 warm create split at the median, by phase:
 | 50160720070 (`1397b46`, Intel Xeon 6975P-C) | 124.08 (pass) | 17.76 | 14.17 | 4.16 | 9.71 | 77.67: present after realize 3.67, wait for the first clock frame 1.37, clock frame to after-paint minus render 72.49 |
 | 50164047058 (`6c9052d`, AMD EPYC 9V45) | 95.26 (pass) | 4.62 | 10.33 | 1.89 | 9.71 | 68.62: 2.93, 1.44 and 64.27 |
 
+**The macOS app's cold create: 3 misses of 71 runs.** The budget is 600 ms. The latest miss is Apple run 51996077362 (`34de05a`, 2026-12-26): **688.28 ms** in the job macos-15, step "M11 integration and regression checks". The commit changes only documentation. No run was repeated for a pass, and the budget and the condition are unchanged.
+
+*Measured.* The 71 Apple runs from `26efb25` to `34de05a` (17 to 26 December) whose report still exists:
+
+| | Cold create |
+| --- | --- |
+| lowest / median / 90th percentile | 185.54 / 323.59 / 453.84 |
+| highest pass | 598.54 (run 51783983266, `0273f5c`) |
+| misses | **697.87** (run 50112336558, `6be8a0a`, 17 December), **624.33** (run 51337218308, `0cd0661`, 23 December), **688.28** (run 51996077362, `34de05a`, 26 December) |
+
+- In each of the three runs it was the only failure of that check.
+- **No commit owns a rise.** The median was 328.83 on 17 December (18 runs), 352.74 on 23 and 24 December (18), and 314.81 on 25 and 26 December (35). In the 13 runs since `9f27c0e` it is 292.63.
+- **The same commit passes.** A later run of `34de05a` itself (52005520511) gave 357.39. That run is not among the 71. `4e9cbf3` gave 266.1 and 266.2, `ee24eb8` 246.9 and `9363807` 323.6. They differ from `34de05a` only in documentation.
+- **The runner does not separate the misses.** Every report that names its machine says Apple M1 (Virtual), 3 cores, 7 GB, macOS 15.8.3. The last miss ran on the same image version (20261215.0602.1) as 59 other runs.
+- **That job was slow in other rows too.** Its warm median (113.1) and warm p95 (176.4) are each the fourth highest of the 71, and its lifecycle section took the longest (23.2 s). Over all runs the cold create rises and falls with the warm median (rank correlation 0.69).
+
+*Inferred.* A slow virtual machine probably contributed. That is not proven, and the cause of the misses is not known: those reports do not say which step was slow.
+
+**Where the time goes.** From this revision the reports split each create into steps. The steps and "other" add up to the judged time, which is taken as before.
+- **Desktop shell:** `breakdown` in the detail of the two create checks. The run also checks that the steps add up.
+- **macOS app:** `create_breakdown` in the lifecycle section, with the same check.
+- **iPad Device Check:** `create_breakdown` in its M11 part.
+- **GTK:** `other` in the first create's `split_ms`, worked out after the gestures are judged, and `cycles_by_step_ms` for the warm create.
+
+The warm rows are single cycles (the median, the 95th percentile and the slowest), because medians of steps do not add up. A step ends when the thing it names is done. AppKit asks for the first frame when it chooses to, so `until_first_frame_drawn` holds the wait and the drawing together.
+
+*One real breakdown per host, CI on `99b97b1`* (Apple run 52005578141, M0 run 52005578115), in ms. Steps under 3 ms are summed as "small steps". None of these runs missed a judged budget, so they do not explain an earlier miss.
+
+| Host | Create | Total | Steps |
+| --- | --- | --- | --- |
+| macOS app | cold | 251.56 | toolbar and controls 84.93, until the first frame is drawn 46.47, show window 37.68, engine 31.09, NSWindow 28.25, chart view 8.29, small steps 0.74, other 14.11 |
+| macOS app | warm, median cycle | 92.13 | engine 39.92, toolbar and controls 13.49, until the first frame is drawn 13.32, show window 11.30, NSWindow 3.58, small steps 0.68, other 9.84 |
+| Windows shell, CPU (judged) | cold | 118.76 | drawing area 49.68, show window 37.53, GPU attempt that falls back 12.60, first paint and present 7.48, native menu 6.54, small steps 4.93, other 0.01 |
+| Windows shell, llvmpipe (informational) | cold | **653.87** (over 500) | **first present 442.65**, GL display and hidden window 74.36, drawing area 48.42, show window 40.23, GL context 27.49, first paint 8.27, native menu 5.44, accessibility adapter 3.10, small steps 3.88, other 0.04 |
+| Linux shell, llvmpipe (informational) | cold | 115.03 | first present 41.24, drawing area 30.54, GL display and hidden window 23.91, GL context 13.93, small steps 5.40, other 0.01 |
+| Linux GTK, scale 2 (judged) | warm, median cycle | 142.07 | clock frame to after-paint minus render 95.97, drawing area 16.89, window realize with GSK's renderer 13.39, GTK window and widgets 6.87, present after realize 4.17, small steps 4.77, other 0.00 |
+
+- **On a real Windows driver** (the PC with the NVIDIA RTX A2000; six runs, 200 to 407 ms) most of the cold create is the GL display and its hidden window: [DEVICE-RESULTS.md](DEVICE-RESULTS.md#cold-create-step-by-step).
+- **Windows on llvmpipe** misses the cold budget in most runs: 9 of the 12 earlier reports from this step that were read, 611 to 667 ms. The new steps put two thirds of the time in the first present. The present includes Skia's flush, so the first compile of its GL programs falls there.
+- **Informational macOS device check.** In the same job its cold create was 185.69, but its warm p95 was **313.70** (over 300), the highest of the 42 device-check reports that were read (the next is 189.79). In that cycle every step over 1 ms was longer than in the median cycle, the engine included (99.15 against 38.05). The judged run in the same job gave 114.75. One sample; the cause is not known.
+
 ### Live resources, growth and idle
 
 | Target | Live after every dispose | Growth over 50 cycles (≤ 8 MB) | Idle: frames in 2 s at rest (0) | Result |
@@ -165,6 +206,19 @@ The Windows core growth was +0.66 MB on `6fb69d6` and is +7.47 MB here. It passe
 | macOS app (M) | 13.97 / 23.1 / 24.63 (≤ 33 / 66 / 120; 66 frames at backing scale 1) | 14.41 / 16.18 (≤ 120 / 50; 40 samples) | pass |
 | Web GL (W), on `3d43d8f` | 2.9 / 7.5 / 9.7 (≤ 16 / 50 / 100; max 153.8, 122 frames) | 17.5 / 3.8 (≤ 150 / 33; 34 samples, max 18.9) | pass |
 | Web CPU (W), on `3d43d8f` | 20.9 / 36.6 / 157.6 (≤ 120 / 200 / 300; max 157.6, 88 frames) | 35.1 / 20.4 (≤ 300 / 150; 35 samples, max 46.6) | pass |
+
+**One first-input miss at scale 1, 2026-12-26.** M0 run 52016162881 (`2b6aca3`, Intel Xeon Platinum 8573C) failed `input_latency` in the step "M11 integration, regression, GTK host and AT-SPI checks": first max **133.51 ms** against 100. The steady median, 16.09, passed. The run was not rerun, and the budget and the condition are unchanged. The commit changes only documentation; `99b97b1`, with the same code, gave 24.85.
+
+*Measured.*
+- **How unusual.** It is the only scale-1 miss in the 80 M0 runs that have the report. The next highest is 36.28 and the middle value 25.38. At scale 2 three older runs missed (107.41, 115.09 and 117.66); this run gave 54.34.
+- **Which gesture: not recorded.** The report kept only totals over the 11 first samples: the inputs before the first marked gesture, three pen drags, four wheel or Ctrl+wheel gestures and three clicks on words.
+- **Which part.** The largest own-work time among the 11 is 104.84 ms (middle value over the 80 runs 3.74, next highest 6.22). The largest time outside own work is only 28.67, so the slow sample is mostly own work. Own work is the input handlers, `frame(t)`, the render and the tiles; the report did not separate them for one sample.
+- **The rest of the run was ordinary.** The first samples' median is 10.16. The frame is 6.00 / 12.63 / 55.97, and the p99 of the raster (10.56) and of own work (10.83) rank 21st and 26th of the 80. The report has no figure for the CPU's load.
+- **Code before the gestures.** That build and `99b97b1` did a little more than `4e9cbf3` there: once, after the first frame and before any input, the smoke added up seven durations and put one more figure in the report. No such code ran during a gesture.
+
+*Inferred.* The process or the machine probably stalled once, rather than being slow throughout. That extra arithmetic is an unlikely cause, but it was not ruled out by a test.
+
+**The cause is not known**, and a later passing run does not explain it. The arithmetic now runs after the check is judged; that is not a fix for the miss. From this revision `input_latency` also has `first_samples_ms`: each first sample with its gesture's name, its total and its parts. It is report only.
 
 Section 14 reports the web area's frame median, p95 and p99 by nearest rank (a17b278), judged against the M10 web budgets. A missing reading fails.
 
@@ -322,7 +376,7 @@ The 7763 has now been measured for this row: 13 runs, all passing.
 | Display scale change and resize | pass: scale 1.25 and 2 and back, and resize and back, equal a fresh area; the area gets the client size | pass: backing scale 1, 1.25, 2 and back give identical pixels to a fresh area (900, 1125, 1800 px wide); 4 resizes (9.69–28.81 ms) match the view's real size (departure 27) | pass: resize and back, and a scale change and back, give ops identical to a fresh area, at both scales | pass: DPR 2, 1.25 and 1 mid-session keep the logical layout (1100 × 703) with the backing store at 2200 × 1407, 1375 × 879 and 1100 × 704 | pass (same) | pending | I `display_change` (3 rows, ops and pixels identical), WS, G, M, W |
 | Create and dispose, live counts back to baseline | pass | pass | pass on `6c9052d`: scale 2 warm create median 95.26 (p95 106.85, first create 214.6); scale 1 passes (first create judged on a filled Mesa cache, departure 22). **FAIL** on `b0c925c` at 184.21 | pass | pass | n/a (one area per window, not cycled) | tables above |
 | Frame time | pass | pass | pass on `6c9052d`: scale 2 at 16.71 / 26.36 / 47.05; scale 1 passes. **FAIL** on `b0c925c` at 25.41 / 58.63 | pass on `3d43d8f` (2.9 / 7.5 / 9.7) | pass on `3d43d8f` (20.9 / 36.6 / 157.6) | pending | tables above |
-| Input latency (first and steady) | pass | pass | pass on `6c9052d`: scale 2 first-input max 50.51, steady 17.51; scale 1 passes. **FAIL** on `b0c925c` at 107.98 | pass | pass | pending | tables above |
+| Input latency (first and steady) | pass | pass | pass on `6c9052d`: scale 2 first-input max 50.51, steady 17.51; scale 1 passes. **FAIL** on `b0c925c` at 107.98, and at scale 1 on `2b6aca3` at 133.51 (cause not known) | pass | pass | pending | tables above |
 | Memory growth | pass (core +7.47 MB, close to 8) | pass (2.49 MB, M10 departure 15) | pass | pass | pass | n/a | tables above |
 | 0 idle frames in 2 s | pass | pass | pass | pass | pass | n/a | tables above |
 | M0 visual and draw-op parity through the area | pass: area ops identical to the M0 chart path at zoom 100 % (250 ops) and 125 % (39 ops) × scale 1, 1.25 and 2 | pass: core parity (18 rows) and 13 FFI ops-parity cases, each over the 20-op floor | pass: identical at every zoom and scale (40 ops at print width) | pass: section 14 suite parity (18 rows); M0 web parity unchanged at max difference 0 | pass (same) | n/a | I `parity` (18 rows on every target), WS, G, M |
@@ -410,6 +464,10 @@ These are recorded in [KNOWN-GAPS.md](KNOWN-GAPS.md):
   - **Effect.** NVDA, which reads MSAA menus, is likely fine. Narrator may announce an unnamed pane.
   - **Correction, 2026-12-26.** The window's tree has had a menu bar since commit 846c61e. The unnamed `Pane` is only what .NET clients see: a native COM client in its own process gets a named MenuItem for each highlighted row (CI run 51978777137, commit 936ce88). A UIA provider for the open menus was built, measured and dropped (last at commit cdf27dc). Narrator and NVDA by hand are pending ([KNOWN-GAPS.md](KNOWN-GAPS.md)).
   - **Fix.** There is no cheap safe one. The judged UIA-menu check failed (run 49957331633) and was replaced by the MSAA checks; the gap stays open.
+- **The F10 control of the UIA script failed once.** M0 run 52005520572 (`34de05a`, a documentation commit), step "M11 native shell (shell smoke, UI Automation, integration and regression checks)": the check "control, plain menu: its rows raise the same events, and they are judged wrong for another menu" failed with "F10 did not enter menu mode". The script allows 3 s for that.
+  - **How often.** The message is in 1 of the 80 Windows UIA reports that were read. The control itself is newer, and 13 of the 80 runs have it.
+  - **In the same run** the later check that opens View > Zoom In with F10 passed. The report does not say where the first F10 went.
+  - **Cause not known.** A later passing run does not explain it, and nothing was changed to avoid it.
 - **Windows has no toolbar with native menus on.** The drawn strip appears only in a build without them. Every toolbar command is in the menus.
 - **Fonts and the HarfBuzz face cache.** Skia keeps up to 100 HarfBuzz faces alive past `purge_all_caches`, so hosts must share the `FontBook` (now one per thread). The Apple FFI loads one book per window, which passes its growth row.
 - **GTK under llvmpipe.** On `b0c925c` (AMD EPYC 7763) the GTK host at `GDK_SCALE=2` missed four figures. It passes on `6c9052d` (AMD EPYC 9V45): frame 16.71 / 26.36, first-input max 50.51, warm create 95.26. GTK and GSK are still most of the frame (13.96 ms of the median). The fix has not run on a 7763. A real GPU is pending.
