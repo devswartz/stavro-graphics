@@ -107,38 +107,52 @@ pub mod bundled {
     use super::{FontBook, FontError};
     use stavro_graphics::FontId;
 
+    /// A file's bytes as `&'static [u8]` at one address. A constant that owns
+    /// its bytes is copied into every compilation unit that names it, which
+    /// put Bravura's metadata into the demo 14 times; a static is not.
+    macro_rules! embedded {
+        ($file:literal) => {{
+            static BYTES: [u8; include_bytes!($file).len()] = *include_bytes!($file);
+            &BYTES
+        }};
+    }
+
     /// Bravura, the SMuFL music font.
-    pub const BRAVURA: &[u8] = include_bytes!("../assets/fonts/bravura/Bravura.otf");
+    pub const BRAVURA: &[u8] = embedded!("../assets/fonts/bravura/Bravura.otf");
     /// Noto Sans Regular: Latin with accents.
-    pub const NOTO_SANS: &[u8] =
-        include_bytes!("../assets/fonts/noto-sans/NotoSans-Regular-subset.ttf");
+    pub const NOTO_SANS: &[u8] = embedded!("../assets/fonts/noto-sans/NotoSans-Regular-subset.ttf");
     /// Noto Sans KR Regular: Hangul and Latin.
     pub const NOTO_SANS_KR: &[u8] =
-        include_bytes!("../assets/fonts/noto-sans-kr/NotoSansKR-Regular-subset.ttf");
+        embedded!("../assets/fonts/noto-sans-kr/NotoSansKR-Regular-subset.ttf");
     /// Noto Sans Bold.
     pub const NOTO_SANS_BOLD: &[u8] =
-        include_bytes!("../assets/fonts/noto-sans/NotoSans-Bold-subset.ttf");
+        embedded!("../assets/fonts/noto-sans/NotoSans-Bold-subset.ttf");
     /// Noto Sans Italic.
     pub const NOTO_SANS_ITALIC: &[u8] =
-        include_bytes!("../assets/fonts/noto-sans/NotoSans-Italic-subset.ttf");
+        embedded!("../assets/fonts/noto-sans/NotoSans-Italic-subset.ttf");
     /// Noto Sans Hebrew Regular.
     pub const NOTO_SANS_HEBREW: &[u8] =
-        include_bytes!("../assets/fonts/noto-sans-hebrew/NotoSansHebrew-Regular-subset.ttf");
+        embedded!("../assets/fonts/noto-sans-hebrew/NotoSansHebrew-Regular-subset.ttf");
     /// Noto Sans Arabic Regular.
     pub const NOTO_SANS_ARABIC: &[u8] =
-        include_bytes!("../assets/fonts/noto-sans-arabic/NotoSansArabic-Regular-subset.ttf");
+        embedded!("../assets/fonts/noto-sans-arabic/NotoSansArabic-Regular-subset.ttf");
     /// Noto Sans Devanagari Regular.
-    pub const NOTO_SANS_DEVANAGARI: &[u8] = include_bytes!(
-        "../assets/fonts/noto-sans-devanagari/NotoSansDevanagari-Regular-subset.ttf"
-    );
+    pub const NOTO_SANS_DEVANAGARI: &[u8] =
+        embedded!("../assets/fonts/noto-sans-devanagari/NotoSansDevanagari-Regular-subset.ttf");
     /// Noto Emoji Regular, in one colour.
     pub const NOTO_EMOJI: &[u8] =
-        include_bytes!("../assets/fonts/noto-emoji/NotoEmoji-Regular-subset.ttf");
+        embedded!("../assets/fonts/noto-emoji/NotoEmoji-Regular-subset.ttf");
     /// Noto Serif Regular.
     pub const NOTO_SERIF: &[u8] =
-        include_bytes!("../assets/fonts/noto-serif/NotoSerif-Regular-subset.ttf");
+        embedded!("../assets/fonts/noto-serif/NotoSerif-Regular-subset.ttf");
     /// SMuFL metadata for Bravura (anchors, bounding boxes, engraving defaults).
-    pub const BRAVURA_METADATA: &str = include_str!("../assets/fonts/bravura/Bravura.json");
+    pub const BRAVURA_METADATA: &str = {
+        const FILE: &[u8] = embedded!("../assets/fonts/bravura/Bravura.json");
+        match std::str::from_utf8(FILE) {
+            Ok(json) => json,
+            Err(_) => panic!("Bravura.json is not UTF-8"),
+        }
+    };
 
     /// SHA-256 of each bundled file, as recorded in `assets/fonts/README.md`.
     pub const HASHES: [(&str, &str); 11] = [

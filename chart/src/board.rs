@@ -47,7 +47,14 @@ pub const SLIDE_TIME: Duration = Duration::from_millis(400);
 pub const THUMB: Rect = Rect(452., 300., 96., 104.);
 
 /// The bundled photo: a procedural landscape (tools/gen-m5-photo.py).
-pub const PHOTO_PNG: &[u8] = include_bytes!("../../assets/images/lake.png");
+///
+/// The bytes are in a static: a constant that owned them would be copied into
+/// every compilation unit that names it.
+pub const PHOTO_PNG: &[u8] = {
+    static PHOTO: [u8; include_bytes!("../../assets/images/lake.png").len()] =
+        *include_bytes!("../../assets/images/lake.png");
+    &PHOTO
+};
 /// The part of the photo the first panel shows (photo pixels = units).
 pub const PHOTO_CROP: Rect = Rect(60., 40., 360., 240.);
 /// The computed spotlight mask's size in pixels.
