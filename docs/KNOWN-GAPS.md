@@ -87,8 +87,10 @@ Logged, not fixed in M0.
   launches** (up to 198.09 MB; later launches peak near 130 MB,
   [DEVICE-RESULTS.md](DEVICE-RESULTS.md#first-launch-driver-shader-cache-cold-against-warm);
   drawing early and replacing the GL context were measured there on 2026-12-27 and do not help;
-  fonts without a copy and a smaller program file are next, not built yet:
-  [FIRST-LAUNCH-MEMORY.md](FIRST-LAUNCH-MEMORY.md));
+  without a copy of the bundled fonts and with each asset in the program once, 9 of 9
+  cold launches pass at up to 187.04 MB, but Windows' own peak is up to 193.05, over the
+  189 MB aimed at for the whole process:
+  [FIRST-LAUNCH-MEMORY.md](FIRST-LAUNCH-MEMORY.md#results-of-the-first-comparison-2026-12-27));
   other drivers, vsync feel and
   multi-monitor scale changes are hands-on rows ([DESKTOP-GPU.md](DESKTOP-GPU.md)).
   The winit demo on macOS stays on the CPU (Metal is the Apple hosts' task).
@@ -163,6 +165,17 @@ Logged, not fixed in M0.
   scrolls and the moving cards everywhere, because their replies ask for
   the whole view. The M10 suite draws whole frames on purpose, so its
   numbers still judge a full frame.
+- **The judged `peak_rss` can miss a real peak.** The M10 suite reads the
+  process's memory every 10 frames and at the end of each run, so a peak
+  between two readings is not judged. On an RTX A2000 the highest working set
+  Windows counted was 6.01 to 6.03 MB above the judged peak in all 36 deciding cold
+  launches of 2026-12-27 (6.00 to 6.67 warm). The likely cause is the suite's own
+  screenshot before the context loss, right after the last reading of run 1:
+  3 MB of pixels and probably a copy in the driver. An ordinary launch takes
+  none. But a peak of the app itself that stays below those 6 MB would not
+  show either. The report prints no system peak; `scripts/first-launch.py`
+  records it. The check is unchanged; whether it should judge the system's own
+  figure is an open decision.
 - **Desktop M10 and the judged M11 Windows run measure the CPU path.** The
   GPU renderer is merged (Windows and Linux winit windows and the M11
   Windows shell, [DESKTOP-GPU.md](DESKTOP-GPU.md)), but the judged

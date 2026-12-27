@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Documentation
 
-- Why a first launch on a graphics card uses more memory, and ways to lower it ([FIRST-LAUNCH-MEMORY.md](docs/FIRST-LAUNCH-MEMORY.md)). Measured on an RTX A2000: drawing early or replacing the GL context does not lower the peak of a cold launch (medians 190.48 and 189.50 MB against 189.86), so a first launch still fails the judged 192 MB there. The comparison is the demo's example `first_launch`, run by `scripts/first-launch.py`; what the demo and the libraries do is unchanged.
+- Why a first launch on a graphics card uses more memory, and ways to lower it ([FIRST-LAUNCH-MEMORY.md](docs/FIRST-LAUNCH-MEMORY.md)). Measured on an RTX A2000: drawing early or replacing the GL context does not lower the peak of a cold launch (medians 190.48 and 189.50 MB against 189.86), so neither is used. The comparison is the demo's example `first_launch`, run by `scripts/first-launch.py`; what the demo and the libraries do is unchanged.
 - GPU cache limits of 96, 64, 48, 32 and 0 MiB compared on an RTX A2000: none changes the process's memory or the peaks, so the limit stays at 96 MiB ([DEVICE-RESULTS.md](docs/DEVICE-RESULTS.md#gpu-cache-size-on-this-pc)). The heavier scenario is the demo's example `gpu_cache`.
 - First launches on that graphics card: with a cold driver shader cache M10 on the GPU peaks at 184.84 to 198.09 MB and fails the judged 192 MB in 8 of 9 launches; later launches peak near 130 MB. The window cold create passes 500 ms in all five cold launches and missed once (560.3 ms) with a warm cache ([DEVICE-RESULTS.md](docs/DEVICE-RESULTS.md#first-launch-driver-shader-cache-cold-against-warm)).
 - First results on a real graphics card (NVIDIA RTX A2000, Windows): the M11 shell passes on the GPU and the CPU, and M10 on the GPU peaked at 196.36 MB, over the judged 192 MB, with 0.32 MB growth ([DEVICE-RESULTS.md](docs/DEVICE-RESULTS.md#windows-desktop-pc-2026-12-26)). On a later build (`9f27c0e`) the GL reset check reports `glGetGraphicsResetStatus`, five M10 GPU processes peaked at 129.50 to 141.84 MiB, and M11 GPU cold create missed 500 ms in 2 of 4 runs. 28 further runs of that build and the one before it passed (231 to 347 ms); the two misses stay open and unexplained. In Chrome on the same PC the web device check passes on WebGL 2 and on the CPU.
@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- The bundled fonts, Bravura's metadata and the board's photo are in a program once, not once per codegen unit, and Skia reads the bundled fonts where they lie instead of from a copy. The Windows demo shrinks from 41.3 to 25.5 MiB, and its first launch on an RTX A2000 peaks about 11 MB lower: at most 187.04 MB as the suite judges it (budget 192), 193.05 as Windows counts it, so the 189 MB aimed at for the whole process is not reached ([FIRST-LAUNCH-MEMORY.md](docs/FIRST-LAUNCH-MEMORY.md#results-of-the-first-comparison-2026-12-27)). No public item changes.
 - `stavro-graphics-skia` now declares its licence as `(MIT OR Apache-2.0) AND OFL-1.1`, because it compiles in SIL OFL 1.1 fonts (`skia/assets/fonts/README.md`).
 
 ### Fixed

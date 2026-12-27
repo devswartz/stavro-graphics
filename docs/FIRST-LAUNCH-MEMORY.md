@@ -2,7 +2,7 @@
 
 On the RTX A2000 (Windows, driver 597.21) a launch with a cold driver shader cache peaks at 184.84 to 198.09 MB and fails the judged 192 MB in 8 of 9 launches; later launches peak near 130 MB ([figures](DEVICE-RESULTS.md#first-launch-driver-shader-cache-cold-against-warm)). The aim is to use less memory. The limit, what it measures and when it is measured stay as they are.
 
-This page has the [results on that PC](#results-on-the-rtx-a2000-2026-12-27), what was found out without it before, the candidates, and the plan as it was carried out. **`early` and `renew` were measured there and do not lower the peak enough; the shipped behaviour is unchanged.** Each statement is marked **[measured]**, **[source]** (read in this repository, or in `skia-safe` 0.159.0 and the Skia it pins) or **[inferred]**.
+This page has the [results on that PC](#results-on-the-rtx-a2000-2026-12-27), what was found out without it before, the candidates, and the plan as it was carried out. **`early` and `renew` were measured there and do not lower the peak enough. A demo without duplicated assets and without a copy of its fonts peaks 11 MB lower ([results](#results-of-the-first-comparison-2026-12-27)): a cold launch then passes the judged 192 MB, but not the stricter aim of 189 MB for the whole process.** Each statement is marked **[measured]**, **[source]** (read in this repository, or in `skia-safe` 0.159.0 and the Skia it pins) or **[inferred]**.
 
 ## Results on the RTX A2000, 2026-12-27
 
@@ -242,6 +242,50 @@ Fixed on 2026-12-27, before any changed build of the demo was launched on that P
 **The problem is called solved only if** the build with what is kept also meets 2 to 4, passes every judged check in every launch, and has **no launch over 189 MB**, cold or warm. A change that is not kept is taken out again. If nothing is kept or the peak stays above, that is the result.
 
 **Other build settings are not part of the decision.** Two more builds of `both` run 3 cold and 3 warm launches each after the four, for the record: `lto` (fat LTO, one codegen unit) and `small` (`opt-level = "s"`). The baseline showed that the first 16 MB of the program are resident on a cold launch whatever they contain, so less code is expected to save little **[inferred]**. Neither is adopted on these figures.
+
+### Results of the first comparison, 2026-12-27
+
+**Both changes are kept. The problem is not solved.** One quiet period, 72 deciding launches, none left out; [every launch](DEVICE-RESULTS.md#first-launch-a-smaller-demo). Median cold peaks, **[measured]**:
+
+| Build | As Windows counts it (the rule) | Against `base` | Highest | As the suite judges it | Highest | By the rule |
+| --- | --- | --- | --- | --- | --- | --- |
+| `base` | 203.54 | | 203.82 | 197.51 | 197.80 | |
+| `fonts` | 194.41 | -9.13 | 195.22 | 188.39 | 189.20 | **Kept** |
+| `exe` | 197.75 | -5.79 | 199.65 | 191.73 | 193.64 | **Kept** |
+| `both` | 192.54 | -11.00 | 193.05 | 186.52 | 187.04 | **Over 189: not solved** |
+
+Two figures, two answers, and both stand:
+
+- **The rule's figure misses the aim.** It was fixed beforehand as what Windows counted, 189 MB for every launch. `both` has cold launches up to 193.05.
+- **The judged check passes.** `peak_rss` was at most 187.04 against 192 in 9 of 9 cold launches; `base` failed it in 9 of 9.
+
+**Why the two differ by 6 MB.** **[measured]** The difference is 6.01 to 6.03 MB in every deciding cold launch. **[source]** The suite reads the memory every 10 frames and at the end of each run. Right after the last reading of run 1 it takes a screenshot to compare the picture after a context loss, 1024 × 768 × 4 bytes = 3 MB. **[inferred]** The 6 MB are that picture and the driver's copy of it. An ordinary launch takes no screenshot. So the check misses a real peak of the process: [KNOWN-GAPS.md](KNOWN-GAPS.md) has the gap; the check is unchanged.
+
+**What was in the program file.** `base` is 41.3 MiB, **[measured]** in the file:
+
+| Part | MiB |
+| --- | --- |
+| Bravura's metadata (JSON), 14 copies of 1.20 | 16.8 |
+| Code | 12.75 |
+| Bundled fonts | 4.4 |
+| Skia's Unicode data | 3.14 |
+
+- **Why 14 copies:** a `pub const` that holds `include_str!` is written into every codegen unit that uses it. The constants now point to one private `static`; names and types are the same. The test `embedded_once` counts the copies.
+- **The fonts** were in the file and again on the heap, because Skia was given a copy. It now reads them where they lie (`Data::new_with_owner`, safe).
+- **The metadata** was parsed for six numbers. They are constants now, and a test compares them with the metadata.
+- **Resident at the peak of `base`**, page snapshots of two cold and two warm launches: 23.94 MB of the program cold, 13.03 warm. Of the metadata, 5.5 MB in 5 copies were resident when cold, though the demo needs one at most. The other large parts are the driver: `nvoglv64` 9.56 and `nvgpucomp64` 8.38, and 132 MB of private memory, 83 when warm.
+
+**The build settings** (`Cargo.toml` has no profile section, so CI and the Windows, Linux and macOS downloads are all built with Cargo's default `release`):
+
+| Setting | Build time here | File, MB | Code, MiB |
+| --- | --- | --- | --- |
+| as it is | 29 s | 26.70 | 12.75 |
+| one codegen unit | 91 s | 26.21 | 12.44 |
+| `opt-level = "s"` | 65 s | 25.65 | 11.73 |
+| fat LTO, one codegen unit | 144 s | 26.08 | 12.51 |
+| both of these | 127 s | 24.77 | 11.35 |
+
+The dependencies were partly built already; a whole build of `base` took 1 min 46 s. `strip` does nothing here, as the Windows file carries no symbols, and no large unused dependency feature was found. Of these, `lto` and `small` ran three cold launches each for the record and were about 11 MB lower. That was not expected, so a second comparison follows.
 
 ### The build settings: a second comparison
 

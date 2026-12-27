@@ -385,6 +385,122 @@ Release build of `8f8c244`, 2026-12-27, times in UTC. Judged peak is the suite's
 - **Trial launches, not counted either.** At 12:42 other projects' jobs ran: `demo` 129.51 MB (p95 35.98 ms) and `stock` 128.73 (21.50) passed; `default`, `renew` and `probe` hung and were ended at 45 s. At 12:47, inside the time that was ruled out afterwards: `demo` 129.95 (5.44) and `stock` 129.21 (5.41) passed; `default` hung and was ended at 70 s. Before those, `default` and `renew` hung for 90 s, `demo` took 17.6 s and peaked at 141.64 MB, and `stock` was ended after about 27 s. The hang was a fault of the example, mended before the screening; afterwards `default`, `early`, `renew` and `probe` each finished a trial.
 - **A quiet period at 12:57** measured nothing, because another project's program was still running.
 
+##### First launch: a smaller demo
+
+Does the demo peak lower without a copy of the bundled fonts (`fonts`), with each large asset in the program once (`exe`), or with both? **Yes, both changes help and are kept. The aim of 189 MB for the whole launch is missed:** a cold launch of `both` peaks at up to 193.05 MB as Windows counts it. The suite judges the same launches at up to 187.04, so they pass its 192. What it means: [FIRST-LAUNCH-MEMORY.md](FIRST-LAUNCH-MEMORY.md#results-of-the-first-comparison-2026-12-27).
+
+Release builds, one quiet period on 2026-12-27, times in UTC. `base` is `fa5aecb`; `both` has the library and chart code of `4563e61`; `lto` and `small` are `both` with other build settings and count for the record only. Windows is the peak working set the system counted, on which the rule decides; judged peak is the suite's own figure (budget 192, `peak_rss`). CPU is the whole PC's during the launch. MB is MiB.
+
+Nine launches each cold and warm, three for `lto` and `small`; lowest / **median** / highest:
+
+| Build | File, bytes | Windows, cold | Judged, cold | Fails 192, cold | Windows, warm | Judged, warm |
+| --- | --- | --- | --- | --- | --- | --- |
+| `base` | 43,261,440 | 201.98 / **203.54** / 203.82 | 195.96 / **197.51** / 197.80 | 9 of 9 | 135.70 / **136.29** / 137.08 | 129.21 / **130.05** / 130.76 |
+| `fonts` | 43,266,560 | 193.60 / **194.41** / 195.22 | 187.58 / **188.39** / 189.20 | 0 of 9 | 127.87 / **128.18** / 129.10 | 121.86 / **121.99** / 122.65 |
+| `exe` | 26,697,216 | 196.86 / **197.75** / 199.65 | 190.84 / **191.73** / 193.64 | 3 of 9 | 133.54 / **134.11** / 134.96 | 127.14 / **127.93** / 128.45 |
+| `both` | 26,702,336 | 190.89 / **192.54** / 193.05 | 184.88 / **186.52** / 187.04 | 0 of 9 | 125.88 / **126.05** / 126.37 | 119.52 / **119.90** / 120.29 |
+| `lto` | 26,081,792 | 180.17 / **181.19** / 181.66 | 174.10 / **175.13** / 175.59 | 0 of 3 | 124.70 / **125.06** / 125.55 | 118.61 / **118.82** / 119.36 |
+| `small` | 25,649,152 | 181.05 / **182.12** / 182.75 | 174.99 / **176.06** / 176.68 | 0 of 3 | 125.46 / **125.54** / 125.67 | 119.27 / **119.34** / 119.39 |
+
+- **Frame times** do not differ: the medians of p95 lie between 5.34 and 5.53 ms.
+- **Pixels:** nine frames per build; none of 28,311,552 colour values differs from `base` in `fonts`, `exe` or `both`.
+- **Nothing was left out.** No Godot, dotnet or cargo process ran during the period; no other program used more than about 0.2 of a core. Every cold launch added two cache files, no warm one added any.
+- **84 launches, not 72:** the 72 decide, the other 12 are `lto` and `small`, planned beforehand for the record. They ran after the others, not among them.
+
+Every launch:
+
+| Round | Start | Build | Cache | Windows | Judged peak | p95 ms | CPU % | New files | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 14:40:17 | `base` | cold | 203.82 | 197.80 | 5.42 | 9 | 2 | **FAIL** `peak_rss` |
+| 1 | 14:40:22 | `base` | warm | 136.36 | 130.04 | 5.33 | 7 | 0 | pass |
+| 1 | 14:40:27 | `fonts` | cold | 194.62 | 188.60 | 5.56 | 9 | 2 | pass |
+| 1 | 14:40:32 | `fonts` | warm | 128.45 | 121.92 | 5.35 | 11 | 0 | pass |
+| 1 | 14:40:36 | `exe` | cold | 197.75 | 191.73 | 5.40 | 7 | 2 | pass |
+| 1 | 14:40:41 | `exe` | warm | 134.96 | 128.32 | 5.38 | 8 | 0 | pass |
+| 1 | 14:40:45 | `both` | cold | 191.29 | 185.27 | 5.38 | 9 | 2 | pass |
+| 1 | 14:40:50 | `both` | warm | 126.02 | 119.96 | 5.34 | 9 | 0 | pass |
+| 2 | 14:40:54 | `fonts` | cold | 194.07 | 188.05 | 5.33 | 9 | 2 | pass |
+| 2 | 14:40:59 | `fonts` | warm | 128.18 | 122.17 | 5.47 | 11 | 0 | pass |
+| 2 | 14:41:04 | `base` | cold | 203.15 | 197.13 | 5.45 | 8 | 2 | **FAIL** `peak_rss` |
+| 2 | 14:41:09 | `base` | warm | 136.05 | 130.05 | 5.34 | 10 | 0 | pass |
+| 2 | 14:41:13 | `both` | cold | 193.05 | 187.04 | 5.45 | 9 | 2 | pass |
+| 2 | 14:41:18 | `both` | warm | 126.04 | 119.90 | 5.39 | 7 | 0 | pass |
+| 2 | 14:41:22 | `exe` | cold | 196.92 | 190.91 | 5.49 | 8 | 2 | pass |
+| 2 | 14:41:27 | `exe` | warm | 133.54 | 127.30 | 5.34 | 9 | 0 | pass |
+| 3 | 14:41:31 | `exe` | cold | 197.27 | 191.25 | 5.43 | 8 | 2 | pass |
+| 3 | 14:41:36 | `exe` | warm | 133.82 | 127.57 | 5.45 | 7 | 0 | pass |
+| 3 | 14:41:40 | `both` | cold | 191.21 | 185.19 | 5.52 | 11 | 2 | pass |
+| 3 | 14:41:45 | `both` | warm | 126.13 | 120.13 | 5.62 | 8 | 0 | pass |
+| 3 | 14:41:50 | `base` | cold | 203.60 | 197.57 | 5.47 | 7 | 2 | **FAIL** `peak_rss` |
+| 3 | 14:41:55 | `base` | warm | 136.29 | 130.29 | 5.24 | 7 | 0 | pass |
+| 3 | 14:41:59 | `fonts` | cold | 193.60 | 187.58 | 5.41 | 7 | 2 | pass |
+| 3 | 14:42:04 | `fonts` | warm | 128.18 | 121.97 | 5.34 | 7 | 0 | pass |
+| 4 | 14:42:08 | `both` | cold | 192.65 | 186.63 | 5.40 | 8 | 2 | pass |
+| 4 | 14:42:13 | `both` | warm | 126.30 | 120.29 | 5.36 | 12 | 0 | pass |
+| 4 | 14:42:17 | `exe` | cold | 197.87 | 191.85 | 5.47 | 8 | 2 | pass |
+| 4 | 14:42:22 | `exe` | warm | 133.67 | 127.53 | 5.43 | 8 | 0 | pass |
+| 4 | 14:42:26 | `fonts` | cold | 194.17 | 188.15 | 5.50 | 10 | 2 | pass |
+| 4 | 14:42:31 | `fonts` | warm | 129.10 | 122.65 | 5.45 | 8 | 0 | pass |
+| 4 | 14:42:36 | `base` | cold | 201.98 | 195.96 | 5.54 | 9 | 2 | **FAIL** `peak_rss` |
+| 4 | 14:42:41 | `base` | warm | 136.66 | 130.65 | 5.45 | 11 | 0 | pass |
+| 5 | 14:42:45 | `base` | cold | 203.54 | 197.51 | 5.50 | 8 | 2 | **FAIL** `peak_rss` |
+| 5 | 14:42:50 | `base` | warm | 137.08 | 130.76 | 5.43 | 10 | 0 | pass |
+| 5 | 14:42:55 | `fonts` | cold | 194.99 | 188.96 | 5.52 | 9 | 2 | pass |
+| 5 | 14:42:59 | `fonts` | warm | 127.87 | 121.86 | 5.40 | 9 | 0 | pass |
+| 5 | 14:43:04 | `exe` | cold | 197.58 | 191.57 | 5.51 | 9 | 2 | pass |
+| 5 | 14:43:09 | `exe` | warm | 134.31 | 127.93 | 5.40 | 10 | 0 | pass |
+| 5 | 14:43:13 | `both` | cold | 193.04 | 187.02 | 5.39 | 10 | 2 | pass |
+| 5 | 14:43:18 | `both` | warm | 126.35 | 119.90 | 5.32 | 6 | 0 | pass |
+| 6 | 14:43:22 | `fonts` | cold | 194.41 | 188.39 | 5.46 | 9 | 2 | pass |
+| 6 | 14:43:27 | `fonts` | warm | 128.00 | 121.99 | 5.37 | 8 | 0 | pass |
+| 6 | 14:43:32 | `base` | cold | 203.68 | 197.66 | 5.38 | 8 | 2 | **FAIL** `peak_rss` |
+| 6 | 14:43:37 | `base` | warm | 135.86 | 129.86 | 5.41 | 7 | 0 | pass |
+| 6 | 14:43:41 | `both` | cold | 192.89 | 186.88 | 5.43 | 9 | 2 | pass |
+| 6 | 14:43:46 | `both` | warm | 126.37 | 120.08 | 5.41 | 9 | 0 | pass |
+| 6 | 14:43:50 | `exe` | cold | 199.15 | 193.13 | 5.54 | 9 | 2 | **FAIL** `peak_rss` |
+| 6 | 14:43:55 | `exe` | warm | 133.57 | 127.14 | 5.40 | 7 | 0 | pass |
+| 7 | 14:43:59 | `exe` | cold | 198.70 | 192.68 | 5.56 | 9 | 2 | **FAIL** `peak_rss` |
+| 7 | 14:44:04 | `exe` | warm | 134.11 | 128.11 | 5.26 | 8 | 0 | pass |
+| 7 | 14:44:09 | `both` | cold | 192.15 | 186.13 | 5.43 | 9 | 2 | pass |
+| 7 | 14:44:14 | `both` | warm | 126.05 | 119.52 | 5.47 | 10 | 0 | pass |
+| 7 | 14:44:18 | `base` | cold | 203.75 | 197.73 | 5.40 | 6 | 2 | **FAIL** `peak_rss` |
+| 7 | 14:44:23 | `base` | warm | 135.70 | 129.21 | 5.44 | 7 | 0 | pass |
+| 7 | 14:44:27 | `fonts` | cold | 194.27 | 188.25 | 5.46 | 7 | 2 | pass |
+| 7 | 14:44:32 | `fonts` | warm | 128.13 | 121.93 | 5.40 | 7 | 0 | pass |
+| 8 | 14:44:37 | `both` | cold | 192.54 | 186.52 | 5.40 | 9 | 2 | pass |
+| 8 | 14:44:42 | `both` | warm | 125.97 | 119.61 | 5.41 | 7 | 0 | pass |
+| 8 | 14:44:46 | `exe` | cold | 199.65 | 193.64 | 5.45 | 9 | 2 | **FAIL** `peak_rss` |
+| 8 | 14:44:51 | `exe` | warm | 134.71 | 128.45 | 5.40 | 7 | 0 | pass |
+| 8 | 14:44:55 | `fonts` | cold | 195.22 | 189.20 | 5.55 | 8 | 2 | pass |
+| 8 | 14:45:00 | `fonts` | warm | 128.77 | 122.55 | 5.47 | 8 | 0 | pass |
+| 8 | 14:45:05 | `base` | cold | 203.36 | 197.34 | 5.42 | 8 | 2 | **FAIL** `peak_rss` |
+| 8 | 14:45:09 | `base` | warm | 137.05 | 130.38 | 5.33 | 7 | 0 | pass |
+| 9 | 14:45:14 | `base` | cold | 203.04 | 197.02 | 5.43 | 9 | 2 | **FAIL** `peak_rss` |
+| 9 | 14:45:19 | `base` | warm | 135.99 | 129.98 | 5.30 | 9 | 0 | pass |
+| 9 | 14:45:23 | `fonts` | cold | 195.07 | 189.04 | 5.40 | 7 | 2 | pass |
+| 9 | 14:45:28 | `fonts` | warm | 128.72 | 122.64 | 5.46 | 9 | 0 | pass |
+| 9 | 14:45:33 | `exe` | cold | 196.86 | 190.84 | 5.45 | 8 | 2 | pass |
+| 9 | 14:45:38 | `exe` | warm | 134.38 | 128.08 | 5.32 | 9 | 0 | pass |
+| 9 | 14:45:42 | `both` | cold | 190.89 | 184.88 | 5.59 | 6 | 2 | pass |
+| 9 | 14:45:47 | `both` | warm | 125.88 | 119.75 | 5.41 | 8 | 0 | pass |
+
+For the record only:
+
+| Round | Start | Build | Cache | Windows | Judged peak | p95 ms | CPU % | New files | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 14:46:11 | `lto` | cold | 181.66 | 175.59 | 5.55 | 9 | 2 | pass |
+| 1 | 14:46:16 | `lto` | warm | 124.70 | 118.61 | 5.41 | 8 | 0 | pass |
+| 1 | 14:46:21 | `small` | cold | 182.75 | 176.68 | 5.45 | 7 | 2 | pass |
+| 1 | 14:46:26 | `small` | warm | 125.46 | 119.27 | 5.49 | 10 | 0 | pass |
+| 2 | 14:46:30 | `small` | cold | 181.05 | 174.99 | 5.51 | 8 | 2 | pass |
+| 2 | 14:46:35 | `small` | warm | 125.54 | 119.39 | 5.61 | 6 | 0 | pass |
+| 2 | 14:46:39 | `lto` | cold | 181.19 | 175.13 | 5.38 | 9 | 2 | pass |
+| 2 | 14:46:44 | `lto` | warm | 125.06 | 118.82 | 5.37 | 6 | 0 | pass |
+| 3 | 14:46:48 | `lto` | cold | 180.17 | 174.10 | 5.53 | 8 | 2 | pass |
+| 3 | 14:46:53 | `lto` | warm | 125.55 | 119.36 | 5.21 | 9 | 0 | pass |
+| 3 | 14:46:58 | `small` | cold | 182.12 | 176.06 | 5.47 | 9 | 2 | pass |
+| 3 | 14:47:02 | `small` | warm | 125.67 | 119.34 | 5.50 | 7 | 0 | pass |
+
 ##### GPU cache size on this PC
 
 Would a smaller limit on Skia's GPU cache save memory without making drawing less smooth? The shipped limit is 96 MiB (`GPU_CACHE_LIMIT`); 64, 48, 32 and, as a control, 0 were tried in local release builds of `5b26f59` that differ only in that constant. A fresh process per run, sizes interleaved, on 2026-12-26 between 16:11 and 20:55, in held quiet periods. Other programs still used 5 to 32 % of the CPU; the last rounds were the busiest, which shows in their frame times. MB is MiB.

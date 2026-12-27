@@ -142,6 +142,9 @@ behind it: nothing passes or fails on it yet.
   new user has, 8 of 9 launches on that card peaked over 192 MB (184.84 to
   198.09) and failed `peak_rss`. Later launches peak near 130 MB
   ([figures](DEVICE-RESULTS.md#first-launch-driver-shader-cache-cold-against-warm)).
+  Since the bundled fonts are read without a copy and each asset is in the
+  program once, 9 of 9 such launches meet it, at up to 187.04 MB
+  ([figures](DEVICE-RESULTS.md#first-launch-a-smaller-demo)).
 - A software GL (llvmpipe in CI) keeps textures in the process's memory. It
   prints the rows too, and they say nothing about a graphics card.
 
