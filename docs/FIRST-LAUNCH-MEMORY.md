@@ -2,7 +2,7 @@
 
 On the RTX A2000 (Windows, driver 597.21) a launch with a cold driver shader cache peaks at 184.84 to 198.09 MB and fails the judged 192 MB in 8 of 9 launches; later launches peak near 130 MB ([figures](DEVICE-RESULTS.md#first-launch-driver-shader-cache-cold-against-warm)). The aim is to use less memory. The limit, what it measures and when it is measured stay as they are.
 
-This page has the [results on that PC](#results-on-the-rtx-a2000-2026-12-27), what was found out without it before, the candidates, and the plan as it was carried out. **`early` and `renew` were measured there and do not lower the peak enough. A demo without duplicated assets and without a copy of its fonts peaks 11 MB lower ([results](#results-of-the-first-comparison-2026-12-27)): a cold launch then passes the judged 192 MB, but not the stricter aim of 189 MB for the whole process. Built for size as well it peaks at up to 182.68 MB and meets that too ([results](#results-of-the-second-comparison-2026-12-27)).** Each statement is marked **[measured]**, **[source]** (read in this repository, or in `skia-safe` 0.159.0 and the Skia it pins) or **[inferred]**.
+This page has the [results on that PC](#results-on-the-rtx-a2000-2026-12-27), what was found out without it before, the candidates, and the plan as it was carried out. **`early` and `renew` were measured there and do not lower the peak enough. A demo without duplicated assets and without a copy of its fonts peaks 11 MB lower ([results](#results-of-the-first-comparison-2026-12-27)): a cold launch then passes the judged 192 MB, but not the stricter aim of 189 MB for the whole process. Built for size as well it peaks at up to 182.68 MB and would meet that too, but that comparison was disturbed ([results](#results-of-the-second-comparison-2026-12-27)) and [a third one](#the-build-settings-once-more-undisturbed) decides.** Each statement is marked **[measured]**, **[source]** (read in this repository, or in `skia-safe` 0.159.0 and the Skia it pins) or **[inferred]**.
 
 ## Results on the RTX A2000, 2026-12-27
 
@@ -324,12 +324,14 @@ If time is left in the quiet period, page snapshots of `both` and of a setting a
 
 ### Results of the second comparison, 2026-12-27
 
-**Both settings pass, and by the rule `small` is adopted.** 60 launches count, and one round of 8 was left out and repeated; [every launch](DEVICE-RESULTS.md#first-launch-the-demos-build-settings). **[measured]**:
+**This comparison was disturbed under the letter of its rule, so it does not decide; [a third one](#the-build-settings-once-more-undisturbed) does.** The rule leaves out every round during which another team's work ran and names no smallest size. Short steps of another project, seconds each and too small for the process log to show for certain, ran during rounds 1, 3, 5, 7 and 8, and one look at the state of a lock every 15 s during all of them. [Which launches](DEVICE-RESULTS.md#first-launch-the-demos-build-settings). The figures were known when this was noticed. They stay here in full, and "passes" below means: had all rounds counted.
+
+Both settings would have passed. 60 launches were counted, and one round of 8 was left out and repeated; [every launch](DEVICE-RESULTS.md#first-launch-the-demos-build-settings). **[measured]**:
 
 | Build | Cold peak, median / highest, as Windows counts it | As the suite judges it | Saved in every round | By the rule |
 | --- | --- | --- | --- | --- |
 | `both` | 191.73 / 193.18 | 185.71 / 187.17 | | over 189 in 9 of 9 |
-| `small` | 181.91 / **182.68** | 175.84 / 176.61 | 8.84 to 11.32 | **Passes, adopted** |
+| `small` | 181.91 / **182.68** | 175.84 / 176.61 | 8.84 to 11.32 | Passes |
 | `lto` | 180.93 / **182.16** | 174.86 / 176.10 | 8.53 to 13.46 | Passes, but takes longer to build |
 
 - **The controls held.** The three cold launches of `base` peaked at 201.64 to 201.94, within 3 MB of 203.54. So neither the order nor the state of the PC explains the lower peak.
@@ -337,3 +339,32 @@ If time is left in the quiet period, page snapshots of `both` and of a setting a
 - **Warm launches** gain nothing from the setting: 126.17 against 126.12.
 - **The cause is not known.** **[measured]** The program file is 1.0 MB smaller, far less than what is saved, and only cold launches gain. The page snapshots meant to show it failed to start. The figures hold for this PC and this driver; another build could lose the effect, so the peak has to be measured again when the demo changes a lot.
 - **What changed:** `[profile.demo]` in `Cargo.toml`, used by the three scripts for the desktop demo on Windows, Linux and macOS, and so for the downloads. A plain `cargo build --release` still gives the faster-compiled `both`.
+- **If the third comparison confirms both, `lto` is the fallback**, for the case that a speed budget fails in CI with `small`. It peaked at 182.16 MB at most and as Windows counts it, saved 10.80 MB (median) against `both`, drew the same pixels and showed no loss of speed here. It took 144 s to build against 65 s. To switch, replace `opt-level = "s"` in `[profile.demo]` with `lto = "fat"` and `codegen-units = 1`, and have CI judge it again.
+- **Speed on this PC's GPU**, from the same launches and not part of the rule **[measured]**: frame p95 with `small` is 5.57 ms cold against 5.45 for `both`, and 5.34 against 5.35 warm. Opening the 100-page document takes 9 to 11 % longer, 1.3 ms warm and 2.5 ms cold. **The time from launch to the first frame was not recorded**, so nothing is known about it.
+
+### The build settings once more, undisturbed
+
+Written on 2026-12-27, after the second comparison and before any launch of this one. It decides, whichever way it goes, and no launch made before counts.
+
+**The same as in the second comparison:** the figure (the highest working set as Windows counts it), 189 MB in every launch, more than 3 MB saved in every round, all other conditions and the outcomes, the rotation, and the program files. SHA-256 of these: `base` `d6c956087dab`, `both` `90a32f1dc681`, `small` `9523ee31361e`, `lto` `15480e49a4b5` (first 12 digits). As the files are the same, their frames are not compared again; the result from the second comparison (identical) stands. The stage is called `repeat`.
+
+**What is new: a limit for other programs.** During the hold nobody runs commands: no other project, and we ourselves only the one command that measures. What runs all the same is judged by this limit. For each launch, the runner looks four times a second at every program of every account and adds up the processor time it used while the launch ran. A launch is disturbed if
+
+| During the launch | Limit | Why |
+| --- | --- | --- |
+| Any one other program, on average | more than 0.5 of a core | A program that works without a break uses a whole core; one that only waits, or a command of a second or two, stays below |
+| All other programs together, on average | more than 2 of the 32 cores | The demo and the driver's compiler use several threads and must always find free cores |
+| `cargo`, `rustc`, `link`, `cl`, `msbuild`, `dotnet`, `ffmpeg`, `blender`, `godot` | any run | These are jobs that grow quickly |
+| Free memory | less than 4 GB at any look | Only when memory is short does Windows take pages from programs, which would lower the figure |
+
+- **Windows' background services** (`svchost`, the search index, updates) come under the second limit but not the first: they start by themselves and one of them may use a core for a long time. The kernel, the screen's compositor and the virus scanner are recorded and not judged, because they work for the launch itself. Our own runner is not judged either, as it is the same for every build.
+- **The GPU** must be at 20 percent or less just before the first and just after the last launch, else there is no decision. During a launch the load of others cannot be told from the demo's. A program that draws a lot is seen by its processor time only.
+- **What can be missed:** a program that starts and ends between two looks, a quarter of a second apart.
+
+**A whole round is left out if one of its launches is disturbed, cut off or in the wrong cache state.** It stops there and runs again after all the others, at most twice. The runner decides this by itself, from the table above; what a launch measured plays no part, and one that failed a check counts and is not run again.
+
+**Where the limits come from.** From what could change the figure, not from earlier results. When they were written, the process log of the second comparison was known, and so was one look at the PC between launches, in which a service of Windows used 0.6 to 1.0 of a core; the exception for services was made because of that look.
+
+**Time and outcome.** One quiet period, at most 10 minutes of waiting and 6 of measuring. If a setting passes, it is adopted as before: `small`, or else `lto`. If none passes, `small` is taken out again. If there is no decision, the project's lead decides; there is no further comparison by default.
+
+**For the record only:** the time from starting the program to its window being visible, seen from outside by a look about every 10 ms. That is not the first frame: the demo does not report when that is shown.

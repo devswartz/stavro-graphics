@@ -504,7 +504,7 @@ For the record only:
 
 ##### First launch: the demo's build settings
 
-Is a demo built for size (`small`, `opt-level = "s"`) or with fat LTO (`lto`) really lower than `both`, when the three run among each other? **Yes, both: every launch stays under 189 MB as Windows counts it. By the rule `small` is adopted, as it builds faster, if CI passes with it.** What it means: [FIRST-LAUNCH-MEMORY.md](FIRST-LAUNCH-MEMORY.md#results-of-the-second-comparison-2026-12-27).
+Is a demo built for size (`small`, `opt-level = "s"`) or with fat LTO (`lto`) really lower than `both`, when the three run among each other? **Every launch of both stayed under 189 MB as Windows counts it, but the comparison was disturbed under the letter of its rule, so it does not decide (see below the tables).** What it means: [FIRST-LAUNCH-MEMORY.md](FIRST-LAUNCH-MEMORY.md#results-of-the-second-comparison-2026-12-27).
 
 One quiet period on 2026-12-27, times in UTC, the program files and columns as above. Lowest / **median** / highest of 9 launches each, 3 for `base`:
 
@@ -517,6 +517,17 @@ One quiet period on 2026-12-27, times in UTC, the program files and columns as a
 
 - **192 MB on the figure Windows counts** (not judged): `small` and `lto` stay under it in every launch, `base` in no cold one, `both` in 6 of 9 cold ones.
 - **Saved against `both` in each round, cold:** `small` 8.84 to 11.32 MB (median 9.82), `lto` 8.53 to 13.46 (10.80).
+- **Speed on this GPU, a second reading from the same 60 launches** (the rule was about memory; the budgets in CI decide). Medians, and the median difference to `both` within each round, with its range:
+
+  | ms | State | `both` | `small` | `lto` | `small` − `both` | `lto` − `both` |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | Frame p95 | cold | 5.45 | 5.57 | 5.51 | +0.10 (−0.05 to +0.28) | +0.02 (−0.22 to +0.16) |
+  | Frame p95 | warm | 5.35 | 5.34 | 5.37 | 0.00 (−0.20 to +0.15) | −0.03 (−0.50 to +0.10) |
+  | Frame median | cold | 0.22 | 0.23 | 0.22 | +0.01 (−0.03 to +0.02) | 0.00 (−0.03 to +0.02) |
+  | Opening the document | cold | 29.02 | 32.20 | 28.63 | +2.54 (−1.35 to +9.58) | −0.47 (−2.20 to +5.32) |
+  | Opening the document | warm | 14.08 | 15.48 | 14.02 | +1.27 (+0.26 to +2.30) | −0.24 (−0.48 to +3.46) |
+
+  So `small` draws at most about 2 % slower, and only on a cold start. It does open the 100-page document (making it, its first layouts and pages, and showing the first frame of it) about 9 to 11 % slower, once per opening: warm in 9 of 9 rounds, cold in 8 of 9. `lto` shows neither. The time from launch to the first frame was not recorded.
 - **Pixels:** nine frames per build, no colour value differs.
 
 Every launch that counts. Round 0 is the repeated one:
@@ -597,7 +608,8 @@ Every launch that counts. Round 0 is the repeated one:
 | 0 | 16:03:03 | `lto` | cold | 180.27 | 174.20 | 5.38 | 8 | 2 | pass |
 | 0 | 16:03:08 | `lto` | warm | 125.16 | 119.09 | 5.38 | 11 | 0 | pass |
 
-- **Not in the process log:** the other project also reported a few short commands (searches, an edit, a file copy, reading the lock's status) at times it could not state exactly, and some small commands of our own read the results during the period. The log is taken every 5 s and lists processes from 0.1 of a core, so a very short one can be missing from it. No other round shows any such work.
+- **Short steps of others in rounds that count.** The other project later gave exact times for what its people did meanwhile: searches, file reads, two small scripted edits and looks at the state of the lock, seconds each, on one core, without the GPU. The log is taken every 5 s from 0.1 of a core and cannot show such steps for certain. By their times they overlap these launches that count: round 1 `both` warm (an edit); round 5 `small` cold and warm (searches); round 8 `lto` warm and `both` cold and warm (searches); and, looks at the lock only, `lto` cold in round 1, `small` warm in 3, `lto` cold and warm in 7 and `lto` cold in 8. Besides these, one look at the lock about every 15 s, two idle scripts and now and then a file read ran through nearly the whole period, so through every round. Some small commands of our own read the results too.
+- **So the comparison is disturbed under the letter of its rule** and decides nothing. The rule leaves out a round if another team's work ran, "by its start times and the process log", and names no smallest size: rounds 1, 3, 5, 7 and 8 fall out, and with the regular looks at the lock all of them. We had counted the rounds in which the process log shows no work of the other project, a reading not written down beforehand. [A third comparison](FIRST-LAUNCH-MEMORY.md#the-build-settings-once-more-undisturbed) decides.
 - **No page snapshots:** they were planned for the time left and failed to start, so the cause of the lower peak stays unknown.
 
 ##### GPU cache size on this PC

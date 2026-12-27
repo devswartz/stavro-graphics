@@ -6,6 +6,7 @@ The plan is docs/FIRST-LAUNCH-MEMORY.md. Windows with an NVIDIA card:
     python -I first-launch.py run OUT --demo DEMO.exe --example EX.exe --stage screen
     python -I first-launch.py run OUT --demo DEMO.exe --example EX.exe --stage confirm --arms renew,early
     python -I first-launch.py run OUT --stage builds --builds base=A.exe,fonts=B.exe,exe=C.exe,both=D.exe --examples base=E.exe,...
+    python -I first-launch.py run OUT --stage repeat --builds base=A.exe,both=B.exe,small=C.exe,lto=D.exe
     python -I first-launch.py show OUT
     python -I first-launch.py decide OUT
     python -I first-launch.py self-test
@@ -23,9 +24,11 @@ import json
 import os
 import shutil
 import statistics
+import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -57,7 +60,17 @@ COLOUR = 2  # largest difference of a colour value from stock's frames
 # frames must be identical. The stage "settings" (judge_settings) applies the
 # same conditions to two build settings, with "both" as the control, and asks for
 # the saving in every round. It was fixed after the stage "builds" and uses none
-# of its launches.
+# of its launches. The stage "repeat" is that comparison once more, under the
+# same rule, with a limit for other programs that was missing before.
+REPEAT = "repeat"
+# While a launch runs, on average over it, in cores, of a PC with 32:
+ONE_PROGRAM = 0.5  # any other program
+ALL_PROGRAMS = 2.0  # all of them together
+FREE_MB = 4096.0  # below this Windows may take memory from programs
+GPU_IDLE = 20  # percent, just before and after the launches
+JOBS = ("cargo", "rustc", "link", "cl", "msbuild", "dotnet", "ffmpeg", "blender", "godot")  # none may run at all
+SERVICES = ("svchost.exe", "services.exe", "SearchIndexer.exe", "TiWorker.exe", "WmiPrvSE.exe")  # Windows' own background work: under ALL_PROGRAMS only
+SERVES = ("System", "dwm.exe", "csrss.exe", "MsMpEng.exe")  # Windows itself, working for the launch: kernel, screen, virus scanner
 
 
 def cache_files(folder):
@@ -102,18 +115,185 @@ def cpu_times():
     return t[0].value, t[1].value + t[2].value  # kernel time includes idle
 
 
+class Watch(threading.Thread):
+    """What every other program does while one launch runs, and when the
+    launch's window is first visible (which is not yet its first frame).
+    Windows only. A program is looked at four times a second, so one that ends
+    earlier than that may be missed."""
+
+    def __init__(self, pid, start):
+        super().__init__(daemon=True)
+        self.pid, self.start_at, self.over = pid, start, threading.Event()
+        self.first, self.last, self.window_ms, self.free = {}, {}, None, float("inf")
+
+    def programs(self):
+        """{(pid, name): seconds of CPU so far}, of every account, as Windows
+        lists them (NtQuerySystemInformation, 64-bit layout)."""
+        import ctypes
+
+        query = ctypes.WinDLL("ntdll").NtQuerySystemInformation
+        query.argtypes, query.restype = [ctypes.c_ulong, ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong)], ctypes.c_ulong
+        need, size = ctypes.c_ulong(), 1 << 20
+        while True:
+            buf = ctypes.create_string_buffer(size)
+            status = query(5, buf, size, ctypes.byref(need))
+            if status != 0xC0000004:  # too small
+                break
+            size = max(size * 2, need.value + 65536)
+        if status:
+            raise OSError(f"cannot list the programs: {status:#x}")
+        out, at = {}, 0
+        while True:
+            step, = struct.unpack_from("<I", buf, at)
+            user, kernel, length, _, text = struct.unpack_from("<qqHH4xQ", buf, at + 40)
+            pid, = struct.unpack_from("<Q", buf, at + 80)
+            if pid:
+                out[pid, ctypes.wstring_at(text, length // 2) if length else "?"] = (user + kernel) / 1e7
+            if not step:
+                return out
+            at += step
+
+    def visible(self):
+        import ctypes
+        from ctypes import wintypes as w
+
+        user, found = ctypes.WinDLL("user32"), []
+
+        @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+        def each(window, _):
+            pid = w.DWORD()
+            user.GetWindowThreadProcessId(w.HWND(window), ctypes.byref(pid))
+            if pid.value == self.pid and user.IsWindowVisible(w.HWND(window)):
+                found.append(window)
+            return not found
+
+        user.EnumWindows(each, 0)
+        return bool(found)
+
+    def look(self):
+        import ctypes
+
+        class Memory(ctypes.Structure):
+            _fields_ = [("size", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [(n, ctypes.c_ulonglong) for n in ("total", "free", "a", "b", "c", "d", "e")]
+
+        now = self.programs()
+        for key, cpu in now.items():
+            # One that was not there at the first look started since.
+            self.first.setdefault(key, 0.0 if self.last else cpu)
+        self.last |= now
+        m = Memory()
+        m.size = ctypes.sizeof(m)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
+            self.free = min(self.free, m.free / 1048576)
+
+    def run(self):
+        due = 0.0
+        while not self.over.is_set():
+            if self.window_ms is None and self.visible():
+                self.window_ms = round(1000 * (time.perf_counter() - self.start_at), 1)
+            if time.perf_counter() >= due:
+                self.look()
+                due = time.perf_counter() + 0.25
+            self.over.wait(0.01 if self.window_ms is None else 0.1)
+
+    def result(self):
+        """Called when the launch has ended."""
+        self.over.set()
+        self.join()
+        self.look()
+        seconds = time.perf_counter() - self.start_at
+        used = {k: (self.last[k] - self.first[k]) / seconds for k in self.last if k[0] not in (self.pid, os.getpid())}
+        most = sorted(used.items(), key=lambda x: -x[1])
+        return {"window_visible_ms": self.window_ms, "others": {
+            "programs": [[name, round(c, 3)] for (_, name), c in most if name not in SERVES and c >= 0.02],
+            "all": round(sum(c for (_, name), c in most if name not in SERVES), 3),
+            "windows": [[name, round(c, 3)] for (_, name), c in most if name in SERVES and c >= 0.02],
+            "jobs": sorted({name for _, name in used if is_job(name)}),
+            "free_mb": round(self.free)}}
+
+
+def is_job(name):
+    name = name.lower().removesuffix(".exe")
+    return name in JOBS or name.startswith("godot")
+
+
+def disturbed(row):
+    """Why a launch of the stage "repeat" was disturbed by other programs.
+    What it measured plays no part."""
+    o = row.get("others")
+    if not o:
+        return ["other programs were not watched"]
+    why = [f"{name} used {c:.2f} cores" for name, c in o["programs"] if c > ONE_PROGRAM and name not in SERVICES]
+    if o["all"] > ALL_PROGRAMS:
+        why.append(f"other programs used {o['all']:.2f} cores together")
+    why += [f"{name} ran" for name in o["jobs"]]
+    if o["free_mb"] < FREE_MB:
+        why.append(f"only {o['free_mb']} MB of memory free")
+    return why
+
+
+def gpu_load():
+    """Percent, the median of three looks, a few seconds after the last launch."""
+    time.sleep(2)
+    seen = []
+    for _ in range(3):
+        try:
+            p = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10)
+            seen.append(int(p.stdout.split()[0]))
+        except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+            return None
+        time.sleep(0.5)
+    return statistics.median(seen)
+
+
+def attempts(rows):
+    """{round: {attempt: its launches}} of the stage "repeat"."""
+    out = {}
+    for r in (r for r in rows if r["stage"] == REPEAT):
+        out.setdefault(r["round"], {}).setdefault(r["attempt"], []).append(r)
+    return out
+
+
+def broken(launches):
+    """Why a whole round is left out: other programs, a launch cut off, or one
+    in the wrong cache state."""
+    why = []
+    for r in launches:
+        no = disturbed(r) + (["cut off"] if r.get("cut") else []) + (["wrong cache state"] if "report" in r and not valid(r) else [])
+        why += [f"{r['arm']} {r['state']}: {x}" for x in no]
+    return why
+
+
+def pending_rounds(rows, arms):
+    """[(round, arm, attempt)] still to run in the stage "repeat". A round that
+    is left out stops there and comes again, whole, after all the others."""
+    plan, seen, now, later = {}, attempts(rows), [], []
+    for r, arm in schedule(REPEAT, arms):
+        plan.setdefault(r, []).append(arm)
+    for r, order in plan.items():
+        n = max(seen.get(r, {0: []}))
+        done = seen.get(r, {}).get(n, [])
+        if broken(done):
+            if n + 1 < TRIES:
+                later += [(r, arm, n + 1) for arm in order]
+        else:
+            left = [(r, arm, n) for arm in order if arm not in {x["arm"] for x in done}]
+            now = left + now if done else now + left
+    return now + later
+
+
 def schedule(stage, arms):
     """(round, arm) in the order to run: every arm once per round, starting
     one further on each time and going backwards in every second round, so no arm
     is always early, late or after the same one."""
-    rounds = {"screen": SCREEN_ROUNDS, "profiles": SCREEN_ROUNDS, "builds": BUILD_ROUNDS, "settings": BUILD_ROUNDS}.get(stage, CONFIRM_ROUNDS)
+    rounds = {"screen": SCREEN_ROUNDS, "profiles": SCREEN_ROUNDS, "builds": BUILD_ROUNDS, "settings": BUILD_ROUNDS, REPEAT: BUILD_ROUNDS}.get(stage, CONFIRM_ROUNDS)
     out = []
     for r in range(rounds):
         way = -1 if r % 2 else 1
         out += [(r, arms[(r + way * i) % len(arms)]) for i in range(len(arms))]
         if stage == "screen" and r < 2:
             out.append((r, "probe"))
-        if stage == "settings" and r in BASE_AT:
+        if stage in ("settings", REPEAT) and r in BASE_AT:
             out.insert(len(out) - len(arms) + BASE_AT[r], (r, "base"))
     return out
 
@@ -133,7 +313,7 @@ def pending(rows, stage, arms):
     return [x for x in todo if x not in tries] + [x for x in todo if again.get(x) and tries[x] < TRIES]
 
 
-def launch(exe, arm, work, folder, frames, seconds=90.0):
+def launch(exe, arm, work, folder, frames, seconds=90.0, watch=False):
     """One process, stopped after `seconds`. Returns what is recorded."""
     out = work / "report"
     shutil.rmtree(out, ignore_errors=True)
@@ -146,8 +326,11 @@ def launch(exe, arm, work, folder, frames, seconds=90.0):
     else:
         args = ["suite", arm, str(report)] + ([str(frames)] if frames else [])
     before, cpu, t0 = cache_files(folder), cpu_times(), time.time()
-    cut = False
+    cut, began = False, time.perf_counter()
     with subprocess.Popen([str(exe), *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace") as p:
+        if watch:
+            watcher = Watch(p.pid, began)
+            watcher.start()
         try:
             err = p.communicate(timeout=max(seconds, 1.0))[1][-2000:]
             code = p.returncode
@@ -156,6 +339,8 @@ def launch(exe, arm, work, folder, frames, seconds=90.0):
             p.communicate()
             code, err, cut = None, f"stopped after {seconds:.0f} s", seconds < 90
         row = {"exit": code, "started": t0, "seconds": round(time.time() - t0, 1), "system_peak_mb": system_peak(p)}
+        if watch:
+            row |= watcher.result()
     if cut:
         row["cut"] = True
     after = cpu_times()
@@ -180,15 +365,19 @@ def run(a):
     if not folder.is_dir():
         sys.exit(f"no shader cache folder {folder}: cold and warm could not be told apart")
     programs = named(a.builds)
-    fixed = {"builds": BUILDS, "profiles": PROFILES, "settings": SETTINGS}
+    fixed = {"builds": BUILDS, "profiles": PROFILES, "settings": SETTINGS, REPEAT: SETTINGS}
     arms = fixed.get(a.stage) or CONTROLS + (a.arms.split(",") if a.arms else CANDIDATES if a.stage == "screen" else [])
     end, longest = time.monotonic() + a.minutes * 60, 30.0
     # A copy may still be open in the virus scanner when the folder goes.
     with tempfile.TemporaryDirectory(prefix="first-launch-", ignore_cleanup_errors=True) as tmp:
         n = 0
-        while todo := pending(load(out), a.stage, arms):
-            rnd, arm = todo[0]
+        if a.stage == REPEAT:
+            note_gpu(out)
+        while todo := pending_rounds(load(out), arms) if a.stage == REPEAT else pending(load(out), a.stage, arms):
+            rnd, arm, *attempt = todo[0]
             if time.monotonic() + longest * 1.3 > end:
+                if a.stage == REPEAT:
+                    note_gpu(out)
                 print(f"time is up: {len(todo)} pairs left, run the same command in the next hold")
                 return
             t0 = time.monotonic()
@@ -200,8 +389,10 @@ def run(a):
                 shots = a.stage == "screen" and state == "warm" and arm != "demo"
                 shots = shots and (rnd == 0 or (rnd == 1 and arm == "stock"))
                 name = f"{arm}-{rnd}.frames"
-                row = launch(exe, arm, Path(tmp), folder, out / name if shots else None, min(90.0, end + GRACE - time.monotonic()))
+                row = launch(exe, arm, Path(tmp), folder, out / name if shots else None, min(90.0, end + GRACE - time.monotonic()), a.stage == REPEAT)
                 row |= {"stage": a.stage, "round": rnd, "arm": arm, "state": state}
+                if attempt:
+                    row["attempt"] = attempt[0]
                 if shots:
                     row["frames"] = name
                 rows.append(row)
@@ -215,11 +406,18 @@ def run(a):
                 pass  # the folder goes at the end
             longest = max(longest if n else 0.0, time.monotonic() - t0)
             n += 1
+    if a.stage == REPEAT:
+        note_gpu(out)
     if a.stage == "screen":
         frames(out, a.example)
     if a.examples:
         build_frames(out, named(a.examples), "both" if a.stage == "settings" else "base")
     print("stage complete")
+
+
+def note_gpu(out):
+    with (out / "gpu.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"at": time.time(), "percent": gpu_load()}) + "\n")
 
 
 def named(text):
@@ -436,9 +634,25 @@ def judge_builds(rows, shots):
     return lines + [line], kept, not no
 
 
-def judge_settings(rows, shots):
+def judge_repeat(rows, shots, gpu):
+    """The same rule for the stage "repeat", over whole rounds that no other
+    program disturbed. `gpu` is its load in percent, before and after."""
+    lines, count = [], []
+    for r, tries in sorted(attempts(rows).items()):
+        for n, launches in sorted(tries.items()):
+            if why := broken(launches):
+                lines.append(f"round {r}, attempt {n + 1} left out: " + "; ".join(why))
+            else:
+                count += launches
+    if len(gpu) < 2 or any(g is None or g > GPU_IDLE for g in gpu):
+        return lines + [f"NO DECISION: the GPU was at {gpu} percent before and after, not at {GPU_IDLE} or less"], None
+    more, adopted = judge_settings(count, shots, REPEAT)
+    return lines + more, adopted
+
+
+def judge_settings(rows, shots, stage="settings"):
     """The rule for the build settings. Returns (lines, the one adopted or None)."""
-    lines, good, why = good_launches(rows, "settings", SETTINGS)
+    lines, good, why = good_launches(rows, stage, SETTINGS)
     if not why:
         cold = [windows_peak(r) for r in good["both", "cold"]]
         over = sum(p > LIMIT for p in cold)
@@ -471,10 +685,11 @@ def show(out):
     for r in rows:
         print(describe(r))
     print()
-    for stage in ("screen", "confirm", "builds", "profiles", "settings"):
+    for stage in ("screen", "confirm", "builds", "profiles", "settings", REPEAT):
         got = {}
         for r in rows:
-            if r["stage"] == stage and r["arm"] != "probe" and valid(r):
+            whole = stage != REPEAT or not broken(attempts(rows)[r["round"]][r["attempt"]]) if r["stage"] == stage else False
+            if whole and r["arm"] != "probe" and valid(r):
                 got.setdefault((r["arm"], r["state"]), []).append((peak(r), windows_peak(r)))
         for (arm, state), both in got.items():
             text = ["{:.2f} / {:.2f} / {:.2f}".format(min(p), statistics.median(p), max(p)) for p in zip(*both)]
@@ -485,6 +700,10 @@ def decide(out):
     f = Path(out) / "frames.json"
     rows, shots = load(out), json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
     stages = {r["stage"] for r in rows}
+    if REPEAT in stages:
+        log = Path(out) / "gpu.jsonl"
+        gpu = [json.loads(x)["percent"] for x in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+        return print("\n".join(judge_repeat(rows, shots, gpu)[0]))
     lines = (judge_settings if "settings" in stages else judge_builds if "builds" in stages else judge)(rows, shots)[0]
     print("\n".join(lines))
 
@@ -597,6 +816,43 @@ def self_test():
     assert len(set(plan)) == len(plan) == 3 * BUILD_ROUNDS + 3
     assert plan[0] == (0, "base") and plan[-1] == (8, "base") and [r for r, b in plan] == sorted(r for r, b in plan)
 
+    # The stage "repeat": the same rule over whole undisturbed rounds.
+    calm = {"programs": [["svchost.exe", 0.9], ["a.exe", 0.4], ["b.exe", 0.4]], "all": 1.9, "windows": [["MsMpEng.exe", 3.0]], "jobs": [], "free_mb": 9000}
+    again = [r | {"stage": REPEAT, "attempt": 0, "others": calm} for r in set_up()]
+    assert judge_repeat(again, seen, [7, 5])[1] == "small" and pending_rounds(again, SETTINGS) == []
+    assert judge_repeat(again, seen, [7, 21])[1] is judge_repeat(again, seen, [7])[1] is judge_repeat(again, seen, [7, None])[1] is None
+    whole = [(3, arm, 1) for r, arm in schedule(REPEAT, SETTINGS) if r == 3]
+    for bad in ({"programs": [["a.exe", 0.51]]}, {"all": 2.1}, {"jobs": ["cargo.exe"]}, {"free_mb": 4000}, None):
+        off = [r | {"others": bad and calm | bad} if (r["round"], r["arm"], r["state"]) == (3, "lto", "warm") else r for r in again]
+        assert pending_rounds(off, SETTINGS) == whole and "NO DECISION" in judge_repeat(off, seen, [7, 5])[0][-1]
+        redone = off + [r | {"attempt": 1} for r in again if r["round"] == 3]
+        assert judge_repeat(redone, seen, [7, 5])[1] == "small" and pending_rounds(redone, SETTINGS) == []
+        # Good launches of a round that is left out do not count beside the new ones.
+        assert "NO DECISION" in judge_repeat([r for r in redone if r["attempt"] == 0 or r["arm"] != "both"], seen, [7, 5])[0][-1]
+        assert pending_rounds(off + [r | {"attempt": n} for r in off if r["round"] == 3 for n in (1, 2)], SETTINGS) == []
+    # It never runs again for what it measured.
+    high = [r | {"system_peak_mb": 230.0} if r["round"] == 3 else r for r in again]
+    assert pending_rounds(high, SETTINGS) == [] and judge_repeat(high, seen, [7, 5])[1] is None
+    # A round stops at a disturbance and goes to the end; one cut short goes on.
+    some = [r for r in again if r["round"] == 1 and r["arm"] == "small"]
+    assert pending_rounds(some, SETTINGS)[:2] == [(1, "both", 0), (1, "lto", 0)]
+    stop = pending_rounds([r | {"others": calm | {"all": 3.0}} for r in some], SETTINGS)
+    assert stop[0] == (0, "base", 0) and [x[2] for x in stop[-3:]] == [1, 1, 1] and len(stop) == 30
+    assert is_job("Godot_v4.exe") and is_job("cl.exe") and not is_job("clock.exe")
+    if os.name == "nt":
+        with tempfile.TemporaryDirectory() as t:  # a program that works for 2 s is seen
+            busy = subprocess.Popen([sys.executable, "-I", "-c", "import time\ne=time.time()+20\nwhile time.time()<e: pass"])
+            try:
+                got = launch(sys.executable, "stock", Path(t), t, None, 1.5, True)  # refuses the arguments
+                w = Watch(0, time.perf_counter())
+                w.start()
+                time.sleep(2)
+                seen_now = w.result()["others"]
+            finally:
+                busy.kill()
+            assert "others" in got and seen_now["free_mb"] > 0
+            assert any("python" in n and c > ONE_PROGRAM for n, c in seen_now["programs"]), seen_now
+
     # A pair comes again for its cache state or a cut, never for its figures,
     # and not for ever.
     names = [*CONTROLS, "x"]
@@ -631,7 +887,7 @@ def main():
     p.add_argument("out", nargs="?")
     p.add_argument("--demo")
     p.add_argument("--example")
-    p.add_argument("--stage", choices=["screen", "confirm", "builds", "profiles", "settings"])
+    p.add_argument("--stage", choices=["screen", "confirm", "builds", "profiles", "settings", REPEAT])
     p.add_argument("--arms", help="candidates, with commas")
     p.add_argument("--builds", help="for the stage builds: base=EXE,fonts=EXE,exe=EXE,both=EXE")
     p.add_argument("--examples", help="the first_launch example of each build, to compare their frames at the end")
@@ -643,7 +899,7 @@ def main():
     if not a.out:
         p.error("name the folder for the results")
     if a.mode == "run":
-        if names := {"builds": BUILDS, "profiles": PROFILES, "settings": ["base", *SETTINGS]}.get(a.stage):
+        if names := {"builds": BUILDS, "profiles": PROFILES, "settings": ["base", *SETTINGS], REPEAT: ["base", *SETTINGS]}.get(a.stage):
             if set(named(a.builds)) != set(names):
                 p.error(f"the stage {a.stage} needs --builds with " + ", ".join(names))
         elif not (a.demo and a.example and a.stage) or (a.stage == "confirm" and not a.arms):
