@@ -564,6 +564,16 @@ mod diagnostic {
         PointerSample::new(PointerId(77), PointerKind::Pen, phase, at).with_pressure(pressure)
     }
 
+    /// Our Skia context goes before the GL context it draws with, as in
+    /// `renew`. Fields drop in the order they are declared, which would be the
+    /// other way round: on Windows (NVIDIA) the process then never ended.
+    impl Drop for Host<'_> {
+        fn drop(&mut self) {
+            self.context = None;
+            self.gl = None;
+        }
+    }
+
     impl PerfHost for Host<'_> {
         fn target(&self) -> Option<Target> {
             Target::native_demo()
