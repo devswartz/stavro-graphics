@@ -2,7 +2,53 @@
 
 On the RTX A2000 (Windows, driver 597.21) a launch with a cold driver shader cache peaks at 184.84 to 198.09 MB and fails the judged 192 MB in 8 of 9 launches; later launches peak near 130 MB ([figures](DEVICE-RESULTS.md#first-launch-driver-shader-cache-cold-against-warm)). The aim is to use less memory. The limit, what it measures and when it is measured stay as they are.
 
-This page has what was found out without that PC, the candidates, and the plan to measure them on it. **No candidate has been measured on the RTX A2000 yet, and the shipped behaviour is unchanged.** Each statement is marked **[measured]**, **[source]** (read in this repository, or in `skia-safe` 0.159.0 and the Skia it pins) or **[inferred]**.
+This page has the [results on that PC](#results-on-the-rtx-a2000-2026-12-27), what was found out without it before, the candidates, and the plan as it was carried out. **`early` and `renew` were measured there and do not lower the peak enough; the shipped behaviour is unchanged.** Each statement is marked **[measured]**, **[source]** (read in this repository, or in `skia-safe` 0.159.0 and the Skia it pins) or **[inferred]**.
+
+## Results on the RTX A2000, 2026-12-27
+
+**The null case: no candidate goes on, and nothing changes in the demo or the libraries.** Neither `early` nor `renew` has a median cold peak more than 3 MB below that of `stock`, so there was no deciding stage. Release build of `8f8c244`, 32 launches in two quiet periods; [every launch, with the ones left out](DEVICE-RESULTS.md#first-launch-options-compared). MB, medians of three, **[measured]**:
+
+| Option | Cold peak | Against `stock` | Warm peak | Added before the first frame, cold / warm | Goes on? |
+| --- | --- | --- | --- | --- | --- |
+| `demo` (control) | 196.07 | +6.21 | 130.29 | - | |
+| `stock` (control) | 189.86 | | 128.88 | 0 | |
+| `default` (control) | 188.89 | -0.97 | 129.36 | 0 | |
+| `early` | 190.48 | +0.62 | 130.90 | 304 / 168 ms | **No** |
+| `renew` | 189.50 | -0.36 | 130.15 | 324 / 215 ms | **No** |
+
+Both would also fail two conditions of the decision rule: the 70 ms before the first frame, and 189 MB for the whole launch (at least 192.16). In the frames compared, no colour value differs from `stock`.
+
+**The probe: a fixed cost of the driver, in two parts.** Three cold runs, alike within 0.4 MB (one of them left out of the count), **[measured]**:
+
+| Moment | Resident MB |
+| --- | --- |
+| Skia context made | 64 |
+| 3 s later, nothing drawn | 75.5 |
+| After 20 programs no cache has seen | 135.8 |
+| 3 s later | 135.8 |
+| GL context destroyed | 115 |
+| New context | 117.2 |
+| After 20 more unseen programs | 136.7 |
+| That context destroyed, a third one made | 117.5 |
+| After programs seen before | 118.2 |
+
+- **[measured]** About 59.5 MB arrive with the first program and about 0.04 MB with each later one. Waiting gives nothing back.
+- **[measured]** Destroying the context gives back 21 MB, unlike on Linux (3.4). The next context pays about 19 MB again as soon as it compiles something new, and only about 0.6 MB if every program is in the cache.
+- **[inferred]** So about 40 MB belong to the process once the compiler has started, and about 20 MB to each context that compiles anything new.
+
+**Why `renew` saves nothing.** **[measured]** In the first of its launches the tour ended at 156.1 MB and destroying the context brought 134.1, but the suite then rose by about 19 MB between presents 215 and 219. The other two did the same. **[inferred]** The tour does not cover every program of the suite, so the first new one in the second context pays the 20 MB again. A tour that covers them all might keep the later peak near the 175 MB of runs 2 and 3. That was not tested, and at over 300 ms it would have to run at an idle moment.
+
+**The controls would have stopped a decision.** **[measured]** The demo peaks 6.2 MB higher than `stock` when cold (1.4 warm), and the rule allows 3. The judged suite is the same, but the demo's program file is 41.3 MiB and the example's 21.5. **[inferred]** The difference is the larger file being paged in. So `stock` passes 192 (189.50 to 189.94) while the demo fails it in 3 of 3 cold launches (195.01 to 196.71). A next comparison should build its options into the demo itself.
+
+**What candidates 3 and 5 could save: an estimate, nothing was built or measured.**
+
+| Candidate | Estimated saving | Demo's cold peak then |
+| --- | --- | --- |
+| Bundled fonts without a copy | up to 4.5 MB (the bytes copied; the reading after "fonts" is 10.6 resident, 5.0 private) | 190.5 to 192.2: not reliably under 192, not under 189 |
+| Program file as small as the example's | up to about 6 MB, if its size is the cause | 189 to 190.5: under 192, not under 189 |
+| Both, if they add up | up to about 10.7 MB | 184 to 186: under 189 |
+
+So the two belong together, in a build of their own, under the same rule.
 
 ## What happens at a first launch
 
@@ -29,7 +75,7 @@ The 26 programs, compiled in the same order by a small EGL program on another NV
 - **[measured]** Cold costs about 50 MB of private memory more than warm, and 6 to 8 MB more of mapped files. It is one fixed cost: 38.4 MB arrive with the first program, each later one adds about 0.08 MB.
 - **[measured]** Destroying the context gives back 3.4 MB. A second context does not pay again.
 - **[measured]** Nothing that a program may ask of the driver changed it: `glReleaseShaderCompiler`, `glMaxShaderCompilerThreadsKHR(0)`, both together, `__GL_THREADED_OPTIMIZATIONS=0`, or another order of programs. Limiting the C library's heap saved at most 0.5 MB.
-- **[inferred]** The 48 MB outside any module and the 6 MB of driver DLLs on the RTX A2000 are the same thing: the driver starting its compiler. The sizes agree, but the card, system and driver differ. The probe below tests it there.
+- **[inferred]** The 48 MB outside any module and the 6 MB of driver DLLs on the RTX A2000 are the same thing: the driver starting its compiler. The sizes agree, but the card, system and driver differ. The probe has since shown a fixed step there too ([results](#results-on-the-rtx-a2000-2026-12-27)).
 
 **A difference that matters.** The reports from the RTX A2000 show cold launches that peak at 195 to 198 MB and end at 176 to 177, while warm ones fall only about 2.5 MB. In the one report looked at closely, the peak is the sample at the end of run 1, just before the suite first loses its context, and runs 2 and 3 end near 179. **[inferred]** So on Windows about 20 MB of the extra may go with the first context, or with time. On Linux it did not.
 
@@ -51,6 +97,8 @@ The library makes its context with Skia's default options and a resource cache o
 All **[source]**, except the last column, which is **[inferred]** apart from the last row (**[measured]** on Linux).
 
 ## Candidates, most promising first
+
+Written before the measurement on the RTX A2000, and kept as it was. **1 and 2 have been measured there since and do not help; 3 and 5 are next.**
 
 At least 6.1 MB must go, and 9.1 with the margin of the rule below.
 
@@ -91,11 +139,13 @@ That `default` equals `stock` is the control for the method. The links include t
 - The files in the driver's cache folder are counted before and after, as evidence of a cold or warm launch.
 - **There is no count of compiled programs inside the report.** Skia has no public counter for it, and reading it from GL needs new unsafe code. The count above came from outside, on Linux.
 
-Every option but `stock` loads the GL functions again. On Windows Skia does this itself, from the system's own `opengl32.dll`, so CI, which uses Mesa's, cannot run them there. On Linux Skia's build has no such loader and the example uses glutin's, as the library does. **Nobody has run this example on Windows yet.** CI runs `stock`, a combination of all options, the comparison and the probe on Linux.
+Every option but `stock` loads the GL functions again. On Windows Skia does this itself, from the system's own `opengl32.dll`, so CI, which uses Mesa's, cannot run them there. On Linux Skia's build has no such loader and the example uses glutin's, as the library does. The first runs on Windows never ended: the suite finished, but the example dropped its GL context before its own Skia context, and NVIDIA's driver then kept one core busy. It now drops them the other way round, as the library does; this was mended before the screening. CI runs `stock`, a combination of all options, the comparison and the probe on Linux.
 
 `scripts/first-launch.py` runs the plan and applies the rule. Its self-test has a negative control for each condition. It was also run for 3 minutes on Linux with real programs. Mesa's cache ignores the file name, so no copy of the example was cold after the first program: the runner left those launches out, and `decide` refused to decide.
 
 ## Plan for the RTX A2000
+
+The screening was done on 2026-12-27 and ended in the null case, so the deciding stage was not run.
 
 **Before any quiet period:** in PowerShell, in a checkout of this branch on the PC. The control build is the ordinary demo from the same commit.
 
@@ -128,7 +178,7 @@ python -I scripts\first-launch.py decide results
 | Expected time | about 6.5 minutes | about 16 minutes with two candidates |
 
 - **`reduced` and `paths` are left out** because they already fail condition 5 and can save little. Without `--arms` the screening runs them too: 50 launches, about 10 minutes.
-- **Times** assume 12 s a launch: the suite's own 9.7 s in a Linux CI-build run, plus starting. They are not measured on this PC. If a launch takes longer, more periods are needed, not longer ones.
+- **Times** assume 12 s a launch: the suite's own 9.7 s in a Linux CI-build run, plus starting. They were not measured on this PC beforehand; there a launch took about 5 s and a probe about 10. If a launch takes longer, more periods are needed, not longer ones.
 - **Cold:** each launch gets a copy of the program under a new random name. The runner lists NVIDIA's `GLCache` folder before and after: a cold launch must add files. The same copy then starts again: a warm launch must add none. A launch that breaks this is listed and left out, and its pair runs again after all the others, at most twice more. What it measured plays no part in that; a launch that crashed or failed a check is never run again. The cache is never cleared and no driver setting is changed; each cold launch leaves its small files there.
 - **Order:** every arm once in each round; each round starts one arm further on and every second round runs backwards.
 - **Kept for the record:** `results\launches.jsonl` with every report, the CPU use during each launch, how many cache files grew, the highest working set as Windows itself counted it, and `frames.json`.

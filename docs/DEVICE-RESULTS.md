@@ -299,7 +299,7 @@ M10 on the GPU (local release build of `5b26f59`), MB as in the reports; judged 
 
 - **A first launch does not reliably pass the judged 192 MB: 8 of 9 cold launches failed it** (exit code 1), by 3.4 to 6.1 MB. Speed and growth passed in all of them. The check is unchanged.
 - **What the extra is, as far as measured.** One snapshot each of the process's modules: 62.2 MB resident cold, 44.0 warm, 56.1 in a new folder. Of about 67 MB extra, about 11 is the demo's own file being paged in (any first launch of a file has it, which explains the 11 to 12 MB of the folder copies), about 6 is more of the driver's DLLs, and about 48 is private or mapped memory outside any module. It appears when drawing starts, and most of it stays to the end.
-- **Inference:** those 48 MB are the driver's shader compiler and its results. They come only with a cold cache and together with the new files; which allocation belongs to what was not traced. The same programs on an NVIDIA T1000 under Linux support it: about 50 MB, nearly all of it taken when the first program is compiled ([FIRST-LAUNCH-MEMORY.md](FIRST-LAUNCH-MEMORY.md), with candidates to lower it and the plan to measure them here).
+- **Inference:** those 48 MB are the driver's shader compiler and its results. They come only with a cold cache and together with the new files; which allocation belongs to what was not traced. The same programs on an NVIDIA T1000 under Linux support it: about 50 MB, nearly all of it taken when the first program is compiled ([FIRST-LAUNCH-MEMORY.md](FIRST-LAUNCH-MEMORY.md), with candidates to lower it), and so does a probe on this PC ([below](#first-launch-options-compared)).
 
 M11 shell on the GPU (CI build of `99b97b1`), in ms; budget 500 for the cold create. Shell reports do not judge the process peak; it is given in MiB from Windows.
 
@@ -322,6 +322,68 @@ M11 shell on the GPU (CI build of `99b97b1`), in ms; budget 500 for the cold cre
 - **A cold shader cache slows the first present:** 82.9 to 172.1 ms against 13.7 to 41.2 with a warm one. The median cold create was 388.6 ms cold and 237.7 warm. All five cold launches still pass 500 ms.
 - **A new miss: 560.3 ms (FAIL)** in the third folder copy, at 18:35:16 with 17 % other CPU load. Its shader cache was warm: no new `GLCache` file, and a first present of 41.2 ms. Every step was slower than in the usual run, most of all the GL display and hidden window (331.0 ms). Shader compiling did not cause this miss. Paging in a new file, the antivirus scan or load are guesses.
 - **The two older misses:** 751.60 was the first launch of a new build, so its shader cache was probably cold and may have added to it (inference). 573.21 was the third launch of the same build, so a cold shader cache does not explain it. Neither report has step times.
+
+##### First launch: options compared
+
+Can drawing early (`early`) or replacing the GL context (`renew`) lower the peak of a cold launch? **No: neither median cold peak is more than 3 MB below that of `stock`** (early +0.62, renew -0.36 MB), so by the rule fixed beforehand there was no deciding stage. What it means, and the medians: [FIRST-LAUNCH-MEMORY.md](FIRST-LAUNCH-MEMORY.md#results-on-the-rtx-a2000-2026-12-27).
+
+Release build of `8f8c244`, 2026-12-27, times in UTC. Judged peak is the suite's own figure (budget 192, `peak_rss`); whole launch is the highest reading at any present or step, which the demo does not take; Windows is the peak working set the system counted. Added is the time before the first frame. CPU is the whole PC's during the launch. MB is MiB. Round 1 stands here as repeated, which is why it is later than the others.
+
+| Round | Start | Option | Cache | Judged peak | Whole launch | Windows | p95 ms | Added ms | CPU % | New files | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 13:05:37 | `demo` | cold | 195.01 | - | 201.03 | 9.26 | - | 41 | 2 | **FAIL** `peak_rss` |
+| 1 | 13:05:46 | `demo` | warm | 130.46 | - | 136.99 | 7.71 | - | 33 | 0 | pass |
+| 1 | 13:05:52 | `stock` | cold | 189.50 | 192.51 | 195.52 | 5.77 | 0 | 16 | 2 | pass |
+| 1 | 13:05:57 | `stock` | warm | 128.88 | 131.89 | 188.90 | 7.43 | 0 | 20 | 0 | pass |
+| 1 | 13:06:03 | `default` | cold | 190.43 | 193.45 | 196.45 | 5.67 | 0 | 10 | 2 | pass |
+| 1 | 13:06:08 | `default` | warm | 129.36 | 132.36 | 188.56 | 5.51 | 0 | 8 | 0 | pass |
+| 1 | 13:06:13 | `early` | cold | 190.48 | 193.04 | 196.50 | 5.59 | 274 | 10 | 2 | pass |
+| 1 | 13:06:18 | `early` | warm | 130.81 | 133.81 | 188.56 | 5.49 | 153 | 8 | 0 | pass |
+| 1 | 13:06:22 | `renew` | cold | 190.92 | 193.93 | 196.94 | 5.63 | 311 | 11 | 2 | pass |
+| 1 | 13:06:27 | `renew` | warm | 130.15 | 133.15 | 188.49 | 5.56 | 221 | 11 | 0 | pass |
+| 1 | 13:06:32 | `probe` | cold | 137.73 (highest reading) | - | 138.30 | - | - | 5 | 2 | not judged |
+| 2 | 13:02:55 | `stock` | cold | 189.94 | 192.95 | 195.95 | 5.61 | 0 | 13 | 2 | pass |
+| 2 | 13:03:00 | `stock` | warm | 128.80 | 131.80 | 188.60 | 5.67 | 0 | 12 | 0 | pass |
+| 2 | 13:03:05 | `demo` | cold | 196.71 | - | 202.73 | 5.70 | - | 11 | 2 | **FAIL** `peak_rss` |
+| 2 | 13:03:10 | `demo` | warm | 129.42 | - | 135.67 | 5.43 | - | 9 | 0 | pass |
+| 2 | 13:03:14 | `renew` | cold | 189.50 | 192.52 | 195.52 | 5.65 | 338 | 12 | 2 | pass |
+| 2 | 13:03:19 | `renew` | warm | 129.82 | 132.82 | 136.41 | 5.63 | 215 | 14 | 0 | pass |
+| 2 | 13:03:24 | `early` | cold | 190.43 | 193.44 | 196.44 | 5.31 | 318 | 9 | 2 | pass |
+| 2 | 13:03:29 | `early` | warm | 130.90 | 133.90 | 136.93 | 5.67 | 168 | 11 | 0 | pass |
+| 2 | 13:03:33 | `default` | cold | 188.69 | 191.70 | 194.71 | 5.45 | 0 | 9 | 2 | pass |
+| 2 | 13:03:38 | `default` | warm | 128.96 | 131.96 | 134.99 | 5.47 | 0 | 7 | 0 | pass |
+| 2 | 13:03:42 | `probe` | cold | 137.58 (highest reading) | - | 138.19 | - | - | 7 | 2 | not judged |
+| 3 | 13:03:52 | `default` | cold | 188.89 | 191.90 | 194.91 | 5.57 | 0 | 12 | 2 | pass |
+| 3 | 13:03:57 | `default` | warm | 129.58 | 132.59 | 135.84 | 5.44 | 0 | 9 | 0 | pass |
+| 3 | 13:04:02 | `early` | cold | 191.04 | 194.05 | 197.05 | 5.62 | 304 | 11 | 2 | pass |
+| 3 | 13:04:07 | `early` | warm | 130.97 | 133.98 | 137.62 | 5.55 | 172 | 11 | 0 | pass |
+| 3 | 13:04:11 | `renew` | cold | 189.15 | 192.16 | 195.17 | 5.47 | 324 | 7 | 2 | pass |
+| 3 | 13:04:16 | `renew` | warm | 130.43 | 133.43 | 136.71 | 5.31 | 209 | 9 | 0 | pass |
+| 3 | 13:04:21 | `demo` | cold | 196.07 | - | 202.09 | 5.49 | - | 10 | 2 | **FAIL** `peak_rss` |
+| 3 | 13:04:26 | `demo` | warm | 130.29 | - | 136.62 | 5.37 | - | 12 | 0 | pass |
+| 3 | 13:04:30 | `stock` | cold | 189.86 | 192.87 | 195.88 | 5.51 | 0 | 8 | 2 | pass |
+| 3 | 13:04:35 | `stock` | warm | 129.09 | 132.09 | 135.50 | 5.46 | 0 | 10 | 0 | pass |
+
+**Left out, and repeated once as round 1 above.** The first two started before 13:01:30, while another project's test suite ran. The other nine belong to the same interleaved round and were repeated with them, so that every option keeps the same number of launches. The choice follows the start times; the figures were already visible when it was made.
+
+| Round | Start | Option | Cache | Judged peak | Whole launch | Windows | p95 ms | Added ms | CPU % | New files | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 13:00:53 | `demo` | cold | 195.29 | - | 201.31 | 24.70 | - | 63 | 2 | **FAIL** `frame_p99`, `peak_rss` |
+| 1 | 13:01:23 | `demo` | warm | 129.92 | - | 135.96 | 31.73 | - | 54 | 0 | **FAIL** `frame_p99` |
+| 1 | 13:01:49 | `stock` | cold | 189.48 | 191.86 | 194.86 | 12.70 | 0 | 28 | 2 | pass |
+| 1 | 13:01:59 | `stock` | warm | 129.04 | 132.04 | 188.97 | 7.70 | 0 | 19 | 0 | pass |
+| 1 | 13:02:06 | `default` | cold | 188.44 | 191.45 | 194.46 | 6.93 | 0 | 14 | 2 | pass |
+| 1 | 13:02:12 | `default` | warm | 128.96 | 131.96 | 188.45 | 6.96 | 0 | 15 | 0 | pass |
+| 1 | 13:02:18 | `early` | cold | 191.10 | 193.66 | 197.11 | 9.12 | 372 | 18 | 2 | pass |
+| 1 | 13:02:25 | `early` | warm | 131.11 | 134.11 | 188.12 | 10.11 | 241 | 20 | 0 | pass |
+| 1 | 13:02:33 | `renew` | cold | 189.13 | 192.15 | 195.15 | 6.18 | 816 | 17 | 2 | pass |
+| 1 | 13:02:39 | `renew` | warm | 130.03 | 133.04 | 188.66 | 6.11 | 434 | 16 | 0 | pass |
+| 1 | 13:02:45 | `probe` | cold | 137.70 (highest reading) | - | 138.29 | - | - | 7 | 2 | not judged |
+
+- **The two sets agree on memory** (within 2 MB, the same verdict). The disturbed one is slower: a p95 up to 31.73 ms, and up to 816 ms added.
+- **In the repeated round** a Python process of unknown origin used about 11 cores at its start, which shows in the first pair's CPU and p95. Frame times play no part in the screening rule.
+- **Trial launches, not counted either.** At 12:42 other projects' jobs ran: `demo` 129.51 MB (p95 35.98 ms) and `stock` 128.73 (21.50) passed; `default`, `renew` and `probe` hung and were ended at 45 s. At 12:47, inside the time that was ruled out afterwards: `demo` 129.95 (5.44) and `stock` 129.21 (5.41) passed; `default` hung and was ended at 70 s. Before those, `default` and `renew` hung for 90 s, `demo` took 17.6 s and peaked at 141.64 MB, and `stock` was ended after about 27 s. The hang was a fault of the example, mended before the screening; afterwards `default`, `early`, `renew` and `probe` each finished a trial.
+- **A quiet period at 12:57** measured nothing, because another project's program was still running.
 
 ##### GPU cache size on this PC
 
