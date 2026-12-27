@@ -242,3 +242,38 @@ Fixed on 2026-12-27, before any changed build of the demo was launched on that P
 **The problem is called solved only if** the build with what is kept also meets 2 to 4, passes every judged check in every launch, and has **no launch over 189 MB**, cold or warm. A change that is not kept is taken out again. If nothing is kept or the peak stays above, that is the result.
 
 **Other build settings are not part of the decision.** Two more builds of `both` run 3 cold and 3 warm launches each after the four, for the record: `lto` (fat LTO, one codegen unit) and `small` (`opt-level = "s"`). The baseline showed that the first 16 MB of the program are resident on a cold launch whatever they contain, so less code is expected to save little **[inferred]**. Neither is adopted on these figures.
+
+### The build settings: a second comparison
+
+Written on 2026-12-27 after the four builds had been compared and before any launch of this comparison. Of the four, `fonts` and `exe` are kept, and `both` misses the 189 MB: its highest cold peak is 193.05 as Windows counts it (187.04 as the suite judges it). The two builds for the record were about 11 MB lower. That decides nothing: 3 launches each, run after the others instead of among them, and no known cause. Such a step could also come from the order or the state of the PC. This comparison is to tell, and it uses none of those launches.
+
+**What runs.** `first-launch.py run` with the stage `settings`, in one quiet period: 9 rounds of `both`, `small` (`opt-level = "s"`) and `lto` (fat LTO, one codegen unit), each once cold and then warm, in rotated order. `base` runs a cold and warm pair at the start, in the middle and at the end, to show whether the PC itself has changed. The three builds have the same source and differ in the settings only. What is left out and run again follows the rule for the four builds.
+
+**The figure** is again the highest working set as Windows counted it. The judged `peak_rss` and its 192 MB are reported beside it.
+
+**No decision unless**
+
+- each of the three has 9 good cold and 9 good warm launches;
+- `both` goes over 189 MB in at least 5 of 8 cold launches (6 of 9), so there is something to solve;
+- all three cold launches of `base` peak within 3 MB of 203.54, their median in the first comparison.
+
+**A setting passes only if all of this holds against `both`:**
+
+1. Its cold peak is lower by more than 3 MB **in every single round**, and its median by more than the larger quartile range.
+2. No launch, cold or warm, is over **189 MB**, and every judged check passes in every launch.
+3. Its median frame p95, cold and warm, is no more than 10 % or 0.5 ms (the larger) above.
+4. Its frames are identical.
+
+**What then happens**
+
+| Outcome | What is done |
+| --- | --- |
+| Both pass | `small` is adopted, because it takes less time to build (65 s against 144 s on this PC; 29 s without a setting; the dependencies were partly built already) |
+| One passes | That one is adopted |
+| None passes, or no decision | Nothing is adopted. `fonts` and `exe` stay, the result is recorded as the final null case, and there is no further comparison |
+
+**Speed.** This comparison sees only the GPU window. Smaller code may be slower on the CPU, so adopting also needs CI to pass with the setting: the existing M10 and M11 suites on Windows, Linux and macOS, with their frame, cold create and memory budgets as they are. If one fails because of the setting, it is not adopted. The build time in CI before and after is reported.
+
+**Scope.** The setting would go into a Cargo profile of its own, used for the demo only. The web build, the Apple framework, the GTK host and the published crates keep the ordinary `release` profile. A profile of this workspace never reaches those who use the crates.
+
+If time is left in the quiet period, page snapshots of `both` and of a setting are taken to look for the cause. They decide nothing.
