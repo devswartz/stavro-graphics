@@ -248,6 +248,18 @@ Logged, not fixed in M0.
   the CPU and core count, and the summary prints it. The budget and the
   judged metric are unchanged. See "Two flaky misses on 56b5e46" in
   [M10-ACCEPTANCE.md](M10-ACCEPTANCE.md).
+- **The web GL growth check sometimes fails on unchanged code (M10).** Web run
+  52294358089 (`2413f0b`) measured 24.82 MB of wasm heap growth against 8:
+  124.06 MB after run 2, 148.88 after run 3. Cache bytes, cache entries, live
+  surfaces and the GPU count did not change. That commit changes nothing the
+  web build compiles except an export behind `desktop-gl`, which the web does
+  not enable. The page CI built from main (`b5601b1`), run on a development
+  machine in the same browser version, failed with the same two figures in 1
+  of 14 suites, so the fault was there before. The step is a factor of 1.2,
+  which matches how Emscripten grows a full heap: probably one allocation no
+  longer fits and the whole step is counted. Which allocation, and why only
+  sometimes, is not known. Such a miss stays a FAIL; the check and the budget
+  are unchanged.
 - **The web frame budgets fail on an overloaded machine (M10, M11).** They
   measure real time, so they cannot be made load-proof. With the browser on
   two cores shared with four busy loops, the M10 suite on WebGL missed its
