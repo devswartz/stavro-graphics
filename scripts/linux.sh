@@ -106,6 +106,7 @@ first_launch() {
   MESA_SHADER_CACHE_DIR="$work/shaders-probe" "${run[@]}" probe 5 "$smoke_dir/smoke-first-launch-probe.json"
   "$bin" compare "$work/stock.frames" "$work/renew+reduced+paths.frames" | tee "$smoke_dir/smoke-first-launch-compare.json"
   python3 -I "$root/scripts/first-launch.py" self-test
+  python3 -I "$root/scripts/cold-create.py" self-test
 }
 
 # The demo has a Cargo profile of its own (Cargo.toml); its program then goes to
