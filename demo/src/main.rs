@@ -157,9 +157,7 @@ usage: stavro-graphics-demo                  open the window (on Windows the
                                              change, gestures, 5 + 50 create and
                                              dispose cycles, idle), judge them
                                              against docs/M11-BUDGETS.md and print
-                                             the report (exit 1 on a miss; on
-                                             Windows the system's own memory peak
-                                             is judged too); with
+                                             the report (exit 1 on a miss); with
                                              a dir, also save
                                              m11-integration-<os>.json
        stavro-graphics-demo --regression-check [dir]
