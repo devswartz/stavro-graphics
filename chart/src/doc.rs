@@ -27,7 +27,8 @@
 //!   viewport comes to rest; the images at the old scale are freed first.
 //!   A page whose pixels would exceed [PAGE_CAP] (a deep zoom) is drawn
 //!   directly, clipped, instead of cached. When a frame has no miss, it
-//!   prefetches one adjacent page, if that fits beside the visible ones.
+//!   prefetches one adjacent page, below before above, as long as each fits
+//!   beside the visible ones.
 //! - **Annotation.** A stroke in progress is drawn live over the cached
 //!   page; lifting the pen commits it to the page's ink (document data) and
 //!   re-renders that page once.
@@ -1153,36 +1154,43 @@ impl DocView {
         if settled {
             self.drop_other_scales(scale);
         }
-        let mut missed = false;
+        // Mark every visible image as used before rendering any, or a page
+        // scrolling in could push out one that is still visible.
         for i in visible.clone() {
             let current = match self.cache.peek(&i) {
                 Some(c) => c.version == self.versions[i] && (c.scale == scale || !settled),
                 None => false,
             };
-            if current {
-                self.cache.get(&i);
-                continue;
-            }
-            if let Some(old) = self.cache.remove(&i) {
-                self.spare.push(old.image);
+            if !current {
+                if let Some(old) = self.cache.remove(&i) {
+                    self.spare.push(old.image);
+                }
             }
             self.cache.get(&i);
-            self.render_into_cache(offscreen, i, scale)?;
-            missed = true;
         }
-        // A neighbour must fit beside the visible pages, or it would push
-        // one of them out, to be rendered again by the next refresh.
-        let room = (visible.len() + 1) * page_bytes(scale) <= PAGE_BUDGET;
-        if !missed && settled && room {
-            // Prefetch one neighbour: below the view, else above.
+        let mut missed = false;
+        for i in visible.clone() {
+            if !self.cache.contains(&i) {
+                self.render_into_cache(offscreen, i, scale)?;
+                missed = true;
+            }
+        }
+        if !missed && settled {
+            // Prefetch one neighbour: below the view, else above. Each is
+            // wanted only if it fits beside the visible pages and the
+            // neighbours before it: one that does not would push out an
+            // image the next refresh has to render again.
             let next = [visible.end, visible.start.wrapping_sub(1)]
                 .into_iter()
+                .filter(|&i| i < PAGES)
+                .zip(visible.len() + 1..)
+                .filter(|&(_, images)| images * page_bytes(scale) <= PAGE_BUDGET)
+                .map(|(i, _)| i)
                 .find(|&i| {
-                    i < PAGES
-                        && !self
-                            .cache
-                            .peek(&i)
-                            .is_some_and(|c| c.version == self.versions[i] && c.scale == scale)
+                    !self
+                        .cache
+                        .peek(&i)
+                        .is_some_and(|c| c.version == self.versions[i] && c.scale == scale)
                 });
             if let Some(i) = next {
                 if let Some(old) = self.cache.remove(&i) {
@@ -2563,10 +2571,15 @@ mod tests {
     /// (1440 × 2560, less the system's bars), pinched to `scale` view units
     /// per page unit, with `dy` scrolled from the top.
     fn tall(scale: f64, dy: f64, t: &mut Duration) -> (DocView, Meter) {
+        pinched(Rect(0., 0., 1440., 2480.), scale, dy, t)
+    }
+
+    /// The same for any view.
+    fn pinched(view: Rect, scale: f64, dy: f64, t: &mut Duration) -> (DocView, Meter) {
         let (mut d, _) = doc();
-        d.set_view(Rect(0., 0., 1440., 2480.));
+        d.set_view(view);
         let f = scale / d.transform().scale;
-        d.on_zoom(Point(720., 0.), f, *t);
+        d.on_zoom(Point(view.2 / 2., 0.), f, *t);
         *t += PINCH_REST;
         d.on_frame(*t);
         d.on_pan(Point(0., -dy), *t);
@@ -2616,6 +2629,134 @@ mod tests {
         let s = d.stats();
         assert_eq!((s.renders, s.prefetches, s.direct_draws), (5, 1, 0));
         assert!(d.visible_pages().all(|i| d.cached(i).is_some()));
+    }
+
+    /// Page renders in each of `n` frames, checking that no page visible
+    /// after a refresh lacks its image.
+    fn renders(
+        d: &mut DocView,
+        meter: &mut Meter,
+        device: f64,
+        t: &mut Duration,
+        n: usize,
+    ) -> Vec<u64> {
+        (0..n)
+            .map(|_| {
+                let before = d.stats().renders;
+                d.refresh(meter, device).unwrap();
+                d.render(&mut Surface::default().painter());
+                assert!(d.visible_pages().all(|i| d.cached(i).is_some()));
+                *t += Duration::from_millis(17);
+                d.on_frame(*t);
+                d.stats().renders - before
+            })
+            .collect()
+    }
+
+    #[test]
+    fn two_neighbours_do_not_push_each_other_out_during_a_turn() {
+        // A full 3840 × 2160 view: four images fit, and a turn shows three.
+        let (mut d, _) = doc();
+        let mut meter = Meter::default();
+        let mut t = Duration::ZERO;
+        d.set_view(Rect(0., 0., 3840., 2160.));
+        d.go_to(10, t);
+        t += Duration::from_secs(1);
+        d.on_frame(t);
+        d.on_key("b", t);
+        assert_eq!(d.visible_pages(), 9..11);
+        let page = page_bytes(d.wanted_scale(1.));
+        assert!(4 * page <= PAGE_BUDGET && 5 * page > PAGE_BUDGET, "{page}");
+        // Control: two pages leave room for both neighbours.
+        assert_eq!(
+            renders(&mut d, &mut meter, 1., &mut t, 6),
+            [2, 1, 1, 0, 0, 0]
+        );
+        assert!((8..12).all(|i| d.cached(i).is_some()));
+        for (key, landed) in [("q", 11), ("q", 12), ("a", 11), ("a", 10)] {
+            d.on_key(key, t);
+            assert_eq!(d.visible_pages().len(), 3);
+            let mut turn = Vec::new();
+            while d.turning() {
+                turn.extend(renders(&mut d, &mut meter, 1., &mut t, 1));
+            }
+            assert_eq!(d.current(), landed);
+            assert!(turn.len() > 10, "{key}: {turn:?}");
+            // At most the page below is made, in the first frame.
+            assert!(turn[0] <= 1, "{key}: {turn:?}");
+            assert!(turn[1..].iter().all(|n| *n == 0), "{key}: {turn:?}");
+            let rest = renders(&mut d, &mut meter, 1., &mut t, 6);
+            assert!(rest[2..].iter().all(|n| *n == 0), "{key}: {rest:?}");
+            let c = d.current();
+            assert!((c - 2..c + 2).all(|i| d.cached(i).is_some()), "{key}");
+        }
+        assert!(meter.peak <= PAGE_BUDGET, "{}", meter.peak);
+        assert_eq!(d.stats().direct_draws, 0);
+    }
+
+    #[test]
+    fn two_neighbours_do_not_push_each_other_out_in_a_scroll() {
+        // A landscape 5K display at two pixels per view unit.
+        let view = Rect(0., 0., 2560., 1440.);
+        let mut t = Duration::ZERO;
+        let s = 1.35;
+        let (mut d, mut meter) = pinched(view, s, (5. * (PAGE.1 + GAP) + 780.) * s, &mut t);
+        let page = page_bytes(d.wanted_scale(2.));
+        assert!(4 * page <= PAGE_BUDGET && 5 * page > PAGE_BUDGET, "{page}");
+        assert_eq!(d.visible_pages(), 5..8);
+        // The one place left goes to the page below, and stays its own.
+        assert_eq!(
+            renders(&mut d, &mut meter, 2., &mut t, 6),
+            [3, 1, 0, 0, 0, 0]
+        );
+        assert!(d.cached(8).is_some() && d.cached(4).is_none());
+        assert_eq!(d.stats().page_cache.evictions, 0);
+        // At the document's end there is none below: it goes to the one above.
+        let (mut d, mut meter) = pinched(Rect(0., 0., 2560., 2280.), s, 1e9, &mut t);
+        assert_eq!(d.visible_pages(), PAGES - 3..PAGES);
+        assert_eq!(renders(&mut d, &mut meter, 2., &mut t, 4), [3, 1, 0, 0]);
+        assert!(d.cached(PAGES - 4).is_some());
+    }
+
+    #[test]
+    fn both_neighbours_are_prefetched_where_they_fit() {
+        // Control: the same scroll a little smaller, where five images fit.
+        let view = Rect(0., 0., 2560., 1440.);
+        let mut t = Duration::ZERO;
+        let s = 1.31;
+        let (mut d, mut meter) = pinched(view, s, (5. * (PAGE.1 + GAP) + 780.) * s, &mut t);
+        assert!(5 * page_bytes(d.wanted_scale(2.)) <= PAGE_BUDGET);
+        assert_eq!(d.visible_pages(), 5..8);
+        assert_eq!(
+            renders(&mut d, &mut meter, 2., &mut t, 6),
+            [3, 1, 1, 0, 0, 0]
+        );
+        assert!((4..9).all(|i| d.cached(i).is_some()));
+        assert_eq!(d.stats().prefetches, 2);
+    }
+
+    #[test]
+    fn a_page_scrolling_in_does_not_push_out_a_visible_one() {
+        let mut t = Duration::ZERO;
+        let s = 1.4;
+        let (mut d, mut meter) = tall(s, (5. * (PAGE.1 + GAP) + 780.) * s, &mut t);
+        assert!(5 * page_bytes(d.wanted_scale(2.)) > PAGE_BUDGET);
+        assert_eq!(d.visible_pages(), 5..9);
+        assert_eq!(renders(&mut d, &mut meter, 2., &mut t, 3), [4, 0, 0]);
+        // One page leaves below and one comes in above: only that one is
+        // rendered, in the image of the one that left.
+        for first in [4, 3] {
+            d.on_pan(Point(0., (PAGE.1 + GAP) * s), t);
+            assert_eq!(d.visible_pages(), first..first + 4);
+            assert_eq!(renders(&mut d, &mut meter, 2., &mut t, 3), [1, 0, 0]);
+        }
+        // And the other way.
+        for first in [4, 5] {
+            d.on_pan(Point(0., -(PAGE.1 + GAP) * s), t);
+            assert_eq!(d.visible_pages(), first..first + 4);
+            assert_eq!(renders(&mut d, &mut meter, 2., &mut t, 3), [1, 0, 0]);
+        }
+        assert!(meter.peak <= PAGE_BUDGET, "{}", meter.peak);
     }
 
     #[test]

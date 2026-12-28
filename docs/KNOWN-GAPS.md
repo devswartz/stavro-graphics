@@ -303,19 +303,43 @@ Logged, not fixed in M0.
   and back. After a zoom it was 4 in both, and without a change of scale 0 in
   both. A wide pinch out can also find fewer old images to draw scaled, and
   then renders a page in flight (2 against 1 in one probe).
+
+  Native memory, measured on 2026-12-28 on the Windows demo (i9-14900, RTX
+  A2000): `--perf-check`, `demo` profile, `e1bc20f` against `9397e5b` (in
+  production code only `chart/src/doc.rs` differs), 10 interleaved pairs per
+  renderer after one uncounted warm-up run each, none excluded. Other programs
+  were running on the PC for about the first half of the series, so no timings
+  are given; the figures here are the demo's own memory. Medians in the suite's
+  MB (1,048,576 bytes), before → after:
+
+  - CPU renderer: peak (`peak_rss` and `peak_rss_os` read the same) 132.63 →
+    127.74, lower in every pair. Process memory at the end of run 3, before the
+    simulated loss, fell from 114.10 to 69.52, as the page images cached there
+    went from 17 (49.48) to 1 (4.86).
+  - GPU renderer: no clear effect on process memory (`peak_rss` 119.49 →
+    119.38; end of run 3 119.49 → 119.38). `peak_rss_os` went 125.90 → 126.57:
+    higher in 8 of 10 pairs, by 0.51 in the median pair, with overlapping
+    ranges. Peak graphics resources went from 97.78 to 96.00 in every run,
+    though at the end of run 3 they are about 1 higher (93.54 → 94.57).
+
+  All 40 runs passed, under the 192 MB limit (highest `peak_rss` 132.99 before,
+  127.93 after) and the report-only 128 MB for graphics resources. One uncounted
+  GPU warm-up run of `9397e5b` read higher than any counted run (131.14,
+  `peak_rss_os` 138.03); its cause was not looked for. A suite renders 3 more
+  pages (428 → 431 on the CPU, 429 → 432 on the GPU). First launches with a cold
+  driver shader cache, other cards, Linux and macOS were not measured.
 - **The document's page cache is small for some large views (M10).** It holds
   64 MiB. When a page image is over 12.8 MiB (2.63 to 2.94 pixels per page
   unit), four fit. Counted with a test `Offscreen`, not timed:
-  - With three pages in use, the page below and the page above are both
-    prefetched but only one fits, so each refresh renders the one that is
-    missing and drops the other. That is one page render per frame drawn
-    while a page turns in the spread on a full 3840 × 2160 view, and in a
-    scroll with three pages visible in more than about 2,210 pixels. No
-    visible page is lost and the view still goes idle.
-  - Five visible pages (over about 6,500 pixels of height) do not fit at all:
-    each refresh renders all five, and one is drawn directly.
-  - Four visible pages fit, and no neighbour is prefetched, so a page that
-    scrolls in is rendered when it appears.
+  - Three pages in use leave room for one neighbour. It is the page below, or
+    at the document's end the one above; a page that scrolls in from above may
+    be rendered when it appears. This is so while a page turns in the spread
+    on a full 3840 × 2160 view, and in a scroll with three pages visible in
+    more than about 2,210 pixels.
+  - Four visible pages (over about 4,350 pixels of height) fit, and no
+    neighbour is prefetched beside them.
+  - Five visible pages (over about 6,500 pixels) do not fit at all: each
+    refresh renders all five, and one is drawn directly.
 - **The web frame budgets fail on an overloaded machine (M10, M11).** They
   measure real time, so they cannot be made load-proof. With the browser on
   two cores shared with four busy loops, the M10 suite on WebGL missed its
