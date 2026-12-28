@@ -248,18 +248,42 @@ Logged, not fixed in M0.
   the CPU and core count, and the summary prints it. The budget and the
   judged metric are unchanged. See "Two flaky misses on 56b5e46" in
   [M10-ACCEPTANCE.md](M10-ACCEPTANCE.md).
-- **The web GL growth check sometimes fails on unchanged code (M10).** Web run
-  52294358089 (`2413f0b`) measured 24.82 MB of wasm heap growth against 8:
-  124.06 MB after run 2, 148.88 after run 3. Cache bytes, cache entries, live
-  surfaces and the GPU count did not change. That commit changes nothing the
-  web build compiles except an export behind `desktop-gl`, which the web does
-  not enable. The page CI built from main (`b5601b1`), run on a development
-  machine in the same browser version, failed with the same two figures in 1
-  of 14 suites, so the fault was there before. The step is a factor of 1.2,
-  which matches how Emscripten grows a full heap: probably one allocation no
-  longer fits and the whole step is counted. Which allocation, and why only
-  sometimes, is not known. Such a miss stays a FAIL; the check and the budget
-  are unchanged.
+- **Closed: the web GL growth check sometimes failed on unchanged code
+  (M10).** Web run 52294358089 (`2413f0b`) measured 24.82 MB of wasm heap
+  growth against 8: 124.06 MB after run 2, 148.88 after run 3. The page
+  built from main (`b5601b1`) failed the same way now and then.
+
+  It was fragmentation on top of a high peak, not a leak: live bytes
+  followed the same curve in the passing and failing runs compared. The
+  allocation is one page image. When run 3 resizes the page to 1280 × 900,
+  `DocView` asked for an 8.07 MB surface while images of the old size still
+  filled the cache. About 33 MB of the heap was free, but in holes of one
+  old page (5.09 MB) at most, so the image went on top. The top is normally
+  about 4 MB under the 124.06 MB line. When some 0.7 MB of small blocks had
+  settled in a freed page's hole, one more page had already gone on top, the
+  image crossed the line by less than 1 MB, and Emscripten grew the heap by
+  its factor of 1.2.
+
+  The document now frees the page images it is about to lose before it makes
+  a new one, and frees images at an old scale first once a zoom or resize is
+  at rest. The check, its metric, its budget and the heap settings are
+  unchanged. Two tests in `chart/src/doc.rs` count live image bytes, and each
+  fails without its half of the change. Three-run suites on SwiftShader, the
+  pages CI built from `b5601b1` and `b168e45`, interleaved:
+
+  | Measure | Before | After |
+  | --- | --- | --- |
+  | Growth check, 0.7 MB pinned in a freed hole during run 3 | failed 10 of 10 | failed 0 of 10 |
+  | Growth check, page as it is | failed 1 of 40 | failed 0 of 40 |
+  | Top of the heap in use, page as it is, MB | 119.95–119.98, 124.82 in the failure | 110.43–110.45 |
+  | GPU bytes after run 3, MB (10^6) | 60.7 | 25.0 |
+  | Page images cached after a run | 17 (51.9 MB) | 1 (5.09 MB) |
+
+  The 40 plain pairs alone would prove nothing at that failure rate; the
+  pinned block and the heap top do. Not known: why small blocks settle
+  differently from run to run. The heap itself is still 124.06 MB, with
+  about 13.6 MB of room under the line. A suite makes about 3 more page
+  renders than before (431 against 428, one run each).
 - **The web frame budgets fail on an overloaded machine (M10, M11).** They
   measure real time, so they cannot be made load-proof. With the browser on
   two cores shared with four busy loops, the M10 suite on WebGL missed its

@@ -96,7 +96,9 @@ Max is reported but not budgeted (a single runner preemption would decide it).
 The page cache has a fixed byte budget of **64 MiB** of page images on every
 target (RGBA8 at the device scale; one US Letter page at 1× is ≈ 1.9 MB, at 2×
 ≈ 7.8 MB). Pages larger than a cap are drawn directly instead of cached, so a
-deep zoom cannot blow the budget.
+deep zoom cannot blow the budget. The budget includes the image being
+rendered: older images are freed before a new one is made, and images at an
+old scale are freed first once a zoom or resize is at rest.
 
 | Target | Peak | Basis |
 | --- | --- | --- |
