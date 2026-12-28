@@ -855,6 +855,19 @@ M11 shell, cold create in ms (budget 500):
 - **Most of the time is the GL display and its hidden window:** 54 to 78 %. In run 2 the first present was slow as well, in the range seen with a cold shader cache (82.9 to 172.1); whether the cache was cold was not recorded.
 - What that step does, a change that overlaps part of it with other work, and the plan to measure it here: [COLD-CREATE.md](COLD-CREATE.md).
 
+#### Windows desktop PC, 2026-12-28, `3cf50f9`
+
+The CI build of `3cf50f9` (M0 run 52211537323), which loads the card's driver on a second thread. Same PC, card and driver (597.21). Three `--device-check` runs from 12:14 to 12:16 UTC, with the PC locked as quiet. None was dropped or repeated. All pass with exit code 0 and no failed check.
+
+| Run | M10 GPU: `peak_rss` / `peak_rss_os`, MB (budget 192) | M10 CPU: `peak_rss` / `peak_rss_os`, MB | M11 GPU cold create, ms (budget 500) | M11 CPU cold create, ms |
+| --- | --- | --- | --- | --- |
+| 1 | 120.00 / 126.74 | 132.74 / 132.74 | 176.19 | 51.91 |
+| 2 | 119.29 / 125.50 | 133.05 / 133.05 | 189.05 | 55.75 |
+| 3 | 120.28 / 126.77 | 132.61 / 132.61 | 173.70 | 57.36 |
+
+- Graphics resources peaked at 97.78 MB in every GPU run. The program had been started before, so these are not first launches with a cold shader cache.
+- The faster cold creates than those of `b5601b1` above are not the thread's doing: in 144 launches of both builds in turn on the same day it saved about 15 ms there, and the first frame came later. That comparison: [COLD-CREATE.md](COLD-CREATE.md#result-on-the-real-card).
+
 #### Browser on the same PC, 2026-12-26
 
 The web ZIP from CI run 51795928242 (commit `800e8c6`), served on localhost and opened with `?device-check`, then `?renderer=cpu&device-check`. The browser was Chrome for Testing 159.0.8154.112 (Google Chrome is not installed on this PC) with a new, empty profile; the flags that stop Chrome pausing a covered window were set. The window was 1264 × 749 at device pixel ratio 1, in front and visible. No keyboard or mouse input during the runs; another program's Python process used about one CPU core, and the game client and remote-desktop service stayed running.

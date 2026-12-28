@@ -2,6 +2,8 @@
 
 On a real card (NVIDIA RTX A2000) the first GPU window of the M11 shell usually opens in 200 to 430 ms, but it has missed its 500 ms budget in 5 of the 55 launches recorded so far, by up to 252 ms ([DEVICE-RESULTS.md](DEVICE-RESULTS.md#windows-desktop-pc-2026-12-28-b5601b1)). In the step timings most of it is one step, `gl_display_and_hidden_window`. The CPU renderer's first window takes 64 to 166 ms there.
 
+**Result, 2026-12-28: `NOT ACCEPTED`.** The driver thread shortens the judged step by about 15 ms, but the first frame comes about 27 ms later in `warm` and 54 ms later in `fresh`. [The figures](#result-on-the-real-card).
+
 **[source]** is read from the code of this repository and of winit 0.30.13, glutin 0.32.3 and glutin-winit 0.5.0. **[measured]** names its machine. **[inferred]** is a guess with a reason.
 
 ## What the step did
@@ -137,3 +139,75 @@ It is run again after all the others, at most twice. **No time that was measured
 **Memory** stays with its own checks: three times `new.exe --device-check`, which judges `peak_rss` and `peak_rss_os` at 192 MB.
 
 **Not covered:** the first launch after Windows starts, when the driver's files are not in memory yet; other cards and drivers; laptops with two graphics chips, where the thread might ask another chip's driver than the window does.
+
+## Result on the real card
+
+2026-12-28, Windows desktop PC, NVIDIA RTX A2000, driver 597.21. `old` is `b5601b1`, `new` is `3cf50f9` (M0 run 52211537323). Three quiet periods from 12:00 to 12:14 UTC, then the three device checks until 12:16. **[measured]** unless marked.
+
+**Verdict: `NOT ACCEPTED`.** The time from process start to the first frame is longer in `fresh` and in `warm`. By the rule above the thread is to be taken out; the finer steps may stay. This commit changes no program code.
+
+All 24 rounds count: 144 launches, none left out, none repeated.
+
+| State | Time | old, median ms | new, median ms | new less old, median (95 % interval) |
+| --- | --- | --- | --- | --- |
+| `fresh` | cold create | 257.6 | 241.9 | -15.1 (-20.3 to -13.1) |
+| `fresh` | process start to first frame | 684.8 | 716.2 | **+54.3 (+23.2 to +64.3)** |
+| `warm` | cold create | 190.2 | 176.9 | -14.8 (-20.1 to -9.6) |
+| `warm` | process start to first frame | 206.3 | 235.6 | **+26.8 (+23.5 to +31.4)** |
+| `cpu` | cold create | 54.8 | 55.2 | -0.5 (-2.5 to +2.9) |
+| `cpu` | process start to first frame | 73.9 | 72.3 | -0.6 (-4.9 to +4.5) |
+
+| Condition | Met? |
+| --- | --- |
+| `NOT ACCEPTED`: another check failed, a crash, or the GPU left | no, none in 72 launches of `new` |
+| `NOT ACCEPTED`: one of the six differences is longer | **yes**: process start to first frame, in `fresh` and in `warm`, by the interval and by the 10 ms limit |
+| `FASTER`: both intervals below 0 in `fresh` or `warm` | no |
+| `ONLY MOVED`: only the cold create's is below 0 | its figures fit, but `NOT ACCEPTED` comes first |
+
+**Over 500 ms: none**, in 48 GPU launches of `old` and 48 of `new`. For `new` the true rate is below 6 % with 95 % confidence. `old` did not miss either, so these runs say nothing about whether the thread prevents the rare misses, or what causes them.
+
+### Where the time goes
+
+Median of each step inside the cold create, ms. Steps that stay below 1.2 ms in every column are not listed.
+
+| Step | `fresh` old | `fresh` new | `warm` old | `warm` new | `cpu` old | `cpu` new |
+| --- | --- | --- | --- | --- | --- | --- |
+| `gl_display_and_hidden_window` | 127.33 | — | 124.04 | — | — | — |
+| `hidden_window` | — | 8.35 | — | 9.13 | — | — |
+| `wait_for_driver` | — | **49.77** | — | **58.45** | — | — |
+| `gl_display` | — | 34.68 | — | 23.64 | — | — |
+| `pixel_format` | — | 16.16 | — | 15.87 | — | — |
+| `window` | 2.79 | 2.70 | 2.63 | 2.59 | 8.93 | 8.31 |
+| `accessibility_adapter` | 1.73 | 1.74 | 1.70 | 1.70 | 1.70 | 1.68 |
+| `native_menu` | 3.90 | 3.87 | 3.64 | 3.65 | 3.87 | 3.78 |
+| `drawing_area` | 14.86 | 14.84 | 14.37 | 14.29 | 14.97 | 15.44 |
+| `show_window` | 14.69 | 14.71 | 21.27 | 22.04 | 19.01 | 20.20 |
+| `first_paint` | 4.28 | 4.27 | 3.84 | 4.04 | 5.40 (with the present) | 5.40 (with the present) |
+| `first_present` | 83.08 | 82.34 | 16.03 | 15.59 | — | — |
+
+- **`wait_for_driver` is long, so loading the driver is the main cost.** The thread needs 117 ms (`fresh`) and 122 ms (`warm`) in all, nearly all of it in its one question for a pixel format, and the window still waits 50 to 58 ms for it.
+- **`gl_display` is the smaller part, but not nothing:** 24 to 35 ms with the driver already loaded, and `pixel_format` 16 ms more. That is glutin's throwaway window and context, and the second choice of a format.
+- **The overlap is paid for before the window.** In `new` the time from `main` to the window is 57.5 ms in `warm` and 61.3 in `fresh`; with `--renderer=cpu`, which starts no thread, it is 10.8. `old` does not report it. So the program's other start-up work seems to be held up while the driver loads, about as long as the thread works beside it. **[inferred]** A lock that Windows holds while it loads libraries would explain that; it was not examined.
+- **For the next attempt:** the context on the thread aims at the 24 to 35 ms, not at the larger part. Option 3 puts more work beside the loading; if that work is held up in the same way, it gains nothing. Finding out what holds the main thread up comes before either.
+
+The new build's own count from process start to first frame is 332.3 ms in `fresh`, 246.6 in `warm` and 82.3 in `cpu`. In `fresh` the runner's figure is about 390 ms longer because Windows checks a new file before the process exists. That part varies from launch to launch. Without it the difference in `fresh` is +33.1 ms (+25.5 to +37.0); this was looked at afterwards and does not decide.
+
+### How far the outside timing can be trusted
+
+- **The proof passed** before the first counted launch: 18 launches, no window seen too early, and medians 4.6 to 11.7 ms below the build's own count. The list of windows shows winit's 0 x 0 window with the visible style, as supposed.
+- **One counted launch breaks the first proof condition:** round 15, `old`, `cpu` (first frame at 73.6 ms, cold create 78.8, `show_window` 36.5). The window becomes visible during `show_window`, and the runner then misses the rest of that step, as the plan says it can. The proof's conditions were not a reason to leave a round out, so it counts. Without round 15 the differences are +55.5 ms (+29.2 to +64.3) in `fresh` and +26.7 (+23.5 to +31.2) in `warm`: the same verdict.
+- **Over all counted launches** the runner's median is 13.0 ms (`warm`), 11.4 (`cpu`) and 5.7 (`fresh`) below the build's own count, after the time before the process existed is taken off. The step it can miss is about as long in both builds.
+
+### Memory: three device checks of `new`
+
+All three pass, exit code 0, no failed check: [DEVICE-RESULTS.md](DEVICE-RESULTS.md#windows-desktop-pc-2026-12-28-3cf50f9).
+
+### The discarded pilot
+
+Nine rounds, 54 launches, 11:51 to 11:56 UTC, with the [wrong outside timing](#the-outside-timing-was-wrong-and-is-corrected). They count for nothing above. Two of them would have been left out by the rule, because one other program used more than 0.5 cores: round 1 (0.61 and 0.93) and round 3 (0.51). The cold create was not affected by the mistake; in the other seven rounds it was, new less old:
+
+- `fresh`: -12.3 ms (-25.9 to -4.0)
+- `warm`: -8.4 ms (-24.4 to +12.8)
+- `cpu`: +3.9 ms (-12.9 to +11.6)
+
+No launch was over 500 ms and no check failed. The process-start figures of the pilot are not given, because they timed the wrong window.
