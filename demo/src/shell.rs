@@ -98,14 +98,6 @@ pub fn run(
     renderer: Renderer,
     launch: Launch,
 ) -> Result<i32, String> {
-    // Before the fonts and the event loop, which the driver then loads
-    // beside. A shell that stays on the CPU loads none.
-    #[cfg(any(windows, target_os = "linux"))]
-    let share = if renderer == Renderer::Cpu {
-        GlShare::new()
-    } else {
-        GlShare::preloading()
-    };
     let book = bundled::book().map_err(|e| format!("bundled fonts: {e}"))?;
     let event_loop = EventLoop::<UserEvent>::with_user_event()
         .build()
@@ -122,10 +114,6 @@ pub fn run(
     }
     let mut app = App::new(book, proxy, smoke, launch)?;
     app.renderer = renderer;
-    #[cfg(any(windows, target_os = "linux"))]
-    {
-        app.share = share;
-    }
     event_loop
         .run_app(&mut app)
         .map_err(|e| format!("event loop: {e}"))?;

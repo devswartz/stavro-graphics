@@ -1066,8 +1066,7 @@ fn context_loss_steps(app: &mut App, el: &ActiveEventLoop) -> Result<(), String>
     Ok(())
 }
 
-/// The steps of a window that makes the context, with no driver thread left
-/// to wait for (that step is only in the very first window's).
+/// The steps of a window that makes the context, in the order they run.
 #[cfg(windows)]
 const FIRST_GL_STEPS: &[&str] = &[
     "hidden_window",
@@ -1095,40 +1094,49 @@ const FIRST_GL_STEPS: &[&str] = &[
     "skia_window_surface",
 ];
 
-/// Process start to first frame, and what the driver thread did (report
-/// only). Checked: that such a thread ran exactly where it should, and that
-/// the first GPU window's steps show the wait for it.
+/// Whether the steps of the run's very first window tell where its GL time
+/// went: all of [FIRST_GL_STEPS], in one piece, on the GPU, and none on the
+/// CPU. With `auto` the GPU may have refused.
+#[cfg(any(windows, target_os = "linux"))]
+fn first_window_explained(steps: &[&str], renderer: Renderer) -> bool {
+    let whole = steps
+        .windows(FIRST_GL_STEPS.len())
+        .any(|w| w == FIRST_GL_STEPS);
+    let none = !steps
+        .iter()
+        .any(|s| s.starts_with("gl_") || s.starts_with("skia_"));
+    match renderer {
+        Renderer::Gpu => whole,
+        Renderer::Cpu => none,
+        Renderer::Auto => whole || none,
+    }
+}
+
+/// Process start to first frame (report only). Checked: that the steps of
+/// the first window, the one a slow launch is about, are all there.
 fn launch(app: &mut App) {
     #[cfg(any(windows, target_os = "linux"))]
-    let driver = app.share.preload();
-    #[cfg(any(windows, target_os = "linux"))]
     {
-        let expected = cfg!(windows) && app.renderer != Renderer::Cpu;
-        let steps = app.open_steps.first().map(Create::report);
-        let steps = steps.map_or(Value::Null, |r| r["steps"].clone());
-        let named = |n: &str| {
-            let steps = steps.as_array();
-            steps.is_some_and(|s| s.iter().any(|s| s["step"] == n))
-        };
-        // A first window that fell back to the CPU has no GL steps.
-        let on_gpu = named("gl_context");
+        let report = app.open_steps.first().map(Create::report);
+        let steps = report.as_ref().and_then(|r| r["steps"].as_array());
+        let names: Vec<&str> = steps
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s["step"].as_str())
+            .collect();
+        let pass = first_window_explained(&names, app.renderer);
         check(
             app,
-            "launch: the GL driver thread ran where it should, and the first window waited for it",
-            driver.is_some() == expected && named("wait_for_driver") == (expected && on_gpu),
-            json!({"expected": expected, "waited_for": driver.is_some(),
-                   "first_window_on_gpu": on_gpu, "wait_is_a_step": named("wait_for_driver")}),
+            "launch: the first window's GL steps are all there, in order",
+            pass,
+            json!({"steps": names}),
         );
     }
-    #[cfg(any(windows, target_os = "linux"))]
-    let driver = driver.map(|d| d.map(|p| (p.began, p.steps)));
-    #[cfg(not(any(windows, target_os = "linux")))]
-    let driver = None;
     let Some((began, us)) = app.first_open.zip(app.open_us.first().copied()) else {
         return;
     };
     let create = Duration::from_micros(us);
-    let report = app.launch.report(process_start(), began, create, driver);
+    let report = app.launch.report(process_start(), began, create);
     put(app, "launch", report);
 }
 
@@ -1271,5 +1279,37 @@ impl Life {
             growth.is_some_and(|g| g <= GROWTH_MB),
             json!({"mb": growth, "warm_up_rss_mb": self.warm_rss, "end_rss_mb": end_rss, "budget_mb": GROWTH_MB, "cycles": MEASURED, "one_cycle_per_event_loop_turn": true}),
         );
+    }
+}
+
+#[cfg(all(test, any(windows, target_os = "linux")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_first_window_must_show_every_gl_step_in_order() {
+        let gpu = [&["fonts"], FIRST_GL_STEPS, &["first_frame"]].concat();
+        let cpu = vec!["window", "first_frame"];
+        assert!(first_window_explained(&gpu, Renderer::Gpu));
+        assert!(first_window_explained(&cpu, Renderer::Cpu));
+        assert!(first_window_explained(&gpu, Renderer::Auto));
+        assert!(first_window_explained(&cpu, Renderer::Auto));
+        // The renderer asked for is the one that ran.
+        assert!(!first_window_explained(&cpu, Renderer::Gpu));
+        assert!(!first_window_explained(&gpu, Renderer::Cpu));
+        // One step missing, one too many inside, two swapped.
+        for r in [Renderer::Gpu, Renderer::Auto] {
+            for i in 0..FIRST_GL_STEPS.len() {
+                let mut less = gpu.clone();
+                less.remove(1 + i);
+                assert!(!first_window_explained(&less, r), "{less:?}");
+            }
+            let mut more = gpu.clone();
+            more.insert(2, "wait_for_driver");
+            assert!(!first_window_explained(&more, r));
+            let mut swapped = gpu.clone();
+            swapped.swap(1, 2);
+            assert!(!first_window_explained(&swapped, r));
+        }
     }
 }

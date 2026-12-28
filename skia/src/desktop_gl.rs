@@ -8,9 +8,6 @@
 //! second window therefore costs a window surface, not a context: Skia's
 //! programs, glyph atlas and resource cache are already warm.
 //!
-//! [GlShare::preloading] has the GL driver loaded on another thread while
-//! the host does its other start-up work (Windows).
-//!
 //! This module holds the crate's **only first-party unsafe code**, in four
 //! functions. Two make glutin calls that create the GL context
 //! ([create_context]) and a window surface ([create_window_surface]) from a
@@ -21,6 +18,7 @@
 //! whether it was reset, through a function pointer of the current context.
 //! The fourth ([find_wgl_config], Windows only) opens the GL display and
 //! asks for a pixel format, which glutin marks `unsafe` for the same reason.
+//! It makes glutin-winit's own calls, one by one, so that each is timed.
 //! Everything else here (config selection, making the context current,
 //! Skia's GL interface from glutin's `get_proc_address`, presenting) is
 //! safe API. The CPU path (`RasterSurface` and softbuffer in the demo) does
@@ -41,9 +39,9 @@ use glutin::surface::{
 };
 #[cfg(not(windows))]
 use glutin_winit::DisplayBuilder;
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 #[cfg(windows)]
-use raw_window_handle::{RawDisplayHandle, WindowsDisplayHandle};
+use raw_window_handle::HasDisplayHandle;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use skia_safe::gpu::gl::Interface;
 use skia_safe::gpu::{direct_contexts, DirectContext};
 use std::cell::{Cell, RefCell};
@@ -51,7 +49,6 @@ use std::collections::VecDeque;
 use std::ffi::{c_void, CStr};
 use std::num::NonZeroU32;
 use std::rc::{Rc, Weak};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use winit::dpi::PhysicalSize;
 use winit::event_loop::ActiveEventLoop;
@@ -80,25 +77,10 @@ struct Slot {
     resets: Rc<Resets>,
     /// Of the last window made or attached ([GlShare::create_steps]).
     steps: Cell<Option<Steps>>,
-    /// The thread of [GlShare::preloading], until the first context waits
-    /// for it.
-    loading: RefCell<Option<JoinHandle<Result<GlPreload, String>>>>,
-    /// What that thread did, once waited for.
-    preload: RefCell<Option<Result<GlPreload, String>>>,
 }
 
-/// What the thread of [GlShare::preloading] did (a diagnostic).
-#[derive(Debug, Clone, PartialEq)]
-pub struct GlPreload {
-    /// When its work began.
-    pub began: Instant,
-    /// How long each step took, in the order they ran, without gaps. The
-    /// names are for people, as in [GlShare::create_steps].
-    pub steps: Vec<(&'static str, Duration)>,
-}
-
-/// The first window on Windows, with a driver to wait for, has the most.
-const MAX_STEPS: usize = 12;
+/// The first window on Windows has the most.
+const MAX_STEPS: usize = 11;
 
 /// Where the time of one [GlShare::window] or [GlShare::attach] went: each
 /// step runs from the end of the one before, so none overlap. Clock reads
@@ -217,65 +199,6 @@ impl GlShare {
         Self::default()
     }
 
-    /// A share with no context yet, whose GL driver is being loaded on
-    /// another thread from now on. For a host that is about to do other
-    /// start-up work (fonts, the event loop) before its first window. On
-    /// Windows the driver is loaded by the first question about pixel
-    /// formats, and with a real card that can take longer than everything
-    /// else a window needs; here the two overlap.
-    ///
-    /// The first [GlShare::window] waits for the thread before it touches GL
-    /// itself, so the driver is never called from two threads at once. A
-    /// thread that fails, or panics, changes nothing: that window then does
-    /// the work, or reports why it cannot, as with [GlShare::new].
-    ///
-    /// Only Windows has this. Elsewhere it is [GlShare::new].
-    pub fn preloading() -> Self {
-        #[cfg(windows)]
-        return Self::loading(load_driver);
-        #[cfg(not(windows))]
-        Self::new()
-    }
-
-    /// Start `load` on a thread. Without a thread there is nothing to wait
-    /// for, and the first window does all the work.
-    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
-    fn loading(load: impl FnOnce(&mut Steps) -> Result<(), String> + Send + 'static) -> Self {
-        let share = Self::new();
-        let thread = std::thread::Builder::new().name("gl-driver".into());
-        let work = move || {
-            let mut steps = Steps::start();
-            let began = steps.last;
-            load(&mut steps)?;
-            Ok(GlPreload {
-                began,
-                steps: steps.done[..steps.len].to_vec(),
-            })
-        };
-        *share.0.loading.borrow_mut() = thread.spawn(work).ok();
-        share
-    }
-
-    /// Wait for the thread of [GlShare::preloading], the first time. The
-    /// wait is a step of its own, however short.
-    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
-    fn wait_for_driver(&self, steps: &mut Steps) {
-        let Some(thread) = self.0.loading.take() else {
-            return;
-        };
-        let done = thread.join();
-        let done = done.unwrap_or_else(|_| Err("the thread panicked".into()));
-        *self.0.preload.borrow_mut() = Some(done);
-        steps.done("wait_for_driver");
-    }
-
-    /// Diagnostic: what the thread of [GlShare::preloading] did, or why it
-    /// failed. `None` until a window has waited for it, and always where no
-    /// thread was started.
-    pub fn preload(&self) -> Option<Result<GlPreload, String>> {
-        self.0.preload.borrow().clone()
-    }
-
     /// Create a window that draws with the shared context, making the
     /// context if this is the first. Any failure is returned as text: the
     /// host then falls back to the CPU path (in a fresh window: the window
@@ -392,7 +315,7 @@ impl GlShare {
         if let Some(reason) = self.0.refuse.borrow().clone() {
             return Err(reason);
         }
-        let s = Rc::new(Shared::new(event_loop, self, steps)?);
+        let s = Rc::new(Shared::new(event_loop, self.0.resets.clone(), steps)?);
         self.0.made.set(self.0.made.get() + 1);
         *self.0.shared.borrow_mut() = Rc::downgrade(&s);
         Ok(s)
@@ -402,7 +325,7 @@ impl GlShare {
 impl Shared {
     fn new(
         event_loop: &ActiveEventLoop,
-        share: &GlShare,
+        resets: Rc<Resets>,
         steps: &mut Steps,
     ) -> Result<Self, String> {
         let attrs = Window::default_attributes()
@@ -410,7 +333,7 @@ impl Shared {
             .with_visible(false)
             .with_decorations(false)
             .with_inner_size(PhysicalSize::new(16, 16));
-        let (anchor, config) = anchor_and_config(event_loop, attrs, share, steps)?;
+        let (anchor, config) = anchor_and_config(event_loop, attrs, steps)?;
         let (context, robust) = create_context(&config, raw_handle(&anchor)?)?;
         steps.done("gl_context");
         let size = anchor.inner_size();
@@ -463,7 +386,7 @@ impl Shared {
             next_id: Cell::new(1),
             lost: Cell::new(false),
             reset_query,
-            resets: share.0.resets.clone(),
+            resets,
         })
     }
 
@@ -720,7 +643,6 @@ fn template() -> ConfigTemplateBuilder {
 fn anchor_and_config(
     event_loop: &ActiveEventLoop,
     attrs: WindowAttributes,
-    _: &GlShare,
     steps: &mut Steps,
 ) -> Result<(Window, Config), String> {
     let (window, config) = DisplayBuilder::new()
@@ -733,57 +655,47 @@ fn anchor_and_config(
 }
 
 /// The anchor window and the config all windows share: what glutin-winit's
-/// `DisplayBuilder` does on Windows, in the same order, with each part timed
-/// and the wait for [GlShare::preloading] in between.
+/// `DisplayBuilder` does on Windows, in the same order, with each part timed.
 #[cfg(windows)]
 fn anchor_and_config(
     event_loop: &ActiveEventLoop,
     attrs: WindowAttributes,
-    share: &GlShare,
     steps: &mut Steps,
 ) -> Result<(Window, Config), String> {
     let anchor = event_loop
         .create_window(attrs)
         .map_err(|e| format!("GL display: {e}"))?;
     steps.done("hidden_window");
-    share.wait_for_driver(steps);
-    let config = find_wgl_config(Some(&anchor), steps)?;
+    let config = find_wgl_config(event_loop, &anchor, steps)?;
     Ok((anchor, config))
 }
 
-/// Have Windows load the GL driver, on whichever thread this is. Without a
-/// window glutin only loads `opengl32.dll`, and then asks it for a pixel
-/// format for the screen; to answer, `opengl32.dll` loads the graphics
-/// card's driver. Both stay loaded: nothing here or in glutin frees them.
-/// The format found is of no use to a window and is dropped.
-#[cfg(windows)]
-fn load_driver(steps: &mut Steps) -> Result<(), String> {
-    find_wgl_config(None, steps).map(drop)
-}
-
-/// Open the WGL display and pick a config: for `anchor` with the driver's
-/// extensions, or without a window for the plain pixel format question. The
-/// module's fourth unsafe operation.
+/// Open the WGL display and pick a config for `anchor`. The module's fourth
+/// unsafe operation.
 #[cfg(windows)]
 #[allow(unsafe_code)]
-fn find_wgl_config(anchor: Option<&Window>, steps: &mut Steps) -> Result<Config, String> {
-    let raw = anchor.map(raw_handle).transpose()?;
-    let screen = RawDisplayHandle::Windows(WindowsDisplayHandle::new());
+fn find_wgl_config(
+    event_loop: &ActiveEventLoop,
+    anchor: &Window,
+    steps: &mut Steps,
+) -> Result<Config, String> {
+    let raw = raw_handle(anchor)?;
+    let screen = event_loop
+        .display_handle()
+        .map_err(|e| format!("GL display: {e}"))?;
     // As `DisplayBuilder` by default: WGL, or EGL where that fails.
-    let preference = DisplayApiPreference::WglThenEgl(raw);
-    let mut template = template();
-    if let Some(raw) = raw {
-        template = template.compatible_with_native_window(raw);
-    }
-    // SAFETY: Windows' display handle holds no pointer, so it is always
-    // valid. `raw`, if any, is the handle of `anchor`, which is borrowed for
-    // this whole call; glutin reads it in these two calls only. The config
-    // returned keeps no window handle.
+    let preference = DisplayApiPreference::WglThenEgl(Some(raw));
+    let template = template().compatible_with_native_window(raw).build();
+    // SAFETY: `raw` is the handle of `anchor` and `screen` that of the event
+    // loop, both borrowed for this whole call; glutin reads `raw` in these
+    // two calls only, and the config returned keeps no window handle.
+    // Windows' display handle holds no pointer, so the display may keep it.
     unsafe {
-        let display = Display::new(screen, preference).map_err(|e| format!("GL display: {e}"))?;
+        let display =
+            Display::new(screen.as_raw(), preference).map_err(|e| format!("GL display: {e}"))?;
         steps.done("gl_display");
         let configs = display
-            .find_configs(template.build())
+            .find_configs(template)
             .map_err(|e| format!("GL display: {e}"))?;
         let config = pick_config(configs);
         steps.done("pixel_format");
@@ -971,109 +883,6 @@ mod tests {
             .unwrap();
         let names: Vec<_> = share.create_steps().iter().map(|s| s.0).collect();
         assert_eq!(names, ["c"]);
-    }
-
-    /// Waits as the first window does, after `other` main-thread work.
-    fn first_wait(share: &GlShare, other: Duration) -> Vec<(&'static str, Duration)> {
-        share
-            .timed(|steps| {
-                std::thread::sleep(other);
-                steps.done("hidden_window");
-                share.wait_for_driver(steps);
-                steps.done("gl_display");
-                Ok(())
-            })
-            .unwrap();
-        share.create_steps()
-    }
-
-    fn names(steps: &[(&'static str, Duration)]) -> Vec<&'static str> {
-        steps.iter().map(|s| s.0).collect()
-    }
-
-    #[test]
-    fn the_first_window_waits_for_the_driver_and_says_so() {
-        let (go, held) = std::sync::mpsc::channel::<()>();
-        let share = GlShare::loading(move |steps| {
-            held.recv().map_err(|e| e.to_string())?;
-            steps.done("gl_display");
-            std::thread::sleep(Duration::from_millis(30));
-            steps.done("pixel_format");
-            Ok(())
-        });
-        assert_eq!(share.preload(), None, "nobody has waited yet");
-        go.send(()).unwrap();
-        let steps = first_wait(&share, Duration::ZERO);
-        assert_eq!(
-            names(&steps),
-            ["hidden_window", "wait_for_driver", "gl_display"]
-        );
-        // The load had ended before the step after the wait began.
-        let load = share.preload().unwrap().unwrap();
-        assert_eq!(names(&load.steps), ["gl_display", "pixel_format"]);
-        assert!(load.steps[1].1 >= Duration::from_millis(30));
-
-        // Once only: the next context waits for nothing, the figures stay.
-        let steps = first_wait(&share, Duration::ZERO);
-        assert_eq!(names(&steps), ["hidden_window", "gl_display"]);
-        assert_eq!(share.preload(), Some(Ok(load)));
-    }
-
-    #[test]
-    fn work_on_both_threads_overlaps() {
-        let load = Duration::from_millis(400);
-        let other = Duration::from_millis(300);
-        let began = Instant::now();
-        let share = GlShare::loading(move |steps| {
-            std::thread::sleep(load);
-            steps.done("pixel_format");
-            Ok(())
-        });
-        let steps = first_wait(&share, other);
-        let took = began.elapsed();
-        assert!(took >= load, "it did wait: {took:?}");
-        assert!(took < load + other, "one after the other: {took:?}");
-        assert!(steps[1].1 < load, "{steps:?}");
-    }
-
-    #[test]
-    fn a_driver_thread_that_fails_or_panics_changes_nothing() {
-        let failed = GlShare::loading(|_| Err("no opengl32.dll".into()));
-        let panicked = GlShare::loading(|_| panic!("on purpose, in a test"));
-        for (share, why) in [(failed, "no opengl32.dll"), (panicked, "panicked")] {
-            let steps = first_wait(&share, Duration::ZERO);
-            assert_eq!(names(&steps).last(), Some(&"gl_display"), "it went on");
-            let said = share.preload().unwrap().unwrap_err();
-            assert!(said.contains(why), "{said}");
-        }
-    }
-
-    #[test]
-    fn a_share_without_a_driver_thread_waits_for_nothing() {
-        let share = GlShare::new();
-        let steps = first_wait(&share, Duration::ZERO);
-        assert_eq!(names(&steps), ["hidden_window", "gl_display"]);
-        assert_eq!(share.preload(), None);
-    }
-
-    /// With the machine's own `opengl32.dll`, whatever it is: a window
-    /// is not needed, and the thread's work is timed.
-    #[cfg(windows)]
-    #[test]
-    fn windows_loads_its_gl_driver_without_a_window() {
-        let share = GlShare::preloading();
-        first_wait(&share, Duration::ZERO);
-        // Without any pixel format for the screen it says so, no more.
-        match share.preload().unwrap() {
-            Ok(load) => assert_eq!(names(&load.steps), ["gl_display", "pixel_format"]),
-            Err(why) => assert!(why.starts_with("GL display: "), "{why}"),
-        }
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn elsewhere_no_driver_thread_is_started() {
-        assert!(GlShare::preloading().0.loading.borrow().is_none());
     }
 
     #[test]
