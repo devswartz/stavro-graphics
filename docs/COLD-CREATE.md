@@ -19,7 +19,7 @@ In this order, all on the main thread **[source]**:
 The real context comes after, in its own step, and takes only 0.4 to 0.8 ms on that card **[measured]**.
 
 - **Done twice:** choosing a pixel format, and making a context. Three windows are made before the first is shown: the hidden one, glutin's, and the document's. WGL needs the detour, because its better functions can only be asked for with a context.
-- **Loading the driver** falls in this step: `opengl32.dll` loads the card's driver when it is first asked about pixel formats. **[inferred]** That is most of the step. The hidden window and the later context are cheap, and the CPU path makes its whole window in 21.6 ms on that PC.
+- **Loading the driver** falls in this step: `opengl32.dll` loads the card's driver when it is first asked about pixel formats. **[inferred]** That is most of the step on the card; [CI's software driver](#what-was-built) behaves differently. The hidden window and the later context are cheap, and the CPU path makes its whole window in 21.6 ms on that PC.
 - **Why a launch is sometimes slow is not known.** In the 560.3 ms miss every step was slower than usual, with a warm shader cache. Paging in the driver's files, the virus scanner and other load are guesses. A cold shader cache adds to `first_present` (82.9 to 172.1 ms against 13.7 to 41.2), not to this step.
 
 ## Options
@@ -51,7 +51,17 @@ The first window then makes its hidden window, waits for the thread (`wait_for_d
 | `main_to_window_ms`, `main_to_first_frame_ms` | from the start of `main` |
 | `process_start_to_first_frame_ms` | from the moment Windows started the process, which Windows notes by its clock tick, so up to about 16 ms too long |
 
-**CI cannot show the saving.** Its Windows runners have no card. It shows the order, the fallback to the CPU and that nothing else got worse, on processors that differ from run to run.
+**CI shows no saving.** Its Windows runners have no card; the GPU path runs there on Mesa's software driver, for information. Two launches of `7fadcfa` (M0 run 52208621023) **[measured]**:
+
+| | `wait_for_driver` | `gl_display` | cold create |
+| --- | --- | --- | --- |
+| renderer comparison | 0.008 ms | 61.11 ms | 605.51 ms |
+| device check | 3.33 ms | 61.06 ms | 603.78 ms |
+
+- `b5601b1` took 468.19 and 467.94 ms, on a faster processor. The CPU renderer's cold create, whose path did not change, rose from 67.22 and 60.56 to 92.74 and 86.83 ms. So the processor probably explains the rise, but these runs cannot prove it.
+- **The thread did not cover the expensive part there.** It was done, or nearly, and `gl_display` still took 61 ms. What is left in that step is mainly glutin's throwaway window and old-style context (steps 3 to 5). **[inferred]** So with Mesa the time goes into making that context, not into the first pixel-format question.
+- **The same may be true of the card.** Then `gl_display` stays long there with a short `wait_for_driver`, and the thread saves little. The plan below decides that; these two steps say why.
+- If so, the next thing to try is making that context on the thread too. glutin does it only when given a window, so the thread would need its own, or our own code for it with more `unsafe` in `skia/src/desktop_gl.rs`. Neither is built or tested.
 
 ## Plan for the real card
 
@@ -106,7 +116,7 @@ It is run again after all the others, at most twice. **No time that was measured
 
 **How small a gain it can see.** From the spread of the earlier launches there, about 20 to 25 ms in `warm` and about 50 ms in `fresh` **[inferred]**. A smaller gain may be real and still end as `NO GAIN SHOWN`.
 
-**Reliably under 500 ms is a separate question.** Misses are too rare for 48 launches to compare the two builds: 5 of 55 so far. The script gives the count for each build. No miss in 48 launches would still allow a true rate of up to 6 %. If the new build misses at all, the goal is not reached, whatever the verdict, and `wait_for_driver` in that report says whether loading the driver was the cause. Option 3 is then the next to build.
+**Reliably under 500 ms is a separate question.** Misses are too rare for 48 launches to compare the two builds: 5 of 55 so far. The script gives the count for each build. No miss in 48 launches would still allow a true rate of up to 6 %. If the new build misses at all, the goal is not reached, whatever the verdict, and `wait_for_driver` in that report says whether loading the driver was the cause. If it was, option 3 is the next to build; if `gl_display` was long instead, the context on the thread is.
 
 **Memory** stays with its own checks: three times `new.exe --device-check`, which judges `peak_rss` and `peak_rss_os` at 192 MB.
 
