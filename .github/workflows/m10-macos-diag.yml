@@ -38,8 +38,8 @@ jobs:
           sudo xcode-select -s "$pick/Contents/Developer"
           brew install xcodegen
 
-      - name: Build the demo (release)
-        run: cargo build --release --locked -p stavro-graphics-demo
+      - name: Build the demo (its own profile, as in the downloads)
+        run: cargo build --profile demo --locked -p stavro-graphics-demo
 
       # MallocMediumZone=0 is a diagnosis only (never in a judged run): it
       # sends 32 KB..8 MB blocks to the large allocator, which returns them
@@ -49,9 +49,9 @@ jobs:
           for mode in default nomedium; do
             mkdir -p "diag/demo-$mode"
             if [ "$mode" = default ]; then
-              STAVRO_PERF_RUNS=8 ./target/release/stavro-graphics-demo --perf-check "diag/demo-$mode" >/dev/null || true
+              STAVRO_PERF_RUNS=8 ./target/demo/stavro-graphics-demo --perf-check "diag/demo-$mode" >/dev/null || true
             else
-              MallocMediumZone=0 STAVRO_PERF_RUNS=8 ./target/release/stavro-graphics-demo --perf-check "diag/demo-$mode" >/dev/null || true
+              MallocMediumZone=0 STAVRO_PERF_RUNS=8 ./target/demo/stavro-graphics-demo --perf-check "diag/demo-$mode" >/dev/null || true
             fi
             echo "#### demo, $mode" | tee -a "$GITHUB_STEP_SUMMARY"
             python3 -I scripts/perf-summary.py "diag/demo-$mode/m10-perf-macos.json" | tee -a "$GITHUB_STEP_SUMMARY" || true
@@ -61,7 +61,7 @@ jobs:
         run: |
           for i in 1 2 3; do
             mkdir -p "diag/demo3-$i"
-            ./target/release/stavro-graphics-demo --perf-check "diag/demo3-$i" >/dev/null || true
+            ./target/demo/stavro-graphics-demo --perf-check "diag/demo3-$i" >/dev/null || true
             echo "#### demo, 3 runs, repeat $i" | tee -a "$GITHUB_STEP_SUMMARY"
             python3 -I scripts/perf-summary.py "diag/demo3-$i/m10-perf-macos.json" | tee -a "$GITHUB_STEP_SUMMARY" || true
           done
