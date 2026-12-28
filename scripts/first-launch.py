@@ -132,9 +132,46 @@ def cpu_times():
     return t[0].value, t[1].value + t[2].value  # kernel time includes idle
 
 
+TITLE = "Stavro Graphics M0"  # of the demo's own window
+TITLES = (TITLE, TITLE + " (M10 perf check)")  # with --perf-check
+
+
+def is_demo_window(title, visible, size):
+    """Whether a window of the demo's process is the one the user sees. winit
+    makes another with the style WS_VISIBLE when the event loop starts, 0 x 0
+    and without a title; until 2026-12-28 that one was timed by mistake."""
+    return visible and size[0] > 0 and size[1] > 0 and title in TITLES
+
+
+def windows_of(pid):
+    """[{class, title, visible, style, size of the client area}] of a process."""
+    import ctypes
+    from ctypes import wintypes as w
+
+    user, found = ctypes.WinDLL("user32"), []
+
+    @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    def each(window, _):
+        h, owner, area = w.HWND(window), w.DWORD(), w.RECT()
+        user.GetWindowThreadProcessId(h, ctypes.byref(owner))
+        if owner.value == pid:
+            # GetWindowText asks another program's window nothing: it reads the
+            # title that Windows keeps, so a busy demo cannot hold it up.
+            title, name = ctypes.create_unicode_buffer(256), ctypes.create_unicode_buffer(256)
+            user.GetWindowTextW(h, title, 256)
+            user.GetClassNameW(h, name, 256)
+            user.GetClientRect(h, ctypes.byref(area))
+            found.append({"class": name.value, "title": title.value, "visible": bool(user.IsWindowVisible(h)),
+                          "style": f"{user.GetWindowLongW(h, -16) & 0xFFFFFFFF:#010x}", "size": [area.right, area.bottom]})
+        return True
+
+    user.EnumWindows(each, 0)
+    return found
+
+
 class Watch(threading.Thread):
     """What every other program does while one launch runs, and when the
-    launch's window is first visible (which is not yet its first frame).
+    launch's own window is first visible (which is not yet its first frame).
     Windows only. A program is looked at four times a second, so one that ends
     earlier than that may be missed."""
 
@@ -172,21 +209,7 @@ class Watch(threading.Thread):
             at += step
 
     def visible(self):
-        import ctypes
-        from ctypes import wintypes as w
-
-        user, found = ctypes.WinDLL("user32"), []
-
-        @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
-        def each(window, _):
-            pid = w.DWORD()
-            user.GetWindowThreadProcessId(w.HWND(window), ctypes.byref(pid))
-            if pid.value == self.pid and user.IsWindowVisible(w.HWND(window)):
-                found.append(window)
-            return not found
-
-        user.EnumWindows(each, 0)
-        return bool(found)
+        return any(is_demo_window(x["title"], x["visible"], x["size"]) for x in windows_of(self.pid))
 
     def look(self):
         import ctypes
@@ -1036,7 +1059,20 @@ def self_test():
     stop = pending_rounds([r | {"others": calm | {"all": 3.0}} for r in some], SETTINGS)
     assert stop[0] == (0, "base", 0) and [x[2] for x in stop[-3:]] == [1, 1, 1] and len(stop) == 30
     assert is_job("Godot_v4.exe") and is_job("cl.exe") and not is_job("clock.exe")
+    # Only the demo's own window is waited for, not winit's 0 x 0 one.
+    for title in TITLES:
+        assert is_demo_window(title, True, (1100, 720)), title
+        assert not is_demo_window(title, True, (0, 0)), "a window without a size counted"
+        assert not is_demo_window(title, True, (1100, 0)), "a window without a height counted"
+        assert not is_demo_window(title, False, (1100, 720)), "a hidden window counted"
+    assert not is_demo_window("", True, (0, 0)), "winit's event target counted as the window"
+    assert not is_demo_window("", True, (1100, 720)), "a window that is not the demo's counted"
+    demo = Path(__file__).resolve().parent.parent / "demo" / "src"
+    if demo.is_dir():  # not when the script was copied to the PC alone
+        for name, text in (("shell.rs", f'const TITLE: &str = "{TITLE}"'), ("window.rs", f'const TITLE: &str = "{TITLE}"'), ("perf_window.rs", TITLES[1].replace(TITLE, "{TITLE}"))):
+            assert text in (demo / name).read_text(encoding="utf-8"), f"{name} has another title"
     if os.name == "nt":
+        assert windows_of(0) == [] and Watch(os.getpid(), 0.0).visible() is False
         # Real programs that go over each limit, and the same check without them.
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
             assert "others" in launch(sys.executable, "stock", Path(t), t, None, 1.5, True)  # refuses the arguments

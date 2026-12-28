@@ -42,48 +42,7 @@ ROUNDS = 24
 TRIES = 3  # of a round that was left out
 BUDGET = 500.0  # judged by the shell itself, ms
 LONGER = 10.0  # ms: a median difference above this is "longer", even if it could be chance
-TITLE = "Stavro Graphics M0"  # of the demo's own window, in both builds
 COLD, WARM = "lifecycle: create to first frame, cold", "lifecycle: create to first frame, warm"
-
-
-def is_demo_window(title, visible, size):
-    """Whether a window of the demo's process is the one the user sees. winit
-    makes another with the style WS_VISIBLE when the event loop starts, 0 x 0
-    and without a title; that is what the first hold timed by mistake."""
-    return visible and size[0] > 0 and size[1] > 0 and title == TITLE
-
-
-def windows_of(pid):
-    """[{class, title, visible, style, size of the client area}] of a process."""
-    import ctypes
-    from ctypes import wintypes as w
-
-    user, found = ctypes.WinDLL("user32"), []
-
-    @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
-    def each(window, _):
-        h, owner, area = w.HWND(window), w.DWORD(), w.RECT()
-        user.GetWindowThreadProcessId(h, ctypes.byref(owner))
-        if owner.value == pid:
-            # GetWindowText asks another program's window nothing: it reads the
-            # title that Windows keeps, so a busy demo cannot hold it up.
-            title, name = ctypes.create_unicode_buffer(256), ctypes.create_unicode_buffer(256)
-            user.GetWindowTextW(h, title, 256)
-            user.GetClassNameW(h, name, 256)
-            user.GetClientRect(h, ctypes.byref(area))
-            found.append({"class": name.value, "title": title.value, "visible": bool(user.IsWindowVisible(h)),
-                          "style": f"{user.GetWindowLongW(h, -16) & 0xFFFFFFFF:#010x}", "size": [area.right, area.bottom]})
-        return True
-
-    user.EnumWindows(each, 0)
-    return found
-
-
-class Watch(fl.Watch):
-    """The same, but only the demo's real window counts as visible."""
-
-    def visible(self):
-        return any(is_demo_window(x["title"], x["visible"], x["size"]) for x in windows_of(self.pid))
 
 
 def created_ms(process, wall):
@@ -238,7 +197,7 @@ def launch(exe, arm, state, rnd, attempt, work, folder, seconds):
     with (work / "err.txt").open("w+", encoding="utf-8", errors="replace") as err:
         wall, began = wall_clock(), time.perf_counter()
         with subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=err) as p:
-            watcher = Watch(p.pid, began)
+            watcher = fl.Watch(p.pid, began)
             watcher.start()
             try:
                 code = p.wait(max(seconds, 1.0))
@@ -344,7 +303,7 @@ def prove(a):
             (Path(tmp) / "list").mkdir(exist_ok=True)
             with subprocess.Popen([str(getattr(a, arm)), "--shell-smoke", "--renderer=gpu", str(Path(tmp) / "list")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as p:
                 while p.poll() is None:
-                    for x in windows_of(p.pid):
+                    for x in fl.windows_of(p.pid):
                         seen.setdefault(json.dumps(x), round(1000 * (time.perf_counter() - began)))
                     time.sleep(0.01)
             (out / f"windows-{arm}.json").write_text(json.dumps([json.loads(k) | {"first_seen_ms": v} for k, v in seen.items()], indent=1), encoding="utf-8")
@@ -449,14 +408,39 @@ def self_test():
     assert tried() == [], tried()
     assert len(tried(seen=20.0)) == 5 and len(tried(own=20.0)) == 5, "timings 20 ms apart agreed"
     assert "before the cold create" in tried(early=1)[0], "winit's window passed the proof"
-    # Only the demo's real window is waited for, not winit's 0 x 0 one.
-    assert is_demo_window(TITLE, True, (1100, 720))
-    assert not is_demo_window("", True, (0, 0)), "winit's event target counted as the window"
-    assert not is_demo_window(TITLE, True, (0, 0)), "a window without a size counted"
-    assert not is_demo_window(TITLE, False, (1100, 720)), "a hidden window counted"
-    assert not is_demo_window("", True, (1100, 720)), "a window that is not the demo's counted"
-    if os.name == "nt":
-        assert windows_of(0) == [] and Watch(os.getpid(), 0.0).visible() is False
+    # Any two builds can be compared, whatever steps their GL start-up reports
+    # and whether they report a `launch` part: up to b5601b1, with the driver
+    # thread (3cf50f9), and since it was taken out.
+    builds = {"main": (["gl_display_and_hidden_window"], None),
+              "thread": (["hidden_window", "wait_for_driver", "gl_display", "pixel_format"], {"driver_thread": {"total_ms": 100.0}}),
+              "without": (["hidden_window", "gl_display", "pixel_format"], {})}
+
+    def of(old, new):
+        def change(r):
+            steps, part = builds[old if r["arm"] == "old" else new]
+            if r["state"] != "cpu":
+                check(r, COLD)["detail"]["breakdown"]["steps"][:0] = [{"step": s, "ms": 5.0} for s in steps]
+            if part is not None:
+                r["report"]["launch"] = {"process_start_to_first_frame_ms": to_frame(r)} | part
+        return change
+
+    for old in builds:
+        for new in builds:
+            what = f"{new} against {old}"
+            expect(what, "FASTER", change=of(old, new), **faster)
+            expect(what, "NOT ACCEPTED", change=of(old, new), create=(-60, -40, 0), frame=(20, 20, 0))
+            got = rows(change=of(old, new))
+            assert [to_frame(r) for r in got[:3]] == [415.0, 415.0, 410.0], what
+            for r in got[:6]:
+                own = builds[old if r["arm"] == "old" else new][1] is not None
+                assert ("its own count" in describe(r)) == own, describe(r)
+    # Without the one step that is needed there is an error, not a figure.
+    lost = rows()[0]
+    check(lost, COLD)["detail"]["breakdown"]["steps"].pop(1)
+    try:
+        assert to_frame(lost) is None, "a time without show_window"
+    except ValueError:
+        pass
     print("self-test ok")
 
 
