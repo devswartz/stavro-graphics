@@ -20,6 +20,7 @@
 //!   on Linux).
 
 use crate::chart::FixtureChart;
+use crate::os_peak;
 use crate::perf_check::{self, Loss, Memory, PerfHost, Target, BACKDROP, VIEW};
 use crate::window::{Renderer, TITLE};
 use serde_json::Value;
@@ -441,6 +442,10 @@ pub fn run(renderer: Renderer) -> Result<Value, String> {
     event_loop
         .run_app(&mut app)
         .map_err(|e| format!("event loop: {e}"))?;
-    app.report
-        .unwrap_or_else(|| Err("the window never opened".into()))
+    let mut report = app
+        .report
+        .unwrap_or_else(|| Err("the window never opened".into()))?;
+    // Last of all: reading it starts a process on Windows.
+    os_peak::attach(&mut report);
+    Ok(report)
 }

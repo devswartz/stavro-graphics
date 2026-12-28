@@ -13,6 +13,7 @@
 //! network name, serial number or path.
 
 use crate::gpu_targets;
+use crate::os_peak;
 use crate::perf_window::GPU_UNAVAILABLE;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -96,6 +97,7 @@ fn m10(r: &Value) -> Value {
         "frame_ms": [f["median"], f["p95"], f["p99"]],
         "latency_ms": [l["first"]["p95"], l["steady"]["median"]],
         "peak_process_mb": m["peak_process_mb"],
+        "peak_os_mb": m[os_peak::KEY]["mb"],
         "peak_gpu_mb": m["peak_gpu_mb"],
         "device_scale": r["device_scale"],
         "failures": failures,
@@ -313,7 +315,7 @@ fn cell(v: &Value) -> String {
 /// The rows for `docs/DEVICE-RESULTS.md`.
 fn rows(suites: &[Value]) -> String {
     let mut s = String::from(
-        "| Suite | Renderer | Frame ms (median / p95 / p99) | Latency ms (first p95 / steady median) | Peak MB (process / GPU) | Create ms (cold / warm median / warm p95) | Result |\n| --- | --- | --- | --- | --- | --- | --- |\n",
+        "| Suite | Renderer | Frame ms (median / p95 / p99) | Latency ms (first p95 / steady median) | Peak MB (samples / system's own / GPU) | Create ms (cold / warm median / warm p95) | Result |\n| --- | --- | --- | --- | --- | --- | --- |\n",
     );
     for r in suites {
         let create = match &r["create_warm_ms"] {
@@ -322,7 +324,7 @@ fn rows(suites: &[Value]) -> String {
         };
         let peak = match (&r["peak_process_mb"], &r["peak_gpu_mb"]) {
             (Value::Null, _) => "—".into(),
-            (p, g) => format!("{} / {}", cell(p), cell(g)),
+            (p, g) => format!("{} / {} / {}", cell(p), cell(&r["peak_os_mb"]), cell(g)),
         };
         let mut result = cell(&r["status"]);
         for key in ["why", "failures"] {
@@ -473,6 +475,35 @@ mod tests {
                 "growth 66.00 (budget 8.00)"
             ])
         );
+    }
+
+    #[test]
+    fn the_systems_peak_is_shown_and_its_miss_is_listed() {
+        let mut r = m10(&json!({
+            "memory": {"peak_process_mb": 187.02, "peak_os": {"mb": 193.04}},
+            "checks": [
+                {"check": "peak_rss", "pass": true, "measured": 187.02, "budget": 192.},
+                {"check": os_peak::CHECK, "pass": false, "measured": 193.04, "budget": 192.},
+            ],
+            "failures": [],
+        }));
+        r["status"] = "fail".into();
+        let table = rows(&[r]);
+        assert!(table.contains("| 187.02 / 193.04 / — |"), "{table}");
+        assert!(
+            table.contains("fail: peak_rss_os 193.04 (budget 192.00)"),
+            "{table}"
+        );
+        // One that could not be read is a dash, with the reason.
+        let mut r = m10(&json!({
+            "memory": {"peak_process_mb": 140., "peak_os": {"mb": null}},
+            "checks": [{"check": os_peak::CHECK, "pass": false, "measured": null, "budget": 192.}],
+            "failures": ["peak_rss_os: the system's peak could not be read: no answer"],
+        }));
+        r["status"] = "fail".into();
+        let table = rows(&[r]);
+        assert!(table.contains("| 140.00 / — / — |"), "{table}");
+        assert!(table.contains("could not be read: no answer"), "{table}");
     }
 
     #[test]

@@ -135,7 +135,9 @@ usage: stavro-graphics-demo                  open the window (on Windows the
                                              pages, sparks, three runs, resource
                                              loss and recovery, idle), judge it
                                              against docs/M10-BUDGETS.md and print
-                                             the report (exit 1 on a miss); with
+                                             the report (exit 1 on a miss; on
+                                             Windows the system's own memory peak
+                                             is judged too); with
                                              a dir, also save m10-perf-<os>.json;
                                              on the CPU, or on the GPU with
                                              --renderer=gpu (m10-perf-<os>-gpu.json)
@@ -155,7 +157,9 @@ usage: stavro-graphics-demo                  open the window (on Windows the
                                              change, gestures, 5 + 50 create and
                                              dispose cycles, idle), judge them
                                              against docs/M11-BUDGETS.md and print
-                                             the report (exit 1 on a miss); with
+                                             the report (exit 1 on a miss; on
+                                             Windows the system's own memory peak
+                                             is judged too); with
                                              a dir, also save
                                              m11-integration-<os>.json
        stavro-graphics-demo --regression-check [dir]

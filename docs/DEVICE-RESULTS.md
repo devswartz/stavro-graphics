@@ -908,6 +908,7 @@ If the results say that WebGL runs in software, turn on hardware acceleration in
 | Web | `?device-check` | the M10 suite on the page's canvas, then 5 + 50 drawing areas |
 
 - The figures come from the same code as the CI suites. The exit status is 0 only when every suite that this build has a renderer for passes.
+- **Peak MB** of a desktop M10 row is three figures: the largest of the suite's samples, the peak as the system itself counted it (judged on Windows, reported on Linux, a dash on macOS; [what it is](M10-BUDGETS.md#the-systems-own-peak-added-2026-12-27)), and the GPU cache. The results above are from before the second one existed.
 - The iPad is judged by the macOS app's budgets, the nearest CI target's, as the budget documents say. Its memory growth is read from resident memory, because `vmmap` does not exist there.
 - A fact about the machine that cannot be read is `null`.
 - CI runs the desktop and macOS checks as informational steps and uploads them as `device-check-…`. The web test runs the page's check and requires it to finish and report; it does not judge its figures.

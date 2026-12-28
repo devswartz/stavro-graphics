@@ -18,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - iPad: a memory warning now drops the cached page images and layouts and redraws; the document, ink and view state stay. New in the FFI and `StavroGraphicsKit`: `ChartEngine.purge` and `ChartController.purge`.
 - macOS: `ChartNSView` drops the same caches on a memory-pressure warning or critical event.
 - `--renderer=gpu --perf-check` reports two memory targets for the desktop GPU, 192 MB for the process and 128 MB for GPU resources, under `gpu_targets`. The rows do not decide the result. The process peak is also judged, as before, by the `peak_rss` check at the same 192 MB; the GPU resources figure is report only ([M10-BUDGETS.md](docs/M10-BUDGETS.md#desktop-gpu-memory-targets-not-budgets)).
+- On Windows, `--perf-check` also judges the peak memory that Windows itself counted for the process, as `peak_rss_os`, at the same 192 MB as `peak_rss`. A peak between two samples of the suite now fails it, and so does a figure that cannot be read. `peak_rss` and every other check are unchanged. Linux reports the kernel's `VmHWM` without judging it. `--device-check` and `scripts/perf-summary.py` show the figure ([M10-BUDGETS.md](docs/M10-BUDGETS.md#the-systems-own-peak-added-2026-12-27)).
 
 ### Changed
 

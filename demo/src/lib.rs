@@ -13,6 +13,7 @@ pub mod device_check;
 pub mod gpu_targets;
 #[cfg(feature = "window")]
 pub mod ime;
+pub mod os_peak;
 #[cfg(feature = "window")]
 pub mod perf_window;
 #[cfg(feature = "window")]

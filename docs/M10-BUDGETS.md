@@ -106,6 +106,45 @@ deep zoom cannot blow the budget.
 | Web GL | wasm heap ≤ 256 MB; GPU resources ≤ 160 MB | M9 106 MB heap; Skia's GPU budget plus cached page textures |
 | Web CPU | wasm heap ≤ 288 MB | M9 108 MB + the cache held in the heap |
 
+### The system's own peak (added 2026-12-27)
+
+This adds a row and changes no other. The figure in the table above is the
+largest of the suite's samples (every 10 frames and at the end of each run), and
+a peak between two of them is not in it: in cold first launches on an RTX A2000
+Windows had counted up to 6 MB more. So on Windows the demo's `--perf-check` is
+**also** judged on the figure Windows keeps itself, on the CPU and on the GPU
+renderer.
+
+| Target | Check | Limit | What is measured |
+| --- | --- | --- | --- |
+| Windows, the demo | `peak_rss_os` | ≤ 192 MB, the same as `peak_rss` | The peak working set (`PeakWorkingSet64`), which no sample can miss |
+| Linux, the demo | none, report only | — | `VmHWM` in `/proc/self/status` |
+| macOS, the demo | none, no figure | — | The system has one, but only behind `unsafe` calls (`getrusage`, `task_info`), so the report says that it was not read. The peak footprint of `vmmap -summary` is in the report (`phys_footprint_peak_mb`), but is another quantity: the footprint, not resident memory |
+
+- **`peak_rss` stays as it is**, and both must pass. One of them passing never
+  hides the other failing.
+- **MB** is bytes / 1,048,576, compared unrounded: exactly 192 MB passes, one byte
+  over fails.
+- **It covers the whole life of the process**: the start, the time between the
+  samples, and what the suite itself allocates, such as its screenshot before
+  the simulated loss (3 MB of pixels, and a copy in the driver on a graphics
+  card). That can only make the check stricter than the app deserves.
+- **Without a figure the check fails**, with the reason in the report's
+  `failures`. So it does if the figure is below the largest sample (both rounded
+  to 0.01 MB), because then one of the two is wrong.
+- **When it is read:** once, after the suite has ended and its window is gone,
+  so it is in no frame, idle count, growth figure or sample. On Windows a short
+  PowerShell process asks for it (at most 60 s), which needs no `unsafe` code
+  and no new dependency.
+- **In the report:** the check is among `checks`; the figure with its source, its
+  bytes and any error is `memory.peak_os`. `--device-check` prints it beside the
+  samples' peak, `scripts/perf-summary.py` on a line of its own.
+- **On Linux the two are not the same count.** The samples add up the process's
+  pages (`smaps`); `VmHWM` comes from the kernel's running counters, which
+  are approximate. It can be below the largest sample: one local run had 152.58
+  against 153.84. The rule that such a figure is wrong would not suit it.
+- A run without budgets (`"target": null`) reports the figure and judges nothing.
+
 ### Desktop GPU memory targets (not budgets)
 
 The owner set two targets on 2026-12-26 for the desktop GPU renderer (Windows
@@ -115,7 +154,8 @@ and Linux, `--renderer=gpu --perf-check`). They change no budget in this file.
 rows above describes the CPU renderer, but the suite applies them to every
 `--perf-check` on those systems. A GPU run whose process peaks over 192 MB fails
 its `peak_rss` check: `pass` is false and the exit code is 1. That was so before
-the targets, and it stays so. The process target is the same figure and the same
+the targets, and it stays so. (On Windows the peak that Windows counted is judged
+too, [`peak_rss_os`](#the-systems-own-peak-added-2026-12-27).) The process target is the same figure and the same
 limit, so missing it is never a pass. Only the GPU resources target has no check
 behind it: nothing passes or fails on it yet.
 
@@ -235,7 +275,8 @@ This clarifies how the figures above are reduced; it changes no number.
 - **Steady input latency** is the **median over every other input** of every
   gesture of every run; p95 is reported.
 - **Peak memory** is the largest sample taken every 10 frames and at the end
-  of each run.
+  of each run. On Windows the system's own peak is judged beside it
+  ([above](#the-systems-own-peak-added-2026-12-27)).
 - **Idle** runs the controlled clock for 2 s after the final run has come to
   rest and counts the frames the view asks for.
 

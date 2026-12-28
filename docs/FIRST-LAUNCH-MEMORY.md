@@ -259,7 +259,7 @@ Two figures, two answers, and both stand:
 - **The rule's figure misses the aim.** It was fixed beforehand as what Windows counted, 189 MB for every launch. `both` has cold launches up to 193.05.
 - **The judged check passes.** `peak_rss` was at most 187.04 against 192 in 9 of 9 cold launches; `base` failed it in 9 of 9.
 
-**Why the two differ by 6 MB.** **[measured]** The difference is 6.01 to 6.03 MB in every deciding cold launch. **[source]** The suite reads the memory every 10 frames and at the end of each run. Right after the last reading of run 1 it takes a screenshot to compare the picture after a context loss, 1024 × 768 × 4 bytes = 3 MB. **[inferred]** The 6 MB are that picture and the driver's copy of it. An ordinary launch takes no screenshot. So the check misses a real peak of the process: [KNOWN-GAPS.md](KNOWN-GAPS.md) has the gap; the check is unchanged.
+**Why the two differ by 6 MB.** **[measured]** The difference is 6.01 to 6.03 MB in every deciding cold launch. **[source]** The suite reads the memory every 10 frames and at the end of each run. Right after the last reading of run 1 it takes a screenshot to compare the picture after a context loss, 1024 × 768 × 4 bytes = 3 MB. **[inferred]** The 6 MB are that picture and the driver's copy of it. An ordinary launch takes no screenshot. So the check misses a real peak of the process: [KNOWN-GAPS.md](KNOWN-GAPS.md) has the gap. (Later on 2026-12-27 the suite got a second check for it, `peak_rss_os`, which judges Windows' own figure at the same 192 MB. None of the launches here had it.)
 
 **What was in the program file.** `base` is 41.3 MiB, **[measured]** in the file:
 
@@ -411,7 +411,7 @@ There is no further comparison by default.
 - **The controls held.** `base` peaked at 201.23 to 203.58 MB cold, within 3 MB of 203.54, and `both` was over 189 MB in every cold launch.
 - **It agrees with the second comparison**, whose medians were 191.73, 181.91 and 180.93 MB.
 - **The slowdown in the first CI run is not seen here:** 0.5 % against the 10 % allowed.
-- **The judged 192 MB** is met by `small` in every launch. On the figure Windows counts, which nothing judges, `small` and `lto` stay under 192 MB in 9 of 9 cold launches, `both` in 5 of 9 and `base` in none of 3.
+- **The judged 192 MB** is met by `small` in every launch. On the figure Windows counts, which nothing judged then, `small` and `lto` stay under 192 MB in 9 of 9 cold launches, `both` in 5 of 9 and `base` in none of 3.
 - **Still not known:** why the build for size helps, and how other cards and drivers behave.
 
 **The commits were made again after the measurement.** The commit that added this rule also carried a generated file (Python's compiled copy of `scripts/first-launch.py`, with a local folder path in it). To take it out of the history, that commit and the four after it were recreated without it, with their messages and author dates; their committer dates are therefore later than the measurement. The text of the rule and the script are unchanged, byte for byte. The original commits were pushed, the last one with the rule about 6 hours before the first launch; they are kept privately with GitHub's record of the pushes and the CI runs. The check for local paths before a push had skipped binary files. It now reads every file of every new commit, binaries included.

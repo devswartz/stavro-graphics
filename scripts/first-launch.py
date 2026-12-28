@@ -19,6 +19,12 @@ driver shader cache; then the same copy is started again, warm. Whether a
 launch really was cold or warm is read from the driver's cache folder, and a
 launch that was not is left out and listed; its pair is run again after the
 others, whatever the figures were. No budget is changed here.
+
+Newer builds of the demo judge Windows' own peak themselves (peak_rss_os). A
+miss of it is a failed check here like any other, but the controls still ask
+for peak_rss by name, as their rules were written. At the end such a build
+starts a short powershell.exe, which a watched launch may list among the other
+programs.
 """
 import argparse
 import json
@@ -882,6 +888,18 @@ def self_test():
     # A peak before the suite, which the suite's own figure does not see.
     assert verdict(controls + arm("x", 176, tour=188.9)) == "ADOPT"
     assert verdict(controls + arm("x", 176, tour=189.1)) == "HELPS, NOT ENOUGH"
+    # The demo's check of Windows' own peak: its miss stops a candidate though
+    # peak_rss passes, and it does not stand in for peak_rss in the control.
+    def with_own(rows, mb):
+        for r in rows:
+            r["report"]["checks"].append({"check": "peak_rss_os", "pass": mb <= BUDGET, "measured": mb, "budget": BUDGET})
+            r["report"]["pass"] &= mb <= BUDGET
+        return rows
+
+    assert verdict(controls + with_own(arm("x", 176), 182.0)) == "ADOPT"
+    assert verdict(controls + with_own(arm("x", 176), 192.5)) == "HELPS, NOT ENOUGH"
+    assert failed(with_own([row("demo", "cold", 0, 187.02)], 193.04)[0]) == ["peak_rss_os"]
+    assert judge(with_own(arm("demo", 180), 193.0) + arm("stock", 180) + arm("default", 180) + arm("x", 150), same)[1] == {}
     # Launches that were not cold do not count.
     assert verdict(controls + arm("x", 176, files=0)) != "ADOPT"
     # No verdict at all when a control is off.

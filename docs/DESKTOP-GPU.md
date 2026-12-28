@@ -179,7 +179,7 @@ Nothing is read back. The shell smoke report adds `renderer`,
 `--perf-check` (M10) measures the CPU renderer, the path its budgets were set
 for. `--renderer=gpu --perf-check` runs the same suite on the GPU and writes
 `m10-perf-<os>-gpu.json`; it fails if there is no GPU renderer. **The GPU report
-is judged by the same budgets**, the 192 MB process peak (`peak_rss`) included,
+is judged by the same budgets**, the 192 MB process peak (`peak_rss`, and on Windows `peak_rss_os`) included,
 although that budget's text describes the CPU renderer. The 128 MB figure for
 GPU resources is a target and report only
 ([M10-BUDGETS.md](M10-BUDGETS.md#desktop-gpu-memory-targets-not-budgets)).

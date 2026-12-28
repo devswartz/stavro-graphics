@@ -166,17 +166,27 @@ Logged, not fixed in M0.
   scrolls and the moving cards everywhere, because their replies ask for
   the whole view. The M10 suite draws whole frames on purpose, so its
   numbers still judge a full frame.
-- **The judged `peak_rss` can miss a real peak.** The M10 suite reads the
-  process's memory every 10 frames and at the end of each run, so a peak
-  between two readings is not judged. On an RTX A2000 the highest working set
-  Windows counted was 6.01 to 6.03 MB above the judged peak in all 36 deciding cold
-  launches of 2026-12-27 (6.00 to 6.67 warm). The likely cause is the suite's own
-  screenshot before the context loss, right after the last reading of run 1:
-  3 MB of pixels and probably a copy in the driver. An ordinary launch takes
-  none. But a peak of the app itself that stays below those 6 MB would not
-  show either. The report prints no system peak; `scripts/first-launch.py`
-  records it. The check is unchanged; whether it should judge the system's own
-  figure is an open decision.
+- **A real memory peak can still be missed, except in the demo on Windows.**
+  The M10 suite reads the process's memory every 10 frames and at the end of
+  each run, so `peak_rss` does not see a peak between two readings. How much it
+  missed on an RTX A2000 on 2026-12-27: in the 36 cold launches of the first
+  comparison Windows had counted 6.01 to 6.03 MB more, and 5.57 to 6.07 MB in
+  the 60 of the two comparisons after it. Warm it was 6.00 to 6.97 MB. The
+  likely cause is the suite's own screenshot before the context loss, right after
+  the last reading of run 1: 3 MB of pixels and probably a copy in the driver.
+  - **Closed on Windows:** `--perf-check` also judges the peak Windows itself
+    counted, at the same 192 MB, as `peak_rss_os`
+    ([M10-BUDGETS.md](M10-BUDGETS.md#the-systems-own-peak-added-2026-12-27)).
+    It covers the process's whole life, the suite's screenshot included, so it
+    can fail for memory that an ordinary launch never uses.
+  - **Open on Linux:** the kernel's `VmHWM` is reported and not judged. It is an
+    approximate count and can be below the largest sample, so the Windows rule
+    does not carry over as it is.
+  - **Open on macOS and iPad:** no such figure is read. It needs `unsafe` calls.
+  - **Open for the `first_launch` example:** its suite does not have the new
+    check. `scripts/first-launch.py` records Windows' figure from outside.
+  - The new check has run in CI only, which has no graphics card. A run on a real
+    one is still to come.
 - **Desktop M10 and the judged M11 Windows run measure the CPU path.** The
   GPU renderer is merged (Windows and Linux winit windows and the M11
   Windows shell, [DESKTOP-GPU.md](DESKTOP-GPU.md)), but the judged

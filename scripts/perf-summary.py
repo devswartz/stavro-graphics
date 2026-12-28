@@ -6,8 +6,10 @@
 Prints one table per report: every check with its measured value, its
 budget and pass/FAIL, then the frame, latency, memory, cache and growth
 figures. A desktop GPU report also has a table of targets: those rows do not
-decide the result, but the process peak is also a judged check (peak_rss). Exits 1 if a report is missing, unreadable or did not pass, so a
-CI step can both summarise and gate.
+decide the result, but the process peak is also a judged check (peak_rss). The
+process peak as the system counted it has a line of its own that says whether
+it is judged (peak_rss_os, on Windows). Exits 1 if a report is missing,
+unreadable or did not pass, so a CI step can both summarise and gate.
 """
 import json
 import sys
@@ -52,6 +54,18 @@ def vm_table(growth):
     print()
 
 
+def system_peak(memory):
+    """The process peak as the system counted it, beside the largest sample.
+    None for a report without it (the web, the apps, older builds)."""
+    own = memory.get("peak_os")
+    if not isinstance(own, dict):
+        return None
+    judged = "judged by peak_rss_os" if own.get("judged") else "report only"
+    if own.get("mb") is None:
+        return f"**not read** ({own.get('error') or 'no reason given'}), {judged}"
+    return f"{own['mb']} MB ({own.get('source')}), {judged}; largest sample {memory.get('peak_process_mb')} MB"
+
+
 def main(paths):
     ok = True
     for p in paths:
@@ -86,7 +100,13 @@ def main(paths):
             print()
         for k in ("frame_ms", "before_present_ms", "latency_ms", "memory", "idle"):
             if k in r:
-                print(f"- **{k}**: `{short(r[k])}`")
+                v = r[k]
+                own = system_peak(v) if k == "memory" and isinstance(v, dict) else None
+                if own:
+                    v = {name: x for name, x in v.items() if name != "peak_os"}
+                print(f"- **{k}**: `{short(v)}`")
+                if own:
+                    print(f"- **peak as the system counted it**: {own}")
         cache = r.get("cache") or {}
         if cache:
             print(f"- **page cache**: `{short(cache.get('page'))}` peak {cache.get('peak_bytes')} bytes")
