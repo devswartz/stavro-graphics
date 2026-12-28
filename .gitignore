@@ -1,2 +1,6 @@
 /target/
 /dist/
+
+# Python leaves these beside the scripts
+__pycache__/
+*.pyc

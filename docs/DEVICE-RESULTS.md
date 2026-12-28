@@ -632,7 +632,7 @@ Every launch that counts. Round 0 is the repeated one:
 
 ##### First launch: the build settings, undisturbed
 
-The deciding comparison, by the rule in [FIRST-LAUNCH-MEMORY.md](FIRST-LAUNCH-MEMORY.md#the-build-settings-once-more-undisturbed), committed and pushed before it. **`small` passes on memory and on speed and stays.** `lto` passes too.
+The deciding comparison, by the rule in [FIRST-LAUNCH-MEMORY.md](FIRST-LAUNCH-MEMORY.md#the-build-settings-once-more-undisturbed), committed and pushed before it ([the commits were recreated later](FIRST-LAUNCH-MEMORY.md#results-of-the-third-comparison-2026-12-27), the rule unchanged). **`small` passes on memory and on speed and stays.** `lto` passes too.
 
 One quiet period on 2026-12-27, 23:25 to 23:31 UTC, with the program files of the comparison before. 60 launches and 3 timing rounds; **none was left out, cut off or repeated.** MB, lowest / **median** / highest of 9 launches each, 3 for `base`; p95 in ms on the graphics card; the last two columns count the launches at 192 MB or less on the figure Windows counts, which is not judged:
 
