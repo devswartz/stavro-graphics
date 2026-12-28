@@ -1,5 +1,5 @@
 //! How long the shell took from process start to its first frame (report
-//! only, docs/M11-BUDGETS.md). The judged cold create starts when the shell
+//! only, docs/COLD-CREATE.md). The judged cold create starts when the shell
 //! begins its first window. This shows what came before it, so that work
 //! moved out of the judged time cannot leave it unseen.
 //!

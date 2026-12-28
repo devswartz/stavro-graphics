@@ -47,6 +47,8 @@ const LATENCY_FIRST_MS: f64 = 100.;
 const LATENCY_STEADY_MS: f64 = 33.;
 
 pub(crate) struct Smoke {
+    /// When the script began: the first window was up, no other was opened.
+    began: Option<Instant>,
     dir: Option<PathBuf>,
     checks: Vec<Value>,
     report: serde_json::Map<String, Value>,
@@ -60,6 +62,7 @@ pub(crate) struct Smoke {
 impl Smoke {
     pub fn new(dir: Option<PathBuf>) -> Self {
         Self {
+            began: None,
             dir,
             checks: Vec::new(),
             report: serde_json::Map::new(),
@@ -197,6 +200,7 @@ fn is_named(key: &str) -> bool {
 
 /// The scripted run, from `resumed` after the first window is up.
 pub(crate) fn script(app: &mut App, el: &ActiveEventLoop) {
+    app.smoke.as_mut().expect("smoke run").began = Some(Instant::now());
     let cold = app.open_us.first().copied().map(ms);
     put(app, "cold_create_ms", json!(cold));
     check(
@@ -1136,6 +1140,13 @@ fn launch(app: &mut App) {
         return;
     };
     let create = Duration::from_micros(us);
+    let script = app.smoke.as_ref().and_then(|s| s.began);
+    check(
+        app,
+        "launch: times the first window, not a later one",
+        script.is_some_and(|s| began + create <= s),
+        json!({"first_frame_before_script_ms": script.map(|s| ms(s.saturating_duration_since(began + create).as_micros() as u64))}),
+    );
     let report = app.launch.report(process_start(), began, create);
     put(app, "launch", report);
 }

@@ -107,7 +107,9 @@ Logged, not fixed in M0.
   The cause was a fresh GL context per window. The windows now share one, and
   the shell passes on Linux llvmpipe locally and in CI. On Windows llvmpipe only
   the cold create still misses, in most runs (653.87 ms on `99b97b1`, of which
-  the first present took 442.65). It is informational: the judged Windows M11 run is the CPU
+  the first present took 442.65; on `e1bc20f`, M0 run 52298517302, 611.21 and
+  614.14 in its two reports, of which the first present took 431.33 and 432.86).
+  It is informational: the judged Windows M11 run is the CPU
   fallback, which passes. Results on other real devices are pending
   ([DEVICE-RESULTS.md](DEVICE-RESULTS.md)).
 - **No test resets a real GL driver on the desktop.** A real reset is detected
@@ -248,6 +250,13 @@ Logged, not fixed in M0.
   the CPU and core count, and the summary prints it. The budget and the
   judged metric are unchanged. See "Two flaky misses on 56b5e46" in
   [M10-ACCEPTANCE.md](M10-ACCEPTANCE.md).
+- **A build in CI fails when GitHub cannot be reached.** `skia-bindings` fetches
+  its prebuilt library while it builds. In Packages run 52298517356 (`e1bc20f`)
+  the job "API compatibility" could not connect to github.com for it (curl
+  error 28 after 136 s), nor to codeload.github.com for the source it tries
+  next (135 s). `stavro-graphics-host` was therefore not compared with its
+  baseline on that commit, and the job failed. Nothing was compared wrongly
+  and nothing passed by it. The build does not try such a download again.
 - **The web GL growth check sometimes fails on unchanged code (M10).** Web run
   52294358089 (`2413f0b`) measured 24.82 MB of wasm heap growth against 8:
   124.06 MB after run 2, 148.88 after run 3. Cache bytes, cache entries, live

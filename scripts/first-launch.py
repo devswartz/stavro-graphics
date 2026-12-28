@@ -1067,6 +1067,16 @@ def self_test():
         assert not is_demo_window(title, False, (1100, 720)), "a hidden window counted"
     assert not is_demo_window("", True, (0, 0)), "winit's event target counted as the window"
     assert not is_demo_window("", True, (1100, 720)), "a window that is not the demo's counted"
+    assert not is_demo_window(TITLE, True, (0, 720)), "a window without a width counted"
+    # The wait itself uses that filter: made-up windows in place of Windows' list.
+    winit = {"class": "", "title": "", "visible": True, "style": "", "size": [0, 0]}
+    own, real = winit | {"title": TITLE, "size": [1100, 720]}, globals()["windows_of"]
+    for windows, seen in (([], False), ([winit], False), ([winit, own | {"visible": False}], False), ([winit, own], True)):
+        globals()["windows_of"] = lambda pid: windows
+        try:
+            assert Watch(0, 0.0).visible() is seen, f"{windows}: {not seen}"
+        finally:
+            globals()["windows_of"] = real
     demo = Path(__file__).resolve().parent.parent / "demo" / "src"
     if demo.is_dir():  # not when the script was copied to the PC alone
         for name, text in (("shell.rs", f'const TITLE: &str = "{TITLE}"'), ("window.rs", f'const TITLE: &str = "{TITLE}"'), ("perf_window.rs", TITLES[1].replace(TITLE, "{TITLE}"))):
