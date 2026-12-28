@@ -20,12 +20,13 @@ fn large_assets_are_embedded_once() {
     let book = bundled::book().unwrap();
     let config = ChartConfig::bundled(600., 16.);
     FixtureChart::new(&config, &book).unwrap();
+    // All of it is checked before the test fails, so that one fault does not
+    // hide another.
+    let mut wrong = Vec::new();
     // One address, which the once-per-process parse relies on.
-    assert!(std::ptr::eq(
-        config.smufl_metadata,
-        bundled::BRAVURA_METADATA
-    ));
-
+    if !std::ptr::eq(config.smufl_metadata, bundled::BRAVURA_METADATA) {
+        wrong.push("Bravura.json has more than one address".to_owned());
+    }
     let program = std::fs::read(std::env::current_exe().unwrap()).unwrap();
     for (name, asset) in [
         ("Bravura.json", bundled::BRAVURA_METADATA.as_bytes()),
@@ -33,8 +34,12 @@ fn large_assets_are_embedded_once() {
         ("Bravura.otf", bundled::BRAVURA),
         ("NotoSansKR", bundled::NOTO_SANS_KR),
     ] {
-        assert_eq!(copies(&program, asset), 1, "copies of {name}");
+        let n = copies(&program, asset);
+        if n != 1 {
+            wrong.push(format!("{name} is in the program {n} times"));
+        }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("; "));
 }
 
 #[test]
