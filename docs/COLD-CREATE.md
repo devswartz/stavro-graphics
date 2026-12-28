@@ -91,6 +91,22 @@ python -I scripts\cold-create.py decide results
 - **Time:** about 20 minutes at 8 s a launch, so four or five periods. The 8 s come from seven launches in 58 s on that PC.
 - **What is measured**, from outside and alike for both builds: the judged cold create, and process start to first frame. For the second the runner watches for the window to be visible (every 10 ms) and adds the program's own times from there to the first frame. It can miss up to the length of `show_window`, for either build. The new build's own `process_start_to_first_frame_ms` is printed beside it as a check, and does not decide.
 
+### The outside timing was wrong, and is corrected
+
+Added on 2026-12-28, after the first quiet period and before any launch that counts.
+
+- **What was wrong.** The runner took the first window of the demo that has Windows' "visible" style. winit makes one of 0 x 0 when its event loop starts, and gives it that style only so that it receives messages **[source]**. So "process start to first frame" began to count at the event loop, not at the shown window, for both builds. In warm and CPU launches the window was "seen" sooner than the cold create could have shown it, which is how it was found.
+- **What changed.** The runner now waits for a visible window of that process with a size and with the demo's title, the same way for both builds. The self-test has a control for each part.
+- **What did not change:** the verdict's conditions, their limits, the reasons to leave a round out, the number of rounds and all other figures.
+- **The nine rounds of the first period do not count.** They are a discarded pilot. All 24 rounds start again from zero, in a new folder.
+
+**Proof before measuring** (`python -I scripts\cold-create.py prove proof --old old.exe --new new.exe`; its launches never count). It lists the demo's windows once for each build, then runs three rounds. Measuring starts only if:
+
+1. in every launch, process start to first frame is at least as long as the cold create inside it, so the window was never seen before the cold create could have shown it;
+2. for the new build, in each state, the median difference between that time and the build's own `process_start_to_first_frame_ms` is at most 15 ms. In `fresh` the runner's figure is first shortened by the time until Windows had created the process: Windows checks a file it has never seen before that, and only the runner can count it. `warm` and `cpu` must pass with and without that step.
+
+The time before the process exists stays in the judged figure, as it was: the user waits for it too.
+
 ## Decision rule
 
 Fixed on 2026-12-27, before any launch of the new build on a real card, and written into `scripts/cold-create.py`. Its self-test has a negative control for each condition.

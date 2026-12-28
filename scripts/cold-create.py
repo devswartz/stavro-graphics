@@ -7,13 +7,15 @@ The plan and the rule are docs/COLD-CREATE.md. Windows with an NVIDIA card:
     python -I cold-create.py show OUT
     python -I cold-create.py decide OUT
     python -I cold-create.py self-test
+    python -I cold-create.py prove OUT --old OLD.exe --new NEW.exe
 
 `run` starts one fresh process after another and stops before the quiet hold
 is over; the same command again goes on where it stopped. A round starts both
 builds, on the GPU under a file name never used before (`fresh`: a cold driver
 shader cache), then the same file again (`warm`), then on the CPU (`cpu`). A
 round disturbed by something else is left out whole and run again after the
-others, whatever it measured.
+others, whatever it measured. `prove` lists the demo's windows and tries the
+outside timing on a few launches that never count.
 """
 import argparse
 import importlib.util
@@ -40,7 +42,66 @@ ROUNDS = 24
 TRIES = 3  # of a round that was left out
 BUDGET = 500.0  # judged by the shell itself, ms
 LONGER = 10.0  # ms: a median difference above this is "longer", even if it could be chance
+TITLE = "Stavro Graphics M0"  # of the demo's own window, in both builds
 COLD, WARM = "lifecycle: create to first frame, cold", "lifecycle: create to first frame, warm"
+
+
+def is_demo_window(title, visible, size):
+    """Whether a window of the demo's process is the one the user sees. winit
+    makes another with the style WS_VISIBLE when the event loop starts, 0 x 0
+    and without a title; that is what the first hold timed by mistake."""
+    return visible and size[0] > 0 and size[1] > 0 and title == TITLE
+
+
+def windows_of(pid):
+    """[{class, title, visible, style, size of the client area}] of a process."""
+    import ctypes
+    from ctypes import wintypes as w
+
+    user, found = ctypes.WinDLL("user32"), []
+
+    @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    def each(window, _):
+        h, owner, area = w.HWND(window), w.DWORD(), w.RECT()
+        user.GetWindowThreadProcessId(h, ctypes.byref(owner))
+        if owner.value == pid:
+            # GetWindowText asks another program's window nothing: it reads the
+            # title that Windows keeps, so a busy demo cannot hold it up.
+            title, name = ctypes.create_unicode_buffer(256), ctypes.create_unicode_buffer(256)
+            user.GetWindowTextW(h, title, 256)
+            user.GetClassNameW(h, name, 256)
+            user.GetClientRect(h, ctypes.byref(area))
+            found.append({"class": name.value, "title": title.value, "visible": bool(user.IsWindowVisible(h)),
+                          "style": f"{user.GetWindowLongW(h, -16) & 0xFFFFFFFF:#010x}", "size": [area.right, area.bottom]})
+        return True
+
+    user.EnumWindows(each, 0)
+    return found
+
+
+class Watch(fl.Watch):
+    """The same, but only the demo's real window counts as visible."""
+
+    def visible(self):
+        return any(is_demo_window(x["title"], x["visible"], x["size"]) for x in windows_of(self.pid))
+
+
+def created_ms(process, wall):
+    """ms from the wall clock `wall` (100 ns units) to the moment at which Windows
+    says it created the process. It checks the new program before that."""
+    import ctypes
+
+    t = [ctypes.c_ulonglong() for _ in range(4)]
+    ctypes.WinDLL("kernel32").GetProcessTimes(ctypes.c_void_p(int(process._handle)), *map(ctypes.byref, t))
+    return (t[0].value - wall) / 1e4
+
+
+def wall_clock():
+    import ctypes
+
+    t = ctypes.c_ulonglong()
+    ctypes.WinDLL("kernel32").GetSystemTimePreciseAsFileTime(ctypes.byref(t))
+    return t.value
 
 
 def order(rnd):
@@ -175,9 +236,9 @@ def launch(exe, arm, state, rnd, attempt, work, folder, seconds):
     args = [str(exe), "--shell-smoke", f"--renderer={'cpu' if state == 'cpu' else 'gpu'}", str(out)]
     # To files: a full pipe would hold the program up.
     with (work / "err.txt").open("w+", encoding="utf-8", errors="replace") as err:
-        began = time.perf_counter()
+        wall, began = wall_clock(), time.perf_counter()
         with subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=err) as p:
-            watcher = fl.Watch(p.pid, began)
+            watcher = Watch(p.pid, began)
             watcher.start()
             try:
                 code = p.wait(max(seconds, 1.0))
@@ -185,7 +246,7 @@ def launch(exe, arm, state, rnd, attempt, work, folder, seconds):
                 p.kill()
                 p.wait()
                 code, cut = None, seconds < 90
-            row = {"round": rnd, "attempt": attempt, "arm": arm, "state": state, "started": t0, "exit": code, "seconds": round(time.time() - t0, 1), "system_peak_mb": fl.system_peak(p)} | watcher.result()
+            row = {"round": rnd, "attempt": attempt, "arm": arm, "state": state, "started": t0, "exit": code, "seconds": round(time.time() - t0, 1), "system_peak_mb": fl.system_peak(p), "created_ms": round(created_ms(p, wall), 1)} | watcher.result()
         err.seek(0)
         said = err.read()[-2000:]
     if cut:
@@ -242,6 +303,62 @@ def run(a):
                 f.writelines(json.dumps(r) + "\n" for r in rows)
             longest = max(longest if rnd else 0.0, time.monotonic() - t0)
     print("complete")
+
+
+AGREE = 15.0  # ms between the outside timing and the new build's own
+
+
+def proof(rows):
+    """[why the outside timing cannot be trusted], fixed before it was tried."""
+    why = []
+    for r in rows:
+        name = f"round {r['round']} {r['arm']} {r['state']}"
+        if "report" not in r or r["window_visible_ms"] is None:
+            why.append(f"{name}: no report or no window seen")
+        elif to_frame(r) < cold(r):
+            why.append(f"{name}: the window was seen before the cold create could have shown it")
+    if why:
+        return why
+    for state in STATES:
+        new = [r for r in rows if (r["arm"], r["state"]) == ("new", state)]
+        own = [r["report"]["launch"]["process_start_to_first_frame_ms"] for r in new]
+        apart = {"from the process's creation": [to_frame(r) - r["created_ms"] - o for r, o in zip(new, own)]}
+        # A file never seen before is checked by Windows before the process
+        # exists. The program cannot count that, the runner does.
+        if state != "fresh":
+            apart["from the start command"] = [to_frame(r) - o for r, o in zip(new, own)]
+        for what, x in apart.items():
+            if not x or abs(statistics.median(x)) > AGREE:
+                why.append(f"new {state}: {what}, the outside timing and the build's own differ by {[round(v, 1) for v in x]}")
+    return why
+
+
+def prove(a):
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    folder = Path(a.shader_cache or Path(os.environ.get("LOCALAPPDATA", "")) / "NVIDIA" / "GLCache")
+    rows = []
+    with tempfile.TemporaryDirectory(prefix="cold-create-", ignore_cleanup_errors=True) as tmp:
+        for arm in ARMS:
+            seen, began = {}, time.perf_counter()
+            (Path(tmp) / "list").mkdir(exist_ok=True)
+            with subprocess.Popen([str(getattr(a, arm)), "--shell-smoke", "--renderer=gpu", str(Path(tmp) / "list")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as p:
+                while p.poll() is None:
+                    for x in windows_of(p.pid):
+                        seen.setdefault(json.dumps(x), round(1000 * (time.perf_counter() - began)))
+                    time.sleep(0.01)
+            (out / f"windows-{arm}.json").write_text(json.dumps([json.loads(k) | {"first_seen_ms": v} for k, v in seen.items()], indent=1), encoding="utf-8")
+        for n in range(3):
+            for arm in order(n):
+                exe = Path(tmp) / f"cc-{uuid.uuid4().hex[:12]}.exe"
+                shutil.copy2(getattr(a, arm), exe)
+                rows += [launch(exe, arm, state, n, 0, Path(tmp), folder, 90.0) for state in STATES]
+    (out / "launches.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    for r in rows:
+        print(describe(r) + f", created after {r['created_ms']} ms")
+    why = proof(rows)
+    print("\n".join(why + ["NOT PROVEN" if why else "PROVEN"]))
+    sys.exit(1 if why else 0)
 
 
 def self_test():
@@ -318,12 +435,34 @@ def self_test():
     # 24 differences: the 7th from either end, 97.7 % (P(X <= 6) = 0.0113).
     assert interval(list(range(1, 25))) == (7, 12.5, 18), interval(list(range(1, 25)))
     assert interval([1.0, 2.0])[2] == math.inf
+    # The proof of the outside timing, and what must stop it.
+    def tried(seen=0.0, own=0.0, early=None):
+        got = rows()[:18]
+        for r in got:
+            r["created_ms"] = 400.0 if r["state"] == "fresh" else 2.0
+            r["window_visible_ms"] += r["created_ms"] + (seen if r["arm"] == "new" else 0)
+            r["report"]["launch"] = {"process_start_to_first_frame_ms": to_frame(r) - r["created_ms"] - (seen if r["arm"] == "new" else 0) + own}
+        if early:
+            got[early]["window_visible_ms"] = 35.0
+        return proof(got)
+
+    assert tried() == [], tried()
+    assert len(tried(seen=20.0)) == 5 and len(tried(own=20.0)) == 5, "timings 20 ms apart agreed"
+    assert "before the cold create" in tried(early=1)[0], "winit's window passed the proof"
+    # Only the demo's real window is waited for, not winit's 0 x 0 one.
+    assert is_demo_window(TITLE, True, (1100, 720))
+    assert not is_demo_window("", True, (0, 0)), "winit's event target counted as the window"
+    assert not is_demo_window(TITLE, True, (0, 0)), "a window without a size counted"
+    assert not is_demo_window(TITLE, False, (1100, 720)), "a hidden window counted"
+    assert not is_demo_window("", True, (1100, 720)), "a window that is not the demo's counted"
+    if os.name == "nt":
+        assert windows_of(0) == [] and Watch(os.getpid(), 0.0).visible() is False
     print("self-test ok")
 
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("mode", choices=["run", "show", "decide", "self-test"])
+    p.add_argument("mode", choices=["run", "show", "decide", "self-test", "prove"])
     p.add_argument("out", nargs="?")
     p.add_argument("--old")
     p.add_argument("--new")
@@ -334,10 +473,10 @@ def main():
         return self_test()
     if not a.out:
         p.error("name the folder for the results")
-    if a.mode == "run":
+    if a.mode in ("run", "prove"):
         if not (a.old and a.new):
-            p.error("run needs --old and --new")
-        return run(a)
+            p.error(f"{a.mode} needs --old and --new")
+        return run(a) if a.mode == "run" else prove(a)
     rows = load(a.out)
     if a.mode == "show":
         for r in rows:
