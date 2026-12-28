@@ -88,7 +88,7 @@ them in one call and offers no place for a clock in between.
 | `skia/src/desktop_gl.rs`, `create_context` | `display.create_context(config, attrs)` (desktop GL, then GLES) | The raw window handle belongs to a live window: the share's hidden anchor window, which it owns and drops last. |
 | `skia/src/desktop_gl.rs`, `create_window_surface` | `display.create_window_surface(config, attrs)` | The surface is stored beside the window it draws in and dropped before it. |
 | `skia/src/desktop_gl.rs`, `Shared::ask_driver` | `glGetGraphicsResetStatus()`, or its `ARB`, `KHR` or `EXT` name, through the pointer from glutin's `get_proc_address` | The pointer is not null and is used only if the context lists the extension that defines the function. All four names have the same signature, `GLenum f(void)`. The context it was loaded for is owned beside it and is checked to be current before each call. |
-| `skia/src/desktop_gl.rs`, `find_wgl_config` (Windows only) | `Display::new(handle, WglThenEgl)` and `display.find_configs(template)` | Windows' display handle holds no pointer. The raw window handle belongs to the anchor window, which is borrowed for the whole call; glutin reads it in these two calls only. |
+| `skia/src/desktop_gl.rs`, `find_wgl_config` (Windows only) | `Display::new(handle, WglThenEgl)` and `display.find_configs(template)` | Windows' display handle holds no pointer. The raw window handle belongs to the anchor window, which is borrowed for the whole call. Under WGL the config keeps that window's device context and uses it later, so the shared state owns both and drops the config before the window. |
 
 The conditions, and how each is met:
 - **Drop order.** Rust drops fields top to bottom. In `GlWindow` and in the
@@ -296,6 +296,9 @@ loss and recovery on llvmpipe (judged)**, runs
 and fails the job unless:
 
 - the shell smoke's three shared-context and loss checks are present and pass;
+- its three checks of the GL start-up are too: every step is reported, in order,
+  for the first window and a later one, and `launch` times the first window. How
+  long a step takes is not judged;
 - the `--renderer=gpu --perf-check` `recovery` check and every run's loss pass,
   with one new context per loss.
 

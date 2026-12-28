@@ -687,9 +687,12 @@ fn find_wgl_config(
     let preference = DisplayApiPreference::WglThenEgl(Some(raw));
     let template = template().compatible_with_native_window(raw).build();
     // SAFETY: `raw` is the handle of `anchor` and `screen` that of the event
-    // loop, both borrowed for this whole call; glutin reads `raw` in these
-    // two calls only, and the config returned keeps no window handle.
+    // loop, both borrowed for this whole call, so both are valid in it.
     // Windows' display handle holds no pointer, so the display may keep it.
+    // The config does keep something of the window: under WGL its device
+    // context (`GetDC`), which it uses later. So the config must not outlive
+    // `anchor`: [Shared] owns both and drops the config first, as it had to
+    // when `DisplayBuilder` made these two calls.
     unsafe {
         let display =
             Display::new(screen.as_raw(), preference).map_err(|e| format!("GL display: {e}"))?;

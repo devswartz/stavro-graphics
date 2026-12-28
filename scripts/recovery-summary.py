@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""The GL context loss verdict of the Mesa llvmpipe runs (docs/DESKTOP-GPU.md).
+"""The GL start-up and context loss verdict of the Mesa llvmpipe runs
+(docs/DESKTOP-GPU.md).
 
     python3 -I scripts/recovery-summary.py --shell M11.json --perf M10-GPU.json
 
-Judges only what a lost context must keep. The reports' own "pass" also holds
+Judges only what a lost context must keep, and that the reports name every step
+of the GL start-up (docs/COLD-CREATE.md), not how long a step took. The reports' own "pass" also holds
 frame time and memory budgets that are not judged on a software GL
 (docs/KNOWN-GAPS.md), so it is not read.
 
 --shell: a `--renderer=gpu --shell-smoke` report. Its three shared context and
-loss checks must be there and pass, on the GPU renderer.
+loss checks and its three start-up step checks must be there and pass, on the
+GPU renderer.
 --perf: a `--renderer=gpu --perf-check` report. Its recovery check must pass,
 with one loss per run, each onto a new GL context.
 
@@ -22,6 +25,9 @@ SHELL_CHECKS = (
     "shared context: three windows draw with one GL context",
     "context loss: every window returns on a new GL context with the same pixels",
     "context loss without a GPU: every window returns on the CPU",
+    "GL window steps: of the last completed window only, within its call",
+    "launch: the first window's GL steps are all there, in order",
+    "launch: times the first window, not a later one",
 )
 
 

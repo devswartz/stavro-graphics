@@ -220,7 +220,7 @@ The M11 shell GPU check ran four times. Once was planned; the first missed, so i
 
 ##### Cold create, 28 more runs
 
-A follow-up on the two misses above: the same check (`--shell-smoke --renderer=gpu`), a fresh process each time, on the CI builds of `800e8c6` and `9f27c0e` in turn (old, new, old, new). Holds 1 and 2 ran the two builds from where they were unpacked; hold 3 also ran each build from a new copy of its folder, then from that copy again. A casa runner update fell between holds 2 and 3 and cut no run.
+A follow-up on the two misses above: the same check (`--shell-smoke --renderer=gpu`), a fresh process each time, on the CI builds of `800e8c6` and `9f27c0e` in turn (old, new, old, new). Holds 1 and 2 ran the two builds from where they were unpacked; hold 3 also ran each build from a new copy of its folder, then from that copy again. An update of the job runner fell between holds 2 and 3 and cut no run.
 
 "Other cores" is all CPU time on the PC except the demo process, in cores, over the 2 s before the launch and over the run; it includes the antivirus scanner, the driver and the sampling tool. "GPU %" is the mean over the 2 s before and the highest sample during the run (every 200 ms, the demo included). Defender is its CPU time over the run in seconds.
 

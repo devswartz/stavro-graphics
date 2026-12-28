@@ -361,6 +361,8 @@ def self_test():
     expect("a gain in one state is enough", "FASTER", create=(-60, 0, 0), frame=(-60, 0, 0))
     expect("nothing changed", "NO GAIN SHOWN")
     expect("a little longer, but surely", "NOT ACCEPTED", create=(-60, -40, 0), frame=(-60, 5, 0))
+    # Longer by more than LONGER in the median, though chance could be the reason.
+    expect("longer, but not surely", "NOT ACCEPTED", change=lambda r: r.update({"window_visible_ms": r["window_visible_ms"] + (30 if r["round"] % 5 < 3 else -30) * (r["arm"] == "new")}))
     # Two thirds of the launches 60 ms faster by chance of the machine: not shown.
     expect("too noisy to tell", "NO GAIN SHOWN", change=lambda r: check(r, COLD)["detail"].update({"ms": check(r, COLD)["detail"]["ms"] + (-60 if r["round"] % 3 else 200) * (r["arm"] == "new")}))
     expect("the timer moved, the user waits as long", "ONLY MOVED", create=(-60, -40, 0))
