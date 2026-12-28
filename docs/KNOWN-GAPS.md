@@ -277,12 +277,14 @@ Logged, not fixed in M0.
   a new one, and frees images at an old scale first once a zoom or resize is
   at rest. The check, its metric, its budget and the heap settings are
   unchanged. Two tests in `chart/src/doc.rs` count live image bytes, and each
-  fails without its half of the change. Three-run suites on SwiftShader, the
+  fails without its half of the change. In the first row below the fault was
+  forced: a script held a 0.7 MB block in a freed hole, so those runs are not
+  natural ones and say nothing about how often it happens. Three-run suites on SwiftShader, the
   pages CI built from `b5601b1` and `b168e45`, interleaved:
 
   | Measure | Before | After |
   | --- | --- | --- |
-  | Growth check, 0.7 MB pinned in a freed hole during run 3 | failed 10 of 10 | failed 0 of 10 |
+  | Growth check, forced: 0.7 MB pinned in a freed hole during run 3 | failed 10 of 10 | failed 0 of 10 |
   | Growth check, page as it is | failed 1 of 40 | failed 0 of 40 |
   | Top of the heap in use, page as it is, MB | 119.95–119.98, 124.82 in the failure | 110.43–110.45 |
   | GPU bytes after run 3, MB (10^6) | 60.7 | 25.0 |
@@ -293,6 +295,14 @@ Logged, not fixed in M0.
   differently from run to run. The heap itself is still 124.06 MB, with
   about 13.6 MB of room under the line. A suite makes about 3 more page
   renders than before (431 against 428, one run each).
+
+  The cost: when a scale comes back exactly (leaving the spread view, undoing
+  a resize), pages that were still held at it are rendered again as they are
+  scrolled to. In a counted scroll back over pages seen before, that was 6
+  page renders against 1 after the spread view and 6 against 0 after a resize
+  and back. After a zoom it was 4 in both, and without a change of scale 0 in
+  both. A wide pinch out can also find fewer old images to draw scaled, and
+  then renders a page in flight (2 against 1 in one probe).
 - **The web frame budgets fail on an overloaded machine (M10, M11).** They
   measure real time, so they cannot be made load-proof. With the browser on
   two cores shared with four busy loops, the M10 suite on WebGL missed its

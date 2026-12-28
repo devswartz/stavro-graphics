@@ -29,6 +29,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- The large document frees the page images it is about to lose before it makes a new one, and those at an old scale once a zoom or resize is at rest. The web's WebGL page therefore no longer grows its memory now and then on a resize, and holds less of it on the graphics card. Pages are rendered again if their old scale comes back ([KNOWN-GAPS.md](docs/KNOWN-GAPS.md)).
 - `--help` no longer says that `--integration-check` judges the system's memory peak. Only `--perf-check` does, and `--device-check` through it.
 - The demo's tests and examples build without its `window` feature again.
 - The M0 window on `--renderer=auto` goes on with the CPU when a new GL context is lost in its first frame. It closed with an error.

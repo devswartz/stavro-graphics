@@ -1185,11 +1185,13 @@ impl DocView {
         Ok(())
     }
 
-    /// At rest, a page image at another scale is never drawn again: its
-    /// page is rendered anew before it is shown. Free them all before the
-    /// first image of the new size is made, so that image can use the
-    /// memory they held instead of growing the heap beside them. One of
-    /// the new pixel size (a zoom that came back) stays, to be recycled.
+    /// At rest, a page image at another scale is not drawn: its page is
+    /// rendered anew before it is shown. Free them all before the first
+    /// image of the new size is made, so that image can use the memory they
+    /// held instead of growing the heap beside them. The price: if their
+    /// scale comes back (leaving the spread, undoing a resize) or a pinch
+    /// out could have drawn them scaled, their pages are rendered again.
+    /// One of the new pixel size stays, to be recycled.
     fn drop_other_scales(&mut self, scale: f64) {
         for i in self.cache.keys_by_age() {
             if self.cache.peek(&i).is_some_and(|c| c.scale != scale) {
@@ -2365,6 +2367,77 @@ mod tests {
         d.refresh(&mut meter, 1.).unwrap();
         assert!(!meter.beside.is_empty());
         assert!(meter.beside.iter().all(|b| *b == 0), "{:?}", meter.beside);
+    }
+
+    #[test]
+    fn a_new_scale_keeps_the_page_images_already_made_at_it() {
+        let (mut d, _) = doc();
+        let mut meter = Meter::default();
+        let mut t = Duration::ZERO;
+        fill(&mut d, &mut meter, &mut t);
+        d.on_key("+", t);
+        let mut rest = |d: &mut DocView, meter: &mut Meter| {
+            for _ in 0..40 {
+                t += Duration::from_millis(17);
+                d.on_frame(t);
+                d.refresh(meter, 1.).unwrap();
+            }
+            assert!(!d.animating(), "idle asks for no frame");
+        };
+        rest(&mut d, &mut meter);
+        // The visible pages and a neighbour are ready at the new scale, and
+        // further refreshes at rest neither free nor render anything.
+        let (n, held) = (d.stats().renders, d.stats().page_cache.entries);
+        assert!(held > d.visible_pages().len(), "{held}");
+        rest(&mut d, &mut meter);
+        assert_eq!(d.stats().renders, n);
+        assert_eq!(d.stats().page_cache.entries, held);
+        // Away and back at this scale: no page is rendered a second time.
+        for dy in [900., 900., 900.] {
+            d.on_pan(Point(0., dy), Duration::from_secs(60));
+            rest(&mut d, &mut meter);
+        }
+        let n = d.stats().renders;
+        for dy in [-900., -900.] {
+            d.on_pan(Point(0., dy), Duration::from_secs(60));
+            rest(&mut d, &mut meter);
+        }
+        assert_eq!(d.stats().renders, n);
+    }
+
+    #[test]
+    fn a_failed_page_render_after_a_resize_leaves_no_blank_page() {
+        struct Broken;
+        impl Offscreen for Broken {
+            fn render(
+                &mut self,
+                _view: &dyn View,
+                _width: f64,
+                _height: f64,
+                _scale: f64,
+                _recycle: Option<Image>,
+            ) -> Result<Image, OffscreenError> {
+                // Any error will do: this one is a size no surface can have.
+                stavro_graphics::image::pixel_size(0., 0., 0.)?;
+                unreachable!()
+            }
+        }
+        let (mut d, book) = doc();
+        let mut pool = OffscreenPool::new();
+        frame(&mut d, &mut pool, &book);
+        // The old images are freed before the new one is made, so a failure
+        // leaves neither: the pages must then be drawn directly.
+        d.set_view(Rect(0., 0., 900., 700.));
+        assert!(d.refresh(&mut Broken, 1.).is_err());
+        assert_eq!(d.stats().page_cache.entries, 0);
+        let direct = d.stats().direct_draws;
+        d.render(&mut Surface::default().painter());
+        let painted = d.stats().painted_last as u64;
+        assert!(painted > 0);
+        assert_eq!(d.stats().direct_draws, direct + painted);
+        // The next refresh that works brings the images back.
+        frame(&mut d, &mut pool, &book);
+        assert_eq!(d.stats().direct_draws, direct + painted);
     }
 
     use stavro_graphics_skia::RasterSurface;
