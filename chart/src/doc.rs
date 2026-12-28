@@ -20,12 +20,14 @@
 //!   [ByteCache] ([LAYOUT_BUDGET]), so the document never holds every
 //!   page's layout.
 //! - **Page cache.** Each visible page is drawn from an M5 offscreen image
-//!   held in a byte-budget LRU [ByteCache] ([PAGE_BUDGET]); evicted images
-//!   are recycled as the next render's surface. While a zoom animates,
-//!   cached pages are drawn scaled and re-rendered when the viewport comes
-//!   to rest. A page whose pixels would exceed [PAGE_CAP] (a deep zoom) is
-//!   drawn directly, clipped, instead of cached. When a frame has no miss,
-//!   it prefetches one adjacent page.
+//!   held in a byte-budget LRU [ByteCache] ([PAGE_BUDGET]). The images a
+//!   page pushes out go before its own is rendered, so the budget bounds
+//!   that image too, and one of them is recycled as its surface. While a
+//!   zoom animates, cached pages are drawn scaled and re-rendered when the
+//!   viewport comes to rest; the images at the old scale are freed first.
+//!   A page whose pixels would exceed [PAGE_CAP] (a deep zoom) is drawn
+//!   directly, clipped, instead of cached. When a frame has no miss, it
+//!   prefetches one adjacent page.
 //! - **Annotation.** A stroke in progress is drawn live over the cached
 //!   page; lifting the pen commits it to the page's ink (document data) and
 //!   re-renders that page once.
@@ -720,6 +722,12 @@ fn page_bytes(scale: f64) -> usize {
     w * h * 4
 }
 
+/// Bytes of a page image's pixels.
+fn image_bytes(im: &Image) -> usize {
+    let (w, h) = im.pixel_size();
+    w as usize * h as usize * 4
+}
+
 /// Where a turned page rests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Rest {
@@ -1135,6 +1143,9 @@ impl DocView {
         }
         let settled = self.at_rest();
         let visible = self.visible_pages();
+        if settled {
+            self.drop_other_scales(scale);
+        }
         let mut missed = false;
         for i in visible.clone() {
             let current = match self.cache.peek(&i) {
@@ -1174,6 +1185,21 @@ impl DocView {
         Ok(())
     }
 
+    /// At rest, a page image at another scale is never drawn again: its
+    /// page is rendered anew before it is shown. Free them all before the
+    /// first image of the new size is made, so that image can use the
+    /// memory they held instead of growing the heap beside them. One of
+    /// the new pixel size (a zoom that came back) stays, to be recycled.
+    fn drop_other_scales(&mut self, scale: f64) {
+        for i in self.cache.keys_by_age() {
+            if self.cache.peek(&i).is_some_and(|c| c.scale != scale) {
+                self.spare.extend(self.cache.remove(&i).map(|c| c.image));
+            }
+        }
+        self.spare.retain(|im| image_bytes(im) == page_bytes(scale));
+        self.spare.truncate(1);
+    }
+
     fn render_into_cache(
         &mut self,
         offscreen: &mut dyn Offscreen,
@@ -1181,15 +1207,17 @@ impl DocView {
         scale: f64,
     ) -> Result<(), OffscreenError> {
         let bytes = page_bytes(scale);
-        // Images the cache evicted or replaced earlier are recycled as
-        // this render's surface when the pixel size matches.
+        // Make room first: the images this page pushes out go before its
+        // own is made, so the budget also bounds the render in progress.
+        let out = self.cache.set_budget(PAGE_BUDGET.saturating_sub(bytes));
+        self.cache.set_budget(PAGE_BUDGET);
+        self.spare.extend(out.into_iter().map(|c| c.image));
+        // An evicted or replaced image is recycled as this render's surface
+        // when the pixel size matches; the others are freed now.
         let recycle = self
             .spare
             .iter()
-            .position(|im| {
-                let (w, h) = im.pixel_size();
-                (w as usize) * (h as usize) * 4 == bytes
-            })
+            .position(|im| image_bytes(im) == bytes)
             .map(|k| self.spare.swap_remove(k));
         self.spare.clear();
         let image = offscreen.render(&self.page_view(i), PAGE.0, PAGE.1, scale, recycle)?;
@@ -1204,10 +1232,9 @@ impl DocView {
             },
             bytes,
         ) {
-            Ok(out) => self.spare.extend(out.into_iter().map(|c| c.image)),
+            Ok(out) => drop(out),
             Err(c) => drop(c),
         }
-        self.spare.truncate(2);
         Ok(())
     }
 
@@ -2224,6 +2251,120 @@ mod tests {
         d.on_zoom(Point(200., 300.), 2., Duration::ZERO);
         d.set_view(Rect(0., 0., 900., 700.));
         assert!((d.transform().scale - 2. * 368. / 612.).abs() < 1e-9);
+    }
+
+    /// An [Offscreen] that only counts pixel memory: every live image's
+    /// bytes, their most at once (an image counts from the moment its
+    /// surface is allocated, as in the wasm heap), and per new surface the
+    /// bytes that images of another pixel size held beside it.
+    #[derive(Default)]
+    struct Meter {
+        live: Rc<RefCell<Vec<usize>>>,
+        peak: usize,
+        beside: Vec<usize>,
+        reused: usize,
+    }
+
+    struct Held(usize, Rc<RefCell<Vec<usize>>>);
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            let mut live = self.1.borrow_mut();
+            let k = live.iter().position(|b| *b == self.0).unwrap();
+            live.swap_remove(k);
+        }
+    }
+
+    impl Offscreen for Meter {
+        fn render(
+            &mut self,
+            _view: &dyn View,
+            width: f64,
+            height: f64,
+            scale: f64,
+            recycle: Option<Image>,
+        ) -> Result<Image, OffscreenError> {
+            let (w, h) = stavro_graphics::image::pixel_size(width, height, scale)?;
+            let bytes = w as usize * h as usize * 4;
+            let held = match recycle.and_then(|i| i.into_backend::<Held>().ok()) {
+                Some(held) if held.0 == bytes => {
+                    self.reused += 1;
+                    held
+                }
+                other => {
+                    drop(other);
+                    let mut live = self.live.borrow_mut();
+                    self.beside.push(live.iter().filter(|b| **b != bytes).sum());
+                    live.push(bytes);
+                    self.peak = self.peak.max(live.iter().sum());
+                    Held(bytes, self.live.clone())
+                }
+            };
+            Ok(Image::new(w, h, scale, held))
+        }
+    }
+
+    /// Scroll from the top until the page cache has been full for a while.
+    fn fill(d: &mut DocView, meter: &mut Meter, t: &mut Duration) {
+        d.go_to(0, *t);
+        for _ in 0..60 {
+            *t += Duration::from_millis(17);
+            d.on_frame(*t);
+        }
+        let before = d.stats().page_cache.evictions;
+        for _ in 0..200 {
+            *t += Duration::from_millis(17);
+            d.on_pan(Point(0., -420.), *t);
+            d.on_frame(*t);
+            d.refresh(meter, 1.).unwrap();
+        }
+        assert!(d.stats().page_cache.evictions > before + 10);
+    }
+
+    #[test]
+    fn the_page_budget_also_bounds_the_image_being_rendered() {
+        let (mut d, _) = doc();
+        let mut meter = Meter::default();
+        let mut t = Duration::ZERO;
+        fill(&mut d, &mut meter, &mut t);
+        let page = page_bytes(d.wanted_scale(1.));
+        // The cache was full: one more page would not have fitted.
+        assert!(meter.peak + page > PAGE_BUDGET, "{}", meter.peak);
+        assert!(meter.peak <= PAGE_BUDGET, "{} live bytes", meter.peak);
+        // A full cache scrolls in the surfaces it has.
+        assert!(meter.reused > 10, "{}", meter.reused);
+        let live = meter.live.borrow().iter().sum::<usize>();
+        assert_eq!(live, d.stats().page_cache.bytes, "nothing held aside");
+    }
+
+    #[test]
+    fn a_new_scale_frees_the_old_page_images_before_it_makes_its_own() {
+        let (mut d, _) = doc();
+        let mut meter = Meter::default();
+        let mut t = Duration::ZERO;
+        fill(&mut d, &mut meter, &mut t);
+        // At rest each page is rendered at the new size, and no image of
+        // the old size may be alive beside the first one. A resize:
+        meter.beside.clear();
+        d.set_view(Rect(0., 0., 900., 700.));
+        assert!(d.at_rest());
+        d.refresh(&mut meter, 1.).unwrap();
+        assert!(!meter.beside.is_empty());
+        assert!(meter.beside.iter().all(|b| *b == 0), "{:?}", meter.beside);
+        // A pinch still draws the old images, so they stay until it rests.
+        fill(&mut d, &mut meter, &mut t);
+        let full = d.stats().page_cache.entries;
+        d.on_zoom(Point(400., 300.), 1.2, t);
+        assert!(!d.at_rest());
+        d.refresh(&mut meter, 1.).unwrap();
+        assert_eq!(d.stats().page_cache.entries, full);
+        meter.beside.clear();
+        t += PINCH_REST + Duration::from_millis(17);
+        d.on_frame(t);
+        assert!(d.at_rest());
+        d.refresh(&mut meter, 1.).unwrap();
+        assert!(!meter.beside.is_empty());
+        assert!(meter.beside.iter().all(|b| *b == 0), "{:?}", meter.beside);
     }
 
     use stavro_graphics_skia::RasterSurface;
