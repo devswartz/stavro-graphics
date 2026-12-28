@@ -516,7 +516,7 @@ One quiet period on 2026-12-27, times in UTC, the program files and columns as a
 | `lto` | 179.72 / **180.93** / 182.16 | 173.66 / **174.86** / 176.10 | 124.89 / **126.00** / 126.29 | 118.67 / **119.50** / 120.16 | 5.51 | 5.37 |
 
 - **192 MB on the figure Windows counts** (not judged): `small` and `lto` stay under it in every launch, `base` in no cold one, `both` in 6 of 9 cold ones.
-- **Saved against `both` in each round, cold:** `small` 8.84 to 11.32 MB (median 9.82), `lto` 8.53 to 13.46 (10.80).
+- **Saved against `both` in each round, cold:** `small` 8.84 to 11.32 MB (median 10.10), `lto` 8.53 to 13.46 (11.05). These are the medians of the nine savings; the medians in the table differ by 9.82 and 10.80.
 - **Speed on this GPU, a second reading from the same 60 launches** (the rule was about memory; the budgets in CI decide). Medians, and the median difference to `both` within each round, with its range:
 
   | ms | State | `both` | `small` | `lto` | `small` − `both` | `lto` − `both` |
@@ -548,7 +548,7 @@ One quiet period on 2026-12-27, times in UTC, the program files and columns as a
   The runners differ by up to 50 % from run to run. On macOS the app is a control in the same run: in the first run with `small` it stayed level while the demo got slower, in the other two the demo's p95 was 0.94 and 0.74 of the app's, within or below the range before (0.81 to 0.95). Windows has no such control. On Linux the controls of the first run were faster too. So a difference is not resolvable on any of the three. In the first run with `small`, the step that builds and packs the demo took 349 s on Linux, 207 s on Windows and 106 s on macOS, against 322, 233 and 99 s in the run before.
 - **Pixels:** nine frames per build, no colour value differs.
 
-Every launch that counts. Round 0 is the repeated one:
+Every launch that counts. Rounds count from 0 here and in the comparison after this one, as the script does; the tables of the first comparison count the same rounds from 1. Round 0 is the repeated one:
 
 | Round | Start | Build | Cache | Windows | Judged peak | p95 ms | CPU % | New files | Result |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -643,7 +643,7 @@ One quiet period on 2026-12-27, 23:25 to 23:31 UTC, with the program files of th
 | `small` | 180.22 / **181.61** / 182.84 | 174.15 / **175.54** / 176.77 | 125.21 / **126.04** / 127.16 | 119.08 / **119.58** / 121.10 | 5.48 | 5.39 | 9 of 9 | 9 of 9 |
 | `lto` | 179.42 / **180.82** / 182.27 | 173.35 / **174.76** / 176.20 | 125.25 / **125.62** / 126.48 | 119.07 / **119.19** / 119.89 | 5.42 | 5.35 | 9 of 9 | 9 of 9 |
 
-- **Saved against `both` in each round, cold, on Windows' figure:** `small` 8.98 to 13.05 MB (median 10.35), `lto` 9.69 to 13.62 (11.14).
+- **Saved against `both` in each round, cold, on Windows' figure:** `small` 8.98 to 13.05 MB (median 10.88), `lto` 9.69 to 13.62 (11.43). These are the medians of the nine savings; the medians in the table differ by 10.35 and 11.14.
 - **Other programs** used 0.23 to 1.32 cores together during a launch or timing round (limit 2), and no single one more than 0.22 (limit 0.5). At least 44 GB of memory were free. The GPU was at 7 % before and 1 % after.
 - **From start to visible window** (seen from outside, not the first frame), median ms, cold / warm: `base` 488 / 35, `both` 446 / 30, `small` 427 / 33, `lto` 420 / 35. No setting makes the window appear clearly later.
 - **Opening the 100-page document**, median ms, cold / warm: `both` 28.79 / 14.32, `small` 29.69 / 15.74, `lto` 28.59 / 14.81.

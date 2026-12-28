@@ -275,7 +275,7 @@ Two figures, two answers, and both stand:
 - **The metadata** was parsed for six numbers. They are constants now, and a test compares them with the metadata.
 - **Resident at the peak of `base`**, page snapshots of two cold and two warm launches: 23.94 MB of the program cold, 13.03 warm. Of the metadata, 5.5 MB in 5 copies were resident when cold, though the demo needs one at most. The other large parts are the driver: `nvoglv64` 9.56 and `nvgpucomp64` 8.38, and 132 MB of private memory, 83 when warm.
 
-**The build settings** (`Cargo.toml` has no profile section, so CI and the Windows, Linux and macOS downloads are all built with Cargo's default `release`):
+**The build settings** (at that time `Cargo.toml` had no profile section, and CI and the Windows, Linux and macOS downloads were all built with Cargo's default `release`; since the second comparison the demo has [a profile of its own](#results-of-the-second-comparison-2026-12-27), `[profile.demo]`):
 
 | Setting | Build time here | File, MB | Code, MiB |
 | --- | --- | --- | --- |
@@ -339,7 +339,7 @@ Both settings would have passed. 60 launches were counted, and one round of 8 wa
 - **Warm launches** gain nothing from the setting: 126.17 against 126.12.
 - **The cause is not known.** **[measured]** The program file is 1.0 MB smaller, far less than what is saved, and only cold launches gain. The page snapshots meant to show it failed to start. The figures hold for this PC and this driver; another build could lose the effect, so the peak has to be measured again when the demo changes a lot.
 - **What changed:** `[profile.demo]` in `Cargo.toml`, used by the three scripts for the desktop demo on Windows, Linux and macOS, and so for the downloads. A plain `cargo build --release` still gives the faster-compiled `both`.
-- **`lto` is the tested fallback** ([the third comparison](#results-of-the-third-comparison-2026-12-27) confirms both), for the case that a speed budget fails in CI with `small`. Here it peaked at 182.16 MB at most, as Windows counts it, saved 10.80 MB (median) against `both`, drew the same pixels and showed no loss of speed here. It took 144 s to build against 65 s. To switch, replace `opt-level = "s"` in `[profile.demo]` with `lto = "fat"` and `codegen-units = 1`, and have CI judge it again.
+- **`lto` is the tested fallback** ([the third comparison](#results-of-the-third-comparison-2026-12-27) confirms both), for the case that a speed budget fails in CI with `small`. Here it peaked at 182.16 MB at most, as Windows counts it, saved 11.05 MB (median of the rounds) against `both`, drew the same pixels and showed no loss of speed here. It took 144 s to build against 65 s. To switch, replace `opt-level = "s"` in `[profile.demo]` with `lto = "fat"` and `codegen-units = 1`, and have CI judge it again.
 - **Speed on this PC's GPU**, from the same launches and not part of the rule **[measured]**: frame p95 with `small` is 5.57 ms cold against 5.45 for `both`, and 5.34 against 5.35 warm. Opening the 100-page document takes 9 to 11 % longer, 1.3 ms warm and 2.5 ms cold. **The time from launch to the first frame was not recorded**, so nothing is known about it.
 
 ### The build settings once more, undisturbed
