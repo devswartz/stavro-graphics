@@ -81,7 +81,7 @@ Logged, not fixed in M0.
   Linux windows render with Skia Ganesh over OpenGL (falling back to the
   CPU). CI runs that path on Mesa llvmpipe. One real Windows driver has been
   measured (NVIDIA RTX A2000, 2026-12-26: M11 GPU cold create missed 500 ms in 2
-  of 4 runs on the later build and passed in 14 later runs, and in 6 of the next build, whose reports time each step; it missed once more later, 560.3 ms in 13 runs of that build; cause not known; M10 peaked at 196.36 MB on the earlier one,
+  of 4 runs on the later build and passed in 14 later runs, and in 6 of the next build, whose reports time each step; it missed once more later, 560.3 ms in 13 runs of that build, and in 2 of 3 runs of `b5601b1` on 2026-12-28, 552.41 and 720.27 ms; most of the time is starting the GL display, and why some launches are much slower is not known ([COLD-CREATE.md](COLD-CREATE.md)); M10 peaked at 196.36 MB on the earlier one,
   over the judged 192 MB, [DESKTOP-GPU.md](DESKTOP-GPU.md#real-gpu-run-2026-12-26));
   **a first launch, with a cold driver shader cache, fails the judged 192 MB in 8 of 9
   launches** (up to 198.09 MB; later launches peak near 130 MB,
@@ -185,8 +185,10 @@ Logged, not fixed in M0.
   - **Open on macOS and iPad:** no such figure is read. It needs `unsafe` calls.
   - **Open for the `first_launch` example:** its suite does not have the new
     check. `scripts/first-launch.py` records Windows' figure from outside.
-  - The new check has run in CI only, which has no graphics card. A run on a real
-    one is still to come.
+  - The new check has run on one real card, an RTX A2000, on 2026-12-28: six GPU
+    runs at 125.71 to 179.48 MB and four CPU runs at 132.03 to 132.63 MB, all
+    passing ([DEVICE-RESULTS.md](DEVICE-RESULTS.md#windows-desktop-pc-2026-12-28-b5601b1)).
+    Other cards have not run it, and neither has a launch with no console.
 - **Desktop M10 and the judged M11 Windows run measure the CPU path.** The
   GPU renderer is merged (Windows and Linux winit windows and the M11
   Windows shell, [DESKTOP-GPU.md](DESKTOP-GPU.md)), but the judged

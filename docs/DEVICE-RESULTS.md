@@ -824,6 +824,37 @@ From the reports of the first two builds:
 - The CPU processes of the second build ended run 1 near 122.5 MiB and peaked near 142.5 between samples; the first build's CPU peak was 155.34.
 - Tested since: a launch with a cold driver shader cache peaks at 184.84 to 198.09 MB and a warm one near 130 ([first launch](#first-launch-driver-shader-cache-cold-against-warm)). The 196.36 MB run was the first GPU M10 launch of its build, which fits; that its shader cache was cold is inference, because nobody looked at the time.
 
+#### Windows desktop PC, 2026-12-28, `b5601b1`
+
+The CI build of `b5601b1` (M0 run 52202247277), the first whose M10 suite also judges the peak that Windows itself counted (`peak_rss_os`). Same PC, card and driver (597.21). Seven runs from 01:56 to 02:00 UTC: three `--device-check` and three `--perf-check` on the GPU, and one `--perf-check` on the CPU. None was dropped or repeated. The screen and the GPU were locked for them, but the PC was not reserved as quiet, and a watching program polled throughout.
+
+Memory, in MB as the suite reports it (budget 192 for both figures):
+
+| Run | M10 GPU: `peak_rss` / `peak_rss_os` | M10 CPU: `peak_rss` / `peak_rss_os` |
+| --- | --- | --- |
+| Device check 1 | 174.35 / 179.48 | 132.40 / 132.40 |
+| Device check 2 | 120.03 / 126.95 | 132.03 / 132.03 |
+| Device check 3 | 119.64 / 125.71 | 132.32 / 132.32 |
+| Perf check 1 | 119.64 / 125.86 | 132.63 / 132.63 |
+| Perf check 2 | 119.91 / 125.91 | — |
+| Perf check 3 | 119.86 / 125.99 | — |
+
+- **All of them pass.** Graphics resources peaked at 97.78 MB in every GPU run. On the GPU Windows counted 5.13 to 6.92 MB more than the suite's samples; on the CPU the two agree.
+- **Device check 1 is about 54 MB higher.** It was the first launch of that unpacked program. That this is the reason was not established.
+- **Not tested:** starting the program with no console at all, for the PowerShell process that reads Windows' figure.
+
+M11 shell, cold create in ms (budget 500):
+
+| Device check | GPU | Of it, GL display and hidden window | First present | CPU | Exit code |
+| --- | --- | --- | --- | --- | --- |
+| 1 | **552.41 FAIL** | 345.66 | not listed | 122.34 | 1 |
+| 2 | **720.27 FAIL** | 392.26 | 158.18 | 138.51 | 1 |
+| 3 | 372.46 | 289.06 | 29.17 | 139.69 | 0 |
+
+- **Two of three GPU runs miss the budget.** They stay recorded as FAIL. All perf checks end with exit code 0.
+- **Most of the time is the GL display and its hidden window:** 54 to 78 %. In run 2 the first present was slow as well, in the range seen with a cold shader cache (82.9 to 172.1); whether the cache was cold was not recorded.
+- What that step does, a change that overlaps part of it with other work, and the plan to measure it here: [COLD-CREATE.md](COLD-CREATE.md).
+
 #### Browser on the same PC, 2026-12-26
 
 The web ZIP from CI run 51795928242 (commit `800e8c6`), served on localhost and opened with `?device-check`, then `?renderer=cpu&device-check`. The browser was Chrome for Testing 159.0.8154.112 (Google Chrome is not installed on this PC) with a new, empty profile; the flags that stop Chrome pausing a covered window were set. The window was 1264 × 749 at device pixel ratio 1, in front and visible. No keyboard or mouse input during the runs; another program's Python process used about one CPU core, and the game client and remote-desktop service stayed running.
