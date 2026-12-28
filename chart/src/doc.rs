@@ -27,7 +27,7 @@
 //!   viewport comes to rest; the images at the old scale are freed first.
 //!   A page whose pixels would exceed [PAGE_CAP] (a deep zoom) is drawn
 //!   directly, clipped, instead of cached. When a frame has no miss, it
-//!   prefetches one adjacent page.
+//!   prefetches one adjacent page, if that fits beside the visible ones.
 //! - **Annotation.** A stroke in progress is drawn live over the cached
 //!   page; lifting the pen commits it to the page's ink (document data) and
 //!   re-renders that page once.
@@ -1074,6 +1074,13 @@ impl DocView {
         self.viewport.is_settled() && self.pinch_until.is_none()
     }
 
+    /// True when only images at the wanted scale will do. The spread's
+    /// scale does not follow the viewport, so a scroll or zoom still
+    /// running under it is no reason to keep images of another scale.
+    fn scale_settled(&self) -> bool {
+        self.spread || self.at_rest()
+    }
+
     /// The page nearest the top of the view (the scroll's position).
     pub fn top_page(&self) -> usize {
         let r = self.viewport.visible(self.view);
@@ -1141,7 +1148,7 @@ impl DocView {
         if page_bytes(scale) > PAGE_CAP {
             return Ok(());
         }
-        let settled = self.at_rest();
+        let settled = self.scale_settled();
         let visible = self.visible_pages();
         if settled {
             self.drop_other_scales(scale);
@@ -1163,7 +1170,10 @@ impl DocView {
             self.render_into_cache(offscreen, i, scale)?;
             missed = true;
         }
-        if !missed && settled {
+        // A neighbour must fit beside the visible pages, or it would push
+        // one of them out, to be rendered again by the next refresh.
+        let room = (visible.len() + 1) * page_bytes(scale) <= PAGE_BUDGET;
+        if !missed && settled && room {
             // Prefetch one neighbour: below the view, else above.
             let next = [visible.end, visible.start.wrapping_sub(1)]
                 .into_iter()
@@ -1780,7 +1790,7 @@ impl DocView {
     }
 
     fn cached(&self, i: usize) -> Option<&Cached> {
-        let settled = self.spread || self.at_rest();
+        let settled = self.scale_settled();
         let want = self.wanted_scale(self.device_scale);
         self.cache
             .peek(&i)
@@ -2259,7 +2269,7 @@ mod tests {
     /// bytes, their most at once (an image counts from the moment its
     /// surface is allocated, as in the wasm heap), and per new surface the
     /// bytes that images of another pixel size held beside it.
-    #[derive(Default)]
+    #[derive(Debug, Default)]
     struct Meter {
         live: Rc<RefCell<Vec<usize>>>,
         peak: usize,
@@ -2403,6 +2413,209 @@ mod tests {
             rest(&mut d, &mut meter);
         }
         assert_eq!(d.stats().renders, n);
+    }
+
+    type Start = fn(&mut DocView, Duration);
+
+    /// What can leave the scroll in motion when the spread is entered.
+    fn motions() -> [(&'static str, Start); 4] {
+        [
+            ("pinch", |d, t| {
+                d.on_zoom(Point(400., 300.), 1.2, t);
+            }),
+            ("eased zoom", |d, t| {
+                d.on_key("+", t);
+            }),
+            ("eased scroll", |d, t| {
+                d.on_key("PageDown", t);
+            }),
+            ("fling", |d, t| {
+                d.on_pan_end(Point(0., -2000.), t);
+            }),
+        ]
+    }
+
+    /// (page renders, cached, scaled, direct) draws so far.
+    fn work(d: &DocView) -> (u64, u64, u64, u64) {
+        let s = d.stats();
+        (s.renders, s.cached_draws, s.stale_draws, s.direct_draws)
+    }
+
+    #[test]
+    fn the_spread_draws_from_images_while_the_scroll_under_it_comes_to_rest() {
+        for (name, start) in motions() {
+            let (mut d, _) = doc();
+            let mut meter = Meter::default();
+            let mut t = Duration::ZERO;
+            fill(&mut d, &mut meter, &mut t);
+            // Into the middle, so the spread's two pages are ones the
+            // scroll holds images of.
+            d.on_pan(Point(0., 2000.), t);
+            d.refresh(&mut meter, 1.).unwrap();
+            start(&mut d, t);
+            d.on_key("b", t);
+            assert!(d.spread() && !d.at_rest(), "{name}");
+            meter.beside.clear();
+            let before = work(&d);
+            let mut moving = 0;
+            while !d.at_rest() {
+                d.refresh(&mut meter, 1.).unwrap();
+                d.render(&mut Surface::default().painter());
+                moving += 1;
+                t += Duration::from_millis(17);
+                d.on_frame(t);
+            }
+            assert!(moving > 5, "{name}: {moving} frames");
+            let after = work(&d);
+            // Two pages a frame, each from an image at the spread's scale.
+            assert_eq!(after.3 - before.3, 0, "{name}: pages drawn directly");
+            assert_eq!(after.2 - before.2, 0, "{name}: pages drawn scaled");
+            assert_eq!(after.1 - before.1, 2 * moving, "{name}");
+            // Each page was rendered once, and one neighbour on each side.
+            assert_eq!(after.0 - before.0, 4, "{name}: page renders");
+            // The scroll's images went before the spread's were made.
+            assert!(!meter.beside.is_empty(), "{name}");
+            assert!(meter.beside.iter().all(|b| *b == 0), "{name}: {meter:?}");
+            // At rest nothing is left to do, and the view goes idle.
+            for _ in 0..3 {
+                d.refresh(&mut meter, 1.).unwrap();
+                t += Duration::from_millis(17);
+                let r = d.on_frame(t);
+                assert!(!r.next_frame && !r.redraw, "{name}");
+            }
+            assert_eq!(d.stats().renders, after.0, "{name}");
+            // Control: a page over the cap has no image, and is counted.
+            d.refresh(&mut meter, 6.).unwrap();
+            d.render(&mut Surface::default().painter());
+            assert_eq!(work(&d).3, after.3 + 2, "{name}");
+        }
+    }
+
+    #[test]
+    fn leaving_the_spread_in_motion_draws_from_images_too() {
+        for (name, start) in motions() {
+            let (mut d, _) = doc();
+            let mut meter = Meter::default();
+            let mut t = Duration::ZERO;
+            fill(&mut d, &mut meter, &mut t);
+            d.on_pan(Point(0., 2000.), t);
+            d.refresh(&mut meter, 1.).unwrap();
+            start(&mut d, t);
+            for _ in 0..2 {
+                // In, one frame, and out again, before a pinch rests.
+                d.on_key("b", t);
+                d.refresh(&mut meter, 1.).unwrap();
+                d.render(&mut Surface::default().painter());
+                t += Duration::from_millis(17);
+                d.on_frame(t);
+            }
+            assert!(!d.spread(), "{name}");
+            // Leaving stops the viewport; only a pinch still has to rest.
+            assert_eq!(d.at_rest(), name != "pinch", "{name}");
+            let before = work(&d);
+            for _ in 0..12 {
+                d.refresh(&mut meter, 1.).unwrap();
+                d.render(&mut Surface::default().painter());
+                t += Duration::from_millis(17);
+                d.on_frame(t);
+            }
+            assert_eq!(work(&d).3, before.3, "{name}: pages drawn directly");
+            assert!(d.at_rest() && !d.animating(), "{name}");
+            let want = d.wanted_scale(1.);
+            for i in d.visible_pages() {
+                assert_eq!(d.cached(i).unwrap().scale, want, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_spread_entered_in_motion_rests_on_the_same_pixels() {
+        let rest = |start: Option<Start>| {
+            let (mut d, book) = doc();
+            let mut pool = OffscreenPool::new();
+            let mut t = Duration::ZERO;
+            d.on_pan(Point(0., -1500.), t);
+            frame(&mut d, &mut pool, &book);
+            if let Some(start) = start {
+                start(&mut d, t);
+            }
+            d.on_key("b", t);
+            for _ in 0..200 {
+                frame(&mut d, &mut pool, &book);
+                t += Duration::from_millis(17);
+                d.on_frame(t);
+            }
+            assert!(!d.animating());
+            d.refresh(&mut pool.raster(&book), 1.).unwrap();
+            let mut s = RasterSurface::new(VIEW.2 as u32, VIEW.3 as u32, 1.).unwrap();
+            d.render(&mut s.painter(&book));
+            let mut rgba = Vec::new();
+            s.read_rgba_into(&mut rgba);
+            (d.current(), rgba)
+        };
+        let still = rest(None);
+        for (name, start) in motions() {
+            assert!(rest(Some(start)) == still, "{name}");
+        }
+    }
+
+    /// The document on a portrait 5K display at two pixels per view unit
+    /// (1440 × 2560, less the system's bars), pinched to `scale` view units
+    /// per page unit, with `dy` scrolled from the top.
+    fn tall(scale: f64, dy: f64, t: &mut Duration) -> (DocView, Meter) {
+        let (mut d, _) = doc();
+        d.set_view(Rect(0., 0., 1440., 2480.));
+        let f = scale / d.transform().scale;
+        d.on_zoom(Point(720., 0.), f, *t);
+        *t += PINCH_REST;
+        d.on_frame(*t);
+        d.on_pan(Point(0., -dy), *t);
+        assert!(d.at_rest());
+        (d, Meter::default())
+    }
+
+    #[test]
+    fn a_prefetch_never_pushes_out_a_visible_page() {
+        let mut t = Duration::ZERO;
+        let (mut d, mut meter) = tall(1.4, 780. * 1.4, &mut t);
+        let page = page_bytes(d.wanted_scale(2.));
+        assert!(page <= PAGE_CAP && 5 * page > PAGE_BUDGET, "{page}");
+        assert_eq!(d.visible_pages().len(), 4);
+        let mut renders = Vec::new();
+        for _ in 0..12 {
+            let before = d.stats().renders;
+            d.refresh(&mut meter, 2.).unwrap();
+            renders.push(d.stats().renders - before);
+            d.render(&mut Surface::default().painter());
+            t += Duration::from_millis(17);
+            let r = d.on_frame(t);
+            assert!(!r.next_frame && !r.redraw, "idle asks for no frame");
+        }
+        // The four pages once, and then nothing: no room for a neighbour.
+        assert_eq!(renders, [4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let s = d.stats();
+        assert_eq!((s.prefetches, s.direct_draws), (0, 0));
+        assert_eq!(s.cached_draws, 4 * 12);
+        assert_eq!(s.page_cache.evictions, 0);
+        assert_eq!(meter.live.borrow().iter().sum::<usize>(), 4 * page);
+        assert!(meter.peak <= PAGE_BUDGET, "{}", meter.peak);
+    }
+
+    #[test]
+    fn a_neighbour_is_still_prefetched_while_there_is_room() {
+        // Control: the same view a little smaller, where five images fit.
+        let mut t = Duration::ZERO;
+        let (mut d, mut meter) = tall(1.31, 780. * 1.31, &mut t);
+        let page = page_bytes(d.wanted_scale(2.));
+        assert!(5 * page <= PAGE_BUDGET && 5 * page > PAGE_BUDGET * 9 / 10);
+        assert_eq!(d.visible_pages().len(), 4);
+        for _ in 0..2 {
+            d.refresh(&mut meter, 2.).unwrap();
+            d.render(&mut Surface::default().painter());
+        }
+        let s = d.stats();
+        assert_eq!((s.renders, s.prefetches, s.direct_draws), (5, 1, 0));
+        assert!(d.visible_pages().all(|i| d.cached(i).is_some()));
     }
 
     #[test]

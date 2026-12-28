@@ -30,6 +30,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - The large document frees the page images it is about to lose before it makes a new one, and those at an old scale once a zoom or resize is at rest. The web's WebGL page therefore no longer grows its memory now and then on a resize, and holds less of it on the graphics card. Pages are rendered again if their old scale comes back ([KNOWN-GAPS.md](docs/KNOWN-GAPS.md)).
+- The large document draws the spread view from page images at once when it is opened during a pinch, an eased zoom or scroll, or a fling. It painted both pages in full on every frame until that motion came to rest.
+- On a very tall view (four pages visible in more than about 4,350 pixels, such as a portrait 5K display), the large document no longer renders visible pages again on every other frame: a neighbour is made ready only when its image fits beside the visible ones ([KNOWN-GAPS.md](docs/KNOWN-GAPS.md)).
 - `--help` no longer says that `--integration-check` judges the system's memory peak. Only `--perf-check` does, and `--device-check` through it.
 - The demo's tests and examples build without its `window` feature again.
 - The M0 window on `--renderer=auto` goes on with the CPU when a new GL context is lost in its first frame. It closed with an error.

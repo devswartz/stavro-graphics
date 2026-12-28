@@ -303,6 +303,19 @@ Logged, not fixed in M0.
   and back. After a zoom it was 4 in both, and without a change of scale 0 in
   both. A wide pinch out can also find fewer old images to draw scaled, and
   then renders a page in flight (2 against 1 in one probe).
+- **The document's page cache is small for some large views (M10).** It holds
+  64 MiB. When a page image is over 12.8 MiB (2.63 to 2.94 pixels per page
+  unit), four fit. Counted with a test `Offscreen`, not timed:
+  - With three pages in use, the page below and the page above are both
+    prefetched but only one fits, so each refresh renders the one that is
+    missing and drops the other. That is one page render per frame drawn
+    while a page turns in the spread on a full 3840 × 2160 view, and in a
+    scroll with three pages visible in more than about 2,210 pixels. No
+    visible page is lost and the view still goes idle.
+  - Five visible pages (over about 6,500 pixels of height) do not fit at all:
+    each refresh renders all five, and one is drawn directly.
+  - Four visible pages fit, and no neighbour is prefetched, so a page that
+    scrolls in is rendered when it appears.
 - **The web frame budgets fail on an overloaded machine (M10, M11).** They
   measure real time, so they cannot be made load-proof. With the browser on
   two cores shared with four busy loops, the M10 suite on WebGL missed its
