@@ -10,6 +10,8 @@
 mod shell;
 
 use stavro_graphics_demo::export::export_pdf;
+#[cfg(feature = "window")]
+use stavro_graphics_demo::launch::Launch;
 use stavro_graphics_demo::replay;
 #[cfg(feature = "window")]
 use stavro_graphics_demo::window::Renderer;
@@ -196,6 +198,8 @@ X cancels, T sends it home, B scale, O opacity, C colour, L eased or velocity
 release; drag it with the Select tool, throw it, and catch it again. The macOS and iPad hosts are the native apps (see apple/README.md).";
 
 fn main() -> ExitCode {
+    #[cfg(feature = "window")]
+    let launch = Launch::now();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(feature = "window")]
     let mut renderer = Renderer::default();
@@ -264,15 +268,17 @@ fn main() -> ExitCode {
         // M11: on Windows the default window is the native shell (menus,
         // UI Automation, several windows); elsewhere the M0-M10 window.
         #[cfg(all(feature = "window", windows))]
-        [] => shell_exit(None, renderer),
+        [] => shell_exit(None, renderer, launch),
         #[cfg(all(feature = "window", not(windows)))]
         [] => window_exit(false, None, renderer),
         #[cfg(feature = "window")]
-        [flag] if flag == "--shell" => shell_exit(None, renderer),
+        [flag] if flag == "--shell" => shell_exit(None, renderer, launch),
         #[cfg(feature = "window")]
-        [flag] if flag == "--shell-smoke" => shell_exit(Some(None), renderer),
+        [flag] if flag == "--shell-smoke" => shell_exit(Some(None), renderer, launch),
         #[cfg(feature = "window")]
-        [flag, dir] if flag == "--shell-smoke" => shell_exit(Some(Some(dir.into())), renderer),
+        [flag, dir] if flag == "--shell-smoke" => {
+            shell_exit(Some(Some(dir.into())), renderer, launch)
+        }
         #[cfg(feature = "window")]
         [flag] if flag == "--perf-check" => perf_check(None, renderer),
         #[cfg(feature = "window")]
@@ -691,8 +697,12 @@ fn replay_bless(dir: &str) -> ExitCode {
 }
 
 #[cfg(feature = "window")]
-fn shell_exit(smoke: Option<Option<std::path::PathBuf>>, renderer: Renderer) -> ExitCode {
-    match shell::run(smoke, renderer) {
+fn shell_exit(
+    smoke: Option<Option<std::path::PathBuf>>,
+    renderer: Renderer,
+    launch: Launch,
+) -> ExitCode {
+    match shell::run(smoke, renderer, launch) {
         Ok(0) => ExitCode::SUCCESS,
         Ok(code) => ExitCode::from(code as u8),
         Err(e) => {

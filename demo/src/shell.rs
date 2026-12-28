@@ -49,6 +49,7 @@ use stavro_graphics_demo::commands::{Command, CommandInfo};
 use stavro_graphics_demo::create_steps::{Create, Laps};
 use stavro_graphics_demo::ime::WindowIme;
 use stavro_graphics_demo::ink::{PALETTE, WIDTHS};
+use stavro_graphics_demo::launch::Launch;
 use stavro_graphics_demo::present::{Contents, Part, Presenter};
 use stavro_graphics_demo::toolbar::{self, Toolbar};
 use stavro_graphics_demo::window::Renderer;
@@ -91,7 +92,20 @@ impl From<accesskit_winit::Event> for UserEvent {
 
 /// Open the shell (`smoke`: `Some(dir)` runs the scripted check instead,
 /// writing its JSON to `dir` if given). Returns the exit code.
-pub fn run(smoke: Option<Option<PathBuf>>, renderer: Renderer) -> Result<i32, String> {
+/// `launch`: when `main` began (for the report).
+pub fn run(
+    smoke: Option<Option<PathBuf>>,
+    renderer: Renderer,
+    launch: Launch,
+) -> Result<i32, String> {
+    // Before the fonts and the event loop, which the driver then loads
+    // beside. A shell that stays on the CPU loads none.
+    #[cfg(any(windows, target_os = "linux"))]
+    let share = if renderer == Renderer::Cpu {
+        GlShare::new()
+    } else {
+        GlShare::preloading()
+    };
     let book = bundled::book().map_err(|e| format!("bundled fonts: {e}"))?;
     let event_loop = EventLoop::<UserEvent>::with_user_event()
         .build()
@@ -106,8 +120,12 @@ pub fn run(smoke: Option<Option<PathBuf>>, renderer: Renderer) -> Result<i32, St
             }
         })));
     }
-    let mut app = App::new(book, proxy, smoke)?;
+    let mut app = App::new(book, proxy, smoke, launch)?;
     app.renderer = renderer;
+    #[cfg(any(windows, target_os = "linux"))]
+    {
+        app.share = share;
+    }
     event_loop
         .run_app(&mut app)
         .map_err(|e| format!("event loop: {e}"))?;
@@ -369,6 +387,9 @@ pub(crate) struct App {
     toolbar: Toolbar,
     panes: Vec<Pane>,
     start: Instant,
+    /// When `main` began, and the first create (report only).
+    launch: Launch,
+    first_open: Option<Instant>,
     #[cfg_attr(not(windows), allow(dead_code))]
     proxy: EventLoopProxy<UserEvent>,
     seq: u64,
@@ -400,6 +421,7 @@ impl App {
         book: FontBook,
         proxy: EventLoopProxy<UserEvent>,
         smoke: Option<Option<PathBuf>>,
+        launch: Launch,
     ) -> Result<Self, String> {
         let toolbar =
             Toolbar::new(&book, &bundled::TEXT_FALLBACK).map_err(|e| format!("toolbar: {e}"))?;
@@ -408,6 +430,8 @@ impl App {
             toolbar,
             panes: Vec::new(),
             start: Instant::now(),
+            launch,
+            first_open: None,
             proxy,
             seq: 0,
             started: false,
@@ -448,6 +472,7 @@ impl App {
     /// Returns the pane's index.
     fn open_window(&mut self, el: &ActiveEventLoop) -> Result<usize, String> {
         let began = Instant::now();
+        self.first_open.get_or_insert(began);
         self.laps = Laps::start(began);
         let opened = self.open_pane(el);
         let took = began.elapsed().as_micros() as u64;

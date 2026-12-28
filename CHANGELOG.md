@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- `GlShare::preloading` in `stavro-graphics-skia` (feature `desktop-gl`): on Windows the graphics driver is loaded on another thread while the host does its other start-up work, and the first window waits for what is left. `GlShare::preload` and `GlPreload` say what the thread did. The demo's shell uses it, reports the time from process start to the first frame under `launch`, and times the parts of the GL start-up one by one. The saving on a real graphics card is not measured yet; the plan and its rule are in [COLD-CREATE.md](docs/COLD-CREATE.md).
 - `GlShare::refuse` in `stavro-graphics-skia` (feature `desktop-gl`): makes new GL contexts fail, to test a host's fallback to the CPU. The demo's `--smoke` uses it, and now checks the document, the annotations, the draw ops and the pixels after a lost context and after a fallback.
 - Windows and Linux: a GPU driver reset is detected where the driver supports robustness. Every present asks for the driver's reset status, and a reset is recovered from like any lost GL context. New in `stavro-graphics-skia` (feature `desktop-gl`): `GlWindow::reset_check`, `GlShare::reset_queries`, and `GlShare::pretend_reset` for tests. The demo reports the check as `reset_check`.
 - iPad: a memory warning now drops the cached page images and layouts and redraws; the document, ink and view state stay. New in the FFI and `StavroGraphicsKit`: `ChartEngine.purge` and `ChartController.purge`.
@@ -28,6 +29,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- `--help` no longer says that `--integration-check` judges the system's memory peak. Only `--perf-check` does, and `--device-check` through it.
+- The demo's tests and examples build without its `window` feature again.
 - The M0 window on `--renderer=auto` goes on with the CPU when a new GL context is lost in its first frame. It closed with an error.
 
 ## [0.2.0] - Unreleased

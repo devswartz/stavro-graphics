@@ -10,7 +10,7 @@
 use super::commands::{self, Item, WindowCommand, FILE};
 use super::{route_key, run_catalog, App, KeyOutcome};
 #[cfg(any(windows, target_os = "linux"))]
-use super::{Target, BACKDROP};
+use super::{Renderer, Target, BACKDROP};
 use serde_json::{json, Value};
 use stavro_graphics::access::{AccessAction, AccessRole};
 use stavro_graphics::recording::{self, Op};
@@ -22,6 +22,7 @@ use stavro_graphics_demo::commands::{Command, Kind, ALTERNATE_SHORTCUTS, CATALOG
 use stavro_graphics_demo::create_steps::{adds_up, Create};
 use stavro_graphics_demo::host::Session;
 use stavro_graphics_demo::ink::{Tool, PALETTE};
+use stavro_graphics_demo::launch::process_start;
 #[cfg(any(windows, target_os = "linux"))]
 use stavro_graphics_skia::{OffscreenPool, Pixels, RetainedFrame};
 use std::path::PathBuf;
@@ -310,6 +311,7 @@ fn finish(app: &mut App) {
                "budget_ms": [LATENCY_FIRST_MS, LATENCY_STEADY_MS]}),
     );
     put(app, "memory_mb", json!(rss_mb()));
+    launch(app);
     let s = app.smoke.take().expect("smoke");
     let pass = s.checks.iter().all(|c| c["pass"] == true);
     let mut report = s.report;
@@ -1054,15 +1056,80 @@ fn context_loss_steps(app: &mut App, el: &ActiveEventLoop) -> Result<(), String>
         "GL window steps: of the last completed window only, within its call",
         failed
             && after_failure.is_empty()
-            && first.len() == 9
-            && names(&first).ends_with(&names(&warm))
-            && warm.len() == 3
+            && names(&first) == FIRST_GL_STEPS
+            && names(&warm) == FIRST_GL_STEPS[FIRST_GL_STEPS.len() - 3..]
             && sum <= call,
         json!({"first_window": names(&first), "later_window": names(&warm),
                "after_a_failed_window": names(&after_failure)}),
     );
     app.focus(0, true);
     Ok(())
+}
+
+/// The steps of a window that makes the context, with no driver thread left
+/// to wait for (that step is only in the very first window's).
+#[cfg(windows)]
+const FIRST_GL_STEPS: &[&str] = &[
+    "hidden_window",
+    "gl_display",
+    "pixel_format",
+    "gl_context",
+    "gl_hidden_surface_and_make_current",
+    "skia_gl_interface",
+    "reset_check_lookup",
+    "skia_context",
+    "window",
+    "gl_window_surface_and_make_current",
+    "skia_window_surface",
+];
+#[cfg(target_os = "linux")]
+const FIRST_GL_STEPS: &[&str] = &[
+    "gl_display_and_hidden_window",
+    "gl_context",
+    "gl_hidden_surface_and_make_current",
+    "skia_gl_interface",
+    "reset_check_lookup",
+    "skia_context",
+    "window",
+    "gl_window_surface_and_make_current",
+    "skia_window_surface",
+];
+
+/// Process start to first frame, and what the driver thread did (report
+/// only). Checked: that such a thread ran exactly where it should, and that
+/// the first GPU window's steps show the wait for it.
+fn launch(app: &mut App) {
+    #[cfg(any(windows, target_os = "linux"))]
+    let driver = app.share.preload();
+    #[cfg(any(windows, target_os = "linux"))]
+    {
+        let expected = cfg!(windows) && app.renderer != Renderer::Cpu;
+        let steps = app.open_steps.first().map(Create::report);
+        let steps = steps.map_or(Value::Null, |r| r["steps"].clone());
+        let named = |n: &str| {
+            let steps = steps.as_array();
+            steps.is_some_and(|s| s.iter().any(|s| s["step"] == n))
+        };
+        // A first window that fell back to the CPU has no GL steps.
+        let on_gpu = named("gl_context");
+        check(
+            app,
+            "launch: the GL driver thread ran where it should, and the first window waited for it",
+            driver.is_some() == expected && named("wait_for_driver") == (expected && on_gpu),
+            json!({"expected": expected, "waited_for": driver.is_some(),
+                   "first_window_on_gpu": on_gpu, "wait_is_a_step": named("wait_for_driver")}),
+        );
+    }
+    #[cfg(any(windows, target_os = "linux"))]
+    let driver = driver.map(|d| d.map(|p| (p.began, p.steps)));
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let driver = None;
+    let Some((began, us)) = app.first_open.zip(app.open_us.first().copied()) else {
+        return;
+    };
+    let create = Duration::from_micros(us);
+    let report = app.launch.report(process_start(), began, create, driver);
+    put(app, "launch", report);
 }
 
 /// 5 warm-up and 50 measured create/use/dispose cycles of a second window.

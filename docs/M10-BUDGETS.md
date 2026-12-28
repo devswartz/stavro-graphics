@@ -40,7 +40,7 @@ read at run time, so a runner image change is visible in the evidence.
 | Web (CPU) | the same, `?renderer=cpu` | Skia raster in wasm, `putImageData` |
 | iPad, Devon's Mac and PC | Devon's devices | hands-on rows, **pending** ([DEVICE-RESULTS.md](DEVICE-RESULTS.md)). The iPad app is judged by the macOS row's budgets |
 
-The desktop GPU (glutin) path is merged; its first-party `unsafe` code is three
+The desktop GPU (glutin) path is merged; its first-party `unsafe` code is four
 functions ([DESKTOP-GPU.md](DESKTOP-GPU.md#first-party-unsafe)). The judged M10
 runs do not use it, and the desktop budgets reflect the CPU renderer. SwiftShader is a software WebGL implementation, so the web GL
 numbers measure the GPU *code path* on a CPU; real hardware is a hands-on row.

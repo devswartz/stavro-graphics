@@ -124,6 +124,7 @@ fn m11(r: &Value) -> Value {
         "dispose_ms": detail("lifecycle: dispose median / p95")["ms"],
         "growth_mb": detail("lifecycle: memory growth over the measured cycles")["mb"],
         "gpu": r["gpu"],
+        "launch": r["launch"],
         "failures": checks.iter().filter(|c| c["pass"] != true).map(|c| c["name"].clone()).collect::<Vec<_>>(),
     })
 }

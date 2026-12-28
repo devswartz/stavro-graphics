@@ -162,7 +162,7 @@ The scale-2 warm create split at the median, by phase:
 *Inferred.* A slow virtual machine probably contributed. That is not proven, and the cause of the misses is not known: those reports do not say which step was slow.
 
 **Where the time goes.** From this revision the reports split each create into steps. The steps and "other" add up to the judged time, which is taken as before.
-- **Desktop shell:** `breakdown` in the detail of the two create checks. The run also checks that the steps add up.
+- **Desktop shell:** `breakdown` in the detail of the two create checks. The run also checks that the steps add up. On Windows the GL display and its hidden window are four steps since 2026-12-27: `hidden_window`, `wait_for_driver`, `gl_display` and `pixel_format`. `launch` in the report gives process start to first frame and what the thread that loads the driver did ([COLD-CREATE.md](COLD-CREATE.md)); it judges nothing.
 - **macOS app:** `create_breakdown` in the lifecycle section, with the same check.
 - **iPad Device Check:** `create_breakdown` in its M11 part.
 - **GTK:** `other` in the first create's `split_ms`, worked out after the gestures are judged, and `cycles_by_step_ms` for the warm create.

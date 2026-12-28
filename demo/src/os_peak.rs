@@ -26,7 +26,7 @@ pub const KEY: &str = "peak_os";
 /// Whether this system's figure is judged.
 const JUDGED: bool = cfg!(windows);
 /// How long the process that reads the figure may take.
-const PATIENCE: Duration = Duration::from_secs(60);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(60);
 
 /// What this system's figure is.
 fn source() -> &'static str {
@@ -59,7 +59,7 @@ fn read() -> Result<u64, String> {
 }
 
 /// What a short process prints, or why it did not answer.
-fn output(mut c: Command, patience: Duration) -> Result<String, String> {
+pub(crate) fn output(mut c: Command, patience: Duration) -> Result<String, String> {
     let name = c.get_program().to_string_lossy().into_owned();
     let mut child = c
         .stdin(Stdio::null())
