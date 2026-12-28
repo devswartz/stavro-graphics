@@ -81,7 +81,12 @@ Logged, not fixed in M0.
   Linux windows render with Skia Ganesh over OpenGL (falling back to the
   CPU). CI runs that path on Mesa llvmpipe. One real Windows driver has been
   measured (NVIDIA RTX A2000, 2026-12-26: M11 GPU cold create missed 500 ms in 2
-  of 4 runs on the later build and passed in 14 later runs, and in 6 of the next build, whose reports time each step; it missed once more later, 560.3 ms in 13 runs of that build, and in 2 of 3 runs of `b5601b1` on 2026-12-28, 552.41 and 720.27 ms; most of the time is starting the GL display, and why some launches are much slower is not known ([COLD-CREATE.md](COLD-CREATE.md)); M10 peaked at 196.36 MB on the earlier one,
+  of 4 runs on the later build and passed in 14 later runs, and in 6 of the next build, whose reports time each step; it missed once more later, 560.3 ms in 13 runs of that build, and in 2 of 3 runs of `b5601b1` on 2026-12-28, 552.41 and 720.27 ms; most of the time is starting the GL display, and why some launches are much slower is not known.
+  Loading the driver on a second thread was tried there and taken out: the cold create was about 15 ms shorter, but the
+  first frame came 27 to 54 ms later. Neither build missed 500 ms in 48 GPU launches each, so the rare misses (5 of 55
+  launches recorded before) remain unexplained; the reports now time the start-up in finer steps, to show which one is slow at the
+  next miss. What holds the main thread up while the driver loads is an open question, to be answered before the window is prepared
+  meanwhile or the context made on a thread ([COLD-CREATE.md](COLD-CREATE.md#open-question-what-holds-the-main-thread-up)); M10 peaked at 196.36 MB on the earlier one,
   over the judged 192 MB, [DESKTOP-GPU.md](DESKTOP-GPU.md#real-gpu-run-2026-12-26));
   **a first launch, with a cold driver shader cache, fails the judged 192 MB in 8 of 9
   launches** (up to 198.09 MB; later launches peak near 130 MB,

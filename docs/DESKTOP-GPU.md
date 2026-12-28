@@ -79,15 +79,16 @@ apps keep their CPU raster; Metal there waits for a decision
 This is the only first-party `unsafe` code in the crate. The first two
 glutin calls were approved provisionally, with the conditions listed below. The
 reset status call was approved on 2026-12-26. `find_wgl_config` came on
-2026-12-27: it makes two calls that glutin-winit made for us until then, so that
-the driver can be loaded on another thread and each part timed.
+2026-12-27: it makes two calls that glutin-winit made for us until then, in the
+same order, so that each part of the GL start-up is timed. glutin-winit makes
+them in one call and offers no place for a clock in between.
 
 | Site | Call | Why it is sound |
 |---|---|---|
 | `skia/src/desktop_gl.rs`, `create_context` | `display.create_context(config, attrs)` (desktop GL, then GLES) | The raw window handle belongs to a live window: the share's hidden anchor window, which it owns and drops last. |
 | `skia/src/desktop_gl.rs`, `create_window_surface` | `display.create_window_surface(config, attrs)` | The surface is stored beside the window it draws in and dropped before it. |
 | `skia/src/desktop_gl.rs`, `Shared::ask_driver` | `glGetGraphicsResetStatus()`, or its `ARB`, `KHR` or `EXT` name, through the pointer from glutin's `get_proc_address` | The pointer is not null and is used only if the context lists the extension that defines the function. All four names have the same signature, `GLenum f(void)`. The context it was loaded for is owned beside it and is checked to be current before each call. |
-| `skia/src/desktop_gl.rs`, `find_wgl_config` (Windows only) | `Display::new(handle, WglThenEgl)` and `display.find_configs(template)` | Windows' display handle holds no pointer. The raw window handle, if there is one, belongs to the anchor window, which is borrowed for the whole call; glutin reads it in these two calls only. |
+| `skia/src/desktop_gl.rs`, `find_wgl_config` (Windows only) | `Display::new(handle, WglThenEgl)` and `display.find_configs(template)` | Windows' display handle holds no pointer. The raw window handle belongs to the anchor window, which is borrowed for the whole call; glutin reads it in these two calls only. |
 
 The conditions, and how each is met:
 - **Drop order.** Rust drops fields top to bottom. In `GlWindow` and in the
@@ -137,19 +138,13 @@ glyph atlases and the GPU cache are shared.
 
 **Where a window's create time went.** `GlShare::create_steps()` gives the times
 of the last completed `window` or `attach`, step by step. The first window has
-nine steps on Linux and eleven or twelve on Windows, from the GL display to
-Skia's surface; a later one has the last three. The steps do not overlap and take no longer than the call. The list is
-empty before the first window and after a failed one. It is a diagnostic for
-reports: the names are not a stable contract.
-
-**Loading the driver early (Windows).** `GlShare::preloading()` is a `GlShare`
-that has the GL driver loaded on another thread from that moment on. The shell
-makes it before the fonts and the event loop, unless it stays on the CPU. The
-first window waits for the thread before it touches GL (the step
-`wait_for_driver`), so the driver is never called from two threads at once. If
-the thread fails, the window does the work itself, or falls back as before.
-`GlShare::preload()` says what the thread did, and the shell reports it under
-`launch`. Why, and how it is to be measured: [COLD-CREATE.md](COLD-CREATE.md).
+nine steps on Linux and eleven on Windows, from the GL display to Skia's
+surface; a later one has the last three. The steps do not overlap and take no
+longer than the call. The list is empty before the first window and after a
+failed one. It is a diagnostic for reports: the names are not a stable contract.
+On Windows the GL display is timed in three parts (`hidden_window`, `gl_display`,
+`pixel_format`), to show which one is slow when a launch is. Loading the driver
+on another thread was tried and taken out again: [COLD-CREATE.md](COLD-CREATE.md).
 
 **When the context is lost**, no window can use it any more:
 1. The failing call reports it, and `GlWindow::is_lost()` is true for every

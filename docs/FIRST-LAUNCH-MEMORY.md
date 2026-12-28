@@ -396,7 +396,7 @@ There is no further comparison by default.
 - **Both tries passed on 2026-12-27** (16:41 to 16:48 UTC, no `small` or `lto`), although other programs used 7 to 11 cores meanwhile, far over the limits that apply in the quiet period. Medians of 3 rounds: three copies of `both` 36.74, 36.89 and 38.34 ms, 4.4 % apart, so close to the limit of 5 %. The slowed copy took 45.69 ms beside 36.19 and 36.02 ms, 26.3 % more: too slow, as it should be.
 - **The end is fixed:** if the wait leaves too little time before the agreed end of the quiet period, the timing does not start, and the result is "not shown".
 
-**For the record only:** the time from starting the program to its window being visible, seen from outside by a look about every 10 ms. That is not the first frame: the demo does not report when that is shown.
+**For the record only:** the time from starting the program to its window being visible, seen from outside by a look about every 10 ms. That is not the first frame: the demo does not report when that is shown. **This time is unreliable** (found on 2026-12-28): the runner took winit's 0 x 0 helper window, which has Windows' "visible" style, for the demo's window. `scripts/first-launch.py` now waits for the demo's own window; the published figures were not measured again. No condition of the rule uses this time.
 
 ### Results of the third comparison, 2026-12-27
 

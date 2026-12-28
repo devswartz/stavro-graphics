@@ -646,6 +646,7 @@ One quiet period on 2026-12-27, 23:25 to 23:31 UTC, with the program files of th
 - **Saved against `both` in each round, cold, on Windows' figure:** `small` 8.98 to 13.05 MB (median 10.88), `lto` 9.69 to 13.62 (11.43). These are the medians of the nine savings; the medians in the table differ by 10.35 and 11.14.
 - **Other programs** used 0.23 to 1.32 cores together during a launch or timing round (limit 2), and no single one more than 0.22 (limit 0.5). At least 44 GB of memory were free. The GPU was at 7 % before and 1 % after.
 - **From start to visible window** (seen from outside, not the first frame), median ms, cold / warm: `base` 488 / 35, `both` 446 / 30, `small` 427 / 33, `lto` 420 / 35. No setting makes the window appear clearly later.
+  **These figures and that conclusion are unreliable** (found on 2026-12-28): the runner timed the first window with Windows' "visible" style, and winit makes one of 0 x 0 when its event loop starts, long before the demo's window is shown. So they are probably the time until the event loop, for all four builds. They were not measured again. Nothing else in this section uses them: memory, frame times, the load of other programs and the verdicts are read separately.
 - **Opening the 100-page document**, median ms, cold / warm: `both` 28.79 / 14.32, `small` 29.69 / 15.74, `lto` 28.59 / 14.81.
 
 **Frame p95 on the CPU renderer**, the three builds side by side, in ms, with the pair of cores in brackets. These only compare the builds with each other:
@@ -853,11 +854,11 @@ M11 shell, cold create in ms (budget 500):
 
 - **Two of three GPU runs miss the budget.** They stay recorded as FAIL. All perf checks end with exit code 0.
 - **Most of the time is the GL display and its hidden window:** 54 to 78 %. In run 2 the first present was slow as well, in the range seen with a cold shader cache (82.9 to 172.1); whether the cache was cold was not recorded.
-- What that step does, a change that overlaps part of it with other work, and the plan to measure it here: [COLD-CREATE.md](COLD-CREATE.md).
+- What that step does, and a change that was measured here and not kept: [COLD-CREATE.md](COLD-CREATE.md).
 
 #### Windows desktop PC, 2026-12-28, `3cf50f9`
 
-The CI build of `3cf50f9` (M0 run 52211537323), which loads the card's driver on a second thread. Same PC, card and driver (597.21). Three `--device-check` runs from 12:14 to 12:16 UTC, with the PC locked as quiet. None was dropped or repeated. All pass with exit code 0 and no failed check.
+The CI build of `3cf50f9` (M0 run 52211537323), which loads the card's driver on a second thread (since taken out). Same PC, card and driver (597.21). Three `--device-check` runs from 12:14 to 12:16 UTC, with the PC locked as quiet. None was dropped or repeated. All pass with exit code 0 and no failed check.
 
 | Run | M10 GPU: `peak_rss` / `peak_rss_os`, MB (budget 192) | M10 CPU: `peak_rss` / `peak_rss_os`, MB | M11 GPU cold create, ms (budget 500) | M11 CPU cold create, ms |
 | --- | --- | --- | --- | --- |
