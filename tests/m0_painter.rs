@@ -4,7 +4,7 @@
 #![forbid(unsafe_code)]
 use stavro_graphics::{
     Affine, Blend, Capability, CountingPainter, FontId, Glyph, GlyphText, Image, Layer, Mesh,
-    PaintCounts, Painter, Path, Point, Rect, Rgba, Stroke, Transform, View,
+    PaintCounts, Painter, Path, Point, Rect, Rgba, Stroke, Transform,
 };
 
 const INK: Rgba = [0, 0, 0, 255];
@@ -73,29 +73,25 @@ impl Painter for Reporting {
 }
 
 /// Uses every operation of the trait once, in [Capability::ALL] order.
-struct Everything;
-
-impl View for Everything {
-    fn render(&self, p: &mut dyn Painter) {
-        let image = Image::new(8, 8, 1., ());
-        p.save();
-        p.fill(R, INK);
-        let g = Glyph {
-            id: 7,
-            baseline: Point(0., 0.),
-        };
-        p.glyphs_with_text(FontId(1), 12., &[g], &GlyphText::default(), INK);
-        p.polyline(&[Point(0., 0.), Point(5., 5.)], 2., INK);
-        p.concat(Affine::rotate(0.5));
-        p.clip_path(&Path::circle(Point(10., 10.), 5.));
-        p.fill_path(&Path::rect(R), &INK.into());
-        p.stroke_path(&Path::rect(R), &Stroke::new(1.), &INK.into());
-        p.draw_image(&image, image.bounds(), R, 1.);
-        p.save_layer(&Layer::opacity(0.5).blend(Blend::Multiply));
-        p.draw_mesh(&image, &Mesh::grid(image.bounds(), R, 1, 1), 1.);
-        p.restore();
-        p.restore();
-    }
+fn everything(p: &mut dyn Painter) {
+    let image = Image::new(8, 8, 1., ());
+    p.save();
+    p.fill(R, INK);
+    let g = Glyph {
+        id: 7,
+        baseline: Point(0., 0.),
+    };
+    p.glyphs_with_text(FontId(1), 12., &[g], &GlyphText::default(), INK);
+    p.polyline(&[Point(0., 0.), Point(5., 5.)], 2., INK);
+    p.concat(Affine::rotate(0.5));
+    p.clip_path(&Path::circle(Point(10., 10.), 5.));
+    p.fill_path(&Path::rect(R), &INK.into());
+    p.stroke_path(&Path::rect(R), &Stroke::new(1.), &INK.into());
+    p.draw_image(&image, image.bounds(), R, 1.);
+    p.save_layer(&Layer::opacity(0.5).blend(Blend::Multiply));
+    p.draw_mesh(&image, &Mesh::grid(image.bounds(), R, 1, 1), 1.);
+    p.restore();
+    p.restore();
 }
 
 const DRAWN: [&str; 7] = [
@@ -109,9 +105,9 @@ const DRAWN: [&str; 7] = [
 ];
 
 #[test]
-fn a_painter_with_only_the_required_methods_draws_a_newer_view() {
+fn a_painter_with_only_the_required_methods_draws_newer_content() {
     let mut p = M0::default();
-    Everything.render(&mut p);
+    everything(&mut p);
     assert_eq!(p.0, DRAWN);
     assert!(Capability::ALL.iter().all(|&c| !p.supports(c)));
 }
@@ -119,7 +115,7 @@ fn a_painter_with_only_the_required_methods_draws_a_newer_view() {
 #[test]
 fn every_default_reports_what_it_did_not_draw() {
     let mut p = Reporting::default();
-    Everything.render(&mut p);
+    everything(&mut p);
     assert_eq!(p.0 .0, DRAWN);
     assert_eq!(p.1, Capability::ALL);
 
@@ -156,5 +152,5 @@ fn the_recorder_supports_everything() {
     let mut p = s.painter();
     assert!(Capability::ALL.iter().all(|&c| p.supports(c)));
     // It panics on an operation it would lose.
-    Everything.render(&mut p);
+    everything(&mut p);
 }

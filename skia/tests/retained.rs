@@ -4,9 +4,10 @@
 mod common;
 
 use common::book;
+use stavro_graphics::nest::Placement;
 use stavro_graphics::{
     Affine, Blend, Cap, Damage, Glyph, GradientStop, Image, Join, Layer, Mask, Offscreen, Paint,
-    Painter, Path, Point, Rect, Rgba, Shadow, Stroke, View,
+    Painter, Path, Point, Rect, Rgba, Shadow, Stroke,
 };
 use stavro_graphics_skia::{fonts::bundled, PixelRect, RasterSurface, RetainedError};
 use stavro_graphics_skia::{FontBook, OffscreenPool, RetainedFrame};
@@ -108,19 +109,13 @@ fn scene(p: &mut dyn Painter, r: &mut Random, image: &Image, depth: u32) {
 }
 
 /// A source for the scenes' images.
-struct Badge;
-
-impl View for Badge {
-    fn render(&self, p: &mut dyn Painter) {
-        p.fill(Rect(0., 0., 40., 30.), [90, 160, 40, 255]);
-        p.fill_path(&Path::circle(Point(20., 15.), 11.), &PAPER.into());
-    }
-}
-
 fn picture(fonts: &FontBook) -> Image {
     let mut pool = OffscreenPool::new();
     pool.raster(fonts)
-        .render(&Badge, 40., 30., 2., None)
+        .paint(40., 30., 2., None, &mut |p| {
+            p.fill(Rect(0., 0., 40., 30.), [90, 160, 40, 255]);
+            p.fill_path(&Path::circle(Point(20., 15.), 11.), &PAPER.into());
+        })
         .unwrap()
 }
 
@@ -221,4 +216,52 @@ fn only_a_valid_frame_is_repainted_in_part() {
     assert_eq!(nothing.map(PixelRect::area), [0, 0]);
     let none = paint((0, 0), 1., PAPER, small, false);
     assert_eq!(none, Err(RetainedError::Surface));
+}
+
+/// What a parent does with a child's damage, with geometry alone: place the
+/// child, map its damage and repaint that part.
+#[test]
+fn a_childs_mapped_damage_repaints_what_changed() {
+    let fonts = book();
+    let places = [
+        Placement::at(Point(30., 20.), (60., 50.)),
+        Placement::new(
+            Affine::scale(1.5, 1.5)
+                .then(Affine::rotate(0.4))
+                .then(Affine::translate(90., 30.)),
+            Rect(0., 0., 60., 50.),
+        ),
+    ];
+    // A dot in the child, across the child's right edge at the second x.
+    let dot = |x: f64| Rect(x, 12., 14., 14.);
+    let scene = |place: Placement, x: f64| {
+        move |p: &mut dyn Painter| {
+            p.fill(Rect(0., 0., 240., 90.), [225, 230, 240, 255]);
+            p.save();
+            place.enter(p);
+            p.fill(Rect(-9., -9., 200., 200.), [90, 160, 40, 255]);
+            p.fill_path(&Path::ellipse(Point(x + 7., 19.), 7., 7.), &PAPER.into());
+            p.restore();
+        }
+    };
+    for (place, scale) in places.into_iter().flat_map(|p| [(p, 1.), (p, 1.5)]) {
+        let run = |damage| {
+            let mut frame = RetainedFrame::default();
+            let mut paint = |damage, x| {
+                frame
+                    .paint(SIZE, scale, PAPER, &fonts, damage, scene(place, x))
+                    .unwrap()
+            };
+            paint(Damage::All, 5.);
+            let areas = paint(damage, 52.);
+            (frame.data().to_vec(), areas.map(PixelRect::area))
+        };
+        let changed = Damage::rect(dot(5.), 1.).union(Damage::rect(dot(52.), 1.));
+        let (full, [all, _]) = run(Damage::All);
+        let (part, areas) = run(place.damage_to_parent(changed));
+        assert!(part == full, "{place:?} at {scale}");
+        assert!(areas[0] + areas[1] < all / 4, "{areas:?} of {all}");
+        // In the child's own coordinates the damage is in the wrong place.
+        assert!(run(changed).0 != full, "{place:?} at {scale}");
+    }
 }

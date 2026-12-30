@@ -1,5 +1,5 @@
 #![allow(dead_code)]
-use stavro_graphics::{FontId, Painter, Point, Rect, Rgba, TextMeasure, TextStyle, View};
+use stavro_graphics::{FontId, Painter, Point, Rect, Rgba, TextMeasure, TextStyle};
 use stavro_graphics_skia::{fonts::bundled, FontBook, Pixels};
 use std::path::PathBuf;
 
@@ -72,8 +72,8 @@ impl LanguageAndMusic {
     }
 }
 
-impl View for LanguageAndMusic {
-    fn render(&self, p: &mut dyn Painter) {
+impl LanguageAndMusic {
+    pub fn render(&self, p: &mut dyn Painter) {
         p.save();
         p.fill(Rect(0., 0., 420., 200.), [255, 253, 248, 255]);
         for r in &self.runs {

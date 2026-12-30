@@ -6,7 +6,6 @@ mod common;
 use common::*;
 use stavro_graphics::{
     Blend, GradientStop, Image, Layer, Mask, Offscreen, Paint, Painter, Point, Rect, Rgba, Shadow,
-    View,
 };
 use stavro_graphics_skia::{
     image_pixels, load_image, OffscreenPool, PaintError, Pixels, RasterSurface,
@@ -27,10 +26,10 @@ fn near(a: Rgba, b: Rgba, tol: u8) -> bool {
     (0..4).all(|i| a[i].abs_diff(b[i]) <= tol)
 }
 
-/// A small view with text, a gradient and lines: something worth caching.
+/// A small card with text, a gradient and lines: something worth caching.
 struct Card(LanguageAndMusic);
 
-impl View for Card {
+impl Card {
     fn render(&self, p: &mut dyn Painter) {
         p.fill_path(
             &stavro_graphics::Path::rounded_rect(Rect(4., 4., 412., 40.), 8.),
@@ -47,33 +46,29 @@ impl View for Card {
     }
 }
 
-/// A checkerboard image made by rendering a view offscreen.
-struct Checker;
-
-impl View for Checker {
-    fn render(&self, p: &mut dyn Painter) {
-        for y in 0..8 {
-            for x in 0..8 {
-                let c = if (x + y) % 2 == 0 {
-                    [200, 30, 30, 255]
-                } else {
-                    [30, 30, 200, 255]
-                };
-                p.fill(Rect(f64::from(x) * 8., f64::from(y) * 8., 8., 8.), c);
-            }
+/// A checkerboard, drawn offscreen to make an image.
+fn checker(p: &mut dyn Painter) {
+    for y in 0..8 {
+        for x in 0..8 {
+            let c = if (x + y) % 2 == 0 {
+                [200, 30, 30, 255]
+            } else {
+                [30, 30, 200, 255]
+            };
+            p.fill(Rect(f64::from(x) * 8., f64::from(y) * 8., 8., 8.), c);
         }
     }
 }
 
 #[test]
-fn cached_view_matches_direct_render_at_aligned_positions() {
+fn cached_drawing_matches_direct_render_at_aligned_positions() {
     let fonts = book();
     let card = Card(LanguageAndMusic::new(&fonts));
     for scale in [1., 1.25, 2.] {
         let mut pool = OffscreenPool::new();
         let image = pool
             .raster(&fonts)
-            .render(&card, 420., 200., scale, None)
+            .paint(420., 200., scale, None, &mut |p| card.render(p))
             .unwrap();
         assert_eq!(image.scale(), scale);
         let at = Point(20., 12.); // multiples of 4: whole pixels at 1.25
@@ -114,13 +109,13 @@ fn recycled_surfaces_do_not_grow() {
     let mut pool = OffscreenPool::new();
     let mut image = pool
         .raster(&fonts)
-        .render(&Checker, 64., 64., 1., None)
+        .paint(64., 64., 1., None, &mut checker)
         .unwrap();
     let first = image.id();
     for _ in 0..10 {
         image = pool
             .raster(&fonts)
-            .render(&Checker, 64., 64., 1., Some(image))
+            .paint(64., 64., 1., Some(image), &mut checker)
             .unwrap();
     }
     assert_ne!(image.id(), first, "every render is new content");
@@ -134,7 +129,7 @@ fn recycled_surfaces_do_not_grow() {
     let keep = image.clone();
     let other = pool
         .raster(&fonts)
-        .render(&Checker, 64., 64., 1., Some(image))
+        .paint(64., 64., 1., Some(image), &mut checker)
         .unwrap();
     assert_eq!(pool.stats().surfaces_created, 2);
     assert_eq!(pool.stats().live_surfaces, 2);
@@ -149,7 +144,7 @@ fn crop_scale_and_fade_an_image() {
     let mut pool = OffscreenPool::new();
     let image = pool
         .raster(&fonts)
-        .render(&Checker, 64., 64., 1., None)
+        .paint(64., 64., 1., None, &mut checker)
         .unwrap();
     let (px, e) = draw(100, 100, 1., |p| {
         // The second cell (blue) scaled 10x into a 80x80 square.
@@ -246,17 +241,13 @@ fn paint_and_image_masks() {
 
     // An image mask: only the opaque cells of a half-transparent image
     // keep the layer; outside dst the layer is hidden.
-    struct Half;
-    impl View for Half {
-        fn render(&self, p: &mut dyn Painter) {
-            p.fill(Rect(0., 0., 10., 20.), [0, 0, 0, 255]);
-        }
-    }
     let fonts = book();
     let mut pool = OffscreenPool::new();
     let mask = pool
         .raster(&fonts)
-        .render(&Half, 20., 20., 1., None)
+        .paint(20., 20., 1., None, &mut |p| {
+            p.fill(Rect(0., 0., 10., 20.), [0, 0, 0, 255])
+        })
         .unwrap();
     let (px, e) = draw(100, 100, 1., |p| {
         p.save_layer(&Layer::default().mask(Mask::Image {
