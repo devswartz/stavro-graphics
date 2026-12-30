@@ -22,11 +22,12 @@ status per milestone: [M0-ACCEPTANCE.md](M0-ACCEPTANCE.md), [M1-ACCEPTANCE.md](M
 
 ## Crates and ownership
 
-- **The library** is the core crate (`stavro-graphics`), its Skia backend (`skia/`) and `stavro-graphics-host` (`host/`), which gives a native host a `DrawingArea`, a `Session` and a `PointerRouter` for any `View`. The core and host crates contain no music or chart code.
+- **The library** is the core crate (`stavro-graphics`) and its Skia backend (`skia/`).
+- **The companion**, `stavro-application` (`application/`), is experimental and not part of the library. It gives a native host a `DrawingArea`, a `Session` and a `PointerRouter` for any `View`. `stavro-graphics-host` (`host/`) re-exports them under their older paths and has no code of its own. The core, companion and host crates contain no music or chart code.
 - **The demo application** is `demo/` (the winit window and the command line) and `stavro-graphics-chart` (`chart/`: the chart, the cards, the command catalog, `ChartArea` and the check suites).
-- **The demo's other hosts** (`ffi/`, `web/`, `gtk/`) use the library and the chart crate, not `demo/`. `host/` never depends on `chart/`.
+- **The demo's other hosts** (`ffi/`, `web/`, `gtk/`) use the library, the host crate and the chart crate, not `demo/`. `application/` and `host/` never depend on `chart/`.
 
-This split came after 0.1.0. The milestone acceptance files describe the tree as it was when each was measured, so their `demo/src/…` paths are now mostly under `chart/src/`, and `pointers.rs` is under `host/src/`.
+This split came after 0.1.0. The milestone acceptance files describe the tree as it was when each was measured, so their `demo/src/…` paths are now mostly under `chart/src/`, and `pointers.rs` is under `application/src/`.
 
 ## Status
 
@@ -131,9 +132,9 @@ The library adds one portable module, `access`, and two defaulted `View` methods
 - **`AccessTree`** is a list of `AccessNode`s in reading order, root first, with the focused node. A node has an id, a parent, a role, a label, a description, bounds in view units after zoom and pan, its actions, and focused and selected flags. The roles are `Document`, `Group`, `Heading` (with a level), `StaticText`, `Button`, `Image`, `Figure` and `TextInput`. A text input carries `AccessText`: its value, caret and selection, with a UTF-16 conversion for platforms that count that way. `validate` rejects a tree with a bad root, parent, focus or text offset.
 - **`View::access`** appends the view's nodes to a tree (nothing by default). **`View::on_access_action`** takes an `AccessAction` (`Click`, `Focus`, `Increment`, `Decrement`, `ScrollIntoView`) on a node and returns the usual `Reply` (nothing handled by default).
 
-The drawing area itself is in the host crate; every other integration policy is in the demo application:
+The drawing area itself is in the companion crate; every other integration policy is in the demo application:
 
-- **The drawing area.** `DrawingArea` (`host/src/area.rs`) holds any view as one embeddable control. The demo's `ChartArea` (`chart/src/area.rs`) wraps it, and is the unit every demo host uses: it owns the chart, staff, text card and the eight cards, adds the keys and commands, and offers a narrow API: `resize`, `set_scale`, `input`, `key`, `focus`, `command`, `command_state`, `frame`, `wants_frame`, `render_rgba`/`render_with`, `access_tree`, `access_action`, `takes_shortcut` and `dispose`. The module function `area::live()` counts live areas, surfaces, offscreens and cache entries, so every host can prove a dispose returns to baseline.
+- **The drawing area.** `DrawingArea` (`application/src/area.rs`) holds any view as one embeddable control. The demo's `ChartArea` (`chart/src/area.rs`) wraps it, and is the unit every demo host uses: it owns the chart, staff, text card and the eight cards, adds the keys and commands, and offers a narrow API: `resize`, `set_scale`, `input`, `key`, `focus`, `command`, `command_state`, `frame`, `wants_frame`, `render_rgba`/`render_with`, `access_tree`, `access_action`, `takes_shortcut` and `dispose`. The module function `area::live()` counts live areas, surfaces, offscreens and cache entries, so every host can prove a dispose returns to baseline.
 - **The command catalog.** `chart/src/commands.rs` lists 33 commands with stable ids, labels, groups, shortcuts and check or radio state. Every host builds its menus and toolbar from it and runs commands by id, so a menu item, a toolbar button and a shortcut give identical state and ops.
 - **Focus.** Keys reach the area only while it has focus. `takes_shortcut` tells the host which plain keys the focused component (the text card, the print preview) keeps, so the host withdraws its accelerators. Losing focus cancels an open stroke or drag.
 - **Accessibility.** The area's tree names the headings, the six lyric lines, the 45 lyric words as buttons that select, the staff figure with its description and the text card's blocks as text inputs.

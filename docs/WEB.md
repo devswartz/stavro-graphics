@@ -6,8 +6,8 @@ The M0 demo chart runs in a browser. The page draws the same `FixtureChart`, fro
 
 **Chosen: skia-safe 0.159 on `wasm32-unknown-emscripten`, with Skia built from source.** Every crate above the browser glue is unchanged:
 
-- `stavro-graphics`, `stavro-graphics-skia`, `stavro-graphics-host` and `stavro-graphics-chart` (the demo's chart, which `web/` links without the demo binary) compile for wasm as they are.
-- The chart and host crates need no wasm-specific `cfg`.
+- `stavro-graphics`, `stavro-graphics-skia`, `stavro-application`, `stavro-graphics-host` and `stavro-graphics-chart` (the demo's chart, which `web/` links without the demo binary) compile for wasm as they are.
+- The chart, companion and host crates need no wasm-specific `cfg`.
 
 As a result, line breaking, shaping (HarfBuzz through SkParagraph), chord anchoring and notehead and stem geometry are the same code, not a port.
 
@@ -68,7 +68,7 @@ Costs: the wasm grows from 11.8 MB to 13.7 MB (4.7 MB gzipped), for Ganesh and i
 |---|---|---|
 | Click or tap (≤ 4 px movement) | `click x y t` | `Click` |
 | Ctrl-wheel, or trackpad pinch (which browsers report as ctrl-wheel with fractional deltas) | `zoom ax ay f t`, with `f = exp(-deltaY/100)` | `Zoom`, with the exact fractional factor and pointer anchor of each sample |
-| Touch, pen and mouse pointers | `pointer …` lines | `Pointer`; the shared router (`host/src/pointers.rs`) turns an unclaimed drag into `Pan` and its release into `PanEnd`, and two unclaimed contacts into a pinch (`Pan` by the midpoint motion, then `Zoom` about the midpoint) |
+| Touch, pen and mouse pointers | `pointer …` lines | `Pointer`; the shared router (`application/src/pointers.rs`) turns an unclaimed drag into `Pan` and its release into `PanEnd`, and two unclaimed contacts into a pinch (`Pan` by the midpoint motion, then `Zoom` about the midpoint) |
 | Line or page wheel (a mouse notch, `deltaMode` 1 or 2) | `scroll dx dy t` (40/3 CSS px per line, so a 3-line notch is one 40 px arrow step; Shift turns vertical horizontal) | `Scroll`, eased by the demo |
 | Pixel wheel (trackpad two-finger scroll, smooth-scrolling mice) | `pan dx dy t` | `Pan`, immediate. Browsers expose no momentum phase, so a trackpad's own momentum arrives as more pixel pans |
 | Arrow keys (repeats allowed) | `key ArrowDown t` | `Key`, a 40 px eased scroll |
