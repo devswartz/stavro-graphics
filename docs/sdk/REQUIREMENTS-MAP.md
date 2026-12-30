@@ -1,0 +1,314 @@
+# Requirements map: the drawing SDK and its companion
+
+This maps every requirement of the SDK directive to what the source does today, what is missing, who is affected and which check would prove it. It proposes an order of work. **It changes no code and decides nothing.** Code moves only after the owner has reviewed it.
+
+Base: `485057f349e94a3b6e260380db48e105e4b8eef6`. When this was written that commit was also the tip of `main`, so the reviewed baseline and the current source do not differ. Line numbers refer to it.
+
+## Summary
+
+| Status | IDs, each counted once by its weakest part |
+| --- | --- |
+| Available: **4** | A01, T04, R03, B06 |
+| Needs exposure (it works; an API, a document or an SDK check is missing): **4** | T05, R01, R02, R06 |
+| Needs implementation: **32** | A02, A03, S01–S11, T01–T03, T06, P01–P03, R04, R05, R07, R08, B01–B05, O01, D01, D02 |
+| Blocked as a whole: **0** | Blocked parts: R04 and R07 on an Apple GPU (two `unsafe` calls need approval); P01 read as one toolchain-independent file |
+
+"Needs implementation" often means a small part. Most drawing, text, animation, PDF and cache code already exists; the largest gaps are separation (S), packaging (P) and instrumented proof (R07, B).
+
+**P01, the short answer.** A clean Cargo project can use a precompiled SDK, and this was done on Linux x86-64 with the real crates. It works only as a *bundle for one exact compiler and one target*: a set of `.rlib` files and a small source package that points Cargo at them. One self-contained `.rlib` that works with any Rust version is not possible. [Details](#p01-and-p02-what-a-precompiled-rlib-requires).
+
+**Biggest risks**
+
+1. The precompiled bundle breaks on every compiler update, and only Linux is tried.
+2. A caret over content that is not cached redraws that content on every blink, on every backend. The cure exists (draw the document into an `Image` first), but the consumer has to know it.
+3. Moving `View`, `Event` and `Reply` breaks the public API and touches every host. The old paths cannot stay as re-exports, because the core cannot depend on the crate that depends on it.
+4. Skia types are public in more places than the re-export, including the only GPU constructors ([list](#s11-backend-types-in-the-public-api)).
+5. A `FontId` is a bare number. After fonts change, an old measurement is accepted silently and can draw wrong glyphs.
+
+**Decisions needed**
+
+| # | Question | Recommendation |
+| --- | --- | --- |
+| 1 | What does P01 mean by "an `.rlib`"? | A bundle per compiler version and target, plus the source crates that ship today as the route for every other toolchain and for WebAssembly. |
+| 2 | May `View`, `Event` and `Reply` leave the core, against the wording of `CLAUDE.md`, `M0.md` and `docs/REVISIONS.md`? | Yes. Keep the names, move the interactive trait to `stavro-application`, and have the owner record it where those rules live. |
+| 3 | Which version carries the breaks? | `0.3.0`, with the API baseline moved after each finished breaking step so the check keeps working. |
+| 4 | How is Skia hidden: remove it from signatures only, or also give consumers one SDK crate with neutral names? | Both: neutral names in a thin SDK crate, Skia types private behind it. |
+| 5 | The Swift and npm packages contain the demo chart and the host crate. What are they once the companion is outside the SDK? | Label them companion demo artifacts. Do not present them as the Graphics SDK. |
+| 6 | Is an Apple GPU surface part of the first SDK? | No. Ship the CPU path and list it as a limitation. The two `unsafe` calls stay a separate decision. |
+| 7 | Android and iPhone have no host here. What is asked of them? | Report them as unsupported until a compile check exists; no device claims. |
+| 8 | Do tests that move to the companion count towards the test minimum? | Yes, count the whole workspace, and remove none. |
+
+## How to read this
+
+Evidence kinds are kept apart:
+
+| Mark | Meaning |
+| --- | --- |
+| **[src]** | Read in the source. Nothing was run. |
+| **[test]** | An automated test that ran for this map: `cargo test --locked -p stavro-graphics -p stavro-graphics-host -p stavro-graphics-skia -p stavro-graphics-chart` on Linux x86-64, rustc 1.100.1. 223 passed, 0 failed, 0 ignored. |
+| **[exp]** | A throwaway experiment outside the repository, same machine. Not a maintained check. |
+| **[sim]** | Existing code that simulates a condition (a lost context, a synthetic clock). Not run for this map unless also marked [test]. |
+| **[build]** | Compiled only. |
+| **[device]** | Seen on physical hardware. **This map adds none.** |
+
+A check that is named but not marked is **pending**. "Consumers" means users inside this repository: `host`, `chart`, `demo`, `ffi` (with the Swift package), `web`, `gtk`, `edge/win-menu`, `packaging/consumers`, tests. "Companion" is `stavro-application`. "The first consumer" is the first program expected to use the SDK.
+
+## The map
+
+### Preservation and the companion
+
+| ID | Status | What exists | Gap | Targets and consumers | Check that proves it |
+| --- | --- | --- | --- | --- | --- |
+| **A01** recovery point | Available | [BASELINE.md](BASELINE.md) records the revision `485057f`, the toolchains, feature flags, test commands, demo results and known failures. The revision equals `main` and there were no pending edits. The tag `sdk-extraction-baseline` is local only; the commit ID is the durable reference. Its evidence is hosted CI runs of that commit, read from their logs: all workflows passed on a branch, and on `main` all but Packages, where a download failed. | Nothing blocks extraction. No physical device has checked this commit. The migration notes, once written, must repeat the tag and commit (D02). | All | Check out the commit and repeat the recorded commands. That repeat is pending; for this map only the four test suites named above were run there. |
+| **A02** companion crate | Needs implementation | `host/` already holds the reusable part without a window system: `DrawingArea` (`host/src/area.rs:170`), `Session` (`host/src/session.rs:36`), `PointerRouter` (`host/src/pointers.rs:96`) [test]. Platform bridges are already outside it. | The crate `stavro-application` does not exist. Move the host code in, or leave `stavro-graphics-host` as a thin adapter over it. Input, gestures, accessibility, IME, focus, routing, interactive `View`, frame scheduling and lifecycle must all survive, with tests, examples and history, and without new framework features. | `host`, `chart`, `ffi`, `web`, `gtk`, the packaged Rust consumer | All moved tests pass under the companion, plus the example `embed`. |
+| **A03** experimental status | Needs implementation | The shipped crates include the host today (`packaging/crates.sh:15`, `packaging/check-api.sh:14`). | A README that says experimental and lists preserved capabilities, known gaps, how to build and run the examples and how to resume, and that the API may change. Exclude it from the Graphics distribution and from its dependency graph, transitive runtime dependencies included. No separate repository, publication, stable API or new features. Its checks stay runnable in the workspace. | `packaging`, CI workflows | `cargo tree` of the SDK has no companion; the bundle's file list has none; an explicit companion test command passes. |
+
+### Separation
+
+| ID | Status | What exists | Gap | Targets and consumers | Check that proves it |
+| --- | --- | --- | --- | --- | --- |
+| **S01** map and reuse | (a) Map: available, for review. (b) Extraction: needs implementation | This document. The core has no application concepts; music and app code is in `chart/` [src]. | Missing primitives, each with its affected probe: glyph ink bounds and bearings (T02, T03, T06); font identity (T01, T06); a replayable recording (S10, B05); tiles (R05, B05); repaint counters (R04, R07, B01). Extraction must go in testable steps against A01. | All | Each step below passes against the A01 record. |
+| **S02** drawing without `View` | (a) Direct drawing: available. (b) `Damage`: available. (c) Offscreen images, recorder, child drawing: needs implementation. (d) Moving `View`, `Event`, `Modifiers`, `dispatch`, `Reply`: needs implementation | Raster, PDF and GL surfaces give a painter with no `View`: `skia/src/raster.rs:68`, `skia/src/pdf.rs:82`, `skia/src/gl.rs:164`. `RetainedFrame::paint` takes a closure (`skia/src/retained.rs:110`). `Damage` uses only geometry (`src/damage.rs:16`) [src]. | `Offscreen::render` takes `&dyn View` (`src/image.rs:274`), so the only way to a reusable image needs the interactive trait. [The seam](#s02-the-least-disruptive-seam). | All consumers; the full list is under the seam | A headless program that depends only on core and renderer draws an image offscreen and uses it twice; `cargo tree` shows no input, focus, accessibility or host code. |
+| **S03** input | Needs implementation (move) | Pointer samples with pressure and tilt, prediction, velocity: `src/pointer.rs:60`, `src/pointer.rs:47`, `src/pointer.rs:112`. Capture: `src/nest.rs:172`, `host/src/pointers.rs:96` [test]. | Move all of `src/pointer.rs`, keyboard and touch events and gesture interpretation. Keep reusable capture, focus and dispatch in the companion. Stroke rendering stays (`src/lib.rs:234`, `src/lib.rs:281`). Ink geometry such as pressure width and smoothing is in the demo (`chart/src/ink.rs:69`, `chart/src/ink.rs:167`), so Graphics has none to "keep" except paths and strokes. | `chart`, `ffi`, `web`, `gtk`, `demo`, Swift | A companion test draws a pen stroke through captured input and compares it with the A01 result. |
+| **S04** accessibility | Needs implementation (move) | Tree, nodes and validation: `src/access.rs:304`, `src/access.rs:250`, `src/access.rs:374`. Hosts bridge it to UI Automation, AT-SPI, AppKit and UIKit [src]. | Move the module, with accessible text (`src/access.rs:175`), roles and actions. Glyph and character bounds stay: it reads public `Paragraph` geometry, so no new graphics API is expected. The demo keeps supplying semantics and reading order. | `chart`, `demo`, `ffi`, `gtk`, `host` | Validate a tree and route an action through the companion. Real screen-reader sessions are recorded separately; none has been run (`docs/SCREEN-READERS.md`). |
+| **S05** text input | Needs implementation (move) | `TextEdit` and `TextTarget` (`src/text_input.rs:31`, `src/text_input.rs:65`); index conversions (`src/text_input.rs:105`, `src/text_input.rs:114`, `src/text_input.rs:120`) [test]. | Move the first two and everything about marked text, IME, clipboard and live editing. Split the three conversions into a graphics module that imports no input code. | `chart`, `demo`, `ffi`, `gtk`, `host`, Swift | Composition, replacement and UTF-8 to UTF-16 round trips in the migrated consumer; the conversions tested in the core alone. |
+| **S06** text geometry | (a) Geometry: available. (b) Separating policy: needs implementation | Wrapping and shaping (`src/text.rs:37`), grapheme and bidi boundaries, carets, affinity, hit testing, selection rectangles (`src/paragraph.rs:589`, `src/paragraph.rs:651`, `src/paragraph.rs:757`). Round trips on ligatures and mixed direction: `src/paragraph.rs:983`, `src/paragraph.rs:1062`, `skia/tests/paragraph.rs:109` [test]. | `move_caret` with `Motion` (`src/paragraph.rs:685`, `src/paragraph.rs:212`) mixes geometric next-stop queries with movement policy. Keep the queries; move keys, movement policy, editing commands and live selection state. `ParagraphLine` has no ascent or descent (`src/paragraph.rs:121`), see T02. | `chart`, `demo`, `ffi`, `gtk` | The tests named here, plus one for each next-stop query without the companion. |
+| **S07** nesting | (a) Geometry: available. (b) Routing: needs implementation (move) | `Placement`: inverse and forward maps, hit, bounds, damage, clip (`src/nest.rs:53` to `src/nest.rs:134`). | Move `Router`, `Routed`, `deliver` (`src/nest.rs:172`, `src/nest.rs:151`, `src/nest.rs:412`) and `render_child` (`src/nest.rs:142`). The damage test (`src/nest.rs:530`) goes through the router, so the core needs its own version. | `chart`, `host` | Core: child clip, bounds and damage without an event loop. Companion: the existing capture and focus tests (`src/nest.rs:548`, `src/nest.rs:593`). |
+| **S08** motion | (a) Transforms, anchored zoom, visible bounds, easing, reversible timelines, cancellation: available. (b) Moving scroll, fling and page policy: needs implementation | `Track` with reverse and cancel (`src/anim.rs:302`, `src/anim.rs:421`, `src/anim.rs:450`); `Viewport` (`src/viewport.rs:148`, `src/viewport.rs:211`). Every call takes the caller's `Duration`; nothing reads a clock [src] [test]. | Move `fling` and wheel-style `scroll_by` policy (`src/viewport.rs:309`, `src/viewport.rs:301`), gesture mapping and page choice. Plain translation and interpolation stay. The app requests frames, the host schedules them. | `chart`, `web`, `ffi` | Core animation tests with a controlled clock; scrolling and fling tests under the companion. |
+| **S09** host demo | (a) Dependency direction: available. (b) Migration: needs implementation | `stavro-graphics-skia` resolves to six crates (itself, core, `skia-safe`, `skia-bindings`, `bitflags`, `unicode-segmentation`) and no host, by `cargo tree` on Linux [build]. | Host demo, chart, platform demos and fixture FFI use the companion. Preserve `DrawingArea`, `Session`, scheduling and interaction. Document moved APIs, migration and compatibility. The M0 demos and regression tests work after every step. Report targets that cannot be checked. | All | Compare the two dependency trees; the full CI set is green for the demo. |
+| **S10** test support and recordings | (a) Fixtures: available, wrongly placed. (b) Production recording and replay: needs implementation | Recorder, mock surface, synthetic metrics: `src/recording.rs:127`, `src/recording.rs:214`, `src/recording.rs:290` [test]. | They are public in the production core. Put them behind test support and keep them deterministic. There is no way to replay recorded operations into a real painter, and the recorder drops source text (`src/recording.rs:167`; it does not override `glyphs_with_text`). Build a production recording with real fonts and images, and define resource lifetime, transforms, clipping, fidelity and invalidation. | `chart` checks, `demo`, `ffi`, `gtk`, `web`, core tests | Record, evict the image, replay and match the pixels. Then a warm overlay update with a replay counter at zero. |
+| **S11** private backend | Needs implementation | Drawing itself needs no Skia type. Measuring, drawing, reuse of an image and PDF export already work from `forbid(unsafe_code)` code [exp]. | Backend types are in public signatures and names; "switch backends without a source change" is not possible while consumers write `SkiaPainter` or `SkiaOffscreen`. [The list and what hiding takes](#s11-backend-types-in-the-public-api). | `ffi`, `web`, `demo`; every user of `GlSurface` | An API listing with no backend path; one consumer source built against the CPU and the GPU configuration, in safe Rust. |
+
+### Text and fonts
+
+| ID | Status | What exists | Gap | Targets and consumers | Check that proves it |
+| --- | --- | --- | --- | --- | --- |
+| **T01** fonts | (a) Load bytes, family of a face, fallback within the given list: available. (b) The rest: needs implementation | `FontBook::from_bytes` (`skia/src/fonts.rs:46`), `family_name` (`skia/src/fonts.rs:99`). Each run names its face (`src/text.rs:154`). Missing glyphs are errors with character and byte (`src/text.rs:91`). No system fallback: `skia/tests/fontmgr.rs:75` [test]. | List families; resolve weight and style; report requested against used face as a substitution; an identity that changes when fonts change, so caches can be invalidated. `FontId` is a public `u32` (`src/lib.rs:121`) and carries none. | All | Load two books, swap them, and see the stale measurement refused. |
+| **T02** positioned text | (a) Glyph IDs, positions, line baseline, ascent and descent, clusters: available. (b) The rest: needs implementation | `ShapedGlyph` (`src/text.rs:167`), `LaidOutLine` (`src/text.rs:136`), `Cluster` with direction (`src/paragraph.rs:106`), valid stops (`src/paragraph.rs:857`). Ligatures and mixed direction: `skia/tests/paragraph.rs:73` [test]. | No glyph advance and no ink bounds. No direction on `ShapedRun`; no ascent or descent in `Paragraph`. State in one place that indices are UTF-8 bytes and how to obtain the insertion stops. | All | One table per script: advance, offset, ink box and source range against the font's own values, with combining characters. |
+| **T03** music glyphs | (a) Metadata: available. (b) Measurement: needs implementation | Bravura metadata is in the crate (`skia/src/fonts.rs:154`) and symbols resolve to glyph IDs (`skia/tests/render.rs:176`) [test]. | No call returns bearings, advance or bounds for a font and glyph ID. Document access to anchors; interpretation stays with the caller. | All | Measured boxes of a few symbols against the font's published metadata. |
+| **T04** paint what was measured | Available | `PlacedRun::draw` passes the shaped glyphs on unchanged as one call (`src/text.rs:277`; test `src/text.rs:458`). PDF text extracts as the source text (`skia/tests/pdf.rs:22`) [test]. No second wrap or shape pass. | None in the code. The packaged probe (T06) must repeat it. | All | Existing tests, then T06 on screen and PDF. |
+| **T05** threads | Needs exposure | Compile checks: `FontBook`, `Image`, `RasterSurface`, `GlSurface`, `RetainedFrame` are neither `Send` nor `Sync`; `TextLayout`, `Paragraph`, `Damage` are both [exp]. The bundled book is per thread (`skia/src/fonts.rs:246`). Works without window or GPU. | Not documented or guarded by a test. So: each worker makes its own `FontBook` from the same bytes in the same order, and only results move. How long font and glyph identity stays valid depends on T01. | Native targets. WebAssembly has no worker setup here | Compile-time assertions in the crate; T06. |
+| **T06** text probe | Needs implementation | Parts exist in `skia/tests/paragraph.rs` and `skia/tests/render.rs`. | No probe measures in a worker while another consumer draws. It must cover a ligature, combining and mixed-direction text, a fallback character, music symbols, a font change with stale results refused, and a missing font, with pinned fonts. Needs T01 to T03. | Native first; WebAssembly separately | Positions, caret stops and bounds compared with the drawn pixels. |
+
+### Packaging
+
+| ID | Status | What exists | Gap | Targets and consumers | Check that proves it |
+| --- | --- | --- | --- | --- | --- |
+| **P01** static package | (a) Bundle for one toolchain and target: needs implementation, shown feasible. (b) One toolchain-independent file: blocked by Rust itself | Source crates are packed and tried in a clean project on three systems (`packaging/crates.sh`, `.github/workflows/packages.yml:101`). | A versioned bundle with all compiled dependencies, toolchain and target, feature flags, build and link instructions and rebuild rules, without the companion. No private source, C ABI wrapper or Stavro shared library. [Findings](#p01-and-p02-what-a-precompiled-rlib-requires). | All | A clean project builds and links statically from the bundle alone, with the repository out of reach. |
+| **P02** two libraries, one SDK | (a) Headless: needs implementation, shown feasible. (b) Rendered frame: needs implementation | Two libraries and a program shared types, one `FontBook` and the renderer through precompiled files; one measured, one drew, and the program wrote a PDF [exp]. | A maintained consumer: headless first, then a rendered frame, backend behind the SDK. Two consumer libraries sharing one SDK is a requirement of the directive. | Linux first | The same project in CI, against the bundle. |
+| **P03** platforms | Needs implementation | [Table](#p03-by-platform). | A support and blocker report for each platform, with its packaging or worker strategy. A cross-build shows compilation only. | All | One row per platform with its own evidence kind. |
+
+### Rendering
+
+| ID | Status | What exists | Gap | Targets and consumers | Check that proves it |
+| --- | --- | --- | --- | --- | --- |
+| **R01** stable content, moving overlays | Needs exposure | `OffscreenPool::raster` and `GlSurface::offscreen` make a CPU or GPU `Image` (`skia/src/offscreen.rs:172`, `skia/src/gl.rs:241`), drawn with opacity, clip and transform in paint order (`src/lib.rs:294`). On the CPU a warm caret over it needs no document drawing [exp]. | Clip, opacity, transform and paint order must work for overlays that change independently; a logical layer may share storage. Creating the image needs `View` today (S02), and it is not described as *the* way to draw an overlay. Drawing directly replays the document. [Per backend](#r01-and-b01-does-a-warm-overlay-avoid-the-document). | All | R07. |
+| **R02** damage geometry | Needs exposure | Nested mapping and clipping (`src/damage.rs:77`, `src/damage.rs:89`, `src/nest.rs:128`); outward rounding plus one pixel for antialiasing (`skia/src/retained.rs:62`); old and new extents by `union` (`src/damage.rs:60`) [test]. | Say which expansion is the caller's: stroke width, shadow, filter spread, through the `margin` argument (`src/damage.rs:50`). Add a check that a margin that is too small is caught. | CPU, GTK, web CPU | Nested fractional transforms against a full redraw, shadows and strokes included. |
+| **R03** disjoint damage | Available | Two rectangles; a third joins the nearest; bad coordinates mean everything (`src/damage.rs:16`, tests `src/damage.rs:171`, `src/damage.rs:184`) [test]. Nothing is discarded. | None for the first caret probe. | All | Existing tests; B04 for more areas. |
+| **R04** separate kinds of work | (a) CPU: partly available. (b) GPU and Apple: needs implementation. (c) Apple GPU: blocked | `Frame::painted` (`host/src/area.rs:122`) gives repainted pixels. Presentation is partial on GTK, web CPU and Wayland windows (`docs/ROADMAP.md:160`). | No report separates changed content, repainted pixels, composited regions and presentation. GPU and Apple hosts repaint the whole view and present the whole frame (`docs/ROADMAP.md:165`, `docs/ROADMAP.md:166`), and do not say so in numbers. Where full presentation is required, reuse unchanged content and report the work done. | `demo`, `web`, `ffi`, Swift | Four counters per frame, checked against known scenes. |
+| **R05** bounded caches | (a) Byte-budget cache with statistics: available. (b) Tiles or regions, recovery in the SDK: needs implementation | `ByteCache` reports use, misses and evictions (`src/cache.rs:54`, `src/cache.rs:194`) [test]. The demo caches whole pages (`chart/src/doc.rs:74`) and draws a page over 16 MiB directly (`chart/src/doc.rs:76`). | No tiling in the library: a deep zoom falls back to replay. An offscreen image is limited to 16384 pixels a side (`src/image.rs:285`). Recovery after resize, scale change, eviction, suspension and device loss is demo code (`demo/src/window/recovery.rs:286`) [sim]. | All, WebAssembly and iPad memory limits especially | A canvas larger than the budget: residency stays under it, no full-canvas texture, and pixels match after each kind of loss. |
+| **R06** CPU fallback | Needs exposure | The same painter draws raster and GL; all capabilities are supported (`skia/tests/render.rs:398`) [test]. A new size, scale or error forces a full redraw (`chart/tests/damage.rs:520`) [test]. | Capability differences and the safe full-redraw path are not documented for SDK users. | All | The same fixtures forced to CPU; captured GPU and CPU frames compared. |
+| **R07** instrumented caret | Needs implementation | Partial counters: `OffscreenStats`, `CacheStats`, `PaintCounts` (`src/image.rs:301`), `Frame::painted`. | A stationary page with text, an image and a selection, and a narrow caret above. Warm the caches, confirm residency, reset the counters, toggle repeatedly; GPU and forced CPU. Counters or a test hook for document replay, raster work, cache updates, damaged area, compositing and presentation. The document layer is counted apart from the overlay. Each report names platform, backend, scale and resource state. | Desktop GPU and CPU, web | B01 to B06 through this fixture. |
+| **R08** page under a page | (a) Primitives: available. (b) Fixture: needs implementation | `Track` progress, reverse and cancel. The demo's page turn already checks zero page renders during a turn, with an uncached control (`chart/src/curl_check.rs:1016`, `chart/src/curl_check.rs:1063`) [src]. | A *sliding* current page over a stationary next page, driven by drag and by elapsed time: reverse, cancel, resume, complete, immediate completion, back to idle. Synthetic progress and a controlled clock. No page choice, gesture or reduced-motion policy in the SDK. | All | Resident pages: zero document repaint for every path; no frame request afterwards. |
+
+### Blink cases
+
+All run through R07, and all need it. "CPU" below means `RetainedFrame`.
+
+| ID | Status | What exists | Gap | Targets and consumers | Check that proves it |
+| --- | --- | --- | --- | --- | --- |
+| **B01** warm blink | (a) CPU behaviour: shown with a cached image. (b) Counters and GPU: needs implementation | 100 toggles at scales 1, 1.25 and 2: zero document callbacks and zero glyph runs; 88, 140 and 252 pixels repainted per toggle; the base is byte-identical after hiding [exp]. | Nothing counts glyph rasterization, shaping or texture rebuilds. The GPU case has not been run. | CPU, desktop GPU, WebGL | Premeasured fixture: zero document paint callbacks, drawing replays, shaping calls, glyph rasterizations and document texture rebuilds; identical base page. |
+| **B02** caret moves | Needs implementation (fixture) | Old and new extents repaint without a ring or trail in the demo (`chart/tests/damage.rs:383`) [test]. | Not combined: fractional scale, translation and nested clips. | Same | Old and new places updated, no trail, equal to a full redraw. |
+| **B03** edit under a visible caret | Needs implementation (fixture) | Partial against full frames for text edits (`chart/tests/damage.rs:241`) [test]. Frames never restore saved pixels; they redraw [src]. | Edit beneath the visible caret, then hide it. The cached document image must be refreshed first. | Same | Newest content, compared with an independent full redraw. |
+| **B04** distant areas in one frame | Needs implementation (fixture) | Random scenes match inside the damage and are untouched outside (`skia/tests/retained.rs:128`) [test]. | Several areas in one frame, with transparent edges and effects. More than two are joined (R03), which is allowed but must be reported as more pixels. | Same | Each area equals a full redraw. |
+| **B05** eviction and loss | Needs implementation | The demo simulates a lost context and a driver reset (`skia/src/desktop_gl.rs:267`, `skia/src/desktop_gl.rs:285`) [sim]. | Evict a tile (needs R05) and, separately, simulate surface loss in the SDK fixture; rebuild; repeat the warm blink. Recovery work is recorded apart. | Desktop GPU, WebGL, CPU | B01 numbers again after each recovery. |
+| **B06** idle | Available | Frames run only on request (`host/tests/area.rs:142`) [test]. The text card asks for none in two simulated seconds (`chart/src/text_check.rs:1499`) [src]. | The R07 fixture must repeat it. Blink timing belongs to the caller. | All hosts | With all timers and animation stopped, no frame is requested. |
+
+### Output, documents
+
+| ID | Status | What exists | Gap | Targets and consumers | Check that proves it |
+| --- | --- | --- | --- | --- | --- |
+| **O01** one content, three outputs | (a) Screen, raster and multipage PDF with page sizes, bytes to the caller: available. (b) Errors and the full SDK probe: needs implementation. (c) SVG: none exists | `PdfDocument::page_sized` (`skia/src/pdf.rs:55`), `RasterSurface::page` (`skia/src/raster.rs:37`). Drawing errors stop the export (`skia/src/pdf.rs:62`). A PDF is reopened and its fonts are checked (`chart/tests/skia_chart.rs:176`) [test]. | One probe with different page sizes, a physical rule, shaped text, music glyphs, clipping and images. It compares physical locations and line endings at several resolutions and confirms vector content. Describe font embedding and what is rasterized (288 dpi, `skia/src/pdf.rs:13`). A failed *writer* is not reported (`skia/src/pdf.rs:32`), so incomplete output can look complete unless bytes go to memory first. Overlays and screen caches must not reach a page. SVG delivery and printer drivers stay out of scope. | All; no GPU needed | The probe, plus a failing writer and a missing resource, both of which must give an error. |
+| **D01** evidence | Needs implementation | The demo milestones have acceptance pages; the SDK has none. | For each ID: API or example, status, targets, proposed release, a reproducible check with revision, commands, expected and observed result and artifact links. Also package versions, compatibility notes and limitations. Builds, automated and physical results stay apart; measurement blockers apart from rendering blockers; `unsafe` needs and missing primitives are flagged early; unrun checks are pending. | All | A reviewer repeats one row from the page alone. |
+| **D02** SDK documents | Needs implementation | `cargo doc` for the library crates (`packaging/docs.sh`); `docs/PACKAGING.md`. | Versioned artifacts, a compatibility matrix, package-only examples, reproduction steps; ownership, thread affinity, backends, CPU fallback, limitations; the A01 reference, a map from old to new API, separate companion instructions, pending platform checks. | All | Build every example from the package alone. |
+
+## Dependency findings
+
+### S02: the least disruptive seam
+
+In the drawing path only one signature forces an interactive `View`: `Offscreen::render` (`src/image.rs:274`). Its two implementations, `SkiaOffscreen` and the recorder (`src/recording.rs:224`), only call `view.render(...)`. No geometry, path, text, animation, cache or damage module names `View`, `Event` or `Reply` outside its tests [src].
+
+**Proposed seam:** give `Offscreen` a method that takes a drawing callback, `&mut dyn FnMut(&mut dyn Painter)`, as `RetainedFrame::paint` already does.
+
+- It can be added without a break, with a default that wraps the callback in a private `View`. A sketch of that wrapper compiled and ran in safe Rust against this revision [exp].
+- Later the default turns round: the callback becomes the required method and `render(view)` moves to the companion.
+- No new drawing-only trait is needed. A callback keeps the smallest API, and the companion's `View` can call it.
+
+What else depends on the interactive types:
+
+| Part | Dependence | What it takes |
+| --- | --- | --- |
+| `Offscreen` and both implementations | `&dyn View`, only `render` used | The seam |
+| `nest::render_child` | `&dyn View`, only `render` used | Drawing callers use `Placement::enter`; the function moves |
+| Skia tests (`skia/tests/mesh.rs`, `images.rs`, `retained.rs`, `common/mod.rs`) | Small test views | Rewrite with the callback, or the renderer's tests would need the companion |
+| `host`: `Hooks`, `Session`, `DrawingArea`, `PointerRouter` | All of `View`, `Event`, `Reply`, and `FontBook`, `OffscreenPool` | Move as one unit; the companion depends on core and renderer |
+| `chart` (all cards and check suites), `demo` | `View`, `dispatch`, `Reply` | Change imports |
+| `ffi`, and Swift through it | `ChartEngine` wraps the host; Swift sees no `View` | Rust imports only; the generated interface should stay the same |
+| `web`, `gtk` | `DrawingArea`, `dispatch` in the parity checks | Change imports |
+| `packaging/consumers/rust` | Implements `View`, uses the host | Split: a drawing-only consumer for the SDK, the present one for the companion |
+| `tests/m0_painter.rs` | Implements `View` beside an M0 painter | Keep the painter half in the core; move the view half |
+
+`Reply` carries a `Damage`; that direction is fine. Because the companion depends on the core, **the core cannot re-export what moved**. A migration without a jump is possible the other way: the companion first re-exports the core's types, consumers switch their imports, and only then do the definitions move.
+
+### S11: backend types in the public API
+
+| Where | What leaks | What hiding takes |
+| --- | --- | --- |
+| `skia/src/lib.rs:73` | `pub use skia_safe` | Remove. Three uses need a replacement: `ffi/src/lib.rs:620` and `web/src/web.rs:1279` (purge all caches) and `demo/examples/first_launch.rs:52` |
+| `skia/src/offscreen.rs:107` | `SkiaImage::image()` returns a Skia image | Make it private to the crate; no user outside it |
+| `skia/src/gl.rs:88`, `skia/src/gl.rs:105` | `with_interface`, `with_context` take a GL interface and a `DirectContext` | Make them private; keep `new_current` (`skia/src/gl.rs:75`). `demo/examples/first_launch.rs:379` uses the second and needs another way to measure a cold start |
+| `skia/src/desktop_gl.rs:213`, `skia/src/desktop_gl.rs:231`, `skia/src/desktop_gl.rs:473`, `skia/src/desktop_gl.rs:552` | winit window types (feature `desktop-gl`) | Not part of the SDK's API: keep the feature for the demo. The file holds approved `unsafe` code, so moving it needs a new approval |
+| `src/image.rs:73`, `src/image.rs:115`, `src/image.rs:121` | `Image` accepts and returns any backend value | Not a Skia type, but a public hole for one. Hide it from the documentation, or restrict it to backends |
+| `SkiaPainter`, `SkiaOffscreen`, `SkiaImage`, `GlSurface`, `GlError` and the crate name | The backend's name in consumer source, including return types (`skia/src/raster.rs:68`, `skia/src/offscreen.rs:172`) | Return `impl Painter` or neutral types; one SDK crate that picks the backend by feature |
+| `host/src/area.rs:193`, `host/src/area.rs:272`, `host/src/area.rs:277` | Companion signatures use renderer types | Harmless once those names are neutral |
+
+The core cannot re-export the renderer, which depends on it. "One SDK with a neutral name" therefore means a third, thin crate, or merging the two.
+
+Hiding Skia does not remove it from the build: `skia-bindings` still links native code, and Cargo allows one package with a given `links` value in a graph. A consumer that *also* uses `skia-safe` from source linked and ran beside the bundle on Linux [exp]; whether that is safe elsewhere is unknown.
+
+### P01 and P02: what a precompiled `.rlib` requires
+
+**Is P01 achievable as written?** Yes, if "a native `.rlib`" means a versioned set of files for one compiler and one target. No, if it means one self-contained file or a file for any Rust version.
+
+What the current Rust documentation says:
+
+- An `.rlib` is an intermediate artifact, and "`rlib` files do not contain any of their upstream dependencies" ([linkage](https://doc.rust-lang.org/reference/linkage.html)).
+- The Rust ABI is not stable between compiler versions; mixing them is error [E0514](https://doc.rust-lang.org/error_codes/E0514.html). The compiler refuses library files made by another version ([metadata](https://rustc-dev-guide.rust-lang.org/backend/libs-and-metadata.html)).
+- Cargo has no supported way to depend on a precompiled library. The request is open and not accepted ([cargo#1139](https://github.com/rust-lang/cargo/issues/1139)). A build script may add library search paths ([build scripts](https://doc.rust-lang.org/cargo/reference/build-scripts.html)), which is what made the experiment work.
+- For WebAssembly with Emscripten, the C ABI has to match the standard library's; Emscripten does not keep it stable between versions ([target notes](https://doc.rust-lang.org/rustc/platform-support/wasm32-unknown-emscripten.html)).
+
+What was tried (Linux x86-64, rustc 1.100.1, outside the repository). "Toy" is a small library with one Rust and one C dependency; "real" is these crates.
+
+| Question | Tried | Result |
+| --- | --- | --- |
+| Which files are needed? | Real: `cargo build --locked --release -p stavro-graphics-skia --target x86_64-unknown-linux-gnu`, then collect every `.rlib` | Six files, about 103 MB. Skia's own code is inside `skia_bindings` (71 MB) |
+| Can a clean Cargo project use them? | Real: a package with only a build script, which prints the search paths, and `extern crate`; two libraries and a program depend on it | Builds with plain `cargo run`, no compiler flags. Also with the original build directory out of reach |
+| Do two libraries share types and fonts? | Real: one measures, one draws, both `forbid(unsafe_code)`; one `FontBook` | Yes. PDF of 3,756 bytes, header `%PDF-` |
+| Is it static? | Real: `ldd` on the program | No Stavro or Skia shared library. System `fontconfig`, `freetype` and `libstdc++` are still needed |
+| A missing dependency file | Toy | E0463 |
+| Only `.rmeta`, no `.rlib` | Toy | Refused: "required to be available in rlib format" |
+| Another compiler (nightly 1.102) | Toy, with rustc and with Cargo | E0514 |
+| Another target | Toy | E0461 |
+| Other optimization, `panic=abort`, `target-cpu=native` in the consumer | Toy | Works; the SDK code keeps its own settings |
+| `lto = "fat"` in the consumer | Toy | Fails: no bitcode in Cargo's default `.rlib`. **Works** when the SDK is built with `-C embed-bitcode=yes`; files grow |
+| Consumer also has one of the SDK's dependencies | Toy | Both copies coexist. Passing the dependency's type across is E0308, because Cargo does not unify them |
+| WebAssembly | Toy: one pure Rust library for `wasm32-unknown-emscripten` | Compiles [build]. No Emscripten there, so nothing was linked or run |
+
+Consequences:
+
+- **Features are fixed when the bundle is built.** Cargo cannot unify them; each combination is its own bundle.
+- **Generic and inline code** is compiled in the consumer from metadata in the `.rlib`, so the files contain part of the source in compiled form, and also source paths. "Without private source" holds; secrecy does not. Build with `--remap-path-prefix`.
+- **No SDK dependency may appear in the API**, or the E0308 case reaches consumers. S11 is a condition for a dependable P01.
+- **Windows** needs Skia's `.lib` files beside the `.rlib` files: `skia-bindings` 0.159 does not bundle them there [src, in that crate]. Not tried.
+- **Rebuild** for each new compiler version, target, feature set or SDK version. The build script should check `rustc -vV` first and print a clear message.
+
+| Nearest alternatives | For | Against |
+| --- | --- | --- |
+| A. The source crates that ship today | Any toolchain; normal Cargo; already checked in CI | Not precompiled; the source is included; Skia is still downloaded precompiled |
+| B. A vendored source archive with every dependency | Works offline, except that Skia's archive must be added | Large; not precompiled |
+| C. The bundle above | Meets P01 as a binary package | One per compiler and target; unofficial Cargo use |
+
+Recommendation: C to satisfy P01 on the desktop, with A beside it for other toolchains and for WebAssembly.
+
+### P03 by platform
+
+No bundle exists for any platform. "Source" is how a consumer can use the crates today. "Skia archive" was read from the 0.159 release's file list; only the Linux CPU and GL one was used here.
+
+| Platform | Source route | Skia archive | Bundle: blocker or difference | Threads |
+| --- | --- | --- | --- | --- |
+| Windows x64 | Clean project in CI | Yes, with GL | Untried. Skia `.lib` files separately; C runtime must match | Worker-local fonts |
+| macOS arm64 | Clean project in CI | Yes | Untried. Frameworks to link; no first-party GPU surface | Same |
+| Linux x64 | Clean project in CI | Yes, with GL | Works [exp]. System `fontconfig`, `freetype`; the C library version of the build machine is a floor | Same |
+| iPadOS | An XCFramework with the *demo* engine. CI runs its package tests on an iPad simulator (`docs/APPLE.md:230`); the packaged view is compiled, not run (`docs/PACKAGING.md:100`) | Yes | Untried. Rust and Swift need different packages | Same; not tried |
+| iOS (iPhone) | No host; same Rust target as iPadOS | Yes | Untried, no phone layout or test | Same; not tried |
+| Android | None in the repository | Yes, arm64 and x64 | Unsupported today: no host, no build, no font check | Unknown |
+| WebAssembly | The npm tarball has the *demo* page | Exists but cannot be linked with current stable Rust (`docs/WEB.md:18`), so Skia is built from source | Source route recommended: Emscripten 6.0.9 here, exact match needed. Web consumers need a module, not an `.rlib` | No worker setup exists; one is needed for measuring in the background, with its own module and fonts |
+
+### R01 and B01: does a warm overlay avoid the document?
+
+Only when the document is drawn from an `Image`. Damage alone does not do it: `RetainedFrame` calls the whole drawing callback and leaves out operations that miss the damage (`skia/src/retained.rs:110`).
+
+| Backend or host | Document drawn directly | Document in a warm `Image` | Presentation |
+| --- | --- | --- | --- |
+| `RetainedFrame`, CPU | **Replays**: 100 callbacks and 100 offered glyph runs in 100 toggles [exp] | **Avoided**: 0 and 0; one image draw per toggle; same pixels as drawing directly [exp] | The caller's |
+| CPU window, GTK, web CPU (`host/src/area.rs:444`) | Replays the view's `render`, culled [src] | Avoided if the view caches [src] | Partial on Wayland, GTK and web; whole on X11, Windows and macOS (`docs/ROADMAP.md:162`) |
+| Desktop GPU (`demo/src/shell.rs:1367`) | Replays, not culled [src] | Avoided, with a full-view composite [src], not run | Whole frame |
+| WebGL (`web/src/web.rs:990`) | Same | Same, not run | Whole frame |
+| AppKit, iPad, FFI (`ffi/src/lib.rs:576`) | Same, on the CPU | Same; whole view is still rasterized and copied | Whole frame |
+
+In the demo today, the large document draws pages from cached images (`chart/src/doc.rs:1816`), so it is warm; the text card draws its paragraphs directly, so a blinking caret there would replay them. Its caret does not blink (`chart/src/text_check.rs:1498`), so no existing check meets B01.
+
+Two further cautions. A page over the 16 MiB cap is drawn directly, so B01 fails at deep zoom until R05 has tiles. And on a fractional position, an image is resampled where direct drawing is not; B01 needs pixel-aligned placement.
+
+## Conflicts
+
+Both sides are given. Nothing here is decided.
+
+| # | One side | Other side |
+| --- | --- | --- |
+| 1 | S02: a drawing consumer never implements an interactive `View`; `View`, `Event`, `Reply` move out. | `CLAUDE.md` calls `View` "a portable trait for rendering and interaction" and asks to keep the names `View`, `Painter`, `Surface` consistent. `M0.md:3` "Create and test `View` and `Painter`"; `M0.md:105` "Both samples call the existing `View::render` … Leave the portable traits unchanged for printing". `docs/REVISIONS.md:30` keeps "The View / Painter / Surface split", and line 77 counts the traits and "the small geometry, event and reply types" as ours. |
+| 2 | S11: no backend in the public API. | `docs/REVISIONS.md:31` "Skia via `skia-safe`" and `CLAUDE.md` "Prefer Skia through `skia-safe`". These choose a renderer and do not require exposing it, but the public re-export follows from that choice today. |
+| 3 | S02 to S11 remove and change public items. | `packaging/check-api.sh` fails on any break against `34383451e405aabeccf06a6c8fa3765ff1825e89` while the version is 0.2.x. `docs/PACKAGING.md:104` allows a break with 0.3.0, or before a release by moving the baseline (`docs/PACKAGING.md:108`). At 0.3.0 the check allows every break until the baseline moves. |
+| 4 | A03: the companion is outside the Graphics distribution. | `stavro-graphics-host` is one of three shipped crates (`docs/PACKAGING.md`), its API is checked, and the packaged consumer needs it. The Swift and npm packages contain host and demo code. |
+| 5 | S10: recorder and synthetic metrics go behind test support. | `CLAUDE.md` names the test recorder as a concrete `Surface` and builds its example on `recording::Surface`. The recorder is public API and is checked by the baseline. |
+| 6 | P01: ship an `.rlib`. | `docs/PACKAGING.md:3` describes source packages and registries. Current policy is no registry publishing. Neither forbids a binary bundle; it is a new artifact kind for CI. |
+| 7 | R04, R07: partial updates and GPU evidence on capable backends. | `docs/METAL-PROPOSAL.md`: "It needs a decision on two `unsafe` calls". The rule is no new first-party `unsafe`. `docs/REVISIONS.md:44` allows it only in the UniFFI crate, while the code also has approved sites in `edge/win-menu` and `skia/src/desktop_gl.rs`; that page is out of date there. |
+| 8 | B01: the caret blinks. | The demo's rule is that a settled view asks for no frame (`docs/REVISIONS.md:34`), and its caret does not blink. A blinking caret in the *fixture*, with the caller's timer, meets both; one in the demo would not. |
+| 9 | R01, R05: more retained images and tiles. | `docs/M10-BUDGETS.md:105` judges peak memory at 192 MB on Windows and Linux and has its own limits elsewhere; the page cache is 64 MiB (`chart/src/doc.rs:74`). New caches must fit inside those limits, which may not be loosened. |
+| 10 | S02 to S07 move many tests. | The required minimum of 353 Rust and 39 Swift tests, and the green parity, `m0_ops`, PDF, print, accessibility and UI Automation suites. Moved tests must be counted and stay in CI. |
+| 11 | S11 and T02 may add `Painter` methods or fields to public text types. | Every `Painter` method after M0 needs a default (`tests/m0_painter.rs`). New fields on public structs such as `ShapedGlyph` break consumers that build them. |
+
+## Proposed steps
+
+Each step leaves the demo and all suites working, and is checked against the A01 record. "Breaking" means the public API of the shipped crates. After preservation and extraction (1 to 10), the order follows the directive's priority: static package, headless metrics, retained caret probe.
+
+| # | Step | IDs | Needs | Breaking | Consumers affected | Proof | Risk |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | **Done:** record and locally tag the recovery point ([BASELINE.md](BASELINE.md)) | A01, D01 | – | No | None | The recorded CI runs of `485057f`; the recorded commands can be repeated there | The tag is not in a fresh clone: use the commit ID. Device checks are pending |
+| 2 | Add the drawing callback to `Offscreen`, with a default | S02 | 1 | No | None | Core-and-renderer-only program draws and reuses an image; API check passes | Low |
+| 3 | Switch renderer tests, the recorder and drawing-only callers to it; core tests for child clip and damage without a router | S02, S07 | 2 | No | Skia and core tests | Same assertions pass; test count does not fall | A test loses its meaning in the rewrite: keep its negative control |
+| 4 | Create `stavro-application`, re-exporting the core's interactive types; move the host code in; leave `stavro-graphics-host` as an adapter; experimental README | A02, A03, S09 | 1 | No | `host` | Host tests and `embed` pass from the companion | Two paths to one type confuse readers: document one |
+| 5 | Point `chart`, `demo`, `ffi`, `web`, `gtk` at the companion | S09 | 4 | No | All | Every suite green on all CI targets; generated Swift interface unchanged | Many files, imports only |
+| 6 | Take the companion and host out of the shipped set and the API check; split the packaged consumer in two; label the Swift and npm packages | A03, S09, D02 | 5, decisions 3, 5 | Yes | `packaging`, `packages.yml` | SDK file list and dependency tree have no companion | The companion loses CI coverage: add its explicit command in the same change |
+| 7 | Move the definitions: accessibility, then text input, then pointers, then router and capture, then `View`, `Event`, `Modifiers`, `dispatch`, `Reply`. One commit each | S02–S05, S07 | 3, 5, decision 2 | Yes | `packaging` consumer; others only through the companion | After each: all suites, and routed action, composition, captured stroke through the companion | `Offscreen::render(view)` must go in the same commit as `View` |
+| 8 | Separate caret, scroll and fling policy from geometry | S06, S08 | 7 | Yes | `chart`, `ffi`, `web` | Caret round trips and animation tests in the core; policy tests in the companion | Behaviour drift: compare with the replay fixtures |
+| 9 | Put recorder and synthetic metrics behind test support | S10 (fixtures) | 7 | Yes | `chart`, `demo`, `ffi`, `gtk`, `web`, tests | `m0_ops` and parity output unchanged; not in the SDK's default API | Feature unification can switch it back on: check the packaged build |
+| 10 | Hide the backend: purge function, private constructors, neutral names, SDK crate | S11 | 7, decision 4 | Yes | `ffi`, `web`, `demo` | API listing without backend paths; one source, two backends | The desktop GL file must not move (approved `unsafe`) |
+| 11 | Static bundle for Linux, with version check and `embed-bitcode`; then Windows and macOS | P01, P03 | 6, 10, decision 1 | No | CI only | Clean project with no repository access; wrong compiler gives the clear message | Windows native libraries; bundle size |
+| 12 | Package consumer with two libraries, headless | P02 | 11 | No | New | Shared types and font book, PDF bytes, `ldd` or its equivalent | Low |
+| 13 | Font identity, family list, style resolution, substitution report | T01, T05 | 10 | Perhaps (`FontId`) | All text users | Stale measurement refused; `Send` and `Sync` assertions | Changing `FontId` touches every glyph call: consider an identity on the book and layouts instead |
+| 14 | Glyph advance, bearings, ink bounds, run direction, paragraph ascent and descent; anchor access | T02, T03 | 13 | Perhaps (public fields) | Text users | Against the fonts' own values | Changing positions would break parity: add, do not recompute |
+| 15 | Worker probe from the package | T04, T06, T05 | 12, 14 | No | New | All cases in T06, with a foreground consumer drawing | None known on native targets |
+| 16 | Counters for replay, raster, cache, damage, composite and presentation; caller-expansion document | R02, R04, R06, R07 | 10 | No | Hosts may report them | Known scene gives known numbers; a deliberate replay is caught | Counting must cost nothing when off, within the M10 budgets |
+| 17 | Caret fixture, CPU then GPU | R01, R03, R07, B01–B04, B06, P02 (frame) | 12, 16 | No | New | Each case, with an uncached control that must fail B01 | GPU evidence on real hardware stays pending until run there |
+| 18 | Production recording and replay | S10 (recording) | 13, 16 | No | New | Pixel match after eviction; source text kept in PDF | Images are thread-local; lifetime rules must say so |
+| 19 | Tiles with a budget, and recovery after loss | R05, B05 | 17, 18 | No | Large-document demo may adopt it later | Residency under budget; B01 again after eviction and after simulated loss | Seams between tiles; memory budgets |
+| 20 | Sliding page fixture | R08 | 17 | No | New | Zero document repaint on every path; idle afterwards | Low |
+| 21 | Output probe and writer errors | O01 | 12 | Perhaps (`finish`) | `chart` export | Locations and line endings at several resolutions; failing writer reported | The PDF writer hides I/O errors: buffering in memory is the safe form |
+| 22 | Partial GPU updates where a backend allows | R04 | 17 | No | `demo`, `web` | Counters fall, pixels do not change | Back-buffer contents are not guaranteed: fall back to a full redraw |
+| 23 | Remaining platforms, compatibility matrix, old-to-new API map, evidence page | P03, D01, D02, S01 | 11–21 | No | Documents | Each platform row has its own evidence kind | Android and iPhone may stay unsupported |
+
+Step 16 needs step 10 only for final names, so it can start earlier. Steps 13 to 15 and 16 to 17 are independent of each other.
+
+**Acceptance.** The final probes use the packaged SDK: T06 with P02 (step 15), R07 with B01 to B06 (steps 17 and 19), R08 (step 20) and O01 (step 21). Companion demos and regressions run separately (S09).
+
+## Not verified
+
+- **No physical device, GPU, browser, window or screen reader was used.** GPU and web statements are from source.
+- The suites for `demo`, `ffi`, `web`, `gtk`, `edge/win-menu`, Swift, print validation and UI Automation were not run for this map. Their hosted CI results at this commit are in [BASELINE.md](BASELINE.md).
+- Bundles for Windows, macOS, iOS, Android and WebAssembly were not built. The Windows library-file finding is from reading `skia-bindings`.
+- The compiler-mismatch, target and LTO results are from the toy library, not from the real crates.
+- The P02 experiment was headless. No frame was shown in a window.
+- The blink experiment counted document callbacks, glyph runs and pixels. It could not count glyph rasterization inside Skia.
+- The seam was compiled as a wrapper outside the crate, against the recorder only.
+- `cargo semver-checks` was not run; the breaks above are by reading.
