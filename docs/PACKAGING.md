@@ -9,6 +9,8 @@ What an application outside this repository can depend on, how CI proves it work
 | `stavro-graphics-web` (npm tarball) | web pages | `web.yml`, `packaging/npm.py` | `packages-npm` |
 | API reference (`cargo doc`) | readers | `packages.yml`, `packaging/docs.sh` | `packages-docs` |
 
+The host crate re-exports its code from `stavro-application`, an [experimental companion](../application/README.md) that is **not part of the library**: no compatibility is promised for it, and applications should not depend on it by name. Its `.crate` is in the same artifact only because the host does not build without it. Both are planned to leave the packaged set together ([map](sdk/REQUIREMENTS-MAP.md), step 6). `stavro-graphics` and `stavro-graphics-skia` do not depend on either.
+
 They share one version, `[workspace.package]` in the root `Cargo.toml`.
 
 **What each one lets you do.** With the Rust crates you write your own `View`. The Swift and npm packages contain the finished demonstration chart: Swift and JavaScript code can show and drive it but cannot supply a view, because a view is Rust code compiled into the binary. An application with its own views on those targets builds its own binary from the crates; `ffi/` and `web/` are the hosts to copy. The other crates here (`chart`, `demo`, `ffi`, `web`, `gtk`, `edge/win-menu`) are `publish = false`.
@@ -40,9 +42,12 @@ Before that, unpack the `.crate` files (they are `tar.gz`) and add them to the a
 ```toml
 [patch.crates-io]
 stavro-graphics = { path = "packages/stavro-graphics-0.2.0" }
-stavro-graphics-host = { path = "packages/stavro-graphics-host-0.2.0" }
 stavro-graphics-skia = { path = "packages/stavro-graphics-skia-0.2.0" }
+stavro-graphics-host = { path = "packages/stavro-graphics-host-0.2.0" }
+stavro-application = { path = "packages/stavro-application-0.2.0" }   # for the host crate
 ```
+
+The last two lines are needed only with the host crate.
 
 The first build downloads a prebuilt Skia. Linux also needs the fontconfig and FreeType development packages. The smallest complete application is [packaging/consumers/rust](../packaging/consumers/rust/src/main.rs).
 
@@ -105,6 +110,8 @@ Versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: wh
 
 **CI enforces it.** The API compatibility job runs `packaging/check-api.sh`, which compares the crates with the commit named in `packaging/api-baseline` using [cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks). Removing or changing something public fails; adding passes. The tool finds most breaks, not all: a parameter's changed type, for example, can get through. The packaged consumer and `tests/m0_painter.rs` catch some of the rest, and review has to catch the others.
 
+`stavro-graphics-host` needs one more step, because cargo-semver-checks does not follow a re-export into another crate and would report all of it as removed. The script joins the host's `lib.rs` and the source of `stavro-application` into one crate, in `target/`, and compares that. A re-export that is lost and an item that changes in the companion both fail; `packaging/check-api.sh --self-test`, which CI runs too, proves it. The rest of `stavro-application` is not compared with anything.
+
 **Moving the baseline** (always in a commit that says why):
 
 - *After a release*, set it to the tag, for example `v0.2.0`.
@@ -129,10 +136,12 @@ From a clean checkout of the tag:
 
 ```sh
 cargo login
-cargo publish --locked -p stavro-graphics -p stavro-graphics-skia -p stavro-graphics-host
+cargo publish --locked -p stavro-graphics -p stavro-graphics-skia -p stavro-application -p stavro-graphics-host
 ```
 
-Cargo uploads them in dependency order and waits for each. To publish one at a time, use the order core, skia, host. docs.rs then builds the API reference.
+This would also publish the experimental `stavro-application`, which the host crate needs. Settle that first: leaving out both is the planned set.
+
+Cargo uploads them in dependency order and waits for each. To publish one at a time, use the order core, skia, application, host. docs.rs then builds the API reference.
 
 ### Web
 

@@ -89,6 +89,9 @@ jobs:
       - name: Compare with packaging/api-baseline
         run: packaging/check-api.sh
 
+      - name: Negative control, breaks in the host crate are noticed
+        run: packaging/check-api.sh --self-test
+
   consumer:
     name: Clean Rust project / ${{ matrix.platform }}
     needs: crates

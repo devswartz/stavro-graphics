@@ -12,11 +12,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 version="$(packaging/version.sh)"
-crates=(stavro-graphics stavro-graphics-skia stavro-graphics-host) # dependency order
+# In dependency order. stavro-application is experimental and here only because
+# stavro-graphics-host re-exports it: no package builds against a crate that is
+# missing. It leaves together with the host (docs/PACKAGING.md).
+crates=(stavro-graphics stavro-graphics-skia stavro-application stavro-graphics-host)
 out=dist/packages/crates
 
 # Each package carries its own copy of the licences.
-for dir in host skia; do
+for dir in application host skia; do
   cmp LICENSE-MIT "$dir/LICENSE-MIT"
   cmp LICENSE-APACHE "$dir/LICENSE-APACHE"
 done
@@ -24,10 +27,10 @@ done
 # Cargo treats a registry package as unchanged while its version is, and the
 # dry run hands it our packages through a temporary registry. Clear what an
 # earlier run left, or this one checks old code.
-rm -rf "${CARGO_HOME:-$HOME/.cargo}"/registry/src/-*/stavro-graphics*-"$version"
+rm -rf "${CARGO_HOME:-$HOME/.cargo}"/registry/src/-*/stavro-{graphics*,application}-"$version"
 target="$PWD/target/crates"
 export CARGO_TARGET_DIR="$target"
-rm -rf "$target/package" "$target"/debug/.fingerprint/stavro-graphics*
+rm -rf "$target/package" "$target"/debug/.fingerprint/stavro-{graphics,application}*
 
 args=()
 for c in "${crates[@]}"; do args+=(-p "$c"); done

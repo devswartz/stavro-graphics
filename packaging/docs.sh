@@ -10,15 +10,24 @@ target="${CARGO_TARGET_DIR:-target}/docs"
 out=dist/packages/docs
 name="stavro-graphics-docs-$version"
 
+doc() {
+  RUSTDOCFLAGS="-D warnings" \
+    cargo doc --locked --no-deps --all-features --target-dir "$target" "$@"
+}
+
 rm -rf "$target/doc" "$out"
-RUSTDOCFLAGS="-D warnings" \
-  cargo doc --locked --no-deps --all-features --target-dir "$target" \
-  -p stavro-graphics -p stavro-graphics-skia -p stavro-graphics-host
+# The host's reference is inlined from stavro-application, and rustdoc checks
+# comments only in their own crate. So check that crate too, but leave its
+# pages out: it is experimental and not part of the library.
+doc -p stavro-application
+rm -rf "$target/doc"
+doc -p stavro-graphics -p stavro-graphics-skia -p stavro-graphics-host
 
 mkdir -p "$out"
 for crate in stavro_graphics stavro_graphics_skia stavro_graphics_host; do
   test -s "$target/doc/$crate/index.html"
 done
+test -s "$target/doc/stavro_graphics_host/area/struct.DrawingArea.html"
 echo '<!doctype html><meta http-equiv="refresh" content="0; url=stavro_graphics/index.html">' > "$target/doc/index.html"
 rm -f "$target/doc/.lock"
 tar czf "$out/$name.tar.gz" -C "$target" --transform "s,^doc,$name," doc

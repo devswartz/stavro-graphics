@@ -41,8 +41,9 @@ for file in sorted(crates.glob("*.crate")):
         tar.extractall(packages, **safe)
     name = file.stem.rsplit("-", 1)[0]
     patch.append(f"{name} = {{ path = {json.dumps((packages / file.stem).as_posix())} }}")
-if len(patch) != 4:
-    sys.exit(f"error: expected three .crate files in {crates}, found {len(patch) - 1}")
+# The three library crates, and stavro-application because the host needs it.
+if len(patch) != 5:
+    sys.exit(f"error: expected four .crate files in {crates}, found {len(patch) - 1}")
 (consumer / ".cargo").mkdir()
 (consumer / ".cargo" / "config.toml").write_text("\n".join(patch) + "\n", encoding="utf-8")
 
@@ -55,10 +56,10 @@ def cargo(*args, **kwargs):
 
 
 metadata = cargo("metadata", "--format-version=1", stdout=subprocess.PIPE).stdout
-ours = [p for p in json.loads(metadata)["packages"] if p["name"].startswith("stavro-graphics")]
+ours = [p for p in json.loads(metadata)["packages"] if p["name"].startswith("stavro-")]
 for package in ours:
     manifest = pathlib.Path(package["manifest_path"]).resolve()
     print(f"{package['name']} {package['version']}: {manifest.relative_to(work).as_posix()}")
-if len(ours) != 4:
-    sys.exit(f"error: expected the consumer and three packages, found {len(ours)}")
+if len(ours) != 5:
+    sys.exit(f"error: expected the consumer and four packages, found {len(ours)}")
 cargo("run", "--quiet")
