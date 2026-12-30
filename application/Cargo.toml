@@ -1,0 +1,24 @@
+[package]
+name = "stavro-application"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+readme = "README.md"
+include = ["/src/**", "/examples/**", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+license.workspace = true
+description = "Experimental application companion of Stavro Graphics: input, routing, scheduling and the embeddable drawing area for a View."
+
+# Optional and experimental (README.md). It depends on the graphics crates and
+# they never depend on it, nor does it on the demo application (demo/, chart/).
+#
+# There is no `publish = false` only because stavro-graphics-host, which is
+# packaged, depends on this crate, and Cargo refuses to package that without
+# it (docs/PACKAGING.md). Nothing publishes it.
+[dependencies]
+stavro-graphics.workspace = true
+stavro-graphics-skia.workspace = true
+
+[[example]]
+name = "embed"
+# Its self-check runs with the workspace tests.
+test = true

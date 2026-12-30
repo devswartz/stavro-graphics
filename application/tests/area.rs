@@ -1,11 +1,11 @@
 //! The drawing area around a view that is not the demo's chart.
 
+use stavro_application::area::{exclusive, live, CacheUsage};
+use stavro_application::{DrawingArea, Hooks, Session};
 use stavro_graphics::{
     recording, Damage, Event, Painter, Point, PointerId, PointerKind, PointerPhase, PointerSample,
     Rect, Reply, TextEdit, TextTarget, View,
 };
-use stavro_graphics_host::area::{exclusive, live, CacheUsage};
-use stavro_graphics_host::{DrawingArea, Hooks, Session};
 use stavro_graphics_skia::{fonts::bundled, PixelRect};
 use std::time::Duration;
 

@@ -6,10 +6,8 @@ Host support for [Stavro Graphics](https://github.com/devswartz/stavro-graphics)
 - `Session`: a view with its scheduling state (repaint, next frame) and frame counters, for a host that paints by itself.
 - `PointerRouter`: pointer capture, and the tap, pan and pinch fallback for contacts no view claims.
 
-The host creates the window, translates the platform's input and presents the pixels. `examples/embed.rs` is a complete host for a small view, checked by its own test:
+The host creates the window, translates the platform's input and presents the pixels.
 
-```sh
-cargo run --example embed
-```
+This crate is an adapter. The code, its tests and the `embed` example are in `stavro-application`, the experimental companion crate, and this one re-exports it under the paths it has always had.
 
 Licensed under MIT OR Apache-2.0.

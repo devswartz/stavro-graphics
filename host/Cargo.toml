@@ -7,17 +7,15 @@ documentation = "https://docs.rs/stavro-graphics-host"
 readme = "README.md"
 keywords = ["graphics", "canvas", "widget", "embedding", "2d"]
 categories = ["graphics", "gui"]
-include = ["/src/**", "/examples/**", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+include = ["/src/**", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
 license.workspace = true
 description = "Host support for Stavro Graphics: the embeddable drawing area, its session and pointer routing, for any View."
 
-# The library is stavro-graphics (core) plus this crate. It must never depend
-# on the demo application (demo/, chart/).
+# An adapter: the code is in stavro-application, and this crate keeps the
+# published name and paths working.
 [dependencies]
+stavro-application.workspace = true
+
+[dev-dependencies]
 stavro-graphics.workspace = true
 stavro-graphics-skia.workspace = true
-
-[[example]]
-name = "embed"
-# Its self-check runs with the workspace tests.
-test = true

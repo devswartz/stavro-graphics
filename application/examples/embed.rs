@@ -1,15 +1,15 @@
 //! The smallest complete host: a trivial [View] in a [DrawingArea], driven
 //! the way a native widget drives it. No window, no chart, no GPU.
 //!
-//! `cargo run -p stavro-graphics-host --example embed` presses a box, drags
+//! `cargo run -p stavro-application --example embed` presses a box, drags
 //! it, lets go and prints what the host saw. The box fades back to its
 //! resting colour through frames the view asks for.
 #![forbid(unsafe_code)]
 
-use stavro_graphics::{
-    Event, Painter, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect, Reply, View,
+use stavro_application::{
+    area, DrawingArea, Event, PointerId, PointerKind, PointerPhase, PointerSample, Reply, View,
 };
-use stavro_graphics_host::{area, DrawingArea};
+use stavro_graphics::{Painter, Point, Rect};
 use stavro_graphics_skia::fonts::bundled;
 use std::time::Duration;
 

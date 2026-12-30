@@ -9,7 +9,9 @@ What an application outside this repository can depend on, how CI proves it work
 | `stavro-graphics-web` (npm tarball) | web pages | `web.yml`, `packaging/npm.py` | `packages-npm` |
 | API reference (`cargo doc`) | readers | `packages.yml`, `packaging/docs.sh` | `packages-docs` |
 
-They share one version, `[workspace.package]` in the root `Cargo.toml`.
+The host crate re-exports its code from `stavro-application`, an [experimental companion](../application/README.md) that is **not part of the library**: no compatibility is promised for it, and applications should not depend on it by name. Its `.crate` is in the same artifact only because the host does not build without it. Both are planned to leave the packaged set together ([map](sdk/REQUIREMENTS-MAP.md), step 6). `stavro-graphics` and `stavro-graphics-skia` do not depend on either.
+
+All packages share one version, `[workspace.package]` in the root `Cargo.toml`.
 
 **What each one lets you do.** With the Rust crates you write your own `View`. The Swift and npm packages contain the finished demonstration chart: Swift and JavaScript code can show and drive it but cannot supply a view, because a view is Rust code compiled into the binary. An application with its own views on those targets builds its own binary from the crates; `ffi/` and `web/` are the hosts to copy. The other crates here (`chart`, `demo`, `ffi`, `web`, `gtk`, `edge/win-menu`) are `publish = false`.
 
@@ -40,9 +42,12 @@ Before that, unpack the `.crate` files (they are `tar.gz`) and add them to the a
 ```toml
 [patch.crates-io]
 stavro-graphics = { path = "packages/stavro-graphics-0.2.0" }
-stavro-graphics-host = { path = "packages/stavro-graphics-host-0.2.0" }
 stavro-graphics-skia = { path = "packages/stavro-graphics-skia-0.2.0" }
+stavro-graphics-host = { path = "packages/stavro-graphics-host-0.2.0" }
+stavro-application = { path = "packages/stavro-application-0.2.0" }   # for the host crate
 ```
+
+The last two lines are needed only with the host crate.
 
 The first build downloads a prebuilt Skia. Linux also needs the fontconfig and FreeType development packages. The smallest complete application is [packaging/consumers/rust](../packaging/consumers/rust/src/main.rs).
 
@@ -82,7 +87,7 @@ Each target has a small project in `packaging/consumers` which CI copies out of 
 
 | Project | Runs on | What it proves |
 | --- | --- | --- |
-| `rust` | Linux, Windows, macOS | A view of its own is drawn to pixels and to a PDF, and pressed through `DrawingArea`. The script fails unless Cargo resolved every library crate to the unpacked packages. |
+| `rust` | Linux, Windows, macOS | A view of its own is drawn to pixels and to a PDF, and pressed through `DrawingArea`. The script fails unless Cargo resolved every library crate to the unpacked packages. Every baseline path of the host crate is named against the packaged adapter ([below](#compatibility)). |
 | `swift` | macOS; built for the iOS simulator | The AppKit view and its controller render, and a click selects a word. The iPad view compiles. The `-source` manifest names the checksum of the packed XCFramework. |
 | `web` | headless Chromium, WebGL 2 and CPU | The tarball installs, its types compile and the mounted area draws. |
 
@@ -104,6 +109,17 @@ Not proved before a release: SwiftPM downloading the XCFramework from its URL. T
 Versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: while the version is 0.x, `0.2.1` must work for code written against `0.2.0`, and a break needs `0.3.0`. The promise covers the public API of the three library crates. It does not cover pixels, the Swift and JavaScript APIs (no tool compares them; list their breaks in the changelog) or the minimum Rust version.
 
 **CI enforces it.** The API compatibility job runs `packaging/check-api.sh`, which compares the crates with the commit named in `packaging/api-baseline` using [cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks). Removing or changing something public fails; adding passes. The tool finds most breaks, not all: a parameter's changed type, for example, can get through. The packaged consumer and `tests/m0_painter.rs` catch some of the rest, and review has to catch the others.
+
+**The host crate has two checks of its own**, because cargo-semver-checks does not follow a re-export into another crate and would report all of `stavro-graphics-host` as removed:
+
+| Check | What it compiles | Covers | Does not cover |
+| --- | --- | --- | --- |
+| Joined source, in `packaging/check-api.sh` | A stand-in in `target/`: the host's real `lib.rs` with the real source of `stavro-application` as a module in it. **Not the crate that users get** | Everything the tool compares for the other crates, trait implementations included, in what the host re-exports | The packaged crate, its manifest and its dependency on the companion; what `stavro-application` offers beyond the host's names |
+| Named paths, in `packaging/rust-consumer.py` | `packaging/consumers/rust/tests/host_paths.rs` against the packaged adapter, on Linux, Windows and macOS | Every module, item, field and method of the baseline's host can be reached, with its type | Trait implementations; behaviour, which the tests in `application/` cover |
+
+Each has a negative control in CI. `check-api.sh --self-test` loses a re-export and renames a function; `rust-consumer.py` removes each re-export from the packaged adapter in turn. `packaging/host-paths.py` proves that the list of paths is right and complete: it compiles it against the baseline's own host and compares it with rustdoc's list.
+
+All of this is temporary. It goes away when the host and the companion leave the packaged set ([map](sdk/REQUIREMENTS-MAP.md), step 6). Until then the baseline must be a commit whose host still holds its own code; both scripts refuse any other.
 
 **Moving the baseline** (always in a commit that says why):
 
@@ -129,10 +145,12 @@ From a clean checkout of the tag:
 
 ```sh
 cargo login
-cargo publish --locked -p stavro-graphics -p stavro-graphics-skia -p stavro-graphics-host
+cargo publish --locked -p stavro-graphics -p stavro-graphics-skia -p stavro-application -p stavro-graphics-host
 ```
 
-Cargo uploads them in dependency order and waits for each. To publish one at a time, use the order core, skia, host. docs.rs then builds the API reference.
+This would also publish the experimental `stavro-application`, which the host crate needs. Settle that first: leaving out both is the planned set.
+
+Cargo uploads them in dependency order and waits for each. To publish one at a time, use the order core, skia, application, host. docs.rs then builds the API reference.
 
 ### Web
 
