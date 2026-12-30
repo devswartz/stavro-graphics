@@ -301,7 +301,8 @@ pub trait Offscreen {
     /// # Ok::<(), OffscreenError>(())
     /// ```
     ///
-    /// Default: `render` with a private view that calls `draw`.
+    /// Default: `render` with a private view that calls `draw`. A backend
+    /// whose `render` calls `paint` must implement `paint` itself.
     fn paint(
         &mut self,
         width: f64,

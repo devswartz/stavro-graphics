@@ -4,7 +4,7 @@
 mod common;
 
 use common::*;
-use stavro_graphics::{Image, Offscreen, Painter, View};
+use stavro_graphics::{Image, Offscreen, Painter, Rect, View};
 use stavro_graphics_skia::{image_pixels, OffscreenPool};
 
 struct Card(LanguageAndMusic);
@@ -30,10 +30,16 @@ fn a_view_and_its_drawing_make_the_same_image() {
     // Nothing drawn is a different image.
     let empty = o.paint(420., 200., 1.25, None, &mut |_| ()).unwrap();
     assert!(data(&viewed) != data(&empty));
-    // `render` recycles as `paint` does.
+    // `render` recycles as `paint` does. The recycled surface holds another
+    // drawing first, so pixels that were left as they were would show.
+    let expected = data(&viewed);
     drop((viewed, empty));
-    let again = o.render(&card, 420., 200., 1.25, Some(painted)).unwrap();
-    assert!(data(&again) != vec![0; data(&again).len()]);
+    let mut other = |p: &mut dyn Painter| p.fill(Rect(0., 0., 420., 200.), INK);
+    let old = o
+        .paint(420., 200., 1.25, Some(painted), &mut other)
+        .unwrap();
+    let again = o.render(&card, 420., 200., 1.25, Some(old)).unwrap();
+    assert!(data(&again) == expected);
     let s = pool.stats();
-    assert_eq!((s.surfaces_created, s.surfaces_reused), (3, 1));
+    assert_eq!((s.surfaces_created, s.surfaces_reused), (3, 2));
 }
