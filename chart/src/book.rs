@@ -595,7 +595,8 @@ impl Book {
                 continue;
             }
             let old = self.caches[i].image.take();
-            let image = offscreen.render(&self.pages[i], PAGE.0, PAGE.1, scale, old)?;
+            let image =
+                offscreen.paint(PAGE.0, PAGE.1, scale, old, &mut |p| self.pages[i].render(p))?;
             self.caches[i] = Cache {
                 image: Some(image),
                 scale,

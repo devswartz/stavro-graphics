@@ -1119,14 +1119,6 @@ impl DocView {
         .render(p);
     }
 
-    /// A page as a View owning what it needs, for offscreen rendering.
-    fn page_view(&self, i: usize) -> OwnedPage<'_> {
-        OwnedPage {
-            doc: self,
-            index: i,
-        }
-    }
-
     /// Pixels per page unit the visible pages want at `device_scale`.
     fn wanted_scale(&self, device_scale: f64) -> f64 {
         let s = if self.spread {
@@ -1240,7 +1232,10 @@ impl DocView {
             .position(|im| image_bytes(im) == bytes)
             .map(|k| self.spare.swap_remove(k));
         self.spare.clear();
-        let image = offscreen.render(&self.page_view(i), PAGE.0, PAGE.1, scale, recycle)?;
+        let image = offscreen.paint(PAGE.0, PAGE.1, scale, recycle, &mut |p| {
+            // The cache never holds a stroke in progress (it is drawn live).
+            self.render_page(p, i, false);
+        })?;
         self.renders += 1;
         let version = self.versions[i];
         match self.cache.insert(
@@ -2029,19 +2024,6 @@ impl DocView {
                 &[r, g, b, (230. * a).round() as u8].into(),
             );
         }
-    }
-}
-
-/// A page view borrowing the document, for [Offscreen::render].
-struct OwnedPage<'a> {
-    doc: &'a DocView,
-    index: usize,
-}
-
-impl View for OwnedPage<'_> {
-    fn render(&self, p: &mut dyn Painter) {
-        // The cache never holds a stroke in progress (it is drawn live).
-        self.doc.render_page(p, self.index, false);
     }
 }
 
