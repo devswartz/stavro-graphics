@@ -6,7 +6,7 @@ mod common;
 use common::*;
 use sha2::{Digest, Sha256};
 use stavro_graphics::{
-    FontId, Glyph, Painter, Point, Rect, Rgba, TextError, TextMeasure, TextStyle, View,
+    FontId, Glyph, Painter, Point, Rect, Rgba, TextError, TextMeasure, TextStyle,
 };
 use stavro_graphics_skia::{fonts::bundled, image_from_rgba, PaintError, RasterSurface};
 

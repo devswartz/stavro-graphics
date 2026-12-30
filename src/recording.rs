@@ -194,11 +194,11 @@ impl Painter for RecordingPainter<'_> {
     }
 }
 
-/// The content of a recorded offscreen image: the ops its view drew, in
-/// the image's logical units.
+/// The content of a recorded offscreen image: the ops drawn into it, in the
+/// image's logical units.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Picture {
-    /// The calls the view made, in order.
+    /// The painter calls, in order.
     pub ops: Vec<Op>,
 }
 
@@ -207,8 +207,8 @@ pub fn picture(image: &Image) -> Option<&Picture> {
     image.backend::<Picture>()
 }
 
-/// The recording backend's [crate::Offscreen]: each render records the
-/// view's ops into a [Picture] image. Counters show how often views were
+/// The recording backend's [crate::Offscreen]: each render records
+/// the ops into a [Picture] image. Counters show how often something was
 /// rendered and whether surfaces were recycled.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Offscreen {
@@ -229,6 +229,17 @@ impl crate::Offscreen for Offscreen {
         scale: f64,
         recycle: Option<Image>,
     ) -> Result<Image, OffscreenError> {
+        self.paint(width, height, scale, recycle, &mut |p| view.render(p))
+    }
+
+    fn paint(
+        &mut self,
+        width: f64,
+        height: f64,
+        scale: f64,
+        recycle: Option<Image>,
+        draw: &mut dyn FnMut(&mut dyn Painter),
+    ) -> Result<Image, OffscreenError> {
         let (w, h) = pixel_size(width, height, scale)?;
         let reused = recycle
             .filter(|i| i.pixel_size() == (w, h))
@@ -244,7 +255,7 @@ impl crate::Offscreen for Offscreen {
             }
         };
         ops.clear();
-        view.render(&mut RecordingPainter(&mut ops));
+        draw(&mut RecordingPainter(&mut ops));
         self.renders += 1;
         Ok(Image::new(w, h, scale, Picture { ops }))
     }

@@ -4,7 +4,7 @@
 mod common;
 
 use common::*;
-use stavro_graphics::{Image, Mesh, MeshError, Offscreen, Painter, Point, Rect, Rgba, View};
+use stavro_graphics::{Image, Mesh, MeshError, Offscreen, Painter, Point, Rect, Rgba};
 use stavro_graphics_skia::{OffscreenPool, PaintError, Pixels, RasterSurface};
 
 const WHITE: Rgba = [255, 255, 255, 255];
@@ -25,20 +25,14 @@ fn near(a: Rgba, b: Rgba, tol: u8) -> bool {
 }
 
 /// Left half red, right half blue, 64 x 32 units.
-struct Halves;
-
-impl View for Halves {
-    fn render(&self, p: &mut dyn Painter) {
-        p.fill(Rect(0., 0., 32., 32.), RED);
-        p.fill(Rect(32., 0., 32., 32.), BLUE);
-    }
-}
-
 fn halves(scale: f64) -> Image {
     let fonts = book();
     let mut pool = OffscreenPool::new();
     pool.raster(&fonts)
-        .render(&Halves, 64., 32., scale, None)
+        .paint(64., 32., scale, None, &mut |p| {
+            p.fill(Rect(0., 0., 32., 32.), RED);
+            p.fill(Rect(32., 0., 32., 32.), BLUE);
+        })
         .unwrap()
 }
 

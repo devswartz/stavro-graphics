@@ -687,7 +687,7 @@ impl Board {
         }
         done.page = refresh_one(
             offscreen,
-            &self.page,
+            &mut |p| self.page.render(p),
             0,
             &mut self.page_cache,
             scale,
@@ -695,7 +695,7 @@ impl Board {
         )?;
         done.annotation = refresh_one(
             offscreen,
-            &self.annotation,
+            &mut |p| self.annotation.render(p),
             self.annotation.version(),
             &mut self.note_cache,
             scale,
@@ -950,7 +950,7 @@ impl Board {
 
 fn refresh_one(
     offscreen: &mut dyn Offscreen,
-    view: &dyn View,
+    draw: &mut dyn FnMut(&mut dyn Painter),
     version: u64,
     cache: &mut Cache,
     scale: f64,
@@ -960,7 +960,7 @@ fn refresh_one(
         return Ok(false);
     }
     let old = cache.image.take();
-    let image = offscreen.render(view, PAGE.0, PAGE.1, scale, old)?;
+    let image = offscreen.paint(PAGE.0, PAGE.1, scale, old, draw)?;
     *cache = Cache {
         image: Some(image),
         scale,

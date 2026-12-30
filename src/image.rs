@@ -8,10 +8,11 @@
 //! - [Layer] groups drawing between [Painter::save_layer] and the matching
 //!   [Painter::restore], then composites it once with an opacity, a blend
 //!   mode, an optional [Mask] and an optional [Shadow].
-//! - [Offscreen] renders any [View] into a backend surface compatible with
-//!   the host's target (a CPU raster, a GPU render target) and returns its
-//!   content as an [Image] that a later pass draws, scales, crops, masks or
-//!   moves without running the view again.
+//! - [Offscreen] draws into a backend surface compatible with the host's
+//!   target (a CPU raster, a GPU render target) and returns its content as
+//!   an [Image] that a later pass draws, scales, crops, masks or moves
+//!   without drawing the content again. [Offscreen::paint] takes a drawing
+//!   closure, [Offscreen::render] any [View].
 //! - [CountingPainter] counts what a pass draws, so a host or a test can
 //!   show that a cached layer costs one image draw and no text.
 //!
@@ -21,13 +22,14 @@
 //! frees the backend resource. Content never changes under a handle: every
 //! render returns an image with a new [ImageId], so a stale cache is
 //! visible as an old id. Passing the old (unique) handle back to
-//! [Offscreen::render] as `recycle` lets the backend reuse its surface
-//! instead of allocating a new one; if other clones are still alive the
-//! backend allocates and the old content stays valid for them.
+//! [Offscreen::paint] or [Offscreen::render] as `recycle` lets the backend
+//! reuse its surface instead of allocating a new one; if other clones are
+//! still alive the backend allocates and the old content stays valid for
+//! them.
 
 use crate::{Paint, Painter, Point, Rect, Rgba, View};
 use std::any::Any;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -279,6 +281,47 @@ pub trait Offscreen {
         scale: f64,
         recycle: Option<Image>,
     ) -> Result<Image, OffscreenError>;
+
+    /// [Offscreen::render] for a drawing closure instead of a [View]: `draw`
+    /// draws the whole content in logical units, and nothing else is asked of
+    /// the caller. Size, scale, `recycle` and errors are those of `render`.
+    /// `draw` is not called when no surface can be had. A backend may call it
+    /// more than once for one image, so it must draw the same each time.
+    ///
+    /// ```
+    /// use stavro_graphics::{recording, Image, Offscreen, OffscreenError, Rect};
+    ///
+    /// fn badge(o: &mut dyn Offscreen, old: Option<Image>) -> Result<Image, OffscreenError> {
+    ///     o.paint(40., 30., 2., old, &mut |p| {
+    ///         p.fill(Rect(0., 0., 40., 30.), [90, 160, 40, 255]);
+    ///     })
+    /// }
+    /// let image = badge(&mut recording::Offscreen::default(), None)?;
+    /// assert_eq!(image.pixel_size(), (80, 60));
+    /// # Ok::<(), OffscreenError>(())
+    /// ```
+    ///
+    /// Default: `render` with a private view that calls `draw`.
+    fn paint(
+        &mut self,
+        width: f64,
+        height: f64,
+        scale: f64,
+        recycle: Option<Image>,
+        draw: &mut dyn FnMut(&mut dyn Painter),
+    ) -> Result<Image, OffscreenError> {
+        /// `View::render` takes `&self`, the closure `&mut self`. The cell
+        /// is borrowed for one call; a painter cannot reach the view, so
+        /// the calls do not nest.
+        struct Drawing<'a>(RefCell<Draw<'a>>);
+        type Draw<'a> = &'a mut dyn FnMut(&mut dyn Painter);
+        impl View for Drawing<'_> {
+            fn render(&self, painter: &mut dyn Painter) {
+                (self.0.borrow_mut())(painter)
+            }
+        }
+        self.render(&Drawing(RefCell::new(draw)), width, height, scale, recycle)
+    }
 }
 
 /// Pixel size of an offscreen surface, or the error for a bad request.
@@ -446,5 +489,73 @@ mod tests {
         assert!(pixel_size(0., 1., 1.).is_err());
         assert!(pixel_size(1., 1., f64::NAN).is_err());
         assert!(pixel_size(20000., 1., 1.).is_err());
+    }
+
+    /// A backend written before [Offscreen::paint]: it has `render` alone.
+    /// Like one that measures first, it runs the view `passes` times.
+    struct Old {
+        inner: crate::recording::Offscreen,
+        passes: u32,
+    }
+
+    impl Offscreen for Old {
+        fn render(
+            &mut self,
+            view: &dyn View,
+            width: f64,
+            height: f64,
+            scale: f64,
+            recycle: Option<Image>,
+        ) -> Result<Image, OffscreenError> {
+            for _ in 1..self.passes {
+                view.render(&mut crate::recording::Surface::default().painter());
+            }
+            self.inner.render(view, width, height, scale, recycle)
+        }
+    }
+
+    #[test]
+    fn painting_offscreen_equals_rendering_a_view_with_and_without_the_default() {
+        use crate::recording::{self, picture, Op};
+        const R: Rect = Rect(1., 2., 3., 4.);
+        struct Fill;
+        impl View for Fill {
+            fn render(&self, p: &mut dyn Painter) {
+                p.fill(R, [9; 4]);
+            }
+        }
+        fn check(o: &mut dyn Offscreen, passes: u32) {
+            let mut calls = 0;
+            let mut paint = |o: &mut dyn Offscreen, w, recycle| {
+                o.paint(w, 5., 2., recycle, &mut |p| {
+                    calls += 1;
+                    p.fill(R, [9; 4]);
+                })
+            };
+            let viewed = o.render(&Fill, 10., 5., 2., None).unwrap();
+            let painted = paint(o, 10., None).unwrap();
+            assert_eq!(picture(&painted).unwrap().ops, [Op::Fill(R, [9; 4])]);
+            assert_eq!(picture(&painted), picture(&viewed));
+            assert_eq!((painted.pixel_size(), painted.scale()), ((20, 10), 2.));
+            // The old handle goes back to the backend, and errors come out.
+            let id = painted.id();
+            let again = paint(o, 10., Some(painted)).unwrap();
+            assert_ne!(again.id(), id);
+            assert_eq!(picture(&again), picture(&viewed));
+            let bad = paint(o, -1., None);
+            assert_eq!(bad, Err(OffscreenError::BadSize(-1., 5., 2.)));
+            assert_eq!(calls, 2 * passes + (passes - 1), "one draw per pass");
+        }
+        let mut new = recording::Offscreen::default();
+        check(&mut new, 1);
+        for passes in [1, 2] {
+            let mut old = Old {
+                inner: recording::Offscreen::default(),
+                passes,
+            };
+            check(&mut old, passes);
+            assert_eq!(old.inner, new, "the same renders and reuse");
+        }
+        assert_eq!((new.renders, new.surfaces_reused), (3, 1));
     }
 }
