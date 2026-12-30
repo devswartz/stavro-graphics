@@ -33,7 +33,8 @@ jobs:
       - name: Check the consumer's formatting (outside the workspace)
         run: |
           rustup component add rustfmt
-          rustfmt --check --edition 2021 packaging/consumers/rust/src/main.rs
+          rustfmt --check --edition 2021 packaging/consumers/rust/src/main.rs \
+            packaging/consumers/rust/tests/host_paths.rs
 
       - name: Package the crates (cargo publish --dry-run)
         run: packaging/crates.sh
@@ -92,6 +93,9 @@ jobs:
       - name: Negative control, breaks in the host crate are noticed
         run: packaging/check-api.sh --self-test
 
+      - name: The list of host paths matches the baseline
+        run: python3 -I packaging/host-paths.py
+
   consumer:
     name: Clean Rust project / ${{ matrix.platform }}
     needs: crates
@@ -128,6 +132,6 @@ jobs:
           name: packages-crates
           path: packages
 
-      - name: Build and run a view that uses only the packages
+      - name: Build and run a view that uses only the packages, and name every host path
         shell: bash
         run: ${{ matrix.python }} -I packaging/rust-consumer.py packages "$RUNNER_TEMP/clean"
