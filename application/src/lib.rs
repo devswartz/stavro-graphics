@@ -11,7 +11,7 @@
 //! - [PointerRouter]: the capture rule, and the tap, pan and pinch fallback.
 //!
 //! The view side: [View], [Event], [Reply], [Modifiers] and [dispatch], the
-//! contacts in [pointer], the accessibility tree in [access], input-method
+//! contacts in [mod@pointer], the accessibility tree in [access], input-method
 //! composition in [text_input], and routing to child views in [nest].
 //!
 //! # Which path to import
