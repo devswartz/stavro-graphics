@@ -4,7 +4,7 @@
 //!   [Image] backed by a Skia raster image.
 //! - [OffscreenPool] owns the bookkeeping of offscreen surfaces (how many
 //!   were made, reused and are alive). Its [OffscreenPool::raster] lends a
-//!   [SkiaOffscreen] that renders views into CPU raster surfaces;
+//!   [SkiaOffscreen] that draws into CPU raster surfaces;
 //!   `GlSurface::offscreen` (feature `gl`) lends one that renders into GPU
 //!   render targets of the same context, so the cached content never leaves
 //!   GPU memory.
@@ -16,7 +16,7 @@
 use crate::{FontBook, Pixels, SkiaPainter};
 use skia_safe::{surfaces, AlphaType, Color, ColorType, Data, ImageInfo};
 use stavro_graphics::image::pixel_size;
-use stavro_graphics::{Image, Offscreen, OffscreenError, View};
+use stavro_graphics::{Image, Offscreen, OffscreenError, Painter, View};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -133,7 +133,7 @@ impl Drop for Live {
 /// Offscreen counters for instrumentation and tests.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct OffscreenStats {
-    /// Views rendered offscreen.
+    /// Offscreen renders, of a view or a drawing closure.
     pub renders: u64,
     /// Surfaces allocated.
     pub surfaces_created: u64,
@@ -244,6 +244,17 @@ impl Offscreen for SkiaOffscreen<'_> {
         scale: f64,
         recycle: Option<Image>,
     ) -> Result<Image, OffscreenError> {
+        self.paint(width, height, scale, recycle, &mut |p| view.render(p))
+    }
+
+    fn paint(
+        &mut self,
+        width: f64,
+        height: f64,
+        scale: f64,
+        recycle: Option<Image>,
+        draw: &mut dyn FnMut(&mut dyn Painter),
+    ) -> Result<Image, OffscreenError> {
         let (w, h) = pixel_size(width, height, scale)?;
         let gpu = self.gpu();
         let reusable = recycle
@@ -274,7 +285,7 @@ impl Offscreen for SkiaOffscreen<'_> {
         let mut errors = Vec::new();
         {
             let mut painter = SkiaPainter::new(surface.canvas(), self.fonts, &mut errors, scale);
-            view.render(&mut painter);
+            draw(&mut painter);
         }
         self.pool.renders += 1;
         if !errors.is_empty() {
