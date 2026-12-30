@@ -4,7 +4,7 @@ This maps every requirement of the SDK directive to what the source does today, 
 
 Base: `485057f349e94a3b6e260380db48e105e4b8eef6`. When this was written that commit was also the tip of `main`, so the reviewed baseline and the current source do not differ. Line numbers refer to it. Rows A02, A03 and S09 were updated after step 4, which moved the code of `host/` to `application/`; paths under `host/src` elsewhere mean the base. In those rows [test] is `cargo test --locked -p stavro-application -p stavro-graphics-host` and `packaging/rust-consumer.py`, on Linux x86-64.
 
-Steps 2 and 3 are done since then. Their rows (S02, S07, the seam, the steps) say so and name tests without line numbers; nothing else was reviewed again.
+Steps 2 and 3 are done since then. Their rows (S02, S07, the seam, the steps) say so and name tests without line numbers. In S02, S07 and the seam [test] is `cargo test --locked -p stavro-graphics -p stavro-graphics-skia`, run after those steps on Linux x86-64; those tests are not among the 223 below. Nothing else was reviewed again.
 
 ## Summary
 
@@ -278,7 +278,7 @@ Each step leaves the demo and all suites working, and is checked against the A01
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | **Done:** record and locally tag the recovery point ([BASELINE.md](BASELINE.md)) | A01, D01 | – | No | None | The recorded CI runs of `485057f`; the recorded commands can be repeated there | The tag is not in a fresh clone: use the commit ID. Device checks are pending |
 | 2 | **Done:** add the drawing callback to `Offscreen`, with a default (`Offscreen::paint`) | S02 | 1 | No | None | Core-and-renderer-only program draws and reuses an image; API check passes | Low |
-| 3 | **Done:** switch renderer tests, the recorder and drawing-only callers to it; core tests for child clip and damage without a router | S02, S07 | 2 | No | Skia and core tests | Same assertions pass; test count does not fall | A test loses its meaning in the rewrite: keep its negative control |
+| 3 | **Done:** switch renderer tests, the recorder and drawing-only callers to it; core tests for child clip and damage without a router. Outside the tests, one use of `render(view)` stays on purpose, `chart/src/desk.rs:857`: the desk caches its child views, which are real `View`s | S02, S07 | 2 | No | Skia and core tests | Same assertions pass; test count does not fall | A test loses its meaning in the rewrite: keep its negative control |
 | 4 | **Done:** create `stavro-application`, re-exporting the core's interactive types; move the host code in; leave `stavro-graphics-host` as an adapter; experimental README | A02, A03, S09 | 1 | No | `host`, `packaging` | Host tests and `embed` pass from the companion; the packaged adapter has every baseline path | Two paths to one type: `stavro_application` is the documented one. The API tool does not see through the adapter, so until step 6 the host has two checks of its own ([PACKAGING.md](../PACKAGING.md#compatibility)) |
 | 5 | Point `chart`, `demo`, `ffi`, `web`, `gtk` at the companion | S09 | 4 | No | All | Every suite green on all CI targets; generated Swift interface unchanged | Many files, imports only |
 | 6 | Take the companion and host out of the shipped set and the API check; split the packaged consumer in two; label the Swift and npm packages | A03, S09, D02 | 5, decisions 3, 5 | Yes | `packaging`, `packages.yml` | SDK file list and dependency tree have no companion | The companion loses CI coverage: add its explicit command in the same change |
