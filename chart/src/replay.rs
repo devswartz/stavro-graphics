@@ -39,10 +39,11 @@
 use crate::chart::FixtureChart;
 use crate::ink::{Control, Tool};
 use crate::pointers::PointerRouter;
-use stavro_graphics::{
-    dispatch, Event, Modifiers, Point, PointerId, PointerKind, PointerPhase, PointerSample, Reply,
+use stavro_application::{
+    dispatch, Event, Modifiers, PointerId, PointerKind, PointerPhase, PointerSample, Reply,
     TextEdit, Tilt,
 };
+use stavro_graphics::Point;
 use std::fmt;
 use std::time::Duration;
 

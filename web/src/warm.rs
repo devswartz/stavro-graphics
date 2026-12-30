@@ -12,7 +12,8 @@
 
 use std::time::Duration;
 
-use stavro_graphics::{Affine, Glyph, Painter, Point, Rect, View};
+use stavro_application::View;
+use stavro_graphics::{Affine, Glyph, Painter, Point, Rect};
 use stavro_graphics_chart::chart::{ChartConfig, ChartError, FixtureChart};
 use stavro_graphics_skia::{fonts::bundled, FontBook};
 

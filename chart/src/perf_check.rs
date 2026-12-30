@@ -2,7 +2,7 @@
 //! demo binary's real window (Windows, Linux, macOS), the macOS app through
 //! the FFI, and the wasm build in the browser on both renderers. It drives
 //! the deterministic 100-page document ([crate::doc]) through the chart's
-//! own [View](stavro_graphics::View) entry points on a controlled 60 Hz
+//! own [View](stavro_application::View) entry points on a controlled 60 Hz
 //! clock, and the host presents every frame the view asks for on its real
 //! surface ([PerfHost]). Wall time is measured around each frame and each
 //! input; the clock the view sees is controlled, so the workload is the same
@@ -34,11 +34,11 @@
 use crate::chart::{ChartConfig, FixtureChart};
 use crate::doc::{DocView, GAP, PAGE, PAGES, PAGE_BUDGET};
 use serde_json::{json, Value};
-use stavro_graphics::recording::Surface;
-use stavro_graphics::{
-    cache::CacheStats, dispatch, Event, Point, PointerId, PointerKind, PointerPhase, PointerSample,
-    Rect, View,
+use stavro_application::{
+    dispatch, Event, PointerId, PointerKind, PointerPhase, PointerSample, View,
 };
+use stavro_graphics::recording::Surface;
+use stavro_graphics::{cache::CacheStats, Point, Rect};
 use stavro_graphics_skia::{FontBook, OffscreenPool, OffscreenStats, Pixels, RasterSurface};
 use std::collections::HashSet;
 use std::rc::Rc;

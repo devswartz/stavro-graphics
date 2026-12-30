@@ -3,10 +3,10 @@
 //! samples. Points are kept in page units, so ink stays attached to the same
 //! page points at every zoom and pan.
 
-use stavro_graphics::{
-    Damage, Painter, Point, PointerId, PointerKind, PointerPhase, PointerSample, Reply, Rgba,
-    Transform, VelocityTracker,
+use stavro_application::{
+    PointerId, PointerKind, PointerPhase, PointerSample, Reply, VelocityTracker,
 };
+use stavro_graphics::{Damage, Painter, Point, Rgba, Transform};
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

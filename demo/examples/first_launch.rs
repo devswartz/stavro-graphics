@@ -41,9 +41,10 @@
 #[cfg(any(windows, target_os = "linux"))]
 mod diagnostic {
     use serde_json::{json, Value};
-    use stavro_graphics::{
-        dispatch, Event, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect, View,
+    use stavro_application::{
+        dispatch, Event, PointerId, PointerKind, PointerPhase, PointerSample, View,
     };
+    use stavro_graphics::{Point, Rect};
     use stavro_graphics_demo::chart::{ChartConfig, FixtureChart};
     use stavro_graphics_demo::perf_check::{
         self, pixel_diff, workload, Input, Loss, Memory, PerfHost, Step, Target, BACKDROP, DT,

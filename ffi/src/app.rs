@@ -2,7 +2,7 @@
 //! the command catalog its menus, toolbars and key commands are built from
 //! ([stavro_graphics_chart::commands::CATALOG], ids exactly), the control
 //! state they show, keyboard focus and key routing, the accessibility tree
-//! ([stavro_graphics::access]) and process-wide live counts that prove a
+//! ([stavro_application::access]) and process-wide live counts that prove a
 //! closed view released everything.
 //!
 //! The records here are plain data so the Swift hosts build NSMenu,
@@ -10,10 +10,10 @@
 //! objects from them without knowing the chart. Commands run the same code as
 //! their keys: a menu item and its shortcut give the same state and frame.
 use crate::{bounds, time, ChartEngine, EngineError, InkTool, Inner, Reply};
-use stavro_graphics::access as core_access;
-use stavro_graphics::Modifiers;
+use stavro_application::access as core_access;
+use stavro_application::area;
+use stavro_application::Modifiers;
 use stavro_graphics_chart::commands::{self as cmds, Command, CATALOG};
-use stavro_graphics_host::area;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
@@ -552,15 +552,16 @@ fn chart_ops(e: &ChartEngine, zoom125: bool, t: f64) -> Result<Vec<String>, Engi
                     break;
                 }
                 now += Duration::from_millis(50);
-                more = stavro_graphics::dispatch(&mut chart, stavro_graphics::Event::Frame, now)
-                    .next_frame;
+                more =
+                    stavro_application::dispatch(&mut chart, stavro_application::Event::Frame, now)
+                        .next_frame;
             }
         }
         chart
             .refresh_caches(&mut recording::Offscreen::default(), i.area.scale())
             .map_err(|e| fail(format!("offscreen: {e}")))?;
         let mut s = recording::Surface::default();
-        stavro_graphics::View::render(&chart, &mut s.painter());
+        stavro_application::View::render(&chart, &mut s.painter());
         Ok(recording::flatten(&s.ops)
             .iter()
             .map(|op| format!("{op:?}"))

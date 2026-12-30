@@ -24,15 +24,16 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{json, Map, Value};
-use stavro_graphics::access::{AccessAction, AccessRole};
+use stavro_application::access::{AccessAction, AccessRole};
+use stavro_application::area::{live, LiveCounts};
+use stavro_application::{Event, Modifiers};
 use stavro_graphics::recording::{Offscreen, Op, Surface};
-use stavro_graphics::{Event, Modifiers, Point};
+use stavro_graphics::Point;
 use stavro_graphics_chart::area::ChartArea;
 use stavro_graphics_chart::commands::{
     Card, Command, Kind, Shortcut, ALTERNATE_SHORTCUTS, CATALOG,
 };
 use stavro_graphics_chart::ink::{Tool, PALETTE};
-use stavro_graphics_host::area::{live, LiveCounts};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};

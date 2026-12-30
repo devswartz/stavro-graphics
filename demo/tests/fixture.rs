@@ -3,10 +3,9 @@
 //! Public APIs only; no window or GPU.
 #![forbid(unsafe_code)]
 
+use stavro_application::{dispatch, Event, View};
 use stavro_graphics::recording::{top_level_blocks, Op, Surface};
-use stavro_graphics::{
-    dispatch, Event, FontId, Point, Rect, TextError, TextLayout, TextMeasure, TextStyle, View,
-};
+use stavro_graphics::{FontId, Point, Rect, TextError, TextLayout, TextMeasure, TextStyle};
 use stavro_graphics_demo::chart::*;
 use stavro_graphics_skia::{fonts::bundled, FontBook, RasterSurface};
 use std::time::Duration;
@@ -344,11 +343,11 @@ impl View for Trace {
     fn render(&self, p: &mut dyn stavro_graphics::Painter) {
         self.chart.render(p)
     }
-    fn on_zoom(&mut self, anchor: Point, factor: f64, now: Duration) -> stavro_graphics::Reply {
+    fn on_zoom(&mut self, anchor: Point, factor: f64, now: Duration) -> stavro_application::Reply {
         self.log.push((factor, anchor, now));
         self.chart.on_zoom(anchor, factor, now)
     }
-    fn on_frame(&mut self, now: Duration) -> stavro_graphics::Reply {
+    fn on_frame(&mut self, now: Duration) -> stavro_application::Reply {
         self.chart.on_frame(now)
     }
 }

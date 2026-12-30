@@ -13,9 +13,10 @@ use crate::motion::Motion;
 use crate::page::{AnnotatedPage, Paper, PrintPreview};
 use crate::text::{TextCard, TEXT_CARD};
 use chordsketch_chordpro::ast::{CommentStyle, DirectiveKind, Line};
+use stavro_application::{PointerId, PointerSample, Reply, View};
 use stavro_graphics::{
-    Affine, Damage, FontId, LaidOutLine, Painter, PlacedRun, Point, PointerId, PointerSample, Rect,
-    Reply, Rgba, TextError, TextMeasure, TextStyle, View, WordBreak,
+    Affine, Damage, FontId, LaidOutLine, Painter, PlacedRun, Point, Rect, Rgba, TextError,
+    TextMeasure, TextStyle, WordBreak,
 };
 use std::time::Duration;
 
@@ -1213,12 +1214,12 @@ impl FixtureChart {
     }
 
     /// One event while the document is open: it is modal.
-    fn document_input(&mut self, event: stavro_graphics::Event<'_>, now: Duration) -> Reply {
-        if matches!(event, stavro_graphics::Event::Key("Escape")) {
+    fn document_input(&mut self, event: stavro_application::Event<'_>, now: Duration) -> Reply {
+        if matches!(event, stavro_application::Event::Key("Escape")) {
             return self.toggle_document();
         }
         match &mut self.document {
-            Some(d) => stavro_graphics::dispatch(d, event, now),
+            Some(d) => stavro_application::dispatch(d, event, now),
             None => Reply::default(),
         }
     }
@@ -1371,8 +1372,8 @@ impl FixtureChart {
 
     /// One event while the preview is open: it is modal, so every event
     /// is handled here (pointers and clicks are ignored).
-    fn preview_input(&mut self, event: stavro_graphics::Event<'_>) -> Reply {
-        use stavro_graphics::Event;
+    fn preview_input(&mut self, event: stavro_application::Event<'_>) -> Reply {
+        use stavro_application::Event;
         let (Some(pv), Some(page)) = (&mut self.preview, &mut self.page) else {
             return Reply::default();
         };
@@ -1409,7 +1410,7 @@ impl FixtureChart {
     }
 
     /// Route one event into the text card (in view units).
-    fn text_input(&mut self, event: stavro_graphics::Event<'_>) -> Reply {
+    fn text_input(&mut self, event: stavro_application::Event<'_>) -> Reply {
         if !self.show_gallery {
             return Reply::default();
         }
@@ -1429,8 +1430,8 @@ impl FixtureChart {
 
     /// Keep an open composition's text before a modal page covers it.
     fn text_finish(&mut self) {
-        self.text_input(stavro_graphics::Event::Text(
-            stavro_graphics::TextEdit::Finish,
+        self.text_input(stavro_application::Event::Text(
+            stavro_application::TextEdit::Finish,
         ));
     }
 
@@ -1446,7 +1447,7 @@ impl FixtureChart {
 
     /// Route one event into the book (in view units). Returns the book's
     /// reply; unhandled input is the chart's.
-    fn book_input(&mut self, event: stavro_graphics::Event<'_>, now: Duration) -> Reply {
+    fn book_input(&mut self, event: stavro_application::Event<'_>, now: Duration) -> Reply {
         if !self.show_gallery {
             return Reply::default();
         }
@@ -1464,7 +1465,7 @@ impl FixtureChart {
 
     /// Route one event into the desk (in view units). Returns the desk's
     /// reply; unhandled input is the chart's.
-    fn desk_input(&mut self, event: stavro_graphics::Event<'_>, now: Duration) -> Reply {
+    fn desk_input(&mut self, event: stavro_application::Event<'_>, now: Duration) -> Reply {
         if !self.show_gallery {
             return Reply::default();
         }
@@ -1550,7 +1551,7 @@ impl FixtureChart {
     /// child. The open document and print preview are modal and take it.
     pub fn view_key(&mut self, key: &str, now: Duration) -> Reply {
         if self.document_open || self.preview_open {
-            return stavro_graphics::dispatch(self, stavro_graphics::Event::Key(key), now);
+            return stavro_application::dispatch(self, stavro_application::Event::Key(key), now);
         }
         self.state.key(key, now)
     }
@@ -1959,10 +1960,10 @@ impl View for FixtureChart {
 
     fn on_click(&mut self, at: Point, now: Duration) -> Reply {
         if self.document_open {
-            return self.document_input(stavro_graphics::Event::Click(at), now);
+            return self.document_input(stavro_application::Event::Click(at), now);
         }
         if self.preview_open {
-            return self.preview_input(stavro_graphics::Event::Click(at));
+            return self.preview_input(stavro_application::Event::Click(at));
         }
         self.state.sync(now);
         if std::mem::take(&mut self.state.caught) {
@@ -1972,13 +1973,13 @@ impl View for FixtureChart {
                 ..Reply::default()
             };
         }
-        let r = self.desk_input(stavro_graphics::Event::Click(at), now);
+        let r = self.desk_input(stavro_application::Event::Click(at), now);
         if r.handled {
             return r;
         }
         // M8: a tap in a text block places the caret; elsewhere it leaves
         // the text.
-        let r = self.text_input(stavro_graphics::Event::Click(at));
+        let r = self.text_input(stavro_application::Event::Click(at));
         if r.handled {
             return r;
         }
@@ -1999,14 +2000,14 @@ impl View for FixtureChart {
         self.page_reply(r.map_damage(|_| damage)).merge(unfocus)
     }
 
-    fn access(&self, tree: &mut stavro_graphics::access::AccessTree) {
+    fn access(&self, tree: &mut stavro_application::access::AccessTree) {
         crate::chart_access::build(self, tree);
     }
 
     fn on_access_action(
         &mut self,
-        id: stavro_graphics::access::AccessId,
-        action: stavro_graphics::access::AccessAction,
+        id: stavro_application::access::AccessId,
+        action: stavro_application::access::AccessAction,
         now: Duration,
     ) -> Reply {
         crate::chart_access::action(self, id, action, now)
@@ -2014,24 +2015,24 @@ impl View for FixtureChart {
 
     fn on_key(&mut self, key: &str, now: Duration) -> Reply {
         if self.document_open {
-            return self.document_input(stavro_graphics::Event::Key(key), now);
+            return self.document_input(stavro_application::Event::Key(key), now);
         }
         if self.preview_open {
-            return self.preview_input(stavro_graphics::Event::Key(key));
+            return self.preview_input(stavro_application::Event::Key(key));
         }
         if key == "7" && !self.text_focused() {
             return self.toggle_document();
         }
         // M8: the focused text takes keys first (typing, arrows, Escape).
         if self.text_focused() {
-            let r = self.text_input(stavro_graphics::Event::Key(key));
+            let r = self.text_input(stavro_application::Event::Key(key));
             if r.handled {
                 return r;
             }
         }
         // A focused child of the desk takes keys first.
         if self.desk.as_ref().is_some_and(|d| d.focus().is_some()) {
-            let r = self.desk_input(stavro_graphics::Event::Key(key), now);
+            let r = self.desk_input(stavro_application::Event::Key(key), now);
             if r.handled {
                 return r;
             }
@@ -2077,7 +2078,7 @@ impl View for FixtureChart {
                         let top = self.book_placement().0 .1;
                         return self.state.go_to(Point(0., top), now);
                     }
-                    "q" | "a" => return self.book_input(stavro_graphics::Event::Key(key), now),
+                    "q" | "a" => return self.book_input(stavro_application::Event::Key(key), now),
                     _ => {}
                 }
             }
@@ -2112,7 +2113,7 @@ impl View for FixtureChart {
     fn on_modified_key(
         &mut self,
         key: &str,
-        modifiers: stavro_graphics::Modifiers,
+        modifiers: stavro_application::Modifiers,
         _now: Duration,
     ) -> Reply {
         if self.document_open {
@@ -2125,23 +2126,23 @@ impl View for FixtureChart {
             return self.toggle_preview();
         }
         if self.preview_open {
-            return self.preview_input(stavro_graphics::Event::ModifiedKey { key, modifiers });
+            return self.preview_input(stavro_application::Event::ModifiedKey { key, modifiers });
         }
         if !self.text_focused() {
             return Reply::default();
         }
-        self.text_input(stavro_graphics::Event::ModifiedKey { key, modifiers })
+        self.text_input(stavro_application::Event::ModifiedKey { key, modifiers })
     }
 
     /// An input method edits the focused text card, never a modal page.
-    fn on_text(&mut self, edit: stavro_graphics::TextEdit<'_>, _now: Duration) -> Reply {
+    fn on_text(&mut self, edit: stavro_application::TextEdit<'_>, _now: Duration) -> Reply {
         if self.document_open || self.preview_open || !self.text_focused() {
             return Reply::default();
         }
-        self.text_input(stavro_graphics::Event::Text(edit))
+        self.text_input(stavro_application::Event::Text(edit))
     }
 
-    fn text_target(&self) -> Option<stavro_graphics::TextTarget> {
+    fn text_target(&self) -> Option<stavro_application::TextTarget> {
         if self.document_open || self.preview_open || !self.text_focused() {
             return None;
         }
@@ -2151,13 +2152,13 @@ impl View for FixtureChart {
 
     fn on_zoom(&mut self, anchor: Point, factor: f64, now: Duration) -> Reply {
         if self.document_open {
-            return self.document_input(stavro_graphics::Event::Zoom { anchor, factor }, now);
+            return self.document_input(stavro_application::Event::Zoom { anchor, factor }, now);
         }
         if self.preview_open {
-            return self.preview_input(stavro_graphics::Event::Zoom { anchor, factor });
+            return self.preview_input(stavro_application::Event::Zoom { anchor, factor });
         }
         // A pinch or ctrl-wheel over the desk's chart zooms that chart.
-        let r = self.desk_input(stavro_graphics::Event::Zoom { anchor, factor }, now);
+        let r = self.desk_input(stavro_application::Event::Zoom { anchor, factor }, now);
         if r.handled {
             return r;
         }
@@ -2166,12 +2167,12 @@ impl View for FixtureChart {
 
     fn on_pan(&mut self, delta: Point, now: Duration) -> Reply {
         if self.document_open {
-            return self.document_input(stavro_graphics::Event::Pan { delta }, now);
+            return self.document_input(stavro_application::Event::Pan { delta }, now);
         }
         if self.preview_open {
-            return self.preview_input(stavro_graphics::Event::Pan { delta });
+            return self.preview_input(stavro_application::Event::Pan { delta });
         }
-        let r = self.desk_input(stavro_graphics::Event::Pan { delta }, now);
+        let r = self.desk_input(stavro_application::Event::Pan { delta }, now);
         if r.handled {
             return r;
         }
@@ -2180,12 +2181,12 @@ impl View for FixtureChart {
 
     fn on_scroll(&mut self, delta: Point, now: Duration) -> Reply {
         if self.document_open {
-            return self.document_input(stavro_graphics::Event::Scroll { delta }, now);
+            return self.document_input(stavro_application::Event::Scroll { delta }, now);
         }
         if self.preview_open {
-            return self.preview_input(stavro_graphics::Event::Scroll { delta });
+            return self.preview_input(stavro_application::Event::Scroll { delta });
         }
-        let r = self.desk_input(stavro_graphics::Event::Scroll { delta }, now);
+        let r = self.desk_input(stavro_application::Event::Scroll { delta }, now);
         if r.handled {
             return r;
         }
@@ -2194,12 +2195,12 @@ impl View for FixtureChart {
 
     fn on_pan_end(&mut self, velocity: Point, now: Duration) -> Reply {
         if self.document_open {
-            return self.document_input(stavro_graphics::Event::PanEnd { velocity }, now);
+            return self.document_input(stavro_application::Event::PanEnd { velocity }, now);
         }
         if self.preview_open {
-            return self.preview_input(stavro_graphics::Event::PanEnd { velocity });
+            return self.preview_input(stavro_application::Event::PanEnd { velocity });
         }
-        let r = self.desk_input(stavro_graphics::Event::PanEnd { velocity }, now);
+        let r = self.desk_input(stavro_application::Event::PanEnd { velocity }, now);
         if r.handled {
             return r;
         }
@@ -2210,40 +2211,40 @@ impl View for FixtureChart {
     /// zoom. A contact that starts a stroke asks the host to capture it.
     fn on_pointer(&mut self, sample: PointerSample, now: Duration) -> Reply {
         if self.document_open {
-            return self.document_input(stavro_graphics::Event::Pointer(sample), now);
+            return self.document_input(stavro_application::Event::Pointer(sample), now);
         }
         if self.preview_open {
-            return self.preview_input(stavro_graphics::Event::Pointer(sample));
+            return self.preview_input(stavro_application::Event::Pointer(sample));
         }
         // Hits use the transform displayed at the sample's own time. A
         // contact going down catches an inertial pan where it is shown.
         self.state.sync(now);
-        if sample.phase == stavro_graphics::PointerPhase::Down {
+        if sample.phase == stavro_application::PointerPhase::Down {
             self.state.caught = self.state.catch(now);
         }
         // M6: a contact on (or captured by) a child of the desk is the
         // child's; the desk answers only what one of its children handles.
-        let r = self.desk_input(stavro_graphics::Event::Pointer(sample), now);
+        let r = self.desk_input(stavro_application::Event::Pointer(sample), now);
         if r.handled {
             return r;
         }
-        if sample.phase == stavro_graphics::PointerPhase::Down {
+        if sample.phase == stavro_application::PointerPhase::Down {
             // Its ring goes with the next repaint.
             self.state.stale |= self.desk_unfocus().redraw;
         }
         // M7: a contact on the book (or holding its page) is the book's.
-        let r = self.book_input(stavro_graphics::Event::Pointer(sample), now);
+        let r = self.book_input(stavro_application::Event::Pointer(sample), now);
         if r.handled {
             return r;
         }
         // M8: a mouse or pen press in a text block places the caret and
         // drags a selection; a touch on the caret drags it.
-        let r = self.text_input(stavro_graphics::Event::Pointer(sample));
+        let r = self.text_input(stavro_application::Event::Pointer(sample));
         if r.handled {
             return r;
         }
         let mut leave = Reply::default();
-        if sample.phase == stavro_graphics::PointerPhase::Down {
+        if sample.phase == stavro_application::PointerPhase::Down {
             let r = self.text_unfocus();
             (leave.redraw, leave.damage) = (r.redraw, r.damage);
         }
@@ -2264,7 +2265,7 @@ impl View for FixtureChart {
             return Reply::default();
         }
         self.state.sync(now);
-        let r = self.desk_input(stavro_graphics::Event::Predicted { id, points }, now);
+        let r = self.desk_input(stavro_application::Event::Predicted { id, points }, now);
         if r.handled {
             return r;
         }
@@ -2292,7 +2293,7 @@ impl View for FixtureChart {
             r = r.merge(d.frame(now));
         }
         if let Some(b) = &mut self.book {
-            r = r.merge(b.input(stavro_graphics::Event::Frame, now));
+            r = r.merge(b.input(stavro_application::Event::Frame, now));
         }
         r
     }
@@ -2302,10 +2303,10 @@ impl View for FixtureChart {
 /// to card). `pts` holds mapped predicted points.
 fn map_event<'a>(
     inv: Affine,
-    event: stavro_graphics::Event<'a>,
+    event: stavro_application::Event<'a>,
     pts: &'a mut Vec<Point>,
-) -> stavro_graphics::Event<'a> {
-    use stavro_graphics::Event;
+) -> stavro_application::Event<'a> {
+    use stavro_application::Event;
     match event {
         Event::Pointer(s) => Event::Pointer(PointerSample {
             at: inv.apply(s.at),

@@ -25,11 +25,12 @@ use crate::chart::{smufl, Smufl};
 use crate::ink::{Ink, StrokeKind};
 use crate::replay::{parse_script, time, Line};
 use crate::text::{initial_docs, PARA_WIDTH};
+use stavro_application::{PointerPhase, Reply, View};
 use stavro_graphics::print::{mm, PageSetup, PageSize};
 use stavro_graphics::{
     Affine, Blend, Cap, Caret, Dash, Direction, FillRule, FontId, GradientStop, Image, Join, Layer,
-    Mask, Paint, Painter, Paragraph, Path, PlacedRun, Point, PointerPhase, Rect, Reply, Rgba,
-    Shadow, Stroke, TextError, TextMeasure, TextSpan, TextStyle, Transform, View,
+    Mask, Paint, Painter, Paragraph, Path, PlacedRun, Point, Rect, Rgba, Shadow, Stroke, TextError,
+    TextMeasure, TextSpan, TextStyle, Transform,
 };
 use stavro_graphics_skia::fonts::bundled;
 

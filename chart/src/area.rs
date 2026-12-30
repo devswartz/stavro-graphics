@@ -1,6 +1,6 @@
 //! [ChartArea]: the demo chart as one embeddable native control (M11).
 //!
-//! It is the library's [DrawingArea] with the chart in it, plus what only the
+//! It is the companion's [DrawingArea] with the chart in it, plus what only the
 //! demo knows: page layout, key routing, catalog commands and control states.
 //! Everything else (input, frames, rendering, accessibility) is the shared
 //! area's, reached through `Deref`.
@@ -50,14 +50,15 @@
 use crate::chart::{ChartConfig, ChartError, FixtureChart};
 use crate::commands::{Card, Command, CommandState};
 use crate::ink::{Control, Tool, PALETTE, WIDTHS};
-use stavro_graphics::{Event, Modifiers, Reply, Rgba};
-use stavro_graphics_host::area::{CacheUsage, Hooks, ViewMut};
+use stavro_application::area::{CacheUsage, Hooks, ViewMut};
+use stavro_application::{Event, Modifiers, Reply};
+use stavro_graphics::Rgba;
 use stavro_graphics_skia::FontBook;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 use std::time::Duration;
 
-pub use stavro_graphics_host::area::{
+pub use stavro_application::area::{
     exclusive, live, DisposeReport, DrawingArea, Frame, LiveCounts, BACKDROP,
 };
 

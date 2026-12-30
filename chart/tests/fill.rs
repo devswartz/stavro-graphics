@@ -3,8 +3,9 @@
 //! without a clock.
 #![forbid(unsafe_code)]
 
+use stavro_application::View;
 use stavro_graphics::recording::{states, Clip, Op, Surface};
-use stavro_graphics::{Affine, Path, Point, Rect, Verb, View};
+use stavro_graphics::{Affine, Path, Point, Rect, Verb};
 use stavro_graphics_chart::chart::FixtureChart;
 use stavro_graphics_chart::perf_check::{self, CpuHost, Loss, Memory, PerfHost, Target};
 use stavro_graphics_skia::{fonts::bundled, OffscreenStats, Pixels};

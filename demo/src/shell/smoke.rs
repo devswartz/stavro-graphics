@@ -12,11 +12,10 @@ use super::{route_key, run_catalog, App, KeyOutcome};
 #[cfg(any(windows, target_os = "linux"))]
 use super::{Renderer, Target, BACKDROP};
 use serde_json::{json, Value};
-use stavro_graphics::access::{AccessAction, AccessRole};
+use stavro_application::access::{AccessAction, AccessRole};
+use stavro_application::{Modifiers, PointerId, PointerKind, PointerPhase, PointerSample, View};
 use stavro_graphics::recording::{self, Op};
-use stavro_graphics::{
-    Modifiers, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect, View,
-};
+use stavro_graphics::{Point, Rect};
 use stavro_graphics_demo::area::{self, ChartArea, LiveCounts};
 use stavro_graphics_demo::commands::{Command, Kind, ALTERNATE_SHORTCUTS, CATALOG};
 use stavro_graphics_demo::create_steps::{adds_up, Create};
@@ -707,7 +706,7 @@ fn parity(app: &mut App, _: &ActiveEventLoop) -> Result<(), String> {
             m0.set_view(Rect(0., 0., size.0, size.1));
             if zoom {
                 a.command(Command::Zoom125, t);
-                m0.input(stavro_graphics::Event::Key("z"), t);
+                m0.input(stavro_application::Event::Key("z"), t);
             }
             settle_at(&mut a, t);
             let mut tm = t;

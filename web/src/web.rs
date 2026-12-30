@@ -29,7 +29,7 @@ use std::time::Instant;
 use emscripten_functions::emscripten::{
     get_now, pause_main_loop, run_script, run_script_string, set_main_loop,
 };
-use stavro_graphics::View;
+use stavro_application::View;
 use stavro_graphics_chart::area::ChartArea;
 use stavro_graphics_chart::chart::FixtureChart;
 use stavro_graphics_chart::perf_check::{self, Loss, Memory, PerfHost, PerfRun, Progress, Target};

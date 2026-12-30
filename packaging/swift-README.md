@@ -13,7 +13,7 @@ There are arm64 slices for macOS, iOS and the iOS simulator, and none for Intel.
 
 ## What it shows
 
-The views show the project's demonstration chart. Swift code cannot supply its own view: a view is Rust code, built into the XCFramework with the `stavro-graphics`, `stavro-graphics-host` and `stavro-graphics-skia` crates. The repository's `ffi/` crate and `scripts/apple-xcframework.sh` show how.
+The views show the project's demonstration chart. Swift code cannot supply its own view: a view is Rust code, built into the XCFramework with the `stavro-graphics`, `stavro-application` (experimental) and `stavro-graphics-skia` crates. The repository's `ffi/` crate and `scripts/apple-xcframework.sh` show how.
 
 ## Licence
 

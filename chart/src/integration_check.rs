@@ -22,12 +22,12 @@ use crate::chart_access::{self, BLOCK, CARDS, CARD_NODES, ROOT, STAFF, WORD};
 use crate::commands::{Card, Command, Kind, Shortcut, ALTERNATE_SHORTCUTS, CATALOG};
 use crate::ink::Tool;
 use serde_json::{json, Value};
-use stavro_graphics::access::{AccessAction, AccessId, AccessRole, AccessTree};
-use stavro_graphics::recording::{flatten, top_level_blocks, Offscreen, Op, Surface};
-use stavro_graphics::{
-    dispatch, Event, Modifiers, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect,
-    View,
+use stavro_application::access::{AccessAction, AccessId, AccessRole, AccessTree};
+use stavro_application::{
+    dispatch, Event, Modifiers, PointerId, PointerKind, PointerPhase, PointerSample, View,
 };
+use stavro_graphics::recording::{flatten, top_level_blocks, Offscreen, Op, Surface};
+use stavro_graphics::{Point, Rect};
 use stavro_graphics_skia::FontBook;
 use std::time::{Duration, Instant};
 

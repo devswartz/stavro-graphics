@@ -22,11 +22,12 @@
 //! annotations, which use page units ([PAGE]).
 
 use crate::chart::Staff;
+use stavro_application::{Reply, View};
 use stavro_graphics::anim::{Easing, Track};
 use stavro_graphics::{
     Affine, Blend, FontId, Glyph, GradientStop, Image, Layer, Mask, Offscreen, OffscreenError,
-    Paint, Painter, Path, PlacedRun, Point, Rect, Reply, Rgba, Shadow, Stroke, TextError,
-    TextMeasure, TextStyle, View,
+    Paint, Painter, Path, PlacedRun, Point, Rect, Rgba, Shadow, Stroke, TextError, TextMeasure,
+    TextStyle,
 };
 use std::cell::Cell;
 use std::f64::consts::{FRAC_PI_2, PI};

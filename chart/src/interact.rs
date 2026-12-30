@@ -20,14 +20,15 @@
 //! Scale stays within [MIN_SCALE] and [MAX_SCALE]: a zoom that would cross
 //! a limit is shortened to reach it exactly.
 //!
-//! [Event::Zoom]: stavro_graphics::Event::Zoom
-//! [Event::Scroll]: stavro_graphics::Event::Scroll
-//! [Event::Pan]: stavro_graphics::Event::Pan
-//! [Event::PanEnd]: stavro_graphics::Event::PanEnd
+//! [Event::Zoom]: stavro_application::Event::Zoom
+//! [Event::Scroll]: stavro_application::Event::Scroll
+//! [Event::Pan]: stavro_application::Event::Pan
+//! [Event::PanEnd]: stavro_application::Event::PanEnd
 
+use stavro_application::Reply;
 use stavro_graphics::anim::{AnimationId, Easing, Outcome};
 use stavro_graphics::viewport::Viewport;
-use stavro_graphics::{Point, Rect, Reply, Transform};
+use stavro_graphics::{Point, Rect, Transform};
 use std::time::Duration;
 
 pub const ORIGIN: Point = Point(24., 24.);

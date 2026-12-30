@@ -2,8 +2,9 @@
 //! ([WindowIme]) into the real chart, in the order winit documents them.
 #![cfg(feature = "window")]
 
-use stavro_graphics::access::{AccessAction, AccessId};
-use stavro_graphics::{Event, Modifiers, Point, Rect};
+use stavro_application::access::{AccessAction, AccessId};
+use stavro_application::{Event, Modifiers};
+use stavro_graphics::{Point, Rect};
 use stavro_graphics_demo::area::ChartArea;
 use stavro_graphics_demo::ime::{Tell, WindowIme};
 use stavro_graphics_skia::fonts::bundled;

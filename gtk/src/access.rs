@@ -24,7 +24,7 @@ use crate::area::StavroArea;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{glib, graphene};
-use stavro_graphics::access::{AccessAction, AccessNode, AccessRole, AccessTree};
+use stavro_application::access::{AccessAction, AccessNode, AccessRole, AccessTree};
 use stavro_graphics::Rect;
 use std::cell::{Cell, RefCell};
 

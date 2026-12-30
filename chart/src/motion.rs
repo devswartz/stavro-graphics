@@ -22,11 +22,11 @@
 //! The tile is hidden until the first M (or until a host shows it), so the
 //! M0 print sheet and layout parity are unchanged.
 
-use stavro_graphics::anim::{Animatable, Completion, Easing, Fling, Outcome, Track};
-use stavro_graphics::{
-    Damage, Painter, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect, Reply, Rgba,
-    Transform, VelocityTracker,
+use stavro_application::{
+    PointerId, PointerKind, PointerPhase, PointerSample, Reply, VelocityTracker,
 };
+use stavro_graphics::anim::{Animatable, Completion, Easing, Fling, Outcome, Track};
+use stavro_graphics::{Damage, Painter, Point, Rect, Rgba, Transform};
 use std::time::Duration;
 
 /// Side of the tile in page units.

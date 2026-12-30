@@ -35,13 +35,13 @@
 //! same clock.
 #![deny(unsafe_code)]
 
-use stavro_graphics::{self as graphics, dispatch, Event, Point, PointerId};
+use stavro_application::{dispatch, Event, PointerId, PointerRouter};
+use stavro_graphics::{self as graphics, Point};
 use stavro_graphics_chart::area::{AreaLayout, ChartArea};
 use stavro_graphics_chart::chart::{self as chart, IPAD_PORTRAIT, MAC_WINDOW};
 use stavro_graphics_chart::export;
 use stavro_graphics_chart::ink::{self, Control};
 use stavro_graphics_chart::replay;
-use stavro_graphics_host::PointerRouter;
 use stavro_graphics_skia::{fonts::bundled, skia_safe, FontBook, OffscreenPool, RasterSurface};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -102,8 +102,8 @@ impl Reply {
     }
 }
 
-impl From<graphics::Reply> for Reply {
-    fn from(r: graphics::Reply) -> Self {
+impl From<stavro_application::Reply> for Reply {
+    fn from(r: stavro_application::Reply) -> Self {
         Reply {
             handled: r.handled,
             repaint: r.redraw,
@@ -193,28 +193,28 @@ pub struct PointerSample {
 }
 
 impl PointerSample {
-    fn portable(&self) -> graphics::PointerSample {
-        let mut s = graphics::PointerSample::new(
+    fn portable(&self) -> stavro_application::PointerSample {
+        let mut s = stavro_application::PointerSample::new(
             PointerId(self.id),
             match self.kind {
-                PointerKind::Mouse => graphics::PointerKind::Mouse,
-                PointerKind::Touch => graphics::PointerKind::Touch,
-                PointerKind::Pen => graphics::PointerKind::Pen,
+                PointerKind::Mouse => stavro_application::PointerKind::Mouse,
+                PointerKind::Touch => stavro_application::PointerKind::Touch,
+                PointerKind::Pen => stavro_application::PointerKind::Pen,
             },
             match self.phase {
-                PointerPhase::Down => graphics::PointerPhase::Down,
-                PointerPhase::Move => graphics::PointerPhase::Move,
-                PointerPhase::Up => graphics::PointerPhase::Up,
-                PointerPhase::Cancel => graphics::PointerPhase::Cancel,
+                PointerPhase::Down => stavro_application::PointerPhase::Down,
+                PointerPhase::Move => stavro_application::PointerPhase::Move,
+                PointerPhase::Up => stavro_application::PointerPhase::Up,
+                PointerPhase::Cancel => stavro_application::PointerPhase::Cancel,
             },
             Point(self.x, self.y),
         );
         s.pressure = self.pressure;
         if let (Some(altitude), Some(azimuth)) = (self.altitude, self.azimuth) {
-            s.tilt = Some(graphics::Tilt { altitude, azimuth });
+            s.tilt = Some(stavro_application::Tilt { altitude, azimuth });
         }
         s.eraser = self.eraser;
-        s.with_modifiers(graphics::Modifiers {
+        s.with_modifiers(stavro_application::Modifiers {
             shift: self.shift,
             alt: self.alt,
             command: self.command,
@@ -614,7 +614,7 @@ impl Inner {
             if let Some(d) = chart.document_mut() {
                 layouts = d.purge_layouts();
             }
-            graphics::Reply::default()
+            stavro_application::Reply::default()
         });
         // Skia's process-wide font, glyph and image caches.
         skia_safe::graphics::purge_all_caches();
@@ -649,7 +649,7 @@ impl Inner {
         let mut out = None;
         self.area.apply(|_, r| {
             out = Some(f(r));
-            graphics::Reply::default()
+            stavro_application::Reply::default()
         });
         out.expect("apply runs its closure")
     }
@@ -886,12 +886,12 @@ impl ChartEngine {
     /// deletion keys; `handled` is false when the card did not take it.
     pub fn text_key(&self, key: String, shift: bool, alt: bool, command: bool, time: f64) -> Reply {
         self.input(move |i| {
-            let modifiers = graphics::Modifiers {
+            let modifiers = stavro_application::Modifiers {
                 shift,
                 alt,
                 command,
             };
-            let plain = graphics::Modifiers::default();
+            let plain = stavro_application::Modifiers::default();
             // Shift with a typed character is just its shifted form.
             let event = if modifiers == plain || (key.chars().count() == 1 && !alt && !command) {
                 Event::Key(&key)
@@ -982,7 +982,7 @@ impl ChartEngine {
             i.area
                 .apply(|c, r| {
                     if !r.is_claimed(PointerId(id)) {
-                        return graphics::Reply::default();
+                        return stavro_application::Reply::default();
                     }
                     let event = Event::Predicted {
                         id: PointerId(id),
@@ -1052,7 +1052,7 @@ impl ChartEngine {
             if !(open || (command && !shift && key.eq_ignore_ascii_case("p"))) {
                 return Reply::default();
             }
-            let modifiers = graphics::Modifiers {
+            let modifiers = stavro_application::Modifiers {
                 shift,
                 alt: false,
                 command,

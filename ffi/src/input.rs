@@ -3,8 +3,9 @@
 //! units, the units of an `NSRange` and of the positions UIKit hands out.
 
 use crate::{time, Bounds, ChartEngine, Inner, Reply};
+use stavro_application::{Event, TextEdit, TextTarget};
 use stavro_graphics::text_input::{utf16_from_utf8, utf8_from_utf16};
-use stavro_graphics::{Event, Point, TextEdit, TextTarget};
+use stavro_graphics::Point;
 
 /// A range of the edited text in UTF-16 code units.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]

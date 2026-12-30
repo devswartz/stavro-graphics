@@ -34,11 +34,14 @@
 //!
 //! The caret does not blink: an idle card asks for no frames.
 
+use stavro_application::{
+    Event, Modifiers, PointerId, PointerKind, PointerPhase, PointerSample, Reply, TextEdit,
+    TextTarget,
+};
 use stavro_graphics::text_input::floor_boundary;
 use stavro_graphics::{
-    Affinity, Caret, Damage, Direction, Event, FontId, Glyph, Modifiers, Motion, Paragraph, Path,
-    PlacedRun, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect, Reply, Rgba,
-    Stroke, TextEdit, TextError, TextMeasure, TextSpan, TextStyle, TextTarget, WordBreak,
+    Affinity, Caret, Damage, Direction, FontId, Glyph, Motion, Paragraph, Path, PlacedRun, Point,
+    Rect, Rgba, Stroke, TextError, TextMeasure, TextSpan, TextStyle, WordBreak,
 };
 use stavro_graphics_skia::fonts::bundled;
 use std::ops::Range;

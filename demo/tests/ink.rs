@@ -4,7 +4,7 @@
 //! replay script, so the same input can run on any host.
 #![forbid(unsafe_code)]
 
-use stavro_graphics::{PointerKind, View};
+use stavro_application::{PointerKind, View};
 use stavro_graphics_demo::ink::{smoothing_lag, StrokeKind, PALETTE};
 use stavro_graphics_demo::replay::{self, Replayer};
 use stavro_graphics_skia::{fonts::bundled, FontBook, Pixels, RasterSurface};

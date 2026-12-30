@@ -2,7 +2,7 @@
 //! (the demo binary on Linux, Windows and macOS, the native macOS app
 //! through the FFI, and inside the wasm build in the browser). It drives
 //! the real chart and its text card ([crate::text]) through the chart's own
-//! [stavro_graphics::View] entry points in view coordinates, on a
+//! [stavro_application::View] entry points in view coordinates, on a
 //! controlled clock, as a host does. Geometry comes from the library's
 //! [Paragraph] (what the card draws, hits and selects with) and from the
 //! recorder (what the painter was asked to draw); pixels from the CPU
@@ -43,11 +43,11 @@ use crate::paths_check::{Tolerance, REFERENCE_TOL};
 use crate::pointers::PointerRouter;
 use crate::text::{TextCard, CARET, SELECTION, TEXT_CARD};
 use serde_json::{json, Value};
-use stavro_graphics::recording::{states, Op, Surface};
-use stavro_graphics::{
-    dispatch, Affine, Caret, Direction, Event, Glyph, Modifiers, Painter, Paragraph, Point,
-    PointerId, PointerKind, PointerPhase, PointerSample, Rect, Reply, Rgba,
+use stavro_application::{
+    dispatch, Event, Modifiers, PointerId, PointerKind, PointerPhase, PointerSample, Reply,
 };
+use stavro_graphics::recording::{states, Op, Surface};
+use stavro_graphics::{Affine, Caret, Direction, Glyph, Painter, Paragraph, Point, Rect, Rgba};
 use stavro_graphics_skia::{decode_image, FontBook, Pixels, RasterSurface};
 use std::rc::Rc;
 use std::time::{Duration, Instant};

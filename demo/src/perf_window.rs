@@ -24,7 +24,7 @@ use crate::os_peak;
 use crate::perf_check::{self, Loss, Memory, PerfHost, Target, BACKDROP, VIEW};
 use crate::window::{Renderer, TITLE};
 use serde_json::Value;
-use stavro_graphics::View;
+use stavro_application::View;
 use stavro_graphics_skia::{
     fonts::bundled, FontBook, OffscreenPool, OffscreenStats, Pixels, RasterSurface,
 };

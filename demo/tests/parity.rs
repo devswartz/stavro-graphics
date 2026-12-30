@@ -6,8 +6,9 @@
 //! and a missing tool fails it.
 #![forbid(unsafe_code)]
 
+use stavro_application::{Event, View};
 use stavro_graphics::recording::{top_level_blocks, Op, Surface};
-use stavro_graphics::{Event, FontId, Point, Rect, View};
+use stavro_graphics::{FontId, Point, Rect};
 use stavro_graphics_demo::chart::*;
 use stavro_graphics_demo::export::{print_sheet, PRINT_WORD};
 use stavro_graphics_demo::host::Session;

@@ -17,11 +17,10 @@
 
 use crate::host::{config, Host, LYRIC_SIZE};
 use serde_json::{json, Value};
+use stavro_application::{dispatch, Event, View};
+use stavro_application::{PointerId, PointerKind, PointerPhase, PointerSample};
 use stavro_graphics::recording::{Op, Surface};
-use stavro_graphics::{
-    dispatch, Event, GradientStop, Layer, Mask, Paint, Path, Point, Rect, Stroke, Verb, View,
-};
-use stavro_graphics::{PointerId, PointerKind, PointerPhase, PointerSample};
+use stavro_graphics::{GradientStop, Layer, Mask, Paint, Path, Point, Rect, Stroke, Verb};
 use stavro_graphics_chart::chart::{
     FixtureChart, IPAD_PORTRAIT, MAC_WINDOW, PRINT, PRINT_LYRIC_SIZE,
 };

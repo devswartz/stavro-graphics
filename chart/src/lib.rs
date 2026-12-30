@@ -3,15 +3,14 @@
 //! fixtures and headless checks. Only the demo application (this crate and
 //! `demo/`) knows what a chord, lyric, zoom shortcut or highlight means.
 //!
-//! [area::ChartArea] is the chart in the library's
-//! [DrawingArea](stavro_graphics_host::DrawingArea), ready for a native host.
+//! [area::ChartArea] is the chart in the experimental companion's
+//! [DrawingArea](stavro_application::DrawingArea), ready for a native host.
 #![forbid(unsafe_code)]
 
 use stavro_graphics as graphics;
 
-use graphics::{
-    FontId, PlacedRun, Point, Rect, Reply, TextError, TextMeasure, TextStyle, Transform,
-};
+use graphics::{FontId, PlacedRun, Point, Rect, TextError, TextMeasure, TextStyle, Transform};
+use stavro_application::Reply;
 use std::time::Duration;
 
 pub mod area;
@@ -45,7 +44,7 @@ pub mod text_check;
 pub mod toolbar;
 pub mod viewport_check;
 
-pub use stavro_graphics_host::pointers;
+pub use stavro_application::pointers;
 
 use interact::Interaction;
 
@@ -121,12 +120,12 @@ impl ChartView {
             self.state.place(Transform { offset, scale });
             self.state.selected = selected;
             self.state.opacity = if selected { 1. } else { 0. };
-            graphics::View::render(&self, painter);
+            stavro_application::View::render(&self, painter);
         }
     }
 }
 
-impl graphics::View for ChartView {
+impl stavro_application::View for ChartView {
     fn render(&self, painter: &mut dyn graphics::Painter) {
         painter.save();
         painter.transform(self.state.transform());

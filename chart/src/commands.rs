@@ -10,10 +10,10 @@
 //! runs the same code for both (checked by `--integration-check`).
 //!
 //! Commands live in the application, not the library: the portable
-//! [View](stavro_graphics::View) has no `on_command`.
+//! [View](stavro_application::View) has no `on_command`.
 
 use crate::ink::{Tool, PALETTE, WIDTHS};
-use stavro_graphics::Modifiers;
+use stavro_application::Modifiers;
 
 /// A place in the chart the user can go to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

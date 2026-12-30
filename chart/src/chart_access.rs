@@ -30,11 +30,12 @@
 
 use crate::chart::{FixtureChart, TextRole};
 use crate::commands::Card;
-use stavro_graphics::access::{
+use stavro_application::access::{
     AccessAction, AccessActions, AccessId, AccessNode, AccessRole, AccessText, AccessTextRun,
     AccessTree,
 };
-use stavro_graphics::{Affine, Point, Rect, Reply, Transform};
+use stavro_application::Reply;
+use stavro_graphics::{Affine, Point, Rect, Transform};
 use std::time::Duration;
 
 pub const ROOT: AccessId = AccessId(1);
@@ -392,7 +393,7 @@ pub fn action(
             let at = chart
                 .transform()
                 .to_view(Point(r.0 + r.2 / 2., r.1 + r.3 / 2.));
-            stavro_graphics::dispatch(chart, stavro_graphics::Event::Click(at), now)
+            stavro_application::dispatch(chart, stavro_application::Event::Click(at), now)
         }
         (AccessId(n), AccessAction::ScrollIntoView)
             if (CARDS..CARDS + CARD_NODES.len() as u64).contains(&n) =>

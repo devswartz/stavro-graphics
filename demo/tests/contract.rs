@@ -3,7 +3,8 @@
 use stavro_graphics as graphics;
 
 use graphics::recording::{self, MonospaceMeasure, Op};
-use graphics::{dispatch, Event, FontId, Point, Rect, Reply, Rgba, TextError, Transform};
+use graphics::{FontId, Point, Rect, Rgba, TextError, Transform};
+use stavro_application::{dispatch, Event, Reply};
 use stavro_graphics_demo::interact::EASE;
 use stavro_graphics_demo::ChartView;
 use std::time::Duration;
@@ -22,12 +23,12 @@ fn send(v: &mut ChartView, e: Event<'_>, ms: u64) -> Reply {
     dispatch(v, e, Duration::from_millis(ms))
 }
 
-fn draw(view: &dyn graphics::View, surface: &mut recording::Surface) {
+fn draw(view: &dyn stavro_application::View, surface: &mut recording::Surface) {
     let mut painter = surface.painter();
     view.render(&mut painter);
 }
 
-fn paint(view: &dyn graphics::View) -> Vec<Op> {
+fn paint(view: &dyn stavro_application::View) -> Vec<Op> {
     let mut surface = recording::Surface::default();
     draw(view, &mut surface);
     surface.ops
@@ -213,7 +214,7 @@ fn a_late_frame_and_a_mid_fade_reversal_are_time_based() {
 #[test]
 fn a_static_view_can_leave_unhandled_input_to_its_host() {
     struct Paper;
-    impl graphics::View for Paper {
+    impl stavro_application::View for Paper {
         fn render(&self, painter: &mut dyn graphics::Painter) {
             painter.fill(Rect(0., 0., 2., 2.), [255; 4]);
         }
@@ -279,7 +280,8 @@ fn print_sheet_matches_both_screen_states_in_points() {
 
 #[test]
 fn nested_chart_composes_transforms_intersects_clips_and_maps_clicks() {
-    use graphics::{Painter, View};
+    use graphics::Painter;
+    use stavro_application::View;
 
     const PARENT: Transform = Transform {
         offset: Point(10., 20.),
@@ -360,7 +362,7 @@ fn nested_chart_composes_transforms_intersects_clips_and_maps_clicks() {
 
 #[test]
 fn zoom_samples_keep_order_time_precision_and_anchor_between_repaints() {
-    use graphics::View;
+    use stavro_application::View;
     struct Trace {
         chart: ChartView,
         seen: Vec<(Duration, Point, f64)>,

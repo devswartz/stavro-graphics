@@ -3,10 +3,10 @@
 //! small areas.
 #![forbid(unsafe_code)]
 
-use stavro_graphics::{
-    Damage, Event, Modifiers, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect,
-    TextEdit,
+use stavro_application::{
+    Event, Modifiers, PointerId, PointerKind, PointerPhase, PointerSample, TextEdit,
 };
+use stavro_graphics::{Damage, Point, Rect};
 use stavro_graphics_chart::area::{AreaLayout, ChartArea, BACKDROP};
 use stavro_graphics_chart::ink::{Control, Tool};
 use stavro_graphics_chart::replay::{self, Line};
@@ -62,7 +62,7 @@ impl Both {
         let size = (whole.w, whole.h);
         self.full
             .paint(size, self.scale, BACKDROP, &book, Damage::All, |p| {
-                stavro_graphics::View::render(chart, p)
+                stavro_application::View::render(chart, p)
             })
             .unwrap();
         let want = self.full.data();
@@ -89,7 +89,7 @@ impl Both {
         let size = self.area.pixel_size();
         self.full
             .paint(size, self.scale, BACKDROP, &book, Damage::All, |p| {
-                stavro_graphics::View::render(chart, p)
+                stavro_application::View::render(chart, p)
             })
             .unwrap();
         assert!(last == self.full.data(), "{what} changed pixels unreported");

@@ -6,10 +6,8 @@
 mod common;
 
 use common::*;
-use stavro_graphics::{
-    dispatch, Event, Glyph, Painter, Point, Rect, Reply, Rgba, TextMeasure, TextStyle, Transform,
-    View,
-};
+use stavro_application::{dispatch, Event, Reply, View};
+use stavro_graphics::{Glyph, Painter, Point, Rect, Rgba, TextMeasure, TextStyle, Transform};
 use stavro_graphics_chart::{ChartView, PRINT_SHEET_POINTS};
 use stavro_graphics_skia::{fonts::bundled, PdfDocument, RasterSurface};
 use std::path::Path;

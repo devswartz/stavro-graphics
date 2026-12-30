@@ -2,9 +2,10 @@
 //! host records ([replay]) drive the text card, and the text, the selection,
 //! the undo depth and the candidate rectangle are checked after each.
 
-use stavro_graphics::access::{AccessAction, AccessId};
+use stavro_application::access::{AccessAction, AccessId};
+use stavro_application::{Event, Modifiers, TextEdit, TextTarget, View};
 use stavro_graphics::recording::{Op, Surface};
-use stavro_graphics::{Caret, Event, Modifiers, Point, Rect, TextEdit, TextTarget, View};
+use stavro_graphics::{Caret, Point, Rect};
 use stavro_graphics_demo::area::ChartArea;
 use stavro_graphics_demo::replay::{self, Line};
 use stavro_graphics_demo::text::{Notice, TextCard};
@@ -240,5 +241,5 @@ fn a_view_without_text_ignores_the_input_method() {
     }
     let edit = Event::Text(TextEdit::Finish);
     assert!(Plain.text_target().is_none());
-    assert!(!stavro_graphics::dispatch(&mut Plain, edit, NOW).handled);
+    assert!(!stavro_application::dispatch(&mut Plain, edit, NOW).handled);
 }

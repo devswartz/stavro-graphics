@@ -38,12 +38,12 @@ cargo run --locked -p stavro-application --example embed
 
 `embed` is a complete host for a small view, without a window: it presses a box, drags it, lets go, runs the frames the view asks for and checks the pixels. The same check runs as a test. CI runs all of this with the workspace tests on Linux, Windows and macOS.
 
-Larger users in the repository are the demo's chart (`chart/`) and its native hosts (`demo/`, `gtk/`, `ffi/` with the Swift package, `web/`).
+Larger users in the repository are the demo's chart (`chart/`) and its native hosts (`demo/`, `gtk/`, `ffi/` with the Swift package, `web/`). All of them import the interactive types from `stavro_application`.
 
 ## Known gaps
 
 - The view side is still defined in `stavro-graphics`, so a drawing-only program compiles it too.
-- The repository's own `chart`, `demo`, `ffi`, `gtk` and `web` crates still import the older paths.
+- The tests of `stavro-graphics` and `stavro-graphics-skia`, and the clean projects in `packaging/consumers`, still use the older paths, on purpose.
 - `DrawingArea` needs `stavro-graphics-skia`; there is no other renderer.
 - Platform bridges (UI Automation, AT-SPI, AppKit, UIKit, input methods, menus) are in the demo's hosts, not in this crate.
 - There is no widget set, layout, command system or view tree, and none is planned.
@@ -53,12 +53,11 @@ Larger users in the repository are the demo's chart (`chart/`) and its native ho
 
 It is packaged only because `stavro-graphics-host` is packaged and depends on it. Nothing is published, and no compatibility is promised for this crate.
 
-To resume, read [docs/sdk/REQUIREMENTS-MAP.md](https://github.com/devswartz/stavro-graphics/blob/main/docs/sdk/REQUIREMENTS-MAP.md), "Proposed steps". This crate is step 4. The next ones that concern it:
+To resume, read [docs/sdk/REQUIREMENTS-MAP.md](https://github.com/devswartz/stavro-graphics/blob/main/docs/sdk/REQUIREMENTS-MAP.md), "Proposed steps". This crate is step 4, and step 5 pointed the repository's own crates at it. The next ones that concern it:
 
-1. Step 5: point the repository's own crates at `stavro_application`.
-2. Step 6: take this crate and `stavro-graphics-host` out of the packaged set, and give this crate its own CI command.
-3. Step 7: move the definitions of the view side here, one group at a time.
-4. Step 8: move caret, scroll and fling policy here.
+1. Step 6: take this crate and `stavro-graphics-host` out of the packaged set, and give this crate its own CI command.
+2. Step 7: move the definitions of the view side here, one group at a time.
+3. Step 8: move caret, scroll and fling policy here.
 
 Revision `485057f349e94a3b6e260380db48e105e4b8eef6` is the last one before this work, with its test results in [docs/sdk/BASELINE.md](https://github.com/devswartz/stavro-graphics/blob/main/docs/sdk/BASELINE.md). The host code was moved with `git mv`: `git log --follow application/src/area.rs` shows its history.
 

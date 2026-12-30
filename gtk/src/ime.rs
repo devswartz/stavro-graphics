@@ -10,7 +10,8 @@
 use crate::area::StavroArea;
 use gtk::prelude::*;
 use gtk::{gdk, glib};
-use stavro_graphics::{Event, Rect, TextEdit, TextTarget};
+use stavro_application::{Event, TextEdit, TextTarget};
+use stavro_graphics::Rect;
 use std::cell::Cell;
 use std::rc::Rc;
 

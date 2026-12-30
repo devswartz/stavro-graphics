@@ -39,10 +39,10 @@ use crate::pointers::PointerRouter;
 use crate::present::{Contents, Part, Presenter};
 use crate::replay::{self, Line, OwnedEdit};
 use crate::toolbar::{self, Toolbar};
-use stavro_graphics::{
-    Affine, Damage, Event, Modifiers, Painter, Point, PointerId, PointerKind, PointerPhase,
-    PointerSample, Rect, Transform, View,
+use stavro_application::{
+    Event, Modifiers, PointerId, PointerKind, PointerPhase, PointerSample, View,
 };
+use stavro_graphics::{Affine, Damage, Painter, Point, Rect, Transform};
 use stavro_graphics_skia::{
     fonts::bundled, FontBook, OffscreenPool, OffscreenStats, RetainedFrame,
 };
@@ -596,7 +596,7 @@ impl Host {
     /// Dispatch one scripted event through the host's handlers and present
     /// the frame it asks for, recording the time from the injected event to
     /// the presented frame.
-    fn inject(&mut self, event: Event<'_>) -> stavro_graphics::Reply {
+    fn inject(&mut self, event: Event<'_>) -> stavro_application::Reply {
         let began = Instant::now();
         let now = self.now();
         self.injected_at = now;
@@ -663,7 +663,7 @@ impl Host {
 
     /// One pointer sample through the host's capture rule, timed and
     /// presented like [Host::inject].
-    fn route(&mut self, s: PointerSample) -> stavro_graphics::Reply {
+    fn route(&mut self, s: PointerSample) -> stavro_application::Reply {
         let began = Instant::now();
         let now = self.now();
         self.injected_at = now;
@@ -696,12 +696,13 @@ impl Host {
         let ((from, drag0), (to, drag1)) = (probes.drag_from, probes.drag_to);
         let card = chart.text().ok_or("no text card")?;
         let original = card.blocks[0].doc.text.clone();
-        let mut timed = |h: &mut Self, f: &mut dyn FnMut(&mut Self) -> stavro_graphics::Reply| {
-            let t = Instant::now();
-            let r = f(h);
-            frames.push(t.elapsed().as_micros() as u64);
-            r
-        };
+        let mut timed =
+            |h: &mut Self, f: &mut dyn FnMut(&mut Self) -> stavro_application::Reply| {
+                let t = Instant::now();
+                let r = f(h);
+                frames.push(t.elapsed().as_micros() as u64);
+                r
+            };
         let mouse_at = |phase, p| mouse(phase, p).with_modifiers(Modifiers::NONE);
         // Click between two characters.
         timed(self, &mut |h| h.route(mouse_at(PointerPhase::Down, click)));

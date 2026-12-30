@@ -33,8 +33,9 @@ use crate::board::{
 use crate::chart::{ChartConfig, FixtureChart, IPAD_PORTRAIT};
 use crate::paths_check::{Tolerance, REFERENCE_TOL};
 use serde_json::{json, Value};
+use stavro_application::{dispatch, Event};
 use stavro_graphics::image::{CountingPainter, PaintCounts};
-use stavro_graphics::{dispatch, Affine, Event, Painter, Rect, Rgba};
+use stavro_graphics::{Affine, Painter, Rect, Rgba};
 use stavro_graphics_skia::{decode_image, FontBook, OffscreenPool, Pixels, RasterSurface};
 use std::cell::Cell;
 use std::time::{Duration, Instant};

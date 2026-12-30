@@ -39,9 +39,10 @@ mod menu;
 mod smoke;
 
 use commands::{Item, WindowCommand};
-use stavro_graphics::{
-    Damage, Event, Modifiers, Point, PointerId, PointerKind, PointerPhase, PointerSample, Reply,
+use stavro_application::{
+    Event, Modifiers, PointerId, PointerKind, PointerPhase, PointerSample, Reply,
 };
+use stavro_graphics::{Damage, Point};
 #[cfg(any(windows, target_os = "linux"))]
 use stavro_graphics::{Painter, Rect, Transform};
 use stavro_graphics_demo::area::{ChartArea, DisposeReport, BACKDROP};
@@ -957,7 +958,7 @@ impl App {
         data: Option<&accesskit::ActionData>,
     ) {
         use accesskit::Action;
-        use stavro_graphics::access::AccessAction;
+        use stavro_application::access::AccessAction;
         match access::target(target) {
             access::Target::Window => {
                 if action == Action::Focus {

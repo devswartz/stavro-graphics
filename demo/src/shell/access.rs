@@ -14,7 +14,7 @@ use accesskit::{
     Action, ActionData, HasPopup, Node, NodeId, Rect as AkRect, Role, TextDirection, TextPosition,
     TextSelection, Toggled, TreeId, TreeInfo, TreeUpdate,
 };
-use stavro_graphics::access::{
+use stavro_application::access::{
     AccessAction, AccessId, AccessNode, AccessRole, AccessText, AccessTree,
 };
 use stavro_graphics::Rect;
@@ -407,8 +407,8 @@ pub fn tree(f: &Frame<'_>) -> TreeUpdate {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use stavro_graphics::access::AccessActions;
-    use stavro_graphics::{Event, TextEdit};
+    use stavro_application::access::AccessActions;
+    use stavro_application::{Event, TextEdit};
     use stavro_graphics_skia::fonts::bundled;
     use std::time::Duration;
 

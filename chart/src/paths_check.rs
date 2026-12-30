@@ -30,9 +30,10 @@
 use crate::chart::{ChartConfig, FixtureChart, IPAD_PORTRAIT};
 use crate::gallery::{self, Gallery, GALLERY};
 use serde_json::{json, Value};
+use stavro_application::View;
 use stavro_graphics::recording::{states, top_level_blocks, Op, Surface};
 use stavro_graphics::{
-    Affine, FillRule, Join, Painter, Path, Point, Rect, Rgba, Stroke, Transform, View,
+    Affine, FillRule, Join, Painter, Path, Point, Rect, Rgba, Stroke, Transform,
 };
 use stavro_graphics_skia::{decode_image, FontBook, Pixels, RasterSurface};
 use std::time::{Duration, Instant};

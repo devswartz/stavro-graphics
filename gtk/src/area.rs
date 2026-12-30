@@ -28,13 +28,14 @@ use gtk::glib::subclass::Signal;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene};
-use stavro_graphics::access::{AccessAction, AccessId};
-use stavro_graphics::{
-    Event, Modifiers, Point, PointerId, PointerKind, PointerPhase, PointerSample, Reply, Tilt,
+use stavro_application::access::{AccessAction, AccessId};
+use stavro_application::area::DisposeReport;
+use stavro_application::{
+    Event, Modifiers, PointerId, PointerKind, PointerPhase, PointerSample, Reply, Tilt,
 };
+use stavro_graphics::Point;
 use stavro_graphics_chart::area::{AreaLayout, ChartArea, ControlState};
 use stavro_graphics_chart::commands::{Command, CommandState};
-use stavro_graphics_host::area::DisposeReport;
 use stavro_graphics_skia::FontBook;
 use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
@@ -498,7 +499,7 @@ impl StavroArea {
     }
 
     fn render(&self) {
-        const _: () = assert!(stavro_graphics_host::area::BACKDROP[3] == 255);
+        const _: () = assert!(stavro_application::area::BACKDROP[3] == 255);
         let imp = self.imp();
         let began = Instant::now();
         let scale = self.device_scale();

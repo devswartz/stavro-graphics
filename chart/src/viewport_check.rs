@@ -20,8 +20,9 @@ use crate::interact::EASE;
 use crate::pointers::PointerRouter;
 use crate::replay::{self, Line};
 use serde_json::{json, Value};
+use stavro_application::{dispatch, Event, View};
 use stavro_graphics::recording::{Op, Surface};
-use stavro_graphics::{dispatch, Event, Point, Rect, TextMeasure, Transform, View};
+use stavro_graphics::{Point, Rect, TextMeasure, Transform};
 use std::time::Duration;
 
 fn ms(n: u64) -> Duration {

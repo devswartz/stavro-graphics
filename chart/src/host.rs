@@ -1,4 +1,4 @@
-//! The demo chart in the library's [Session](stavro_graphics_host::Session),
+//! The demo chart in the companion's [Session](stavro_application::Session),
 //! for the hosts that own their window and paint by themselves (the desktop
 //! demo). Embedded controls use [ChartArea](crate::area::ChartArea) instead.
 
@@ -6,15 +6,15 @@ use crate::chart::{ChartConfig, ChartError, FixtureChart};
 use stavro_graphics::TextMeasure;
 use std::ops::{Deref, DerefMut};
 
-pub use stavro_graphics_host::Stats;
+pub use stavro_application::Stats;
 
 /// The chart plus its scheduling state. Derefs to the shared session for
 /// input, frames, repaints and counters.
-pub struct Session(stavro_graphics_host::Session<FixtureChart>);
+pub struct Session(stavro_application::Session<FixtureChart>);
 
 impl Session {
     pub fn new(config: &ChartConfig<'_>, measure: &dyn TextMeasure) -> Result<Self, ChartError> {
-        FixtureChart::new(config, measure).map(|c| Self(stavro_graphics_host::Session::new(c)))
+        FixtureChart::new(config, measure).map(|c| Self(stavro_application::Session::new(c)))
     }
 
     pub fn chart(&self) -> &FixtureChart {
@@ -62,7 +62,7 @@ impl Session {
 }
 
 impl Deref for Session {
-    type Target = stavro_graphics_host::Session<FixtureChart>;
+    type Target = stavro_application::Session<FixtureChart>;
     fn deref(&self) -> &Self::Target {
         &self.0
     }

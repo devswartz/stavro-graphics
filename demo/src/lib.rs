@@ -1,7 +1,7 @@
 //! The desktop demo: a window (feature `window`) around the demo chart. The
 //! chart itself, its commands and its headless checks are in
 //! `stavro-graphics-chart`, re-exported here; the drawing area, session and
-//! pointer routing are the library's `stavro-graphics-host`.
+//! pointer routing are the experimental companion, `stavro-application`.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 

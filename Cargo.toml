@@ -21,7 +21,6 @@ repository = "https://github.com/devswartz/stavro-graphics"
 # asks a registry for; in this tree the path wins.
 [workspace.dependencies]
 stavro-graphics = { path = ".", version = "0.2.0" }
-stavro-graphics-host = { path = "host", version = "0.2.0" }
 stavro-graphics-skia = { path = "skia", version = "0.2.0" }
 # Experimental, and packaged only because stavro-graphics-host needs it.
 stavro-application = { path = "application", version = "0.2.0" }

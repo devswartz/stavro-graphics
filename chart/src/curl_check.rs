@@ -2,7 +2,7 @@
 //! (the demo binary on Linux, Windows and macOS, the native macOS app
 //! through the FFI, and inside the wasm build in the browser). It drives
 //! the real chart and its book card ([crate::book]) through the chart's own
-//! [stavro_graphics::View] entry points, in view coordinates, on a
+//! [stavro_application::View] entry points, in view coordinates, on a
 //! controlled clock, as a host does; geometry comes from the recorder
 //! (exactly what the painter was asked to draw) and pixels from the CPU
 //! raster.
@@ -40,11 +40,11 @@ use crate::images_check::{agrees, scale_rect, DEVICE_SCALES};
 use crate::ink::PALETTE;
 use crate::paths_check::{Tolerance, REFERENCE_TOL};
 use serde_json::{json, Value};
-use stavro_graphics::recording::{states, Op, Surface};
-use stavro_graphics::{
-    dispatch, Affine, Event, Image, Mesh, Paint, Painter, Point, PointerId, PointerKind,
-    PointerPhase, PointerSample, Rect, Reply, Rgba,
+use stavro_application::{
+    dispatch, Event, PointerId, PointerKind, PointerPhase, PointerSample, Reply,
 };
+use stavro_graphics::recording::{states, Op, Surface};
+use stavro_graphics::{Affine, Image, Mesh, Paint, Painter, Point, Rect, Rgba};
 use stavro_graphics_skia::{decode_image, FontBook, OffscreenPool, Pixels, RasterSurface};
 use std::time::{Duration, Instant};
 

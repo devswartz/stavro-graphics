@@ -33,11 +33,11 @@ use crate::desk::{Desk, Kid, DESK, FRAME, PAD_SIZE, SLIDE, SLIDE_TIME};
 use crate::images_check::{agrees, scale_rect, DEVICE_SCALES};
 use crate::paths_check::{Tolerance, REFERENCE_TOL};
 use serde_json::{json, Value};
-use stavro_graphics::recording::{states, Clip, Op, State, Surface};
-use stavro_graphics::{
-    dispatch, Affine, Event, Painter, Point, PointerId, PointerKind, PointerPhase, PointerSample,
-    Rect, Reply, Rgba, Transform,
+use stavro_application::{
+    dispatch, Event, PointerId, PointerKind, PointerPhase, PointerSample, Reply,
 };
+use stavro_graphics::recording::{states, Clip, Op, State, Surface};
+use stavro_graphics::{Affine, Painter, Point, Rect, Rgba, Transform};
 use stavro_graphics_skia::{decode_image, FontBook, OffscreenPool, RasterSurface};
 use std::time::{Duration, Instant};
 

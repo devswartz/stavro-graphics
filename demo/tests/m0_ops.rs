@@ -10,8 +10,9 @@
 //! (`3a1cfa9`), whose chart code is the one Linux proved unchanged; from
 //! then on they catch any drift on those platforms too.
 
+use stavro_application::{dispatch, Event, View};
 use stavro_graphics::recording::{top_level_blocks, Op, Surface};
-use stavro_graphics::{dispatch, Event, Point, View};
+use stavro_graphics::Point;
 use stavro_graphics_demo::chart::{
     ChartConfig, FixtureChart, IPAD_PORTRAIT, MAC_WINDOW, PRINT, PRINT_LYRIC_SIZE,
 };

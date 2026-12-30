@@ -6,8 +6,9 @@
 //! zoom, `input` for the click, `frame`) and records its pass with
 //! `render_with` into the recording Surface. Ops must be identical.
 
+use stavro_application::{dispatch, Event, View};
 use stavro_graphics::recording::{top_level_blocks, Offscreen, Op, Surface};
-use stavro_graphics::{dispatch, Event, Point, View};
+use stavro_graphics::Point;
 use stavro_graphics_chart::area::{AreaLayout, ChartArea, PAGE_ORIGIN};
 use stavro_graphics_chart::chart::{
     ChartConfig, FixtureChart, IPAD_PORTRAIT, MAC_WINDOW, PRINT, PRINT_LYRIC_SIZE,

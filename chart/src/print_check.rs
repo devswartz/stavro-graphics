@@ -7,10 +7,11 @@
 
 use crate::board::PHOTO_PNG;
 use crate::page::{ops_text, AnnotatedPage, Paper};
+use stavro_application::View;
 use stavro_graphics::recording::{Op, Surface};
 use stavro_graphics::{
     Affine, Capability, FontId, Glyph, GlyphText, Image, Layer, Mesh, Paint, Painter, Path, Point,
-    Rect, Rgba, Stroke, Transform, View,
+    Rect, Rgba, Stroke, Transform,
 };
 use stavro_graphics_skia::{load_image, FontBook, PdfDocument, RasterSurface};
 
@@ -198,9 +199,9 @@ use crate::chart::{ChartConfig, FixtureChart, IPAD_PORTRAIT};
 use crate::page::{Geometry, PrintPreview, CONTENT, PREVIEW_UNITS_PER_POINT, RULE_MM};
 use crate::paths_check::{Tolerance, REFERENCE_TOL};
 use serde_json::{json, Value};
+use stavro_application::{dispatch, Event, Modifiers, Reply};
 use stavro_graphics::print::{mm, PageSize};
 use stavro_graphics::recording::top_level_blocks;
-use stavro_graphics::{dispatch, Event, Modifiers, Reply};
 use stavro_graphics_skia::{decode_image, png_dpi, Pixels};
 use std::time::{Duration, Instant};
 
@@ -945,14 +946,14 @@ fn screen_flows(book: &FontBook) -> Result<Value, String> {
         },
     );
     let strokes = c.ink().strokes().len();
-    let mut s = stavro_graphics::PointerSample::new(
-        stavro_graphics::PointerId(9),
-        stavro_graphics::PointerKind::Pen,
-        stavro_graphics::PointerPhase::Down,
+    let mut s = stavro_application::PointerSample::new(
+        stavro_application::PointerId(9),
+        stavro_application::PointerKind::Pen,
+        stavro_application::PointerPhase::Down,
         Point(400., 400.),
     );
     step(&mut c, &mut now, Event::Pointer(s));
-    s.phase = stavro_graphics::PointerPhase::Up;
+    s.phase = stavro_application::PointerPhase::Up;
     step(&mut c, &mut now, Event::Pointer(s));
     ensure!(
         c.ink().strokes().len() == strokes,

@@ -13,8 +13,9 @@ use crate::motion::{Release, STEP};
 use crate::pointers::PointerRouter;
 use crate::replay::{self, Line};
 use serde_json::{json, Value};
+use stavro_application::{dispatch, Event};
 use stavro_graphics::anim::Easing;
-use stavro_graphics::{dispatch, Event, Point, Rect, TextMeasure};
+use stavro_graphics::{Point, Rect, TextMeasure};
 use std::time::Duration;
 
 fn ms(n: u64) -> Duration {

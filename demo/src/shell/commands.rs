@@ -8,7 +8,7 @@
 // Labels, titles and the context menu feed the native menus (Windows).
 #![cfg_attr(not(all(windows, feature = "native-menu")), allow(dead_code))]
 
-use stavro_graphics::Modifiers;
+use stavro_application::Modifiers;
 use stavro_graphics_demo::area::ChartArea;
 use stavro_graphics_demo::commands::{CommandInfo, Group, Kind, Shortcut, CATALOG};
 

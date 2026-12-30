@@ -7,13 +7,14 @@
 //! `devicePixelRatio` only scales the raster surface, so the logical layout
 //! never depends on it.
 
-use stavro_graphics::access::{AccessAction, AccessId, AccessRole};
-use stavro_graphics::{Event, Modifiers, Rect, Reply, View};
+use stavro_application::access::{AccessAction, AccessId, AccessRole};
+use stavro_application::DrawingArea;
+use stavro_application::{Event, Modifiers, Reply, View};
+use stavro_graphics::Rect;
 use stavro_graphics_chart::area::ChartArea;
 use stavro_graphics_chart::chart::FixtureChart;
 use stavro_graphics_chart::commands::{Command, CATALOG};
 use stavro_graphics_chart::replay::{self, Line};
-use stavro_graphics_host::DrawingArea;
 use stavro_graphics_skia::{fonts::bundled, FontBook};
 use std::time::Duration;
 
@@ -406,8 +407,8 @@ mod tests {
         host.input("key 8 0").unwrap();
         host.input("preedit 1 - \"x\"").unwrap();
         assert!(host.area.text_target().is_none(), "no text focus yet");
-        let id = stavro_graphics::access::AccessId(100);
-        let focus = stavro_graphics::access::AccessAction::Focus;
+        let id = stavro_application::access::AccessId(100);
+        let focus = stavro_application::access::AccessAction::Focus;
         host.area.access_action(id, focus, time(2.));
         let before = host.area.text_target().unwrap().value;
         host.input("preedit 3 0,3 \"하\"").unwrap();

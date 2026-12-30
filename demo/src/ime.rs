@@ -9,7 +9,8 @@
 //! The input method is on only while the view has a [TextTarget]: elsewhere
 //! letters are the chart's shortcuts and must arrive as keys.
 
-use stavro_graphics::{Point, Rect, TextEdit, TextTarget};
+use stavro_application::{TextEdit, TextTarget};
+use stavro_graphics::{Point, Rect};
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::Ime;
 use winit::window::Window;
@@ -32,7 +33,7 @@ pub struct WindowIme {
 }
 
 impl WindowIme {
-    /// The edit a winit event asks for, to send as [stavro_graphics::Event::Text].
+    /// The edit a winit event asks for, to send as [stavro_application::Event::Text].
     pub fn edit<'a>(&mut self, event: &'a Ime) -> Option<TextEdit<'a>> {
         match event {
             Ime::Preedit(text, cursor) => {

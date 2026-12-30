@@ -19,7 +19,8 @@
 #[cfg(any(windows, target_os = "linux"))]
 mod scenario {
     use serde_json::{json, Value};
-    use stavro_graphics::{dispatch, Event, Point, Rect, View};
+    use stavro_application::{dispatch, Event, View};
+    use stavro_graphics::{Point, Rect};
     use stavro_graphics_demo::chart::{ChartConfig, FixtureChart};
     use stavro_graphics_demo::perf_check::{percentile, BACKDROP, DT};
     use stavro_graphics_skia::{fonts::bundled, FontBook, GlShare, GlWindow};

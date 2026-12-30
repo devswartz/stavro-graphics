@@ -21,7 +21,7 @@ await mount(element, { baseUrl: "/stavro/" });
 
 ## What it shows
 
-The package contains the project's demonstration chart. A page cannot add its own view from JavaScript: a view is Rust code, compiled into the WebAssembly file with the `stavro-graphics`, `stavro-graphics-host` and `stavro-graphics-skia` crates. The repository's `web/` folder is a complete host to copy.
+The package contains the project's demonstration chart. A page cannot add its own view from JavaScript: a view is Rust code, compiled into the WebAssembly file with the `stavro-graphics`, `stavro-application` (experimental) and `stavro-graphics-skia` crates. The repository's `web/` folder is a complete host to copy.
 
 One mount per page. `index.d.ts` documents the options and what `mount` returns.
 

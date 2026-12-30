@@ -32,13 +32,14 @@
 
 use crate::board::{NotePage, Placer, PAGE};
 use crate::chart::Staff;
+use stavro_application::nest::{render_child, Router};
+use stavro_application::{dispatch, Event, PointerId, PointerPhase, PointerSample, Reply, View};
 use stavro_graphics::anim::{Easing, Track};
-use stavro_graphics::nest::{render_child, Placement, Router};
+use stavro_graphics::nest::Placement;
 use stavro_graphics::viewport::Viewport;
 use stavro_graphics::{
-    dispatch, Affine, Event, FontId, Image, Offscreen, OffscreenError, Painter, Path, PlacedRun,
-    Point, PointerId, PointerPhase, PointerSample, Rect, Reply, Rgba, Stroke, TextError,
-    TextMeasure, Transform, View,
+    Affine, FontId, Image, Offscreen, OffscreenError, Painter, Path, PlacedRun, Point, Rect, Rgba,
+    Stroke, TextError, TextMeasure, Transform,
 };
 use std::cell::Cell;
 use std::time::Duration;

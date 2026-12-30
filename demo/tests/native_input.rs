@@ -2,11 +2,11 @@
 //! accessibility text elements and re-wrapping on resize. Public APIs only.
 #![forbid(unsafe_code)]
 
-use stavro_graphics::recording::{Op, Surface};
-use stavro_graphics::{
-    dispatch, Event, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect, Transform,
-    View,
+use stavro_application::{
+    dispatch, Event, PointerId, PointerKind, PointerPhase, PointerSample, View,
 };
+use stavro_graphics::recording::{Op, Surface};
+use stavro_graphics::{Point, Rect, Transform};
 use stavro_graphics_demo::chart::*;
 use stavro_graphics_skia::{fonts::bundled, FontBook};
 use std::time::Duration;
