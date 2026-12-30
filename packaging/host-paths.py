@@ -6,8 +6,9 @@
 That file names the public API of stavro-graphics-host, and rust-consumer.py
 compiles it against the packaged adapter. Here the baseline itself answers
 for it: the file has to compile against the baseline's host crate, and to name
-every module, item, field and method that rustdoc finds in it. As a negative
-control, each path in turn is taken out of the text and has to be missed.
+every module, item, field, method and hand-written trait implementation that
+rustdoc finds in it. As a negative control, each of them in turn is taken out
+of the text and has to be missed.
 
 Needs the baseline commit in the local history. Rustdoc's JSON is unstable, so
 use the compiler version pinned in .github/workflows/packages.yml.
@@ -60,6 +61,8 @@ def item(id):
 # What the source has to contain for each path: a name, or a field of a
 # pattern such as `host::area::CacheUsage { entries, bytes }`.
 paths, fields = [], []
+# Hand-written implementations, as `is_deref_mut::<host::area::ViewMut<`.
+impls = []
 
 
 def walk(module, path):
@@ -85,6 +88,11 @@ def walk(module, path):
                 if imp["trait"] is None:
                     paths.extend(f"{here}::{item(m)['name']}" for m in imp["items"]
                                  if item(m)["visibility"] == "public")
+                elif not (imp["is_synthetic"] or imp["blanket_impl"]
+                          or "automatically_derived" in item(i)["attrs"]):
+                    trait = imp["trait"]["path"].rsplit("::", 1)[-1]
+                    snake = re.sub(r"(?<!^)(?=[A-Z])", "_", trait).lower()
+                    impls.append(f"is_{snake}::<{here}<")
         elif kind not in ("function", "constant"):
             sys.exit(f"error: {here} is a {kind}, which this check does not understand")
 
@@ -99,7 +107,7 @@ def missing(text):
         bodies = re.findall(rf"\b{owner} \{{([^}}]*)\}}", text)
         if not any(re.search(rf"\b{field}\b", b) for b in bodies):
             lost.append(f"{owner}.{field}")
-    return lost
+    return lost + [i for i in impls if i not in text]
 
 
 lost = missing(text)
@@ -113,5 +121,11 @@ for owner, field in fields:
                  lambda m: m[1] + re.sub(rf"\b{field}\b", "gone", m[2]) + "}", text)
     if f"{owner}.{field}" not in missing(cut):
         sys.exit(f"error: the check does not notice that {owner}.{field} is missing")
-print(f"host_paths.rs compiles against {rev} and names all its {len(paths)} paths and "
-      f"{len(fields)} fields; each one is missed when it is taken out")
+if not impls:
+    sys.exit("error: no hand-written trait implementation found in the baseline")
+for i in impls:
+    if i not in missing(text.replace(i, "gone")):
+        sys.exit(f"error: the check does not notice that {i} is missing")
+print(f"host_paths.rs compiles against {rev} and names all its {len(paths)} paths, "
+      f"{len(fields)} fields and {len(impls)} hand-written trait implementations; "
+      "each one is missed when it is taken out")

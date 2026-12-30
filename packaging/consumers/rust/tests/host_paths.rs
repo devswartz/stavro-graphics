@@ -4,8 +4,11 @@
 //! reaches each of them. packaging/host-paths.py compiles it against the
 //! baseline too, and fails if a baseline path is missing here.
 //!
-//! Nothing here runs: that it compiles is the test. Trait implementations are
-//! not listed (packaging/check-api.sh compares those).
+//! The hand-written trait implementations are listed too, with their bounds,
+//! because packaging/check-api.sh does not compare them. It does compare the
+//! derived and the auto traits, which are not listed.
+//!
+//! Nothing here runs: that it compiles is the test.
 #![allow(dead_code)]
 
 use stavro_graphics::access::{AccessAction, AccessId, AccessTree};
@@ -15,6 +18,7 @@ use stavro_graphics::{
 };
 use stavro_graphics_host as host;
 use stavro_graphics_skia::{FontBook, OffscreenStats, PixelRect};
+use std::ops::{Deref, DerefMut};
 use std::time::Duration;
 
 /// The names at the root are the items of the modules.
@@ -175,4 +179,25 @@ fn session_items<V: View>() {
     let _: fn(&mut Session<V>) -> Damage = host::session::Session::take_damage;
     let _: fn(&mut Session<V>, Duration) = host::session::Session::drew;
     let _: fn(&mut Session<V>, Reply) = host::session::Session::absorb;
+}
+
+fn is_default<T: Default>() {}
+fn is_deref<T: Deref<Target = U>, U>() {}
+fn is_deref_mut<T: DerefMut<Target = U>, U>() {}
+#[allow(drop_bounds)]
+fn is_drop<T: Drop>() {}
+
+/// `V` has no bound here: the baseline asks for none.
+fn unbounded_impls<V>() {
+    is_default::<host::area::Hooks<V>>();
+}
+
+fn impls<V: View>() {
+    is_drop::<host::area::DrawingArea<V>>();
+    is_deref::<host::area::ViewMut<'_, V>, V>();
+    is_deref_mut::<host::area::ViewMut<'_, V>, V>();
+    is_drop::<host::area::ViewMut<'_, V>>();
+    is_deref::<host::area::RouterMut<'_, V>, host::pointers::PointerRouter>();
+    is_deref_mut::<host::area::RouterMut<'_, V>, host::pointers::PointerRouter>();
+    is_drop::<host::area::RouterMut<'_, V>>();
 }

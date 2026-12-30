@@ -89,5 +89,24 @@ for name in names:
     if run.returncode == 0 or not re.search(rf"cannot find .*`{name}`|could not find `{name}`", run.stderr):
         sys.exit(f"error: removing {name} from the adapter went unnoticed:\n{run.stderr}")
 adapter.write_text(real, encoding="utf-8")
+
+# check-api.sh does not compare hand-written trait implementations, so
+# host_paths.rs has to notice one that is gone or asks for more.
+area = next(packages.glob("stavro-application-*")) / "src" / "area.rs"
+code = area.read_text(encoding="utf-8")
+head, body = "impl<V> Default for Hooks<V> {", "    fn default() -> Self {"
+if code.count(f"{head}\n{body}\n") != 1:
+    sys.exit("error: the implementation of Default for Hooks is not where the negative control expects it")
+for what, new, reason in (
+    # An ordinary function in its place, so that the crate itself still builds.
+    ("removing", f"impl<V> Hooks<V> {{\n    pub{body[3:]}\n", r"Hooks<V>: (std::default::)?Default` is not satisfied"),
+    ("tightening", f"impl<V: View> Default for Hooks<V> {{\n{body}\n", r"V: .*View` is not satisfied"),
+):
+    area.write_text(code.replace(f"{head}\n{body}\n", new), encoding="utf-8")
+    run = cargo(*paths, check=False, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+    if run.returncode == 0 or "host_paths.rs" not in run.stderr or not re.search(reason, run.stderr):
+        sys.exit(f"error: {what} Default for Hooks went unnoticed:\n{run.stderr}")
+area.write_text(code, encoding="utf-8")
 cargo(*paths)
+print("removing or tightening Default for Hooks is noticed")
 print(f"the packaged adapter has every baseline path; removing any of {', '.join(names)} is noticed")
