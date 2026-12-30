@@ -25,6 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- The demo application (`chart`, `demo`, `ffi`, `web`, `gtk`) imports the interactive types from `stavro_application` and no longer depends on `stavro-graphics-host`. Imports only: behaviour and public signatures are unchanged, and the older paths still work.
 - The bundled fonts, Bravura's metadata and the board's photo are in a program once, not once per codegen unit, and Skia reads the bundled fonts where they lie instead of from a copy. The Windows demo shrinks from 41.3 to 25.5 MiB, and its first launch on an RTX A2000 peaks about 11 MB lower: at most 187.04 MB as the suite judges it (budget 192), 193.05 as Windows counts it, over the 189 MB aimed at for the whole process ([FIRST-LAUNCH-MEMORY.md](docs/FIRST-LAUNCH-MEMORY.md#results-of-the-first-comparison-2026-12-27)). No public item changes.
 - The desktop demo is built for size (`opt-level = "s"`), with a Cargo profile of its own. Its first launch on that card then peaks at up to 182.84 MB as Windows counts it and 176.77 as the suite judges it, and what it draws is the same ([figures](docs/DEVICE-RESULTS.md#first-launch-the-build-settings-undisturbed)). The library crates, the web build, the Apple framework and the GTK host are built as before.
 - `stavro-graphics-skia` now declares its licence as `(MIT OR Apache-2.0) AND OFL-1.1`, because it compiles in SIL OFL 1.1 fonts (`skia/assets/fonts/README.md`).

@@ -25,7 +25,7 @@ A shared Rust drawing library (View / Painter / Surface on Skia) for Stavro's ap
 | `stavro-graphics-web` | `web/` | Web host: the same `FixtureChart` compiled to `wasm32-unknown-emscripten`, a canvas page, and the desktop/web layout parity test ([docs/WEB.md](docs/WEB.md)). `forbid(unsafe_code)`. |
 | Swift package and apps | `apple/` | `StavroGraphicsKit` (`ChartNSView`, `ChartUIView`, SwiftUI wrapper), the macOS and iPad apps "Stavro Graphics M0" ([apple/README.md](apple/README.md)). |
 
-Ownership: the library is the core crate and its Skia backend; `stavro-application` is an experimental companion beside it, and `stavro-graphics-host` re-exports it; the demo application is `stavro-graphics-demo` and `stavro-graphics-chart`. The library never depends on the companion or the demo application, and the core, companion and host crates contain no music or chart code. The `ffi`, `web` and `gtk` hosts use the library, the host crate and the chart crate, not the `demo` crate.
+Ownership: the library is the core crate and its Skia backend; `stavro-application` is an experimental companion beside it, and `stavro-graphics-host` re-exports it; the demo application is `stavro-graphics-demo` and `stavro-graphics-chart`. The library never depends on the companion or the demo application, and the core, companion and host crates contain no music or chart code. The `ffi`, `web` and `gtk` hosts use the library, the companion and the chart crate, not the `demo` crate. They, the chart and the demo import the interactive types from `stavro_application`.
 
 ```sh
 cargo test --workspace --locked   # PDF test needs poppler-utils (pdfinfo, pdffonts, pdftotext, pdftoppm)

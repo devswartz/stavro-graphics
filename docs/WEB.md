@@ -6,8 +6,8 @@ The M0 demo chart runs in a browser. The page draws the same `FixtureChart`, fro
 
 **Chosen: skia-safe 0.159 on `wasm32-unknown-emscripten`, with Skia built from source.** Every crate above the browser glue is unchanged:
 
-- `stavro-graphics`, `stavro-graphics-skia`, `stavro-application`, `stavro-graphics-host` and `stavro-graphics-chart` (the demo's chart, which `web/` links without the demo binary) compile for wasm as they are.
-- The chart, companion and host crates need no wasm-specific `cfg`.
+- `stavro-graphics`, `stavro-graphics-skia`, `stavro-application` and `stavro-graphics-chart` (the demo's chart, which `web/` links without the demo binary) compile for wasm as they are.
+- The chart and companion crates need no wasm-specific `cfg`.
 
 As a result, line breaking, shaping (HarfBuzz through SkParagraph), chord anchoring and notehead and stem geometry are the same code, not a port.
 
@@ -56,7 +56,7 @@ Costs: the wasm grows from 11.8 MB to 13.7 MB (4.7 MB gzipped), for Ganesh and i
 - **`web/src/host.rs`** is portable and tested natively. It holds:
   - the page-width policy: the page follows the canvas width minus 48 CSS px, with a minimum of 240 and a lyric size of 16, as in the native apps;
   - the input-line parser;
-  - `Host`, which owns the `FontBook` and `FixtureChart`, routes input through `stavro_graphics::dispatch`, and re-wraps on resize. Re-wrapping keeps zoom, pan and the selection.
+  - `Host`, which owns the `FontBook` and `FixtureChart`, routes input through `stavro_application::dispatch`, and re-wraps on resize. Re-wrapping keeps zoom, pan and the selection.
 - **`web/src/web.rs`** is wasm only. It runs a `requestAnimationFrame` main loop through the safe `emscripten-functions` wrappers. Each frame it:
   - drains the page's input queue in order;
   - runs the fade while the chart is animating;
