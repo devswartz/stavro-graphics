@@ -49,6 +49,8 @@ stavro-application = { path = "packages/stavro-application-0.2.0" }   # for the 
 
 The last two lines are needed only with the host crate.
 
+**Moving from an earlier 0.2.0 package:** a project that uses `stavro-graphics-host` must add the `stavro-application` line. The host crate now depends on it, it is on no registry, and Cargo stops with "no matching package named `stavro-application` found" without it. No Rust code has to change.
+
 The first build downloads a prebuilt Skia. Linux also needs the fontconfig and FreeType development packages. The smallest complete application is [packaging/consumers/rust](../packaging/consumers/rust/src/main.rs).
 
 The fonts inside `stavro-graphics-skia` are under the SIL Open Font License 1.1, beside the crate's own MIT OR Apache-2.0. An application must ship their notices.
@@ -106,7 +108,7 @@ Not proved before a release: SwiftPM downloading the XCFramework from its URL. T
 
 ## Compatibility
 
-Versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: while the version is 0.x, `0.2.1` must work for code written against `0.2.0`, and a break needs `0.3.0`. The promise covers the public API of the three library crates. It does not cover pixels, the Swift and JavaScript APIs (no tool compares them; list their breaks in the changelog) or the minimum Rust version.
+Versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: while the version is 0.x, `0.2.1` must work for code written against `0.2.0`, and a break needs `0.3.0`. The promise covers the public API of `stavro-graphics`, `stavro-graphics-skia` and `stavro-graphics-host`, not that of `stavro-application`. It does not cover pixels, the Swift and JavaScript APIs (no tool compares them; list their breaks in the changelog) or the minimum Rust version.
 
 **CI enforces it.** The API compatibility job runs `packaging/check-api.sh`, which compares the crates with the commit named in `packaging/api-baseline` using [cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks). Removing or changing something public fails; adding passes. The tool finds most breaks, not all: a parameter's changed type, for example, can get through. The packaged consumer and `tests/m0_painter.rs` catch some of the rest, and review has to catch the others.
 
@@ -114,10 +116,10 @@ Versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: wh
 
 | Check | What it compiles | Covers | Does not cover |
 | --- | --- | --- | --- |
-| Joined source, in `packaging/check-api.sh` | A stand-in in `target/`: the host's real `lib.rs` with the real source of `stavro-application` as a module in it. **Not the crate that users get** | Everything the tool compares for the other crates, trait implementations included, in what the host re-exports | The packaged crate, its manifest and its dependency on the companion; what `stavro-application` offers beyond the host's names |
-| Named paths, in `packaging/rust-consumer.py` | `packaging/consumers/rust/tests/host_paths.rs` against the packaged adapter, on Linux, Windows and macOS | Every module, item, field and method of the baseline's host can be reached, with its type | Trait implementations; behaviour, which the tests in `application/` cover |
+| Joined source, in `packaging/check-api.sh` | A stand-in in `target/`: the host's real `lib.rs` with the real source of `stavro-application` as a module in it. **Not the crate that users get** | Everything the tool compares for the other crates, derived and auto traits included, in what the host re-exports | **Hand-written trait implementations**: one that is removed or asks for more passes. The packaged crate, its manifest and its dependency on the companion; what `stavro-application` offers beyond the host's names |
+| Named paths, in `packaging/rust-consumer.py` | `packaging/consumers/rust/tests/host_paths.rs` against the packaged adapter, on Linux, Windows and macOS | Every module, item, field and method of the baseline's host can be reached, with its type, and every hand-written trait implementation is there, with no more bounds | Derived and auto traits; behaviour, which the tests in `application/` cover |
 
-Each has a negative control in CI. `check-api.sh --self-test` loses a re-export and renames a function; `rust-consumer.py` removes each re-export from the packaged adapter in turn. `packaging/host-paths.py` proves that the list of paths is right and complete: it compiles it against the baseline's own host and compares it with rustdoc's list.
+Each has a negative control in CI. `check-api.sh --self-test` loses a re-export and renames a function; `rust-consumer.py` removes each re-export from the packaged adapter in turn, then removes and tightens `Default for Hooks` in the packaged companion. `packaging/host-paths.py` proves that the list of paths and implementations is right and complete: it compiles it against the baseline's own host and compares it with rustdoc's list.
 
 All of this is temporary. It goes away when the host and the companion leave the packaged set ([map](sdk/REQUIREMENTS-MAP.md), step 6). Until then the baseline must be a commit whose host still holds its own code; both scripts refuse any other.
 
@@ -137,7 +139,7 @@ A new method therefore needs a default body, a `Capability` variant if the defau
 
 ## Publishing
 
-For a maintainer with the accounts; CI has no credentials for any registry. First cut the release as in [RELEASING.md](RELEASING.md), so that every file comes from the tagged commit's runs. Check that the three crate names and the npm name are still free. A published version can never be replaced, only yanked or deprecated.
+For a maintainer with the accounts; CI has no credentials for any registry. First cut the release as in [RELEASING.md](RELEASING.md), so that every file comes from the tagged commit's runs. Check that the names of the four crates below and the npm name are still free. A published version can never be replaced, only yanked or deprecated.
 
 ### Rust
 

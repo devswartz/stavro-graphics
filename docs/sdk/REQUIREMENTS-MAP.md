@@ -1,6 +1,6 @@
 # Requirements map: the drawing SDK and its companion
 
-This maps every requirement of the SDK directive to what the source does today, what is missing, who is affected and which check would prove it. It proposes an order of work. **It changes no code and decides nothing.** Code moves only after the owner has reviewed it.
+This maps every requirement of the SDK directive to what the source does today, what is missing, who is affected and which check would prove it. It proposes an order of work. The map itself changes no code and decides nothing. **Steps 2 to 4 have been carried out since it was written** ([Proposed steps](#proposed-steps)); the later steps have not started, and the open decisions below are still the owner's.
 
 Base: `485057f349e94a3b6e260380db48e105e4b8eef6`. When this was written that commit was also the tip of `main`, so the reviewed baseline and the current source do not differ. Line numbers refer to it. Rows A02, A03 and S09 were updated after step 4, which moved the code of `host/` to `application/`; paths under `host/src` elsewhere mean the base. In those rows [test] is `cargo test --locked -p stavro-application -p stavro-graphics-host` and `packaging/rust-consumer.py`, on Linux x86-64.
 

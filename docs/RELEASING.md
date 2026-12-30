@@ -20,7 +20,7 @@ TestFlight is separate: starting **Stavro Graphics Apple** by hand, on any ref i
 ## Steps
 
 1. On a branch, prepare the release commit:
-   - In the root `Cargo.toml`, set `version` in `[workspace.package]` and for the three library crates in `[workspace.dependencies]`, then run `cargo update --workspace` so `Cargo.lock` follows. Set `MARKETING_VERSION` in `apple/project.yml` to match. If the minor version changed while it is 0.x (or the major after that), also change the versions in `packaging/consumers/rust/Cargo.toml`.
+   - In the root `Cargo.toml`, set `version` in `[workspace.package]` and for every crate in `[workspace.dependencies]`, then run `cargo update --workspace` so `Cargo.lock` follows. Set `MARKETING_VERSION` in `apple/project.yml` to match. If the minor version changed while it is 0.x (or the major after that), also change the versions in `packaging/consumers/rust/Cargo.toml`.
    - In [CHANGELOG.md](../CHANGELOG.md), move the Unreleased entries under `## [X.Y.Z] - YYYY-MM-DD` and leave an empty Unreleased section. For 0.2.0 the section and the versions are already there; it only needs its date.
 2. Merge to `main`. Wait for **Stavro Graphics M0**, **Stavro Graphics Apple**, **Stavro Graphics M0 · web**, **Packages** and **Scans** to pass on that commit. A failed run blocks the release, including a performance budget miss. If a rerun passes, say so in the release notes and keep the link to the failed attempt.
 3. Tag that commit and push the tag:

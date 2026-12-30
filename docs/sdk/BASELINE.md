@@ -146,11 +146,19 @@ The clean consumer jobs run `packaging/rust-consumer.py`,
 | --- | --- | --- |
 | Rust, Linux | 409 | 0 |
 | Rust, Windows | 395 | 0 |
-| Rust, macOS (one workspace run; the font test is also run twice more on its own) | 387 | 0 |
+| Rust, macOS | 387 | 0 |
 | Swift on macOS | 39 | 0 |
 | Swift on the iPad simulator | 39 | 0 |
 
-The two Swift runs have 37 tests in common: 41 distinct tests.
+How these are counted, checked by test name in the logs:
+
+- **Rust**: each test once per platform, that is one `cargo test --workspace`.
+  The macOS job also runs the four tests of `skia/tests/fontmgr.rs` twice more
+  on their own (once in `apple.yml`, once in `scripts/macos.sh`), so adding up
+  every `test result` line of that job gives 8 more: 395.
+- **Swift**: the number of tests in each run. 37 tests are in both runs, and
+  each run has two of its own, for AppKit and for UIKit. So there are 41
+  distinct tests, and 78 results.
 
 ### Demo and suites (hosted runners)
 
