@@ -104,7 +104,6 @@ pub(crate) struct SkiaImage {
 }
 
 impl SkiaImage {
-    #[cfg(any(feature = "gl", windows, target_os = "linux"))]
     pub(crate) fn image(&self) -> &skia_safe::Image {
         &self.image
     }
