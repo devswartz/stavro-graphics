@@ -3,7 +3,7 @@
 Decisions from Devon and the Stavro manager. Where they conflict with `M0.md`, these take precedence.
 
 ## Purpose
-The first real user is **Revive Song**: charts with lyrics, chords, section labels and simple notation, drawn and printed. Notivelo is a possible later user (shared ink and page-backdrop painting inside its native views). That is explicitly **not a goal now**: Notivelo keeps native text and CoreGraphics ink.
+The first real user is a host application: charts with lyrics, chords, section labels and simple notation, drawn and printed. Notivelo is a possible later user (shared ink and page-backdrop painting inside its native views). That is explicitly **not a goal now**: Notivelo keeps native text and CoreGraphics ink.
 
 ## Platforms
 **Superseded by the roadmap (2026-12-15): Windows, macOS, Linux and web are all required for M0, and a milestone is complete only when all four pass.** iPad stays an extra Apple target. Linux is required again: it has a downloadable runnable app, a window host, a PDF sheet and acceptance checks. The per-target status is in [M0-ACCEPTANCE.md](M0-ACCEPTANCE.md); the milestone list is in [ROADMAP.md](ROADMAP.md). Web is built separately.

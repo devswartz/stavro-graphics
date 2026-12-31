@@ -1,6 +1,6 @@
 # Stavro Graphics
 
-A shared Rust drawing library (View / Painter / Surface on Skia) for Stavro's apps. The first user is Revive Song, a worship chord-chart and score app.
+A shared Rust drawing library (View / Painter / Surface on Skia) for Stavro's apps. The first user is a worship chord-chart and score app.
 
 **Status:** the roadmap's milestones M0 to M11 are implemented and checked in CI on Windows, macOS, Linux and web, plus iPad builds ([docs/ROADMAP.md](docs/ROADMAP.md)). Hands-on checks on real hardware are still pending; each `docs/M<n>-ACCEPTANCE.md` lists them. M11 (native integration) passes every judged CI row ([docs/M11-ACCEPTANCE.md](docs/M11-ACCEPTANCE.md)) and shipped to TestFlight as build 149. GPU rendering on Windows and Linux came after it ([docs/DESKTOP-GPU.md](docs/DESKTOP-GPU.md)). The current version is 0.3.0, not yet released; 0.1.0 is the last release ([CHANGELOG.md](CHANGELOG.md)). To use the SDK, the crates `stavro-graphics` and `stavro-graphics-skia`, in another project: [docs/PACKAGING.md](docs/PACKAGING.md). Logged limitations: [docs/KNOWN-GAPS.md](docs/KNOWN-GAPS.md).
 
