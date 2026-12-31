@@ -107,6 +107,51 @@ pub struct RetainedFrame {
 /// Pixels around damage for antialiasing.
 const MARGIN: f64 = 1.;
 
+/// What to repaint of a `size` frame: the damage with its margin, or all of
+/// it if there is no `valid` frame to add to.
+pub(crate) fn repaint_areas(
+    damage: Damage,
+    valid: bool,
+    scale: f64,
+    size: (u32, u32),
+) -> [PixelRect; 2] {
+    let full = PixelRect::full(size.0, size.1);
+    match damage {
+        Damage::Rects(r) if valid => {
+            let areas = r.map(|r| PixelRect::covering(r, scale, MARGIN, size));
+            if areas.contains(&full) {
+                [full, PixelRect::default()]
+            } else {
+                areas
+            }
+        }
+        _ => [full, PixelRect::default()],
+    }
+}
+
+/// Count a pass that repaints `areas` because of `damage`.
+pub(crate) fn count_pass(
+    meter: Option<&WorkMeter>,
+    damage: Damage,
+    areas: [PixelRect; 2],
+    scale: f64,
+    size: (u32, u32),
+) {
+    let Some(m) = meter else { return };
+    let changed: u64 = match damage {
+        Damage::Rects(r) => r
+            .iter()
+            .map(|r| PixelRect::covering(*r, scale, 0., size).area())
+            .sum(),
+        _ => PixelRect::full(size.0, size.1).area(),
+    };
+    m.record(|work| {
+        work.replays += 1;
+        work.damage_pixels += changed;
+        work.repainted_pixels += areas.iter().map(|a| a.area()).sum::<u64>();
+    });
+}
+
 impl RetainedFrame {
     /// Count the work of later passes in `meter`, or stop with `None` (the
     /// default). [stavro_graphics::work] tells how the
@@ -143,34 +188,13 @@ impl RetainedFrame {
             (self.scale, self.backdrop) = (scale, backdrop);
         }
         let full = PixelRect::full(w, h);
-        let mut areas = match damage {
-            Damage::Rects(r) if self.valid => {
-                r.map(|r| PixelRect::covering(r, scale, MARGIN, (w, h)))
-            }
-            _ => [full, PixelRect::default()],
-        };
-        if areas.contains(&full) {
-            areas = [full, PixelRect::default()];
-        }
+        let areas = repaint_areas(damage, self.valid, scale, (w, h));
         self.serial += 1;
         if areas.iter().all(|a| a.is_empty()) {
             return Ok(areas);
         }
         self.valid = false;
-        if let Some(m) = &self.meter {
-            let changed: u64 = match damage {
-                Damage::Rects(r) => r
-                    .iter()
-                    .map(|r| PixelRect::covering(*r, scale, 0., (w, h)).area())
-                    .sum(),
-                _ => full.area(),
-            };
-            m.record(|work| {
-                work.replays += 1;
-                work.damage_pixels += changed;
-                work.repainted_pixels += areas.iter().map(|a| a.area()).sum::<u64>();
-            });
-        }
+        count_pass(self.meter.as_ref(), damage, areas, scale, (w, h));
         let meter = self.meter.clone();
         let surface = self.surface.as_mut().expect("created above");
         if areas[0] == full {

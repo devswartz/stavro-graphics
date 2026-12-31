@@ -35,11 +35,16 @@
 //!    1 x 20 caret on whole pixels repaints 3 x 22. The caller does not add
 //!    this. More than two areas are joined to two, and the space between the
 //!    joined ones is then repainted too.
-//! 4. `composited_pixels` is separate: an image that touches the damage is
-//!    drawn whole, however small the damage is.
+//! 4. `composited_pixels` is separate. An image that lies on the device's
+//!    pixels one on one is composited only where the frame is repainted.
+//!    Any other image or layer that touches the damage is drawn whole,
+//!    however small the damage is, for a clip could change its pixels.
 //!
-//! A surface without damage (a GPU frame, a plain raster) reports all of its
-//! pixels in 2 and 3, for each pass.
+//! A GPU frame that is repainted in part is then put together from a copy of
+//! the frame before. Those copies are in `copied_pixels`, and nowhere else.
+//!
+//! A surface without damage (a plain raster, or a GPU surface's plain
+//! painter) reports all of its pixels in 2 and 3, for each pass.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -71,6 +76,9 @@ pub struct Work {
     pub damage_pixels: u64,
     /// Device pixels the surface brought up to date.
     pub repainted_pixels: u64,
+    /// Device pixels copied within the GPU, unchanged, to keep a frame or to
+    /// put one back. Always zero on the CPU.
+    pub copied_pixels: u64,
     /// Device pixels presented. Only the host knows, so only the host adds.
     pub presented_pixels: u64,
 }

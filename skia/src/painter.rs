@@ -213,6 +213,45 @@ impl<'a> SkiaPainter<'a> {
         culled
     }
 
+    /// The device pixels of an image that a partial repaint needs, in areas
+    /// that do not overlap. `None` to draw it whole: only an image whose
+    /// pixels lie on device pixels, one on one, has no antialiased edge and
+    /// no filtering that a clip could change.
+    fn damaged_parts(
+        &self,
+        src_px: &skia_safe::Rect,
+        dst: &skia_safe::Rect,
+    ) -> Option<[skia_safe::Rect; 2]> {
+        let Cull([a, b]) = self.cull?;
+        let m = self.canvas.local_to_device_as_3x3();
+        let in_layer = self.stack.iter().any(|e| matches!(e, Entry::Layer(..)));
+        if in_layer || !m.is_scale_translate() || m.scale_x() <= 0. || m.scale_y() <= 0. {
+            return None;
+        }
+        let d = m.map_rect(dst).0;
+        let whole = |v: f32| (v - v.round()).abs() < 1. / 256.;
+        let on_pixels = |r: &skia_safe::Rect| [r.left, r.top, r.right, r.bottom].map(whole);
+        let same = |a: f32, b: f32| (a - b).abs() < 1. / 128.;
+        if on_pixels(&d) != [true; 4]
+            || on_pixels(src_px) != [true; 4]
+            || !same(d.width(), src_px.width())
+            || !same(d.height(), src_px.height())
+        {
+            return None;
+        }
+        let d = skia_safe::Rect::from(d.round());
+        let cut = |mut r: skia_safe::Rect| match r.intersect(d) {
+            true => r,
+            false => skia_safe::Rect::default(),
+        };
+        let (mut a, b) = (cut(a), cut(b));
+        if !a.is_empty() && !b.is_empty() && skia_safe::Rect::intersects(&a, &b) {
+            a.join(b);
+            return Some([a, skia_safe::Rect::default()]);
+        }
+        Some([a, b])
+    }
+
     /// Masks become part of the layer's image filter (content `DstIn` the
     /// mask, then the shadow). The PDF Surface uses this: SkPDF has no
     /// layer pixels to blend a `DstIn` pass into, while it rasterizes a
@@ -699,14 +738,30 @@ impl Painter for SkiaPainter<'_> {
         p.set_anti_alias(true);
         p.set_alpha_f(opacity.clamp(0., 1.) as f32);
         let sampling = self.sampling(&src_px, &dst);
-        self.composited(Some(&dst), |w| w.images += 1);
-        self.canvas.draw_image_rect_with_sampling_options(
-            sk,
-            Some((&src_px, SrcRectConstraint::Strict)),
-            dst,
-            sampling,
-            &p,
-        );
+        let draw = || {
+            self.canvas.draw_image_rect_with_sampling_options(
+                &sk,
+                Some((&src_px, SrcRectConstraint::Strict)),
+                dst,
+                sampling,
+                &p,
+            );
+        };
+        let Some(parts) = self.damaged_parts(&src_px, &dst) else {
+            self.composited(Some(&dst), |w| w.images += 1);
+            return draw();
+        };
+        self.count(|w| w.images += 1);
+        let matrix = self.canvas.local_to_device();
+        for part in parts.iter().filter(|r| !r.is_empty()) {
+            self.canvas.save();
+            self.canvas.reset_matrix();
+            self.canvas.clip_rect(part, ClipOp::Intersect, false);
+            self.canvas.set_matrix(&matrix);
+            self.composited(Some(&dst), |_| ());
+            draw();
+            self.canvas.restore();
+        }
     }
 
     fn draw_mesh(&mut self, image: &Image, mesh: &stavro_graphics::Mesh, opacity: f64) {
