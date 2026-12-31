@@ -42,9 +42,9 @@ use commands::{Item, WindowCommand};
 use stavro_application::{
     Event, Modifiers, PointerId, PointerKind, PointerPhase, PointerSample, Reply,
 };
-use stavro_graphics::{Damage, Point};
 #[cfg(any(windows, target_os = "linux"))]
-use stavro_graphics::{Painter, Rect, Transform};
+use stavro_graphics::{Affine, Rect, Transform};
+use stavro_graphics::{Damage, Point, WorkMeter};
 use stavro_graphics_demo::area::{ChartArea, DisposeReport, BACKDROP};
 use stavro_graphics_demo::commands::{Command, CommandInfo};
 use stavro_graphics_demo::create_steps::{Create, Laps};
@@ -153,6 +153,8 @@ pub(crate) struct Pane {
     access_menu: Option<usize>,
     /// Paints presented.
     paints: u64,
+    /// The strip as last drawn: its buttons' look.
+    look: Vec<(bool, bool)>,
 }
 
 impl Drop for Pane {
@@ -182,9 +184,8 @@ enum Target {
 
 struct CpuPane {
     presenter: Presenter,
-    /// The strip as last drawn: its frame and its buttons' look.
+    /// The strip as last drawn.
     strip: RetainedFrame,
-    look: Vec<(bool, bool)>,
 }
 
 impl Target {
@@ -388,6 +389,8 @@ pub(crate) struct App {
     exit_code: i32,
     /// Wall time of every paint (render, blit and present), microseconds.
     paint_us: Vec<u64>,
+    /// What those paints cost, and what the areas' cached images did.
+    work: (WorkMeter, WorkMeter),
     /// Create to first frame of every window, microseconds.
     open_us: Vec<u64>,
     /// The same creates by step (report only).
@@ -428,6 +431,7 @@ impl App {
             error: None,
             exit_code: 0,
             paint_us: Vec::new(),
+            work: Default::default(),
             open_us: Vec::new(),
             open_steps: Vec::new(),
             laps: Laps::default(),
@@ -559,6 +563,7 @@ impl App {
             touches: Vec::new(),
             access_menu: None,
             paints: 0,
+            look: Vec::new(),
         };
         let size = pane.area_size();
         pane.area = Some(match replaces {
@@ -699,7 +704,6 @@ impl App {
         let target = Target::Cpu(Box::new(CpuPane {
             presenter: Presenter::new(&window)?,
             strip: RetainedFrame::default(),
-            look: Vec::new(),
         }));
         self.laps.mark("software_presenter");
         Ok((window, target))
@@ -1054,16 +1058,27 @@ impl App {
             area,
             #[cfg(any(windows, target_os = "linux"))]
             strip,
+            look,
             ..
         } = pane;
         let area = area.as_mut().expect("live pane");
+        let meter = Some(self.work.0.clone());
+        let caches = Some(self.work.1.clone());
         match target {
             #[cfg(any(windows, target_os = "linux"))]
             Target::Gpu(gl) => {
                 let size = (w.get(), h.get());
-                draw_gpu(gl, book, toolbar, area, *strip, top, size, scale)?;
+                let surface = gl.surface();
+                surface.set_meter(meter);
+                surface.set_offscreen_meter(caches);
+                draw_gpu(
+                    gl, book, toolbar, area, *strip, top, size, scale, look, None,
+                )?;
                 self.laps.mark("first_paint");
                 gl.present()?;
+                self.work.0.record(|n| {
+                    n.presented_pixels += u64::from(size.0) * u64::from(size.1);
+                });
                 self.laps.mark("first_present");
             }
             #[cfg(any(windows, target_os = "linux"))]
@@ -1071,7 +1086,11 @@ impl App {
             Target::Cpu(cpu) => {
                 // No strip: nothing above the area.
                 let top_px = ((top * scale).round() as u32).min(h.get());
-                paint_cpu(cpu, book, toolbar, area, top_px, (w, h), scale)?;
+                cpu.strip.set_meter(meter.clone());
+                area.set_meter(meter);
+                area.set_offscreen_meter(caches);
+                let presented = paint_cpu(cpu, book, toolbar, area, top_px, (w, h), scale, look)?;
+                self.work.0.record(|n| n.presented_pixels += presented);
                 self.laps.mark("first_paint_and_present");
             }
         }
@@ -1330,8 +1349,10 @@ impl ApplicationHandler<UserEvent> for App {
 
 /// One frame on the GPU, up to presenting it: make the shared context
 /// current on this window, refresh the area's caches as render targets of
-/// that context, draw the strip and the area (translated below the strip
-/// and clipped to it).
+/// that context, draw what changed of the strip and of the area (translated
+/// below the strip and clipped to it), or `given` in place
+/// of the changes the area knows of (a check). `seen` is
+/// the strip's look as last drawn.
 #[cfg(any(windows, target_os = "linux"))]
 #[allow(clippy::too_many_arguments)]
 fn draw_gpu(
@@ -1343,41 +1364,54 @@ fn draw_gpu(
     top: f64,
     (w, h): (u32, u32),
     scale: f64,
+    seen: &mut Vec<(bool, bool)>,
+    given: Option<Damage>,
 ) -> Result<(), String> {
     gl.make_current()?;
     gl.resize(w, h, scale)?;
     let surface = gl.surface();
+    let cached = surface.offscreen_stats().renders;
     area.refresh_caches(&mut surface.offscreen(book))?;
-    surface.clear(BACKDROP);
-    {
-        let mut p = surface.painter(book);
-        let width = f64::from(w) / scale;
-        if strip && top > 0. {
+    let (aw, ah) = area.size();
+    let width = f64::from(w) / scale;
+    let below = Affine::translate(0., top);
+    // Taken once the caches are fresh. If the frame then fails, the surface
+    // forgets the one it kept, and draws the next one whole.
+    let damage = given.unwrap_or_else(|| area.take_damage());
+    let mut damage = damage.mapped(below).within(Rect(0., top, aw, ah));
+    if surface.offscreen_stats().renders != cached {
+        damage = Damage::All;
+    }
+    let look = toolbar.look(area.chart().ink());
+    if look != *seen {
+        *seen = look;
+        damage = damage.union(Damage::rect(Rect(0., 0., width, top), 0.));
+    }
+    surface
+        .paint(BACKDROP, book, damage, |p| {
+            if strip && top > 0. {
+                p.save();
+                p.clip(Rect(0., 0., width, top));
+                toolbar.render(p, width, area.chart().ink());
+                p.restore();
+            }
             p.save();
-            p.clip(Rect(0., 0., width, top));
-            toolbar.render(&mut p, width, area.chart().ink());
+            p.transform(Transform {
+                offset: Point(0., top),
+                scale: 1.,
+            });
+            p.clip(Rect(0., 0., aw, ah));
+            area.render(p);
             p.restore();
-        }
-        let (aw, ah) = area.size();
-        p.save();
-        p.transform(Transform {
-            offset: Point(0., top),
-            scale: 1.,
-        });
-        p.clip(Rect(0., 0., aw, ah));
-        area.render(&mut p);
-        p.restore();
-    }
-    let errors = surface.take_errors();
-    if !errors.is_empty() {
-        return Err(format!("paint errors: {errors:?}"));
-    }
-    Ok(())
+        })
+        .map(|_| ())
+        .map_err(|e| format!("paint errors: {e:?}"))
 }
 
 /// One frame on the CPU: the strip (`top_px` high, redrawn when a button
 /// looks different) and what the area changed, copied into the window's
-/// softbuffer.
+/// softbuffer. Returns the pixels presented.
+#[allow(clippy::too_many_arguments)]
 fn paint_cpu(
     cpu: &mut CpuPane,
     book: &FontBook,
@@ -1386,13 +1420,14 @@ fn paint_cpu(
     top_px: u32,
     size: (NonZeroU32, NonZeroU32),
     scale: f64,
-) -> Result<(), String> {
+    seen: &mut Vec<(bool, bool)>,
+) -> Result<u64, String> {
     let w = size.0.get();
     let mut changed = Vec::new();
     let look = toolbar.look(area.chart().ink());
     if top_px > 0 {
         // Forgotten until the frame was presented.
-        let same = std::mem::take(&mut cpu.look) == look;
+        let same = std::mem::take(seen) == look;
         let damage = if same { Damage::NONE } else { Damage::All };
         let ink = area.chart().ink();
         let painted = cpu
@@ -1408,7 +1443,7 @@ fn paint_cpu(
         y: r.y + top_px,
         ..r
     }));
-    cpu.presenter.present(&Contents {
+    let presented = cpu.presenter.present(&Contents {
         size,
         backdrop: BACKDROP,
         parts: &[
@@ -1426,8 +1461,8 @@ fn paint_cpu(
         changed: &changed,
         serial: frame.serial,
     })?;
-    cpu.look = look;
-    Ok(())
+    *seen = look;
+    Ok(presented)
 }
 
 fn mouse(phase: PointerPhase, at: Point) -> PointerSample {

@@ -30,9 +30,12 @@ use emscripten_functions::emscripten::{
     get_now, pause_main_loop, run_script, run_script_string, set_main_loop,
 };
 use stavro_application::View;
+use stavro_graphics::{Damage, WorkMeter};
 use stavro_graphics_chart::area::ChartArea;
 use stavro_graphics_chart::chart::FixtureChart;
-use stavro_graphics_chart::perf_check::{self, Loss, Memory, PerfHost, PerfRun, Progress, Target};
+use stavro_graphics_chart::perf_check::{
+    self, work_json, Loss, Memory, PerfHost, PerfRun, Progress, Target,
+};
 use stavro_graphics_skia::{
     fonts::bundled, FontBook, GlSurface, OffscreenPool, OffscreenStats, PaintError, PixelRect,
     Pixels, RasterSurface,
@@ -51,6 +54,12 @@ const STENCIL_BITS: usize = 8;
 fn fail(message: &str) {
     let quoted = serde_json::to_string(message).unwrap_or_else(|_| "\"?\"".into());
     run_script(format!("stavro.fail({quoted})"));
+}
+
+/// The counters of the frame just drawn, for the page, which start again.
+fn work_script((frame, caches): &(WorkMeter, WorkMeter)) -> String {
+    let [frame, caches] = [frame, caches].map(|m| work_json(&m.take()));
+    serde_json::json!({ "frame": frame, "caches": caches }).to_string()
 }
 
 fn check(errors: Vec<PaintError>) -> Result<(), String> {
@@ -180,6 +189,8 @@ struct Instance {
     /// Slices of [Cards] whose programs are compiled on this context.
     cards_warmed: usize,
     dirty: bool,
+    /// What a page frame cost, and what the area's cached images did in it.
+    work: (WorkMeter, WorkMeter),
     /// The page asked for this frame's pixels (parity test only).
     capture: bool,
     /// Last ink state sent to the page's toolbar.
@@ -972,6 +983,8 @@ impl Instance {
         let dpr = self.host.dpr;
         let page_width = self.host.chart().page_size().0;
         let capture = std::mem::take(&mut self.capture);
+        let meter = Some(self.work.0.clone());
+        let caches = Some(self.work.1.clone());
         match &mut self.renderer {
             Renderer::Gl(surface) => {
                 if (w, h) != (surface.width(), surface.height()) {
@@ -979,16 +992,32 @@ impl Instance {
                     run_script(format!("stavro.sizeCanvas({w}, {h})"));
                 }
                 surface.resize(w, h, dpr).map_err(|e| e.to_string())?;
+                surface.set_meter(meter);
+                surface.set_offscreen_meter(caches.clone());
+                self.pages.set_meter(caches);
+                let renders = |s: &GlSurface, pages: &OffscreenPool| {
+                    s.offscreen_stats().renders + pages.stats().renders
+                };
+                let cached = renders(surface, &self.pages);
+                let area = &mut self.host.area;
                 refresh_gl(
-                    &mut self.host.area,
+                    area,
                     surface,
                     &mut self.pages,
                     &self.host.book,
                     &mut self.warmed,
                 )?;
-                surface.clear(BACKGROUND);
-                self.host.area.render(&mut surface.painter(&self.host.book));
-                check(surface.take_errors())?;
+                // The browser may clear the drawing buffer between frames, so
+                // the surface keeps its own copy. The damage is taken once the
+                // caches are fresh; if the frame then fails, that copy goes
+                // and the next one is drawn whole.
+                let mut damage = area.take_damage();
+                if renders(surface, &self.pages) != cached {
+                    damage = Damage::All;
+                }
+                surface
+                    .paint(BACKGROUND, &self.host.book, damage, |p| area.render(p))
+                    .map_err(|e| format!("paint errors: {e:?}"))?;
                 if !surface.flush() {
                     return Err("Skia could not flush the frame to WebGL".into());
                 }
@@ -1000,12 +1029,18 @@ impl Instance {
                 }
                 // The browser composites the drawing buffer when this frame
                 // callback returns; nothing is copied.
+                self.work.0.record(|n| {
+                    n.presented_pixels += u64::from(w) * u64::from(h);
+                });
+                let work = work_script(&self.work);
                 run_script(format!(
-                    "stavro.presented({page_width}, {})",
+                    "stavro.presented({page_width}, {}, {work})",
                     surface.gpu_resource_bytes()
                 ));
             }
             Renderer::Cpu(cpu) => {
+                self.host.area.set_meter(meter);
+                self.host.area.set_offscreen_meter(caches);
                 let frame = self.host.area.render_rgba()?;
                 let (w, h) = (frame.width, frame.height);
                 if capture {
@@ -1023,6 +1058,9 @@ impl Instance {
                     vec![PixelRect::full(w, h)]
                 };
                 cpu.shown = frame.serial;
+                let presented = areas.iter().map(|r| r.area()).sum::<u64>();
+                self.work.0.record(|n| n.presented_pixels += presented);
+                let work = work_script(&self.work);
                 let areas: Vec<_> = areas
                     .iter()
                     .filter(|r| !r.is_empty())
@@ -1031,7 +1069,7 @@ impl Instance {
                 // The page copies the bytes out of wasm memory before this returns.
                 let address = frame.data.as_ptr() as usize;
                 run_script(format!(
-                    "stavro.blit(HEAPU8, {address}, {w}, {h}, {areas:?}, {page_width})"
+                    "stavro.blit(HEAPU8, {address}, {w}, {h}, {areas:?}, {page_width}, {work})"
                 ));
             }
         }
@@ -1160,6 +1198,7 @@ impl Instance {
             warmed: false,
             cards_warmed: 0,
             dirty: true,
+            work: Default::default(),
             capture: false,
             ink_state: String::new(),
             access: String::new(),

@@ -35,6 +35,7 @@ use crate::export::PRINT_WORD;
 use crate::host::Session;
 use crate::ime::WindowIme;
 use crate::ink::Control;
+use crate::perf_check::work_json;
 use crate::pointers::PointerRouter;
 use crate::present::{Contents, Part, Presenter};
 use crate::replay::{self, Line, OwnedEdit};
@@ -42,7 +43,7 @@ use crate::toolbar::{self, Toolbar};
 use stavro_application::{
     Event, Modifiers, PointerId, PointerKind, PointerPhase, PointerSample, View,
 };
-use stavro_graphics::{Affine, Damage, Painter, Point, Rect, Transform};
+use stavro_graphics::{Affine, Damage, Painter, Point, Rect, Transform, WorkMeter};
 use stavro_graphics_skia::{
     fonts::bundled, FontBook, OffscreenPool, OffscreenStats, RetainedFrame,
 };
@@ -152,8 +153,13 @@ enum Target {
 struct CpuWindow {
     presenter: Presenter,
     frame: RetainedFrame,
-    /// The toolbar as last drawn.
-    toolbar: Vec<(bool, bool)>,
+}
+
+/// What the presented frames cost, and what the view's cached images did.
+#[derive(Default)]
+struct Meters {
+    frame: WorkMeter,
+    caches: WorkMeter,
 }
 
 enum Phase {
@@ -179,6 +185,9 @@ struct Host {
     ime: WindowIme,
     router: PointerRouter,
     toolbar: Toolbar,
+    /// The toolbar as last drawn.
+    toolbar_look: Vec<(bool, bool)>,
+    work: Meters,
     /// Device of each touch contact, fixed when it went down.
     touches: Vec<(u64, PointerKind)>,
     record: Option<std::io::BufWriter<std::fs::File>>,
@@ -219,6 +228,8 @@ struct Host {
     /// Smoke mode, GPU path: GPU-to-CPU readbacks before the test-only
     /// renderer comparison (must be 0), and that comparison's JSON line.
     interactive_readbacks: Option<u64>,
+    /// Readbacks made to check the kept frame ([Host::check_kept_frame]).
+    test_readbacks: u64,
     renderer_parity: Option<String>,
     /// Smoke mode: resident memory (MB) of the window's own session, taken
     /// before the recovery walks open more of them.
@@ -257,6 +268,8 @@ impl Host {
             ime: WindowIme::default(),
             router: PointerRouter::new(Rect(0., 0., 1000., 700. - toolbar::HEIGHT)),
             toolbar,
+            toolbar_look: Vec::new(),
+            work: Meters::default(),
             touches: Vec::new(),
             record: None,
             ink_latency_us: Vec::new(),
@@ -277,6 +290,7 @@ impl Host {
             lost: false,
             gpu_info: None,
             interactive_readbacks: None,
+            test_readbacks: 0,
             renderer_parity: None,
             rss_mb: None,
             phase: Phase::Interactive,
@@ -317,19 +331,39 @@ impl Host {
             width: f64::from(size.width) / scale,
         };
         let damage = self.session.take_damage();
+        let look = &mut self.toolbar_look;
+        let meter = Some(self.work.frame.clone());
+        let caches = Some(self.work.caches.clone());
         let presented = match &mut gfx.target {
             #[cfg(any(windows, target_os = "linux"))]
-            Target::Gpu(gl) => paint_gpu(gl, &scene, &mut self.session, scale, true).map(|_| ()),
-            Target::Cpu(cpu) => paint_cpu(
-                cpu,
-                &scene,
-                &mut self.session,
-                &mut self.offscreen,
-                (w, h),
-                scale,
-                damage,
-            ),
+            Target::Gpu(gl) => {
+                let surface = gl.surface();
+                surface.set_meter(meter);
+                surface.set_offscreen_meter(caches);
+                paint_gpu(gl, &scene, &mut self.session, scale, damage, look)
+                    .and_then(|()| gl.present())
+                    .map(|()| u64::from(size.width) * u64::from(size.height))
+            }
+            Target::Cpu(cpu) => {
+                cpu.frame.set_meter(meter);
+                self.offscreen.set_meter(caches);
+                paint_cpu(
+                    cpu,
+                    &scene,
+                    &mut self.session,
+                    &mut self.offscreen,
+                    (w, h),
+                    scale,
+                    damage,
+                    look,
+                )
+            }
         };
+        match &presented {
+            Ok(n) => self.work.frame.record(|w| w.presented_pixels += n),
+            // The damage is taken: the next frame repaints everything.
+            Err(_) => self.session.invalidate(),
+        }
         if let Err(e) = presented {
             #[cfg(any(windows, target_os = "linux"))]
             if matches!(&mut gfx.target, Target::Gpu(gl) if gl.is_lost()) {
@@ -1690,6 +1724,11 @@ impl Host {
             lat.len(),
             rss.map_or("null".into(), |m| format!("{m:.1}")),
         );
+        println!(
+            "{{\"work\": {{\"frames\": {}, \"caches\": {}}}}}",
+            work_json(&self.work.frame.work()),
+            work_json(&self.work.caches.work()),
+        );
         if idle_frames != 0 {
             self.fail(format!(
                 "the app requested {idle_frames} frame(s) during {IDLE_SECONDS} idle seconds"
@@ -1738,7 +1777,6 @@ impl Host {
         let cpu = CpuWindow {
             presenter: Presenter::new(&window)?,
             frame: RetainedFrame::default(),
-            toolbar: Vec::new(),
         };
         self.gfx = Some(Gfx {
             window,
@@ -1895,7 +1933,7 @@ impl Host {
     #[cfg(any(windows, target_os = "linux"))]
     fn renderer_parity(&mut self) -> Result<(), String> {
         let readbacks = match self.gfx.as_ref().map(|g| &g.target) {
-            Some(Target::Gpu(gl)) => gl.surface_ref().readbacks(),
+            Some(Target::Gpu(gl)) => gl.surface_ref().readbacks() - self.test_readbacks,
             _ => return Ok(()),
         };
         self.interactive_readbacks = Some(readbacks);
@@ -1953,6 +1991,12 @@ impl Host {
     /// Test only: draw the current state on the GPU, read it back, present.
     #[cfg(any(windows, target_os = "linux"))]
     fn gpu_capture(&mut self) -> Result<Pixels, String> {
+        self.gpu_frame(Damage::All)
+    }
+
+    /// [Host::gpu_capture] of a frame that repaints `damage`.
+    #[cfg(any(windows, target_os = "linux"))]
+    fn gpu_frame(&mut self, damage: Damage) -> Result<Pixels, String> {
         let Some(gfx) = self.gfx.as_mut() else {
             return Err("no window".into());
         };
@@ -1967,22 +2011,39 @@ impl Host {
             toolbar: &self.toolbar,
             width: f64::from(size.width) / scale,
         };
-        paint_gpu(gl, &scene, &mut self.session, scale, false)?;
+        // A copy of the look: only a presented frame changes it.
+        let mut look = self.toolbar_look.clone();
+        let surface = gl.surface();
+        surface.set_meter(None);
+        surface.set_offscreen_meter(None);
+        paint_gpu(gl, &scene, &mut self.session, scale, damage, &mut look)?;
         let pixels = gl.surface().pixels().ok_or("GPU readback failed")?;
         gl.present()?;
         Ok(pixels)
     }
 
-    /// Test only: the frame the CPU window built up from partial repaints
-    /// holds the same pixels as a whole new one.
+    /// Test only: the frame the window built up from partial repaints holds
+    /// the same pixels as a whole new one.
     #[cfg(any(windows, target_os = "linux"))]
     fn check_kept_frame(&mut self, name: &str) -> Result<(), String> {
-        let whole = self.cpu_capture()?;
-        match self.gfx.as_ref().map(|g| &g.target) {
-            Some(Target::Cpu(cpu)) if cpu.frame.data() != whole.data => Err(format!(
+        let same = match self.gfx.as_ref().map(|g| &g.target) {
+            Some(Target::Gpu(_)) => {
+                self.test_readbacks += 2;
+                let kept = self.gpu_frame(Damage::NONE)?;
+                kept.data == self.gpu_capture()?.data
+            }
+            Some(Target::Cpu(_)) => {
+                let whole = self.cpu_capture()?;
+                matches!(self.gfx.as_ref().map(|g| &g.target),
+                    Some(Target::Cpu(cpu)) if cpu.frame.data() == whole.data)
+            }
+            None => true,
+        };
+        match same {
+            true => Ok(()),
+            false => Err(format!(
                 "replay {name}: the partly repainted frame differs from a whole one"
             )),
-            _ => Ok(()),
         }
     }
 
@@ -2031,39 +2092,65 @@ impl Scene<'_> {
     }
 }
 
-/// One frame on the GPU: refresh the offscreen caches as render targets of
-/// the window's context, draw, and (unless capturing) present.
+/// What to repaint in the window: `damage` in the view's coordinates, all of
+/// it if a cached image was drawn again (`cached`), and the toolbar if it
+/// looks different from `seen`.
+fn window_damage(
+    scene: &Scene<'_>,
+    session: &Session,
+    damage: Damage,
+    cached: bool,
+    seen: &mut Vec<(bool, bool)>,
+) -> Damage {
+    let below = Rect(0., toolbar::HEIGHT, scene.bounds.2, scene.bounds.3);
+    let mut damage = damage
+        .mapped(Affine::translate(0., toolbar::HEIGHT))
+        .within(below);
+    if cached {
+        damage = Damage::All;
+    }
+    let look = scene.toolbar.look(session.chart().ink());
+    if look != *seen {
+        *seen = look;
+        let strip = Rect(0., 0., scene.width, toolbar::HEIGHT);
+        damage = damage.union(Damage::rect(strip, 0.));
+    }
+    damage
+}
+
+/// One frame on the GPU, up to presenting it: refresh the offscreen caches as
+/// render targets of the window's context and draw what changed.
 #[cfg(any(windows, target_os = "linux"))]
 fn paint_gpu(
     gl: &mut GlWindow,
     scene: &Scene<'_>,
     session: &mut Session,
     scale: f64,
-    present: bool,
+    damage: Damage,
+    seen: &mut Vec<(bool, bool)>,
 ) -> Result<(), String> {
     let size = gl.window().inner_size();
     gl.resize(size.width, size.height, scale)?;
     let surface = gl.surface();
     // M5: re-render stale offscreen caches first (usually nothing).
+    let cached = surface.offscreen_stats().renders;
     let mut offscreen = surface.offscreen(scene.book);
     session
         .refresh_caches(&mut offscreen, scale)
         .map_err(|e| format!("offscreen: {e}"))?;
-    surface.clear(BACKDROP);
-    scene.draw(&mut surface.painter(scene.book), session);
-    let errors = surface.take_errors();
-    if !errors.is_empty() {
-        return Err(format!("paint errors: {errors:?}"));
-    }
-    if present {
-        gl.present()?;
-    }
-    Ok(())
+    let cached = surface.offscreen_stats().renders != cached;
+    let damage = window_damage(scene, session, damage, cached, seen);
+    surface
+        .paint(BACKDROP, scene.book, damage, |p| scene.draw(p, session))
+        .map(|_| ())
+        .map_err(|e| format!("paint errors: {e:?}"))
 }
 
 /// One frame on the CPU: refresh the caches as raster surfaces, draw what
 /// changed (`damage`, in the view's coordinates, and the toolbar if it looks
-/// different) and copy it into the window's softbuffer.
+/// different) and copy it into the window's softbuffer. Returns the pixels
+/// presented.
+#[allow(clippy::too_many_arguments)]
 fn paint_cpu(
     cpu: &mut CpuWindow,
     scene: &Scene<'_>,
@@ -2072,26 +2159,16 @@ fn paint_cpu(
     size: (NonZeroU32, NonZeroU32),
     scale: f64,
     damage: Damage,
-) -> Result<(), String> {
+    seen: &mut Vec<(bool, bool)>,
+) -> Result<u64, String> {
     // M5: re-render stale offscreen caches first (usually nothing).
     let cached = pool.stats().renders;
     let mut offscreen = pool.raster(scene.book);
     session
         .refresh_caches(&mut offscreen, scale)
         .map_err(|e| format!("offscreen: {e}"))?;
-    let below = Rect(0., toolbar::HEIGHT, scene.bounds.2, scene.bounds.3);
-    let mut damage = damage
-        .mapped(Affine::translate(0., toolbar::HEIGHT))
-        .within(below);
-    if pool.stats().renders != cached {
-        damage = Damage::All;
-    }
-    let look = scene.toolbar.look(session.chart().ink());
-    if look != cpu.toolbar {
-        cpu.toolbar = look;
-        let strip = Rect(0., 0., scene.width, toolbar::HEIGHT);
-        damage = damage.union(Damage::rect(strip, 0.));
-    }
+    let cached = pool.stats().renders != cached;
+    let damage = window_damage(scene, session, damage, cached, seen);
     let (w, h) = (size.0.get(), size.1.get());
     let changed = cpu
         .frame

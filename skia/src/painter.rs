@@ -245,7 +245,7 @@ impl<'a> SkiaPainter<'a> {
             false => skia_safe::Rect::default(),
         };
         let (mut a, b) = (cut(a), cut(b));
-        if !a.is_empty() && !b.is_empty() && skia_safe::Rect::intersects(&a, &b) {
+        if !a.is_empty() && !b.is_empty() && skia_safe::Rect::intersects(&a, b) {
             a.join(b);
             return Some([a, skia_safe::Rect::default()]);
         }

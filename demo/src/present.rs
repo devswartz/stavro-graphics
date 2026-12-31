@@ -61,8 +61,9 @@ impl Presenter {
         })
     }
 
-    /// Bring the window's buffer up to date and present it.
-    pub fn present(&mut self, c: &Contents<'_>) -> Result<(), String> {
+    /// Bring the window's buffer up to date and present it. Returns how many
+    /// pixels the window system was told changed.
+    pub fn present(&mut self, c: &Contents<'_>) -> Result<u64, String> {
         let (w, h) = c.size;
         self.surface
             .resize(w, h)
@@ -77,7 +78,9 @@ impl Presenter {
         let stale = shown.stale(buffer.age(), size, c.serial, c.changed);
         copy(&mut buffer, size, c.backdrop, c.parts, &stale);
         let known = shown.follows(size, c.serial);
+        let mut pixels = u64::from(size.0) * u64::from(size.1);
         let presented = if self.wayland && known {
+            pixels = c.changed.iter().map(|r| clipped(*r, size).area()).sum();
             let damage: Vec<_> = c.changed.iter().filter_map(|r| rect(*r, size)).collect();
             buffer.present_with_damage(&damage)
         } else {
@@ -93,7 +96,7 @@ impl Presenter {
                 full(size)
             },
         };
-        Ok(())
+        Ok(pixels)
     }
 }
 

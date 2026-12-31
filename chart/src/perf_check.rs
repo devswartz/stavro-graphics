@@ -1647,6 +1647,24 @@ impl PerfHost for CpuHost<'_> {
     }
 }
 
+/// The counters of a frame, or of several, for a host's report.
+pub fn work_json(w: &stavro_graphics::Work) -> serde_json::Value {
+    serde_json::json!({
+        "replays": w.replays,
+        "skipped": w.skipped,
+        "shapes": w.shapes,
+        "glyph_runs": w.glyph_runs,
+        "glyphs": w.glyphs,
+        "images": w.images,
+        "layers": w.layers,
+        "composited_pixels": w.composited_pixels,
+        "damage_pixels": w.damage_pixels,
+        "repainted_pixels": w.repainted_pixels,
+        "copied_pixels": w.copied_pixels,
+        "presented_pixels": w.presented_pixels,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

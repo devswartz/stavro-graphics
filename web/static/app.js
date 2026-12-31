@@ -66,6 +66,7 @@
       this.ctx = null; // 2D context, CPU renderer only
       this.glHandle = 0;
       this.gpuBytes = null;
+      this.work = null;
       this.captureWaiters = [];
       this.page = null;
       this.frames = 0;
@@ -597,14 +598,16 @@
     sizeCanvas(w, h) { A().sizeCanvas(w, h); },
     // WebGL: the frame is in the drawing buffer; the browser presents it
     // when the frame callback returns.
-    presented(pageWidth, gpuResourceBytes) {
+    presented(pageWidth, gpuResourceBytes, work) {
       const a = A();
+      a.work = work;
       a.gpuBytes = gpuResourceBytes;
       a.frameDone(pageWidth);
     },
     // CPU: copy the areas [x, y, w, h] the frame repainted to the canvas.
-    blit(heap, address, w, h, areas, pageWidth) {
+    blit(heap, address, w, h, areas, pageWidth, work) {
       const a = A();
+      a.work = work;
       a.sizeCanvas(w, h);
       if (!a.ctx) a.ctx = a.canvas.getContext("2d");
       for (const [x, y, aw, ah] of areas) {
@@ -755,6 +758,9 @@
         gpuResourceBytes: a.gpuBytes,
         // Pixels the last CPU frame copied to the canvas.
         blitPixels: a.blitPixels,
+        // What the last frame cost (the counters of `Work`): the frame's own,
+        // and that of the images it caches.
+        work: a.work,
         jsHeapUsedBytes: m ? m.usedJSHeapSize : null,
       };
     },

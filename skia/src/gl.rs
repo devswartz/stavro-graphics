@@ -340,7 +340,11 @@ impl GlSurface {
     /// afterwards (a browser composites the canvas when the frame callback
     /// returns). Returns false if Skia reported a failed flush or submit.
     pub fn flush(&mut self) -> bool {
-        self.context.flush_and_submit().is_ok()
+        let ok = self.context.flush_and_submit().is_ok();
+        if !ok {
+            self.kept = None;
+        }
+        ok
     }
 
     /// Flush, submit and wait until the GPU has finished the pass (M10
@@ -356,6 +360,7 @@ impl GlSurface {
     pub fn finish(&mut self) -> bool {
         let t0 = std::time::Instant::now();
         if self.context.flush_submit_and_sync_cpu().is_err() {
+            self.kept = None;
             return false;
         }
         let t1 = std::time::Instant::now();
