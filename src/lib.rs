@@ -10,6 +10,12 @@
 //! counters for rebuildable resources (rendered pages, layouts), and
 //! [text_input] converts between UTF-8 and UTF-16 text offsets.
 //!
+//! Every text position is a byte offset into the UTF-8 text. The places where
+//! text can be inserted are the carets of [Paragraph::carets], never inside a
+//! letter with its marks. A layout is plain data: a worker thread can measure
+//! and hand it to the thread that draws. It keeps the [FontSetId] it was
+//! measured with, and a backend refuses to draw it with other fonts.
+//!
 //! The feature `test-support` adds the module `recording`: a painter, a
 //! surface and an offscreen that record what is drawn, and a synthetic text
 //! measure, for tests without a renderer. It is off by default.
@@ -26,6 +32,7 @@
 pub mod anim;
 pub mod cache;
 mod damage;
+mod font_data;
 pub mod image;
 pub mod mesh;
 pub mod nest;
@@ -39,6 +46,7 @@ pub mod text_input;
 pub mod viewport;
 
 pub use damage::Damage;
+pub use font_data::{FontSetId, GlyphMetrics, MetricsError, StaleFonts, Substitution};
 pub use image::{
     Blend, CountingPainter, Image, ImageId, Layer, Mask, Offscreen, OffscreenError, PaintCounts,
     Shadow,
@@ -136,7 +144,8 @@ pub struct Glyph {
 
 /// A [Painter] operation that a backend may not have: one per method that
 /// has a default and draws something else, or nothing, without an override.
-/// [Painter::glyphs_with_text] is not listed; its default draws the glyphs.
+/// [Painter::glyphs_with_text] and [Painter::glyph_run] are not listed; their
+/// defaults draw the glyphs.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Capability {
@@ -215,6 +224,16 @@ pub trait Painter {
         color: Rgba,
     ) {
         self.glyphs(font, size, glyphs, color);
+    }
+    /// A run of a measured text, as [PlacedRun::draw] draws it. A backend
+    /// that knows its fonts compares them with [PlacedRun::fonts] and, when
+    /// they differ, draws nothing and reports [StaleFonts] through its
+    /// Surface; [Painter::glyphs] cannot make that check. A painter that
+    /// forwards to another forwards this too, or the check is lost.
+    ///
+    /// Default: [Painter::glyphs_with_text], without a check.
+    fn glyph_run(&mut self, run: &PlacedRun, color: Rgba) {
+        self.glyphs_with_text(run.font, run.size, &run.glyphs, &run.source, color);
     }
     /// Whether this painter draws `capability` as documented. The default is
     /// no, which matches the default methods: a painter that overrides one

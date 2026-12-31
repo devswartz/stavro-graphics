@@ -14,7 +14,8 @@ use skia_safe::{
 use stavro_graphics::path::{Cap, FillRule, Join, Verb};
 use stavro_graphics::{
     Affine, Blend, Capability, FontId, Glyph, GlyphText, Image, Layer, Mask, MeshError,
-    Paint as PathPaint, Painter, Path, Point, Rect, Rgba, Stroke, Transform,
+    Paint as PathPaint, Painter, Path, PlacedRun, Point, Rect, Rgba, StaleFonts, Stroke,
+    TextMeasure, Transform,
 };
 
 /// A drawing problem detected during a pass. Surfaces collect these; the
@@ -60,6 +61,9 @@ pub enum PaintError {
     /// [stavro_graphics::Painter::unsupported]). It draws all of them now;
     /// one added to the trait later would show up here first.
     Unsupported(Capability),
+    /// A run of a text measured with other fonts than this surface draws
+    /// with; not drawn. Measure the text again.
+    StaleFonts(StaleFonts),
 }
 
 impl std::fmt::Display for PaintError {
@@ -835,6 +839,13 @@ impl Painter for SkiaPainter<'_> {
             if !self.culled(blob.bounds(), 0.) {
                 self.canvas.draw_text_blob(&blob, (0., 0.), &paint(color));
             }
+        }
+    }
+
+    fn glyph_run(&mut self, run: &PlacedRun, color: Rgba) {
+        match self.fonts.check_fonts(run.fonts) {
+            Ok(()) => self.glyphs_with_text(run.font, run.size, &run.glyphs, &run.source, color),
+            Err(e) => self.errors.push(PaintError::StaleFonts(e)),
         }
     }
 

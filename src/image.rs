@@ -404,6 +404,13 @@ impl Painter for CountingPainter<'_> {
         });
         self.inner.glyphs_with_text(f, size, g, text, color)
     }
+    fn glyph_run(&mut self, run: &crate::PlacedRun, color: Rgba) {
+        self.bump(|c| {
+            c.glyph_runs += 1;
+            c.glyphs += run.glyphs.len() as u64;
+        });
+        self.inner.glyph_run(run, color)
+    }
     fn polyline(&mut self, points: &[Point], width: f64, color: Rgba) {
         self.bump(|c| c.shapes += 1);
         self.inner.polyline(points, width, color)

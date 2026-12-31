@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - `SkiaOffscreen` is `PoolOffscreen`.
   - `skia_safe::graphics::purge_all_caches()` is `purge_caches()`.
   - A GL surface is made on the context the program made current, with `GlSurface::new_current` or, instead of `with_interface`, with `GlSurface::with_loader`, which takes a function that finds GL functions and the sample count. There is no public way left to pass an existing context of the renderer.
+- **Breaking:** public structs gained fields: `ShapedRun::direction`; `PlacedRun::fonts` and `LaidOutLine::fonts`; `ParagraphLine::ascent`, `descent` and `fonts`. Only code that writes these structs out is affected. **Migration:** `direction: Direction::Ltr` and `fonts: None`, or `..Default::default()` for the two lines.
 
 ### Documentation
 
@@ -31,6 +32,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Font identity: `FontBook::id` is a `FontSetId` made from the bytes and order of the fonts, the same on every thread, and a finished layout, paragraph and placed run carry it (`fonts`). A run measured with other fonts than the painter's is not drawn: it is reported as `PaintError::StaleFonts`. `TextMeasure::check_fonts` asks before.
+- `FontBook::families`, `faces` and `resolve(family, FontStyle)`, which picks weight and slant as CSS does and says when the match is not exact. `TextLayout::substitutions` and `Paragraph::substitutions` list the text set in another font than the first one asked for.
+- `TextMeasure::glyph_metrics` (advance, bearings, ink box) and `ink_bounds` of a placed run, both unhinted; the direction of each `ShapedRun`; ascent and descent of each `ParagraphLine`. No position changed.
+- `fonts::bundled::glyph_anchors`: a music symbol's anchors from Bravura's metadata, as names and points.
+- `Painter::glyph_run`, which `PlacedRun::draw` now calls. Its default is `glyphs_with_text`; a painter that wraps another should forward it.
+- Compile-time checks that layouts, paragraphs, runs and the types in them are `Send` and `Sync`. `FontBook` is neither: each thread makes its own from the same bytes.
 - `stavro-graphics-sdk`: the SDK in one crate, without the name of the renderer. It re-exports `stavro-graphics` and the renderer's surfaces, fonts and image functions; the feature `gl` adds `GlSurface`, and `test-support` the module `recording`.
 - The compiled SDK: a bundle of `.rlib` files for one exact Rust version, for Linux x86-64, Windows x86-64 and macOS arm64, built by CI. Another compiler is refused with a message that names the right one ([PACKAGING.md](docs/PACKAGING.md#the-compiled-sdk)).
 - `GlSurface::with_loader`: a GL surface with the host's own function loader and sample count.

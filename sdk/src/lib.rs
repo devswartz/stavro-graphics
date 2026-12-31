@@ -30,8 +30,9 @@ pub use stavro_graphics::*;
 #[doc(inline)]
 pub use stavro_graphics_skia::{
     decode_image, fonts, image_from_rgba, image_pixels, load_image, png_dpi, purge_caches,
-    FontBook, FontError, OffscreenPool, OffscreenStats, PaintError, PdfDocument, PdfPage,
-    PixelRect, Pixels, PoolOffscreen, RasterSurface, RetainedError, RetainedFrame,
+    FaceInfo, FontBook, FontError, FontMatch, FontSlant, FontStyle, OffscreenPool, OffscreenStats,
+    PaintError, PdfDocument, PdfPage, PixelRect, Pixels, PoolOffscreen, RasterSurface,
+    RetainedError, RetainedFrame,
 };
 #[cfg(feature = "gl")]
 #[doc(inline)]

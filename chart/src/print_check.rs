@@ -10,8 +10,8 @@ use crate::page::{ops_text, AnnotatedPage, Paper};
 use stavro_application::View;
 use stavro_graphics::recording::{Op, Surface};
 use stavro_graphics::{
-    Affine, Capability, FontId, Glyph, GlyphText, Image, Layer, Mesh, Paint, Painter, Path, Point,
-    Rect, Rgba, Stroke, Transform,
+    Affine, Capability, FontId, Glyph, GlyphText, Image, Layer, Mesh, Paint, Painter, Path,
+    PlacedRun, Point, Rect, Rgba, Stroke, Transform,
 };
 use stavro_graphics_skia::{load_image, FontBook, PdfDocument, RasterSurface};
 
@@ -67,6 +67,10 @@ impl Painter for Tee<'_, '_> {
     fn glyphs_with_text(&mut self, f: FontId, size: f64, g: &[Glyph], t: &GlyphText, c: Rgba) {
         self.0.glyphs_with_text(f, size, g, t, c);
         self.1.glyphs_with_text(f, size, g, t, c);
+    }
+    fn glyph_run(&mut self, run: &PlacedRun, c: Rgba) {
+        self.0.glyph_run(run, c);
+        self.1.glyph_run(run, c);
     }
     fn polyline(&mut self, p: &[Point], w: f64, c: Rgba) {
         self.0.polyline(p, w, c);
