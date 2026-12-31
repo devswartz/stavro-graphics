@@ -12,7 +12,8 @@ publish = false
 stavro-graphics-sdk = { path = "../stavro-graphics-sdk", features = ["gl"] }
 badge = { path = "../two-libraries/badge" }
 labels = { path = "../two-libraries/labels" }
-# Its window and context calls are safe functions. Built from source.
-glfw = { version = "0.63", default-features = false, features = ["src-build", "x11"] }
+# Its window and context calls are safe functions. Built from source. On Windows it
+# does not compile without `native-handles`.
+glfw = { version = "0.63", default-features = false, features = ["src-build", "x11", "native-handles"] }
 
 [workspace]
