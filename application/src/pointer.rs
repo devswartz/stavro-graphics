@@ -9,7 +9,8 @@
 //! once per frame. Predicted samples never become [PointerSample]s; a host
 //! that has them may offer them through [crate::Event::Predicted].
 
-use crate::{Modifiers, Point};
+use crate::Modifiers;
+use stavro_graphics::Point;
 use std::time::Duration;
 
 /// Identifies one contact (one finger, the pen, the mouse) from its down to

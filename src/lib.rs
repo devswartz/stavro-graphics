@@ -27,7 +27,6 @@ pub mod mesh;
 pub mod nest;
 mod paragraph;
 pub mod path;
-pub mod pointer;
 pub mod print;
 pub mod recording;
 mod text;
@@ -43,7 +42,6 @@ pub use mesh::{Mesh, MeshError};
 pub use path::{
     Affine, Cap, Contour, Dash, FillRule, GradientStop, Join, Paint, Path, Stroke, Verb,
 };
-pub use pointer::{PointerId, PointerKind, PointerPhase, PointerSample, Tilt, VelocityTracker};
 
 pub use paragraph::{
     validate_spans, Affinity, Caret, CaretRect, Cluster, Direction, Grapheme, Motion, Paragraph,
@@ -322,38 +320,5 @@ pub trait Painter {
         if !mesh.is_empty() {
             self.unsupported(Capability::DrawMesh);
         }
-    }
-}
-
-/// Modifier keys held during a key press or pointer sample, as far as the
-/// host knows them. `command` is Control on Windows and Linux and Command
-/// on Apple platforms (the platform's shortcut key).
-#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Modifiers {
-    /// Shift is held.
-    pub shift: bool,
-    /// Alt (Option on Apple platforms) is held.
-    pub alt: bool,
-    /// The platform's shortcut key is held: Control, or Command on Apple
-    /// platforms.
-    pub command: bool,
-}
-
-impl Modifiers {
-    /// No modifiers held.
-    pub const NONE: Modifiers = Modifiers {
-        shift: false,
-        alt: false,
-        command: false,
-    };
-    /// Shift alone.
-    pub const SHIFT: Modifiers = Modifiers {
-        shift: true,
-        alt: false,
-        command: false,
-    };
-    /// Whether any modifier is held.
-    pub fn any(self) -> bool {
-        self.shift || self.alt || self.command
     }
 }

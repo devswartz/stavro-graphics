@@ -35,19 +35,15 @@
 pub mod access;
 pub mod area;
 pub mod nest;
+pub mod pointer;
 pub mod pointers;
 pub mod session;
 pub mod text_input;
 mod view;
 
 pub use area::{DrawingArea, Hooks};
+pub use pointer::{PointerId, PointerKind, PointerPhase, PointerSample, Tilt, VelocityTracker};
 pub use pointers::PointerRouter;
 pub use session::{Session, Stats};
 pub use text_input::{TextEdit, TextTarget};
-pub use view::{dispatch, render_offscreen, Event, Reply, View};
-
-pub use stavro_graphics::pointer;
-pub use stavro_graphics::Modifiers;
-pub use stavro_graphics::{
-    PointerId, PointerKind, PointerPhase, PointerSample, Tilt, VelocityTracker,
-};
+pub use view::{dispatch, render_offscreen, Event, Modifiers, Reply, View};

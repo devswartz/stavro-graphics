@@ -7,8 +7,8 @@ use stavro_application::access::{
 };
 use stavro_application::nest::{deliver, render_child, Router};
 use stavro_application::{
-    dispatch, Event, Modifiers, PointerId, PointerKind, PointerPhase, PointerSample, Reply,
-    Session, TextEdit, TextTarget, View,
+    dispatch, Event, PointerId, PointerKind, PointerPhase, PointerSample, Reply, Session, TextEdit,
+    TextTarget, VelocityTracker, View,
 };
 use stavro_graphics::nest::Placement;
 use stavro_graphics::{Painter, Point, Rect};
@@ -158,8 +158,7 @@ fn an_accessibility_action_moves_focus_and_text_follows_it() {
 
 #[test]
 fn both_import_paths_name_the_same_items() {
-    let _: stavro_graphics::Modifiers = Modifiers::SHIFT;
-    let _: fn(stavro_graphics::pointer::Tilt) -> stavro_application::pointer::Tilt = |x| x;
-    let _: fn(stavro_graphics::VelocityTracker) -> stavro_application::VelocityTracker = |x| x;
+    let _: fn(stavro_application::Tilt) -> stavro_application::pointer::Tilt = |x| x;
+    let _: fn(VelocityTracker) -> stavro_application::pointer::VelocityTracker = |x| x;
     let _: fn(TextTarget) -> stavro_application::text_input::TextTarget = |x| x;
 }
