@@ -33,6 +33,7 @@
 use crate::board::{NotePage, Placer, PAGE};
 use crate::chart::Staff;
 use stavro_application::nest::{render_child, Router};
+use stavro_application::scroll::scroll_easy;
 use stavro_application::{
     dispatch, render_offscreen, Event, PointerId, PointerPhase, PointerSample, Reply, View,
 };
@@ -215,11 +216,7 @@ impl View for ChartPane {
         }
     }
     fn on_scroll(&mut self, delta: Point, now: Duration) -> Reply {
-        if self
-            .viewport
-            .scroll_easy(delta, now, EASE, Easing::EaseOut)
-            .is_none()
-        {
+        if scroll_easy(&mut self.viewport, delta, now, EASE, Easing::EaseOut).is_none() {
             return handled();
         }
         moving(true)

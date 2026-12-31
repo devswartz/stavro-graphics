@@ -25,6 +25,7 @@
 //! [Event::Pan]: stavro_application::Event::Pan
 //! [Event::PanEnd]: stavro_application::Event::PanEnd
 
+use stavro_application::scroll::{fling, scroll_easy};
 use stavro_application::Reply;
 use stavro_graphics::anim::{AnimationId, Easing, Outcome};
 use stavro_graphics::viewport::Viewport;
@@ -291,9 +292,8 @@ impl Interaction {
         }
         self.sync(now);
         self.navigated = true;
-        let id = self
-            .viewport
-            .scroll_easy(delta, now, self.duration(), EASING);
+        let duration = self.duration();
+        let id = scroll_easy(&mut self.viewport, delta, now, duration, EASING);
         self.started(id)
     }
 
@@ -314,7 +314,7 @@ impl Interaction {
             return Reply::default();
         }
         self.sync(now);
-        let id = self.viewport.fling(velocity, FLING_RATE, FLING_REST, now);
+        let id = fling(&mut self.viewport, velocity, FLING_RATE, FLING_REST, now);
         if id.is_some() {
             self.fling = id;
         }

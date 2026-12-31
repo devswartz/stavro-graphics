@@ -39,6 +39,7 @@
 use crate::book::{curl_for, mirror};
 use crate::curl::{self, Curl, Sheet};
 use crate::ink::{Control, Ink, Stroke as InkStroke, Tool, PALETTE};
+use stavro_application::scroll::{fling, scroll_by, scroll_easy};
 use stavro_application::{
     PointerId, PointerKind, PointerPhase, PointerSample, Reply, VelocityTracker, View,
 };
@@ -1414,10 +1415,10 @@ impl DocView {
 
     fn scroll(&mut self, delta: Point, now: Duration, eased: bool) -> Reply {
         if eased {
-            self.viewport.scroll_easy(delta, now, EASE, Easing::EaseOut);
+            scroll_easy(&mut self.viewport, delta, now, EASE, Easing::EaseOut);
             moving()
         } else {
-            self.viewport.scroll_by(delta, now);
+            scroll_by(&mut self.viewport, delta, now);
             self.clamp(now, true);
             handled()
         }
@@ -1684,11 +1685,7 @@ impl DocView {
                     PointerPhase::Up => {
                         self.drag = None;
                         let v = self.velocity.velocity();
-                        if self
-                            .viewport
-                            .fling(v, FLING_RATE, FLING_REST, now)
-                            .is_some()
-                        {
+                        if fling(&mut self.viewport, v, FLING_RATE, FLING_REST, now).is_some() {
                             return moving();
                         }
                         handled()
@@ -2082,11 +2079,7 @@ impl View for DocView {
         if self.spread {
             return handled();
         }
-        if self
-            .viewport
-            .fling(velocity, FLING_RATE, FLING_REST, now)
-            .is_some()
-        {
+        if fling(&mut self.viewport, velocity, FLING_RATE, FLING_REST, now).is_some() {
             return moving();
         }
         handled()

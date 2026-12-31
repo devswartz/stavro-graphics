@@ -44,7 +44,7 @@ pub use path::{
 };
 
 pub use paragraph::{
-    validate_spans, Affinity, Caret, CaretRect, Cluster, Direction, Grapheme, Motion, Paragraph,
+    validate_spans, Affinity, Caret, CaretRect, Cluster, Direction, Grapheme, Paragraph,
     ParagraphLine, TextSpan,
 };
 pub use text::{

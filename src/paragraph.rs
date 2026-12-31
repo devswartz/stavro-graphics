@@ -1,6 +1,6 @@
 //! Selectable rich paragraphs: mixed fonts, sizes and colours, bidirectional
-//! text, carets with a defined affinity, hit testing, caret movement and
-//! selection geometry.
+//! text, carets with a defined affinity, hit testing, the next caret
+//! stop to either side and selection geometry.
 //!
 //! A backend shapes and breaks the text (the Skia backend uses SkParagraph,
 //! with HarfBuzz, ICU bidi and ICU line breaking) and reports what it drew:
@@ -204,28 +204,6 @@ pub struct CaretRect {
     pub top: f64,
     /// Bottom of the bar.
     pub bottom: f64,
-}
-
-/// Arrow-key movement. Left and right are visual (they follow the screen,
-/// also across bidi runs); up and down keep a goal x.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Motion {
-    /// One grapheme to the left on screen.
-    Left,
-    /// One grapheme to the right on screen.
-    Right,
-    /// To the line above, near the goal x.
-    Up,
-    /// To the line below, near the goal x.
-    Down,
-    /// Logical start of the caret's line.
-    LineStart,
-    /// Logical end of the caret's line, before a hard line break.
-    LineEnd,
-    /// Start or end of the paragraph.
-    Start,
-    /// Logical end of the paragraph.
-    End,
 }
 
 /// A laid-out rich paragraph. Plain data: compare it, cache it, draw it
@@ -672,82 +650,22 @@ impl Paragraph {
         self.at_slot(line, slot)
     }
 
-    /// Move a caret. `goal_x` is the sticky x for up and down (pass the
-    /// previous result's goal while the user keeps pressing up or down;
-    /// `None` starts from the caret). Returns the new caret and the goal to
-    /// keep. Left and right move one grapheme visually; at a line's end
-    /// they continue on the next or previous line in the base direction
-    /// (in a left-to-right paragraph, right from the end of a line goes to
-    /// the start of the next). Up from the first line goes to the start of
-    /// the paragraph, down from the last to its end. Home and end
-    /// ([Motion::LineStart], [Motion::LineEnd]) are logical. An invalid
-    /// caret is snapped first.
-    pub fn move_caret(
-        &self,
-        c: Caret,
-        motion: Motion,
-        goal_x: Option<f64>,
-    ) -> (Caret, Option<f64>) {
-        let c = Caret {
-            offset: self.snap(c.offset),
-            ..c
-        };
-        let Some(r) = self.resolve(c) else {
-            return (c, None);
-        };
-        let n = self.visual[r.line].len();
-        let last = self.lines.len() - 1;
-        let rtl = self.base == Direction::Rtl;
-        let next = match motion {
-            Motion::Right if r.slot < n => self.right_edge(self.visual[r.line][r.slot]),
-            Motion::Left if r.slot > 0 => self.left_edge(self.visual[r.line][r.slot - 1]),
-            // Off the end of a line: continue in the base direction.
-            Motion::Right | Motion::Left => {
-                let forward = (motion == Motion::Right) != rtl;
-                let line = if forward {
-                    (r.line < last).then(|| r.line + 1)
-                } else {
-                    r.line.checked_sub(1)
-                };
-                match line {
-                    None => r.caret,
-                    Some(l) => {
-                        let slot = if motion == Motion::Right {
-                            0
-                        } else {
-                            self.visual[l].len()
-                        };
-                        self.at_slot(l, slot)
-                    }
-                }
-            }
-            Motion::Up | Motion::Down => {
-                let x = goal_x.unwrap_or_else(|| self.slot_rect(r.line, r.slot).x);
-                let caret = if motion == Motion::Up {
-                    match r.line.checked_sub(1) {
-                        Some(l) => self.hit_line(l, x),
-                        None => Caret::downstream(0),
-                    }
-                } else if r.line < last {
-                    self.hit_line(r.line + 1, x)
-                } else {
-                    Caret::upstream(self.text_len)
-                };
-                return (self.caret(caret).unwrap_or(caret), Some(x));
-            }
-            Motion::LineStart => Caret::downstream(self.lines[r.line].range.start),
-            Motion::LineEnd => {
-                let l = &self.lines[r.line];
-                let end = match self.graphemes.iter().rfind(|g| g.line == r.line) {
-                    Some(g) if g.newline => g.range.start,
-                    _ => l.range.end,
-                };
-                Caret::upstream(end)
-            }
-            Motion::Start => Caret::downstream(0),
-            Motion::End => Caret::upstream(self.text_len),
-        };
-        (self.caret(next).unwrap_or(next), None)
+    /// The canonical caret one grapheme to the left of `c` on screen, on the
+    /// same line. `None` at the line's left end, and for a caret that is not
+    /// at a grapheme boundary. Where to go from a line's end is the caller's
+    /// choice.
+    pub fn caret_left(&self, c: Caret) -> Option<Caret> {
+        let r = self.resolve(c)?;
+        let k = r.slot.checked_sub(1)?;
+        self.caret(self.left_edge(self.visual[r.line][k]))
+    }
+
+    /// The canonical caret one grapheme to the right of `c` on screen, on the
+    /// same line; `None` as for [Paragraph::caret_left], at the right end.
+    pub fn caret_right(&self, c: Caret) -> Option<Caret> {
+        let r = self.resolve(c)?;
+        let i = *self.visual[r.line].get(r.slot)?;
+        self.caret(self.right_edge(i))
     }
 
     /// Highlight rectangles for the text range `range` (snapped to grapheme
@@ -1004,11 +922,7 @@ mod tests {
         // Right from the start visits every visual slot once.
         let mut c = Caret::downstream(0);
         let mut xs = vec![x(&p, c)];
-        loop {
-            let (n, _) = p.move_caret(c, Motion::Right, None);
-            if n == c {
-                break;
-            }
+        while let Some(n) = p.caret_right(c) {
             c = n;
             xs.push(x(&p, c));
         }
@@ -1016,11 +930,7 @@ mod tests {
         assert_eq!(c, Caret::upstream(8));
         // And left goes back the same way.
         let mut back = vec![x(&p, c)];
-        loop {
-            let (n, _) = p.move_caret(c, Motion::Left, None);
-            if n == c {
-                break;
-            }
+        while let Some(n) = p.caret_left(c) {
             c = n;
             back.push(x(&p, c));
         }
@@ -1042,19 +952,13 @@ mod tests {
         assert_eq!(x(&p, Caret::downstream(0)), 50., "start is at the right");
         assert_eq!(x(&p, Caret::upstream(7)), 0.);
         // Left from the start moves logically forward.
-        let (c, _) = p.move_caret(Caret::downstream(0), Motion::Left, None);
-        assert_eq!(c, Caret::downstream(1), "after A, before B: one place");
-        // Left at the left end of line 0 continues at the right end of line 1.
-        let (end0, _) = p.move_caret(Caret::downstream(0), Motion::LineEnd, None);
-        assert_eq!(end0, Caret::upstream(5));
+        let c = p.caret_left(Caret::downstream(0));
+        assert_eq!(c, Some(Caret::downstream(1)), "after A, before B");
+        // Neither query leaves the line.
         let left_end = p.hit(Point(-1., 5.));
         assert_eq!(x(&p, left_end), 0.);
-        let (c, _) = p.move_caret(left_end, Motion::Left, None);
-        assert_eq!(p.caret_rect(c).unwrap().line, 1);
-        assert_eq!(x(&p, c), 20.);
-        let (home, _) = p.move_caret(c, Motion::LineStart, None);
-        assert_eq!(home, Caret::downstream(5));
-        assert_eq!(x(&p, home), 20.);
+        assert_eq!(p.caret_left(left_end), None);
+        assert_eq!(p.caret_right(Caret::downstream(0)), None);
     }
 
     #[test]
@@ -1071,8 +975,9 @@ mod tests {
         assert_eq!(x(&p, Caret::downstream(3)), 30.);
         assert!(!p.is_boundary(6), "not between e and its mark");
         assert_eq!(p.snap(7), 5);
-        let (c, _) = p.move_caret(Caret::downstream(5), Motion::Right, None);
-        assert_eq!(c, Caret::upstream(text.len()));
+        let c = p.caret_right(Caret::downstream(5));
+        assert_eq!(c, Some(Caret::upstream(text.len())));
+        assert_eq!(p.caret_right(Caret::downstream(6)), None, "no boundary");
         assert_eq!(p.selection_rects(2..3), [Rect(20., 0., 10., 20.)]);
     }
 
@@ -1089,20 +994,12 @@ mod tests {
         assert_eq!(p.caret(Caret::upstream(5)), Some(Caret::downstream(5)));
         assert_eq!(p.caret_rect(Caret::downstream(5)).unwrap().line, 1);
         assert_eq!(p.caret_rect(Caret::downstream(4)).unwrap().x, 40.);
-        let (end, _) = p.move_caret(Caret::downstream(1), Motion::LineEnd, None);
-        assert_eq!(end, Caret::downstream(4), "before the break: one place");
-        let (r, _) = p.move_caret(end, Motion::Right, None);
-        assert_eq!(r, Caret::downstream(5), "right from a line end: next line");
-        // Down keeps the goal x across the short empty line.
-        let start = Caret::upstream(3);
-        let (c1, goal) = p.move_caret(start, Motion::Down, None);
-        assert_eq!((c1, goal), (Caret::downstream(5), Some(30.)));
-        let (c2, _) = p.move_caret(c1, Motion::Down, goal);
-        assert_eq!(c2, Caret::upstream(8));
-        let (c3, _) = p.move_caret(c2, Motion::Down, None);
-        assert_eq!(c3, Caret::upstream(8));
-        let (c4, _) = p.move_caret(Caret::downstream(2), Motion::Up, None);
-        assert_eq!(c4, Caret::downstream(0));
+        assert_eq!(p.caret_right(Caret::downstream(4)), None, "at the break");
+        assert_eq!(p.caret_left(Caret::downstream(5)), None);
+        assert_eq!(p.caret_right(Caret::downstream(5)), None, "empty line");
+        // Another line at the same x, across the short empty line.
+        assert_eq!(p.hit_line(1, 30.), Caret::downstream(5));
+        assert_eq!(p.hit_line(2, 30.), Caret::upstream(8));
         // A selected break shows on its line.
         assert_eq!(
             p.selection_rects(4..6),

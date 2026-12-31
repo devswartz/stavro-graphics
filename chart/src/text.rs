@@ -34,14 +34,15 @@
 //!
 //! The caret does not blink: an idle card asks for no frames.
 
+use stavro_application::caret::{move_caret, Motion};
 use stavro_application::{
     Event, Modifiers, PointerId, PointerKind, PointerPhase, PointerSample, Reply, TextEdit,
     TextTarget,
 };
 use stavro_graphics::text_input::floor_boundary;
 use stavro_graphics::{
-    Affinity, Caret, Damage, Direction, FontId, Glyph, Motion, Paragraph, Path, PlacedRun, Point,
-    Rect, Rgba, Stroke, TextError, TextMeasure, TextSpan, TextStyle, WordBreak,
+    Affinity, Caret, Damage, Direction, FontId, Glyph, Paragraph, Path, PlacedRun, Point, Rect,
+    Rgba, Stroke, TextError, TextMeasure, TextSpan, TextStyle, WordBreak,
 };
 use stavro_graphics_skia::fonts::bundled;
 use std::ops::Range;
@@ -1128,7 +1129,7 @@ impl TextCard {
         } else {
             None
         };
-        let (c, g) = para.move_caret(self.caret, motion, goal);
+        let (c, g) = move_caret(para, self.caret, motion, goal);
         self.caret = c;
         self.goal = g;
         if !extend {

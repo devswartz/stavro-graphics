@@ -12,16 +12,15 @@
 //!
 //! The view side: [View], [Event], [Reply], [Modifiers] and [dispatch], the
 //! contacts in [mod@pointer], the accessibility tree in [access], input-method
-//! composition in [text_input], and routing to child views in [nest].
+//! composition in [text_input], and routing to child views in [nest]. Two
+//! policies over the graphics geometry: arrow keys in a paragraph ([caret])
+//! and wheel and inertia in a viewport ([scroll]).
 //!
 //! # Which path to import
 //!
-//! Import everything named above from this crate. The view side is still
-//! defined in `stavro_graphics` and re-exported here, so both paths name the
-//! same items and code on either works together. The definitions are planned
-//! to move here, and the `stavro_graphics` paths will then end. Drawing
-//! (`Painter`, geometry, text, paths, images, `Damage`, `nest::Placement`)
-//! is imported from `stavro_graphics`.
+//! Everything named above is defined here. Drawing (`Painter`, geometry,
+//! text, paths, images, `Damage`, `nest::Placement`, `Viewport`) is imported
+//! from `stavro_graphics`.
 //!
 //! The crate knows nothing about what a view draws. The demo's chart, its
 //! commands and its keys are in the `stavro-graphics-chart` crate, which
@@ -34,9 +33,11 @@
 
 pub mod access;
 pub mod area;
+pub mod caret;
 pub mod nest;
 pub mod pointer;
 pub mod pointers;
+pub mod scroll;
 pub mod session;
 pub mod text_input;
 mod view;

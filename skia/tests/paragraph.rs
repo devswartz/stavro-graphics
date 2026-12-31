@@ -3,66 +3,13 @@
 #![forbid(unsafe_code)]
 
 use stavro_graphics::{
-    Caret, Direction, FontId, Motion, Paragraph, Point, TextError, TextMeasure, TextSpan, TextStyle,
+    Caret, Direction, Paragraph, Point, TextError, TextMeasure, TextSpan, TextStyle,
 };
 use stavro_graphics_skia::fonts::bundled;
 
-const TEXT: &str = "Find the official 120 BPM set: שלום עולם, مرحبا لا, कि, 한글, e\u{301}, \
-                    👩\u{200D}👩\u{200D}👧\u{200D}👦 👍🏽 done.";
-
-fn spans(text: &str) -> Vec<TextSpan<'static>> {
-    const BOLD: [FontId; 6] = [
-        bundled::BOLD,
-        bundled::KOREAN,
-        bundled::HEBREW,
-        bundled::ARABIC,
-        bundled::DEVANAGARI,
-        bundled::EMOJI,
-    ];
-    let cut = |s: &str| text.find(s).unwrap();
-    let a = cut("official");
-    let b = cut(" 120");
-    let c = cut("שלום");
-    vec![
-        TextSpan {
-            range: 0..a,
-            style: TextStyle {
-                fonts: &bundled::SERIF_ALL_SCRIPTS,
-                size: 24.,
-            },
-            color: [20, 30, 90, 255],
-        },
-        TextSpan {
-            range: a..b,
-            style: TextStyle {
-                fonts: &BOLD,
-                size: 18.,
-            },
-            color: [160, 30, 30, 255],
-        },
-        TextSpan {
-            range: b..c,
-            style: TextStyle {
-                fonts: &bundled::ALL_SCRIPTS,
-                size: 18.,
-            },
-            color: [0, 0, 0, 255],
-        },
-        TextSpan {
-            range: c..text.len(),
-            style: TextStyle {
-                fonts: &bundled::ALL_SCRIPTS,
-                size: 20.,
-            },
-            color: [0, 90, 40, 255],
-        },
-    ]
-}
-
-fn layout(base: Direction, width: f64) -> Paragraph {
-    let book = bundled::book().unwrap();
-    book.paragraph(TEXT, &spans(TEXT), base, width).unwrap()
-}
+#[path = "common/paragraph.rs"]
+mod sample;
+use sample::{layout, TEXT};
 
 fn grapheme_of<'a>(p: &'a Paragraph, s: &str) -> &'a stavro_graphics::Grapheme {
     let at = TEXT.find(s).unwrap();
@@ -163,48 +110,6 @@ fn glyphs_sit_inside_their_grapheme_boxes() {
                 );
             }
         }
-    }
-}
-
-#[test]
-fn walking_right_and_left_visits_every_position() {
-    for base in [Direction::Ltr, Direction::Rtl] {
-        let p = layout(base, 260.);
-        let start = match base {
-            Direction::Ltr => Caret::downstream(0),
-            // Right moves backwards through the text: start at the end.
-            Direction::Rtl => p.hit(Point(-1., p.height - 1.)),
-        };
-        let mut seen = vec![p.caret_rect(start).unwrap()];
-        let mut c = start;
-        for _ in 0..10_000 {
-            let (n, _) = p.move_caret(c, Motion::Right, None);
-            if n == c {
-                break;
-            }
-            c = n;
-            seen.push(p.caret_rect(c).unwrap());
-        }
-        // Each line's slots, visited left to right, then the next line in
-        // reading order.
-        let slots: usize = p
-            .lines
-            .iter()
-            .enumerate()
-            .map(|(li, _)| {
-                p.graphemes
-                    .iter()
-                    .filter(|g| g.line == li && !g.newline)
-                    .count()
-                    + 1
-            })
-            .sum();
-        assert_eq!(seen.len(), slots, "{base:?}");
-        let mut back = c;
-        for _ in 0..seen.len() - 1 {
-            back = p.move_caret(back, Motion::Left, None).0;
-        }
-        assert_eq!(p.caret_rect(back), p.caret_rect(start), "{base:?}");
     }
 }
 

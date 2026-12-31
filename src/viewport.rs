@@ -40,7 +40,7 @@
 //! Policy (which input zooms, by how much, eased or not, limits) belongs to
 //! the view that owns the viewport.
 
-use crate::anim::{AnimationId, Completion, Easing, Fling, Outcome, Track};
+use crate::anim::{AnimationId, Completion, Easing, Outcome, Track};
 use crate::{Point, Rect, Transform};
 use std::time::Duration;
 
@@ -282,39 +282,6 @@ impl Viewport {
     /// Move the content by `delta` view units immediately.
     pub fn pan_by(&mut self, delta: Point, now: Duration) -> Option<AnimationId> {
         self.pan_easy(delta, now, Duration::ZERO, Easing::Linear)
-    }
-
-    /// Scroll the document by `delta` view units, eased: positive y shows
-    /// more of the document below (the content moves up), as a wheel's
-    /// delta. The same as panning by `-delta`.
-    pub fn scroll_easy(
-        &mut self,
-        delta: Point,
-        now: Duration,
-        duration: Duration,
-        easing: Easing,
-    ) -> Option<AnimationId> {
-        self.pan_easy(Point(-delta.0, -delta.1), now, duration, easing)
-    }
-
-    /// Scroll the document by `delta` view units immediately.
-    pub fn scroll_by(&mut self, delta: Point, now: Duration) -> Option<AnimationId> {
-        self.scroll_easy(delta, now, Duration::ZERO, Easing::Linear)
-    }
-
-    /// Inertial pan: continue a released drag at `velocity` (view units per
-    /// second), decaying at `rate` (1/s) until the speed is `rest`. The
-    /// motion leaves the finger at the release velocity. `None` when the
-    /// release is slower than `rest`.
-    pub fn fling(
-        &mut self,
-        velocity: Point,
-        rate: f64,
-        rest: f64,
-        now: Duration,
-    ) -> Option<AnimationId> {
-        let f = Fling::new(velocity, rate, rest)?;
-        self.pan_easy(f.delta, now, f.duration, f.easing)
     }
 
     /// Head for an absolute `target`: freeze whatever is running where it is
@@ -734,8 +701,8 @@ mod tests {
         let mut v = Viewport::new(START);
         v.zoom_by(2., Point(0., 0.), ms(0));
         // Two overlapping eased scrolls of 100 and 60 view units down.
-        v.scroll_easy(Point(0., 100.), ms(0), ms(200), EASE);
-        v.scroll_easy(Point(0., 60.), ms(50), ms(200), Easing::Linear);
+        v.pan_easy(Point(0., -100.), ms(0), ms(200), EASE);
+        v.pan_easy(Point(0., -60.), ms(50), ms(200), Easing::Linear);
         v.advance(ms(100));
         let want = 48. - 100. * EASE.at(0.5) - 60. * 0.25;
         assert!((v.transform().offset.1 - want).abs() < 1e-12);
@@ -761,7 +728,7 @@ mod tests {
     fn absolute_destinations_retarget_from_the_displayed_state() {
         let mut v = Viewport::new(START);
         v.zoom_easy(3., CURSOR, ms(0), ms(400), EASE);
-        v.scroll_easy(Point(0., 200.), ms(0), ms(400), EASE);
+        v.pan_easy(Point(0., -200.), ms(0), ms(400), EASE);
         v.advance(ms(120));
         let shown = v.transform();
         let target = Transform {
@@ -793,28 +760,6 @@ mod tests {
     }
 
     #[test]
-    fn a_catch_freezes_a_fling_where_it_is_shown() {
-        let mut v = Viewport::new(START);
-        let id = v.fling(Point(0., -1200.), 5., 20., ms(0)).unwrap();
-        // Leaves at the release velocity.
-        let h = ms(1);
-        v.advance(h);
-        let dy = v.transform().offset.1 - 24.;
-        assert!((dy / 0.001 + 1200.).abs() < 15., "{dy}");
-        v.advance(ms(150));
-        let shown = v.transform();
-        let done = v.stop(ms(150));
-        assert_eq!(done.len(), 1);
-        assert_eq!(done[0].id, id);
-        assert_eq!(done[0].outcome, Outcome::Cancelled);
-        assert_eq!(v.transform(), shown, "no jump");
-        assert!(v.is_settled());
-        v.advance(ms(2000));
-        assert_eq!(v.transform(), shown, "stays");
-        assert!(v.fling(Point(1., 0.), 5., 20., ms(2000)).is_none());
-    }
-
-    #[test]
     fn invalid_requests_change_nothing() {
         let mut v = Viewport::new(START);
         assert!(v.zoom_by(f64::NAN, CURSOR, ms(0)).is_none());
@@ -842,7 +787,7 @@ mod tests {
             scale: 1.,
         });
         v.zoom_by(4., Point(0., 0.), ms(0));
-        v.scroll_by(Point(400., 800.), ms(0));
+        v.pan_by(Point(-400., -800.), ms(0));
         assert_eq!(
             v.visible(Rect(0., 0., 800., 600.)),
             Rect(100., 200., 200., 150.)
