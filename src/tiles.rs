@@ -92,6 +92,9 @@ pub struct Tiles {
     side: u32,
     cache: ByteCache<Key, Tile>,
     placed: Option<Placed>,
+    /// The scale of the tiles that are not stale. A placement that failed
+    /// leaves none, but the tiles stay.
+    scale: Option<f64>,
     painted: u64,
     direct: u64,
 }
@@ -147,6 +150,7 @@ impl Tiles {
             side: 512,
             cache: ByteCache::new(budget),
             placed: None,
+            scale: None,
             painted: 0,
             direct: 0,
         }
@@ -190,9 +194,9 @@ impl Tiles {
         visible: Rect,
         draw: &mut dyn FnMut(&mut dyn Painter),
     ) -> Result<Transform, OffscreenError> {
-        let before = self.placed.take();
+        self.placed = None;
         let placed = self.place(device_scale, at, visible)?;
-        if before.is_some_and(|b| b.scale != placed.scale) {
+        if self.scale.replace(placed.scale) != Some(placed.scale) {
             self.mark(|_| true);
         }
         let bytes = self.tile_bytes();
@@ -500,6 +504,17 @@ mod tests {
             assert!(matches!(r, Err(OffscreenError::BadSize(..))), "{r:?}");
             assert_eq!(b.draw(), (vec![], 0));
         }
+        // The tiles of before are still right at their scale, and no other.
+        b.frame(1., 0., 0.);
+        assert_eq!(b.painted(), 16);
+        let bad = Transform {
+            offset: Point(0., 0.),
+            scale: 0.,
+        };
+        let r = b.tiles.prepare(&mut b.offscreen, 1., bad, VIEW, &mut page);
+        assert!(r.is_err());
+        b.frame(2., 0., 0.);
+        assert_eq!(b.painted(), 32, "a new scale after a failure");
         b.tiles.clear();
 
         /// No memory after the first few.
