@@ -19,7 +19,7 @@ To repeat the checks, from a checkout. Every command must exit with 0.
 | Name | Command | Expected and observed |
 | --- | --- | --- |
 | **sdk** | `cargo test --locked -p stavro-graphics -p stavro-graphics-skia -p stavro-graphics-sdk` | All pass, on the CPU |
-| **gpu** | `cargo run --locked -p stavro-graphics-demo --example caret_gpu` on Windows or Linux (`xvfb-run -a` without a screen) | "pass" lines for B01 to B06, recording and slide at scales 1, 1.25 and 2, with counters and the driver's name. Passed on a software driver and on an RTX A2000. Not part of CI |
+| **gpu** | `cargo run --locked -p stavro-graphics-demo --example caret_gpu` on Windows or Linux (`xvfb-run -a` without a screen) | "pass" lines for B01 to B06, recording and slide at scales 1, 1.25 and 2, with counters and the driver's name. Passed on a software driver and on an RTX A2000. In CI from the compiled SDK, on Linux: **package**, project `window` |
 | **package** | The commands under [Proof](../PACKAGING.md#proof-clean-projects) | Clean projects build from the artifacts alone; the SDK's tests run against the compiled bundle |
 | **companion** | `packaging/companion.sh` | Companion tests and example pass ([instructions](../../application/README.md)) |
 | **web** | `./scripts/web.sh package` with `STAVRO_INSTALL_BROWSER=1` | The page passes in headless Chromium |
@@ -87,7 +87,7 @@ Status words: **available**, **needs exposure**, **needs implementation**, **blo
 | A03 | Repository | [README](../../application/README.md) | Available | **api** (`check-sdk.py`) | None |
 | S01 | All | [Map](REQUIREMENTS-MAP.md) | Available | The map's steps | None |
 | S02 | All | `Painter`, `Offscreen::paint` | Available | **package** (`rust`) | None |
-| S03 | All | `stavro_application` | Available | **companion** | Smoothing of pen strokes is in the demo (`chart/src/ink.rs`), as at the baseline; the SDK draws paths |
+| S03 | All | `stavro_application` | Available | **companion** | None. Smoothing of pen strokes stays in the demo (`chart/src/ink.rs`), as at the baseline, and is not part of the SDK, which draws the paths it is given |
 | S04 | Companion hosts | `stavro_application::access` | Available | **companion**; UI Automation and tree checks in the desktop log | [Screen readers](../SCREEN-READERS.md): none run |
 | S05 | Companion hosts | `TextEdit`, `TextTarget`, `text_input` | Available | **companion**, **sdk** | Real input methods by hand: none run |
 | S06 | All | `Paragraph` | Available | **sdk** | None |
@@ -95,20 +95,20 @@ Status words: **available**, **needs exposure**, **needs implementation**, **blo
 | S08 | All | `Viewport`, `anim` | Available | **sdk** | None |
 | S09 | Desktop, web, iPad | `demo/`, `application/examples/embed.rs` | Available | Desktop, Apple and web logs, **api** | None |
 | S10 | CPU, OpenGL | `Recording`, `test-support` | Available | **sdk** (`recording`), **gpu** | None |
-| S11 | All | `stavro-graphics-sdk` | Available | **api** (`check-backend.py`), **package** | Decision on `with_loader` |
+| S11 | All | `stavro-graphics-sdk` | Available | **api** (`check-backend.py`), **package** | Open: decision on `with_loader` |
 | T01 | All | `FontBook` | Available | **sdk** | None |
 | T02 | All | `TextLayout`, `Paragraph`, `TextMeasure` | Available | **sdk** | None |
 | T03 | All | `glyph_metrics`, `fonts::bundled::glyph_anchors` | Available | **sdk** | None |
 | T04 | Screen, PDF | `PlacedRun::draw` | Available | **sdk** | None |
 | T05 | Desktop | `FontSetId`, crate documentation | Available | Compile-time checks in **sdk** | A web worker is not tried |
 | T06 | Desktop, CPU | `sdk/tests/worker_text.rs` | Available | **package** (`probes`) | None |
-| P01 | Desktop | Compiled bundle | Available | **package** | It is a set of `.rlib` files for one compiler. `gl` is not in the macOS one |
+| P01 | Desktop | Compiled bundle | Available | **package** | None. A bundle is a set of `.rlib` files for one target and one compiler version. The macOS one has no `gl`, as planned |
 | P02 | Desktop, CPU | `packaging/consumers/two-libraries` | Headless: available. Frame: needs implementation | **package** checks pixels and a PDF | Show the result as a frame |
 | P03 | Seven targets | [Platforms](#platforms) | Available | That table | iPhone and Android are unsupported |
 | R01 | CPU, OpenGL | `OffscreenPool`, `GlSurface::offscreen` | Available | **sdk** (`caret`), **gpu** | None |
 | R02 | All | `Damage`, `nest::Placement`, module `work` | Available | **sdk** | None |
 | R03 | All | `Damage` | Available | **sdk** | None |
-| R04 | CPU, OpenGL, WebGL | `WorkMeter`, `RetainedFrame`, `GlSurface::paint` | Available. Metal: blocked | **sdk**, **gpu**, web log | Apple hosts redraw everything and report no counters |
+| R04 | CPU, OpenGL, WebGL | `WorkMeter`, `RetainedFrame`, `GlSurface::paint` | Available. Metal: blocked | **sdk**, **gpu**, web log | Open: decision on Metal. Until then Apple hosts redraw everything and report no counters |
 | R05 | CPU, OpenGL, WebGL | `Tiles`, `ByteCache` | Available | **sdk** (`tiles`), **gpu** | WebGL pending (**after**) |
 | R06 | CPU | [Using it safely](#using-it-safely) | Available | Same fixtures in **sdk** and **gpu** | None |
 | R07 | CPU, OpenGL, WebGL | `sdk/tests/caret` | Available | **sdk**, **gpu** | WebGL pending (**after**). The GPU runs use a checkout, not the package. Metal: blocked |
@@ -127,7 +127,7 @@ Status words: **available**, **needs exposure**, **needs implementation**, **blo
 
 These block a claim about speed or memory, not correct drawing. Both are from the demo on the RTX A2000 PC.
 
-- **Cold launch is over its memory limit.** With an empty driver shader cache the M10 suite's worst peak was 192.76 MiB; the limit is 192. This is so with `f273c7b1`, before partial GPU frames, and with `3522fc5`, after them.
-- **Frame time rose.** The suite's 95th percentile went from about 4.5 to 5.3 ms between those two commits. The cause is not known.
+- **Cold launch is over its memory limit.** With an empty driver shader cache the M10 suite's worst peak was 192.76 MiB; the limit is 192. This is so with `f273c7b1`, before partial GPU frames, and with `3522fc5`, after them. The code from `485057f` to `f273c7b1` did not raise it: measured in turn, with the same profile and method and four cold and warm pairs each, their cold peaks have medians of 192.21 and 192.11 MB. Earlier runs, on 28 December, were lower; why is not known yet.
+- **Frame time rose.** The suite's 95th percentile went from about 4.5 to 5.3 ms between those two commits. The cause is still being looked into.
 
 Not measured: integrated graphics, a browser on a real GPU since partial frames were added, and all Apple hardware ([what to run](../DEVICE-RESULTS.md#to-measure)).

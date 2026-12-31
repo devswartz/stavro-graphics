@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prove a compiled bundle (packaging/bundle.py) in clean projects.
 
-    bundle-consumer.py BUNDLE_DIR WORK_DIR [--wrong-toolchain CHANNEL]
+    bundle-consumer.py BUNDLE_DIR WORK_DIR [--wrong-toolchain CHANNEL] [--window build|run]
 
 Unpacks the bundle for this machine into WORK_DIR, which must be outside the
 repository, and builds the projects of packaging/consumers there: `two-libraries`,
@@ -11,6 +11,11 @@ probes of sdk/tests (text, counters, caret, sliding page, recording, tiles, outp
 Cargo works offline with an empty home, so nothing but the bundle can supply the
 SDK. The two libraries are built again with fat link-time optimization, and each
 program is checked to need only shared libraries of the system.
+
+With --window, on Windows and Linux, the project `window` is built too: the two
+libraries draw to a window, and the probes run on OpenGL. `run` also runs both,
+which needs a display and an OpenGL driver. This project alone takes crates from
+the registry, as its lock file names them, and needs CMake and a C compiler.
 
 With --wrong-toolchain, the same project must be refused by that toolchain, with
 the bundle's own message.
@@ -32,11 +37,12 @@ import tarfile
 
 here = pathlib.Path(__file__).resolve().parent
 args = sys.argv[1:]
-wrong = None
-if len(args) == 4 and args[2] == "--wrong-toolchain":
-    wrong = args.pop()
-    args.pop()
-if len(args) != 2:
+options = {}
+while len(args) >= 4 and args[-2] in ("--wrong-toolchain", "--window"):
+    value = args.pop()
+    options[args.pop()] = value
+wrong, window = options.get("--wrong-toolchain"), options.get("--window")
+if len(args) != 2 or window not in (None, "build", "run"):
     sys.exit(__doc__)
 bundles, work = (pathlib.Path(a).resolve() for a in args)
 if here.parent in work.parents or work == here.parent:
@@ -60,7 +66,9 @@ sdk = (work / top).rename(work / "stavro-graphics-sdk")
 facts = (sdk / "lib" / host / "bundle.txt").read_text(encoding="utf-8")
 gl = "\nfeatures=gl\n" in facts
 built_by = re.search(r"^rustc=(.+)$", facts, re.M).group(1)
-for project in ("two-libraries", "rust"):
+if window and not gl:
+    sys.exit("error: this bundle has no `gl`, which the project `window` needs")
+for project in ("two-libraries", "rust", *(["window"] if window else [])):
     shutil.copytree(here / "consumers" / project, work / project)
 # The probes are the repository's own files, unchanged.
 shutil.copytree(here / "consumers" / "probes", work / "probes")
@@ -71,17 +79,17 @@ shutil.copytree(here.parent / "sdk" / "tests", work / "probes" / "tests")
     f"[patch.crates-io]\nstavro-graphics-sdk = {{ path = {json.dumps(sdk.as_posix())} }}\n", encoding="utf-8")
 
 
-def cargo(project, *command, **env):
-    """Run Cargo offline, with a home that has no crates in it."""
+def cargo(project, *command, mode="--offline", **env):
+    """Run Cargo, offline unless told otherwise, with a home that has no crates in it."""
     print(f"{project}: cargo {' '.join(command)}", flush=True)
     clean = {k: v for k, v in os.environ.items() if not k.startswith("CARGO_") and k != "RUSTFLAGS"}
     clean.update(CARGO_HOME=str(work / "cargo-home"), CARGO_TARGET_DIR=str(work / "target" / project), **env)
-    return subprocess.run(["cargo", *command, "--offline"], cwd=work / project, env=clean,
+    return subprocess.run(["cargo", *command, mode], cwd=work / project, env=clean,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
 
 
-def built(project, *command, **env):
-    done = cargo(project, *command, **env)
+def built(project, *command, **options):
+    done = cargo(project, *command, **options)
     if done.returncode:
         sys.exit(f"error: cargo failed:\n{done.stdout}")
     return done.stdout
@@ -162,3 +170,11 @@ passed = re.findall(r"^test result: ok\. (\d+) passed; 0 failed; 0 ignored;", sa
 if sorted(ran) != sorted(probes) or list(ran.values()) != passed or "0" in passed:
     sys.exit(f"error: expected the probes {probes} to run whole:\n{said}")
 print("  passed: " + ", ".join(f"{k} {v}" for k, v in ran.items()))
+if window:
+    # Last, because it fills Cargo's home. Release: the probes compare many frames.
+    built("window", "build", "--release", mode="--locked")
+    for name, *arguments in (["show", "--once"], ["gpu-probes"]):
+        if window == "run":
+            run("window", name, "release", *arguments)
+        else:
+            print(f"  built, not run: {name}")

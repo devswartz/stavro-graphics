@@ -1,0 +1,18 @@
+# The compiled SDK in windows, on Windows and Linux: `show` has the two libraries of
+# ../two-libraries draw to the screen, and `gpu-probes` runs the SDK's OpenGL checks.
+# GLFW opens the windows, so unlike the other projects this one takes crates from the
+# registry. packaging/bundle-consumer.py --window builds it.
+[package]
+name = "stavro-graphics-window"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+stavro-graphics-sdk = { path = "../stavro-graphics-sdk", features = ["gl"] }
+badge = { path = "../two-libraries/badge" }
+labels = { path = "../two-libraries/labels" }
+# Its window and context calls are safe functions. Built from source.
+glfw = { version = "0.63", default-features = false, features = ["src-build", "x11"] }
+
+[workspace]

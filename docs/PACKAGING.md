@@ -131,13 +131,14 @@ await mount(element, { baseUrl: "/stavro/" });   // a copy of the package's dist
 
 ## Proof: clean projects
 
-Each has a small project in `packaging/consumers`. CI copies `rust`, `two-libraries`, `swift` and `web` out of the repository and builds them against the downloaded artifact only.
+Each has a small project in `packaging/consumers`. CI copies `rust`, `two-libraries`, `probes`, `window`, `swift` and `web` out of the repository and builds them against the downloaded artifact only.
 
 | Project | Runs on | What it proves |
 | --- | --- | --- |
 | `rust` | Linux, Windows, macOS | **The SDK.** Text is measured and drawn to pixels, to a kept image and to a PDF, from the packaged crates alone. The same source is built for the CPU and, except on macOS, with the GPU surface compiled in; a headless run has no GL context, so nothing is drawn there. The script fails unless Cargo resolved all three crates to the unpacked packages, if any other crate of this repository is there, and if the test recorder is there without its feature. |
 | `two-libraries` | Linux, Windows, macOS | **The compiled SDK**, in a job that has no checkout. Cargo is offline and has no crates. One library measures and the other draws, with the program's one font book, to pixels and to a PDF. The program also builds with fat link-time optimization, and needs only the system's shared libraries. On Linux another Rust version is refused with the bundle's message. The project `rust` is built with the bundle too. |
 | `probes` | Linux, Windows, macOS | **The compiled SDK**, in the same job: the text worker, work counter, caret and sliding page probes of `sdk/tests`, unchanged, on the CPU. |
+| `window` | Linux; built only on Windows, whose CI machines have no OpenGL 2 or later | **The compiled SDK in a window**, in the same job. `show` has the two libraries of `two-libraries` draw to the screen and checks the frame; `gpu-probes` runs the caret, sliding page, recording and tile probes on OpenGL, on a software driver. GLFW opens the windows, so this project alone takes crates from the registry, pinned by its lock file. |
 | `companion` | Linux, Windows, macOS | The companion, from a checkout: a view of its own is drawn and pressed through `DrawingArea`. Run by `packaging/companion.sh`. |
 | `swift` | macOS; built for the iOS simulator | The AppKit view and its controller render, and a click selects a word. The iPad view compiles. The `-source` manifest names the checksum of the packed XCFramework. |
 | `web` | headless Chromium, WebGL 2 and CPU | The tarball installs, its types compile and the mounted area draws. |
@@ -148,7 +149,7 @@ packaging/docs.sh
 python3 packaging/check-sdk.py         # needs the files of both; --self-test for its controls
 python3 packaging/rust-consumer.py dist/packages/crates /tmp/clean-rust
 python3 packaging/bundle.py
-python3 packaging/bundle-consumer.py dist/packages/bundle /tmp/clean-bundle   # --wrong-toolchain 1.99.0
+python3 packaging/bundle-consumer.py dist/packages/bundle /tmp/clean-bundle   # --wrong-toolchain 1.99.0, --window run
 
 ./scripts/web.sh build && packaging/npm.py
 packaging/npm-consumer.sh dist/packages/npm /tmp/clean-web
@@ -156,6 +157,8 @@ packaging/npm-consumer.sh dist/packages/npm /tmp/clean-web
 ./scripts/apple-xcframework.sh && packaging/swift.py          # macOS
 packaging/swift-consumer.sh dist/packages/swift /tmp/clean-swift
 ```
+
+`--window` needs Windows or Linux, a C compiler and CMake; on Linux also the X11 development packages (`xorg-dev`). `run` needs a display (or `xvfb-run -a`) and an OpenGL driver. To see the badge until you close the window, start `target/window/release/show` in the clean folder.
 
 **The SDK stays separate.** `packaging/check-sdk.py` fails if the companion, the adapter or any other crate of this repository is among the shipped files, or in the dependency tree of the three crates. It counts every feature, every target, and build and dev-dependencies. Its `--self-test` puts the companion or the adapter back in a copy, once in each of those ways, and fails unless each one is reported.
 

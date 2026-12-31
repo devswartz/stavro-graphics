@@ -199,6 +199,7 @@ jobs:
             packaging/consumers/rust
             packaging/consumers/two-libraries
             packaging/consumers/probes
+            packaging/consumers/window
             sdk/tests
           if-no-files-found: error
           overwrite: true
@@ -238,19 +239,24 @@ jobs:
       - name: Install the pinned Rust
         run: rustup toolchain install 1.100.1 --profile minimal --no-self-update
 
-      - name: Install the libraries Skia links to, and another Rust
+      # The last line is for the project `window`: GLFW is built from source, and
+      # its programs run under Xvfb on Mesa's software driver.
+      - name: Install the libraries Skia links to, another Rust, and a display
         if: runner.os == 'Linux'
         run: |
           rustup toolchain install 1.99.0 --profile minimal --no-self-update
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential libfontconfig1-dev libfreetype-dev
+            build-essential libfontconfig1-dev libfreetype-dev \
+            xorg-dev xvfb xauth libgl1 libglx-mesa0 libgl1-mesa-dri
 
       - name: A program and two libraries share one compiled SDK
         shell: bash
         run: >-
+          ${{ runner.os == 'Linux' && 'xvfb-run -a -s "-screen 0 1600x1200x24"' || '' }}
           ${{ matrix.python }} -I proof/packaging/bundle-consumer.py bundle "$RUNNER_TEMP/clean"
-          ${{ runner.os == 'Linux' && '--wrong-toolchain 1.99.0' || '' }}
+          ${{ runner.os == 'Linux' && '--window run --wrong-toolchain 1.99.0' || '' }}
+          ${{ runner.os == 'Windows' && '--window build' || '' }}
 
   companion:
     name: Companion / ${{ matrix.platform }}

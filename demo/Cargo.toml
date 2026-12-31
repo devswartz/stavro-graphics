@@ -51,9 +51,10 @@ stavro-win-menu = { path = "../edge/win-menu", optional = true }
 workspace = true
 features = ["_backend-access"]
 
-# The caret_gpu example runs the SDK's caret fixture, which names nothing else.
-[dev-dependencies.stavro-graphics-sdk]
+# The caret_gpu example runs the SDK's checks, which name nothing else.
+[target.'cfg(any(windows, target_os = "linux"))'.dev-dependencies.stavro-graphics-sdk]
 path = "../sdk"
+features = ["gl"]
 
 # The screen reader's side of the tree, to check text positions and
 # selection headlessly (accesskit_winit's adapters read the tree with it).

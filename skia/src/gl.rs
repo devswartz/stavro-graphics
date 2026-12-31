@@ -79,6 +79,10 @@ impl GlSurface {
     /// device pixels. `stencil_bits` must match the context's default
     /// framebuffer (8 when the WebGL context was created with
     /// `stencil: true`, else 0). `device_scale` maps logical units to pixels.
+    ///
+    /// The renderer finds the GL functions itself on Windows and on the web. On
+    /// Linux it cannot, and this returns [GlError::NoInterface] also with a
+    /// current context: use [GlSurface::with_loader] there.
     pub fn new_current(
         width: u32,
         height: u32,
