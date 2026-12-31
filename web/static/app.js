@@ -50,7 +50,7 @@
     warn(...a);
   };
 
-  const HOOKS = new Set(["capture", "ink-summary", "motion-summary", "viewport-summary", "viewport-check", "curl-check", "curl-summary", "text-check", "text-geometry", "text-summary", "print-check", "perf-check", "perf-resume", "gl-lost", "gl-restored", "integration-check", "regression-check", "access-summary"]);
+  const HOOKS = new Set(["capture", "damage-off", "damage-on", "ink-summary", "motion-summary", "viewport-summary", "viewport-check", "curl-check", "curl-summary", "text-check", "text-geometry", "text-summary", "print-check", "perf-check", "perf-resume", "gl-lost", "gl-restored", "integration-check", "regression-check", "access-summary"]);
   const num = (v) => Math.round(v * 1000) / 1000;
 
   class Area {

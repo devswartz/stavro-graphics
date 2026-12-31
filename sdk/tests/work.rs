@@ -4,8 +4,8 @@
 
 use stavro_graphics_sdk::fonts::bundled;
 use stavro_graphics_sdk::{
-    Affine, Damage, Glyph, Layer, Offscreen, OffscreenPool, Painter, Path, Point, RasterSurface,
-    Rect, RetainedFrame, Shadow, Stroke, TextMeasure, TextStyle, Work, WorkMeter,
+    Affine, Damage, FontBook, Glyph, Layer, Offscreen, OffscreenPool, Painter, Path, Point,
+    RasterSurface, Rect, RetainedFrame, Shadow, Stroke, TextMeasure, TextStyle, Work, WorkMeter,
 };
 
 const INK: [u8; 4] = [32, 39, 47, 255];
@@ -85,6 +85,32 @@ fn a_known_scene_gives_known_numbers() {
     raster.set_meter(None);
     scene(&mut raster.painter(&fonts), &word);
     assert_eq!(meter.work(), Work::default(), "off");
+}
+
+/// [stavro_graphics_sdk::PlacedRun::draw] goes through other methods of the
+/// painter, and still is one run. A run the painter refuses is none.
+#[test]
+fn a_placed_run_counts_once() {
+    let fonts = bundled::book().unwrap();
+    let style = TextStyle {
+        fonts: &[bundled::TEXT],
+        size: 12.,
+    };
+    let line = fonts.layout("word", style, f64::INFINITY).unwrap();
+    let run = line.place(Point(10., 60.)).remove(0);
+    let meter = WorkMeter::new();
+    let mut raster = RasterSurface::new(200, 200, 2.).unwrap();
+    raster.set_meter(Some(meter.clone()));
+    run.draw(&mut raster.painter(&fonts), INK);
+    let w = meter.take();
+    assert_eq!((w.glyph_runs, w.glyphs, w.skipped), (1, 4, 0));
+    assert!(raster.take_errors().is_empty());
+
+    // Other fonts than it was measured with.
+    let others = FontBook::from_bytes([("text", bundled::NOTO_SERIF)]).unwrap();
+    run.draw(&mut raster.painter(&others), INK);
+    assert_eq!(raster.take_errors().len(), 1);
+    assert_eq!(meter.take().glyph_runs, 0);
 }
 
 #[test]

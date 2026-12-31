@@ -4,9 +4,10 @@
     bundle-consumer.py BUNDLE_DIR WORK_DIR [--wrong-toolchain CHANNEL]
 
 Unpacks the bundle for this machine into WORK_DIR, which must be outside the
-repository, and builds two projects from packaging/consumers there: `two-libraries`,
-a program and two libraries that share the SDK's types and one font book, and
-`rust`, the project that also proves the .crate files. Cargo works offline with
+repository, and builds the projects of packaging/consumers there: `two-libraries`,
+a program and two libraries that share the SDK's types and one font book, `rust`,
+the project that also proves the .crate files, and `probes`, which runs the
+probes of sdk/tests (text, counters, caret, sliding page). Cargo works offline with
 an empty home, so nothing but the bundle can supply the SDK. The two libraries
 are built again with fat link-time optimization, and each program is checked to
 need only shared libraries of the system.
@@ -15,8 +16,8 @@ With --wrong-toolchain, the same project must be refused by that toolchain, with
 the bundle's own message.
 
 CI runs this without a checkout: it needs only this file, identity.py and
-consumers/ beside it. Runs on Windows, macOS and Linux with Python 3.9 or later.
-The compiler is the one `cargo` runs, so set RUSTUP_TOOLCHAIN to choose.
+consumers/ beside it, and ../sdk/tests. Runs on Windows, macOS and Linux with
+Python 3.9 or later. The compiler is the one `cargo` runs, so set RUSTUP_TOOLCHAIN to choose.
 """
 
 import json
@@ -60,6 +61,9 @@ gl = "\nfeatures=gl\n" in facts
 built_by = re.search(r"^rustc=(.+)$", facts, re.M).group(1)
 for project in ("two-libraries", "rust"):
     shutil.copytree(here / "consumers" / project, work / project)
+# The probes are the repository's own files, unchanged.
+shutil.copytree(here / "consumers" / "probes", work / "probes")
+shutil.copytree(here.parent / "sdk" / "tests", work / "probes" / "tests")
 # `rust` names a version, as it would with a registry.
 (work / "rust" / ".cargo").mkdir()
 (work / "rust" / ".cargo" / "config.toml").write_text(
@@ -79,6 +83,7 @@ def built(project, *command, **env):
     done = cargo(project, *command, **env)
     if done.returncode:
         sys.exit(f"error: cargo failed:\n{done.stdout}")
+    return done.stdout
 
 
 def shared_libraries(program):
@@ -148,3 +153,11 @@ if not gl:
     if done.returncode == 0 or "without the feature `gl`" not in done.stdout:
         sys.exit(f"error: the missing feature was not refused:\n{done.stdout}")
     print("  the feature gl is refused")
+# Each probe holds its own controls, which must fail inside it.
+said = built("probes", "test")
+probes = re.findall(r"^name = \"(\w+)\"$", (work / "probes" / "Cargo.toml").read_text(encoding="utf-8"), re.M)[1:]
+ran = dict(re.findall(r"Running \S+ \(\S*[/\\](\w+)-\w+(?:\.exe)?\)\n+running (\d+) tests?\n", said))
+passed = re.findall(r"^test result: ok\. (\d+) passed; 0 failed; 0 ignored;", said, re.M)
+if sorted(ran) != sorted(probes) or list(ran.values()) != passed or "0" in passed:
+    sys.exit(f"error: expected the probes {probes} to run whole:\n{said}")
+print("  passed: " + ", ".join(f"{k} {v}" for k, v in ran.items()))

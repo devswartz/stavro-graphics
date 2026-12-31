@@ -198,6 +198,8 @@ jobs:
             packaging/identity.py
             packaging/consumers/rust
             packaging/consumers/two-libraries
+            packaging/consumers/probes
+            sdk/tests
           if-no-files-found: error
           overwrite: true
 
@@ -247,7 +249,7 @@ jobs:
       - name: A program and two libraries share one compiled SDK
         shell: bash
         run: >-
-          ${{ matrix.python }} -I proof/bundle-consumer.py bundle "$RUNNER_TEMP/clean"
+          ${{ matrix.python }} -I proof/packaging/bundle-consumer.py bundle "$RUNNER_TEMP/clean"
           ${{ runner.os == 'Linux' && '--wrong-toolchain 1.99.0' || '' }}
 
   companion:

@@ -193,6 +193,8 @@ struct Instance {
     work: (WorkMeter, WorkMeter),
     /// The page asked for this frame's pixels (parity test only).
     capture: bool,
+    /// The page turned the damage off (browser test only).
+    ignore_damage: bool,
     /// Last ink state sent to the page's toolbar.
     ink_state: String,
     /// Last accessibility tree sent to the page's ARIA mirror.
@@ -435,6 +437,12 @@ impl Instance {
                 // Test hook: redraw and hand the pixels to the page.
                 self.capture = true;
                 self.dirty = true;
+                continue;
+            }
+            if line == "damage-off" || line == "damage-on" {
+                // Test hook: while off, WebGL frames repaint nothing and show
+                // the frame the surface kept, right or stale.
+                self.ignore_damage = line == "damage-off";
                 continue;
             }
             if line == "gl-lost" {
@@ -1015,6 +1023,9 @@ impl Instance {
                 if renders(surface, &self.pages) != cached {
                     damage = Damage::All;
                 }
+                if self.ignore_damage {
+                    damage = Damage::NONE;
+                }
                 surface
                     .paint(BACKGROUND, &self.host.book, damage, |p| area.render(p))
                     .map_err(|e| format!("paint errors: {e:?}"))?;
@@ -1200,6 +1211,7 @@ impl Instance {
             dirty: true,
             work: Default::default(),
             capture: false,
+            ignore_damage: false,
             ink_state: String::new(),
             access: String::new(),
             perf: None,
