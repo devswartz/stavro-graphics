@@ -98,6 +98,8 @@ impl GlSurface {
     ///   used or dropped, and whenever one of those images is drawn, on any
     ///   surface or page, or dropped. Those are all safe calls, and none of
     ///   them checks it. A context that shares its objects will not do.
+    ///   A `GlWindow` of this crate makes its own context current when it is
+    ///   made, used or dropped.
     /// - The program's own GL calls in that context restore the state they
     ///   change and leave the renderer's objects alone.
     ///
@@ -141,6 +143,8 @@ impl GlSurface {
     ///   them checks it. A context that shares its objects will not do:
     ///   framebuffers and vertex arrays are not shared, and the renderer
     ///   remembers their names.
+    ///   A `GlWindow` of this crate makes its own context current when it is
+    ///   made, used or dropped.
     /// - The program's own GL calls in that context restore the state they
     ///   change and leave the renderer's objects alone.
     ///

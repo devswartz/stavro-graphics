@@ -158,18 +158,21 @@ impl Host {
             Some(Target::Gpu(gl)) => Some(gl.reset_check()),
             _ => None,
         };
-        let done = if let Some(reset_check) = reset_check {
-            gpu_walks(event_loop, &self.book, reset_check)
+        if let Some(reset_check) = reset_check {
+            // The walks and the shares below start without a context, as a
+            // program does: this window gives its own up until they are done.
+            self.share.lose();
+            let done = shares::check(event_loop, &self.book)
+                .map(|()| println!("{{\"gl_shares\": {{\"pass\": true}}}}"))
+                .map_err(|e| format!("GL shares: {e}"))
+                .and_then(|()| gpu_walks(event_loop, &self.book, reset_check));
+            self.recover(event_loop)?;
+            done
         } else if self.renderer == Renderer::Auto {
             real_fallback(event_loop, &self.book)
         } else {
             Ok(())
-        };
-        // The walks' windows had contexts of their own.
-        if let Some(Target::Gpu(gl)) = self.gfx.as_ref().map(|g| &g.target) {
-            gl.make_current()?;
         }
-        done
     }
 
     /// One scripted input at `clock`, then frames until the view rests.

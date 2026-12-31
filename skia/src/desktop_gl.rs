@@ -8,6 +8,14 @@
 //! second window therefore costs a window surface, not a context: Skia's
 //! programs, glyph atlas and resource cache are already warm.
 //!
+//! **A thread has one live context at most**, whatever number of shares it
+//! has: a share without a context joins the live one. With the rule that a
+//! context is abandoned ([Shared::lose], `Drop for Shared`) before the next
+//! is made or it is destroyed, this is what keeps the safe API sound. Skia
+//! calls GL when a surface or an image is used or dropped, and those can be
+//! moved anywhere (`std::mem::swap` on [GlWindow::surface]): their context is
+//! then either the current one, or abandoned, and Skia calls nothing.
+//!
 //! This module holds the crate's **only first-party unsafe operations**, in four
 //! functions. Two make glutin calls that create the GL context
 //! ([create_context]) and a window surface ([create_window_surface]) from a
@@ -65,6 +73,10 @@ const GPU_CACHE_LIMIT: usize = 96 << 20;
 /// Clone it freely: clones name the same context. It is made by the first
 /// window and destroyed with the last one (or at [GlShare::lose]), and the
 /// next window after that makes a new one.
+///
+/// Shares made apart use the same context too while one is alive on the
+/// thread, and lose it together: a second context would cost its own
+/// programs, atlases and cache, and could not draw the images of the first.
 #[derive(Clone, Default)]
 pub struct GlShare(Rc<Slot>);
 
@@ -112,8 +124,12 @@ impl Steps {
     }
 }
 
-/// What a share's contexts, one after the other, record about the driver's
-/// reset status.
+thread_local! {
+    /// The context of this thread that is not lost, if there is one.
+    static LIVE: RefCell<Weak<Shared>> = const { RefCell::new(Weak::new()) };
+}
+
+/// What a share's windows record about the driver's reset status.
 #[derive(Default)]
 struct Resets {
     /// Answers of the driver so far.
@@ -151,7 +167,6 @@ struct Shared {
     lost: Cell<bool>,
     /// Or why this context cannot be asked.
     reset_query: Result<ResetQuery, &'static str>,
-    resets: Rc<Resets>,
 }
 
 /// A winit window drawn by Skia over OpenGL.
@@ -173,6 +188,8 @@ pub struct GlWindow {
     window: Rc<Window>,
     info: GlInfo,
     id: u64,
+    /// Of the share that made this window.
+    resets: Rc<Resets>,
     shared: Rc<Shared>,
 }
 
@@ -221,7 +238,7 @@ impl GlShare {
             let window = glutin_winit::finalize_window(event_loop, attrs, &shared.config)
                 .map_err(|e| format!("GL window: {e}"))?;
             steps.done("window");
-            GlWindow::on(shared, Rc::new(window), vsync, steps)
+            GlWindow::on(shared, self.resets(), Rc::new(window), vsync, steps)
         })
     }
 
@@ -234,7 +251,10 @@ impl GlShare {
         window: Rc<Window>,
         vsync: bool,
     ) -> Result<GlWindow, String> {
-        self.timed(|steps| GlWindow::on(self.shared(event_loop, steps)?, window, vsync, steps))
+        self.timed(|steps| {
+            let shared = self.shared(event_loop, steps)?;
+            GlWindow::on(shared, self.resets(), window, vsync, steps)
+        })
     }
 
     /// Diagnostic: how long each step of the last completed
@@ -292,13 +312,15 @@ impl GlShare {
         self.0.resets.asked.get()
     }
 
-    /// Contexts made so far: 1 however many windows were opened, plus one
-    /// for each time the context was lost or the last window closed.
+    /// Contexts this share has had so far: 1 however many windows were
+    /// opened, plus one for each time the context was lost or the last window
+    /// closed. One it joined, which another share made, counts too.
     pub fn contexts_made(&self) -> u64 {
         self.0.made.get()
     }
 
-    /// Windows drawing with the shared context now.
+    /// Windows drawing with the shared context now, those of other shares on
+    /// it included.
     pub fn windows(&self) -> usize {
         self.0.shared.borrow().strong_count()
     }
@@ -315,19 +337,30 @@ impl GlShare {
         if let Some(reason) = self.0.refuse.borrow().clone() {
             return Err(reason);
         }
-        let s = Rc::new(Shared::new(event_loop, self.0.resets.clone(), steps)?);
+        let live = LIVE.with_borrow(Weak::upgrade);
+        let s = match live {
+            Some(s) if !s.is_lost() => s,
+            old => {
+                if let Some(old) = old {
+                    old.lose();
+                }
+                let s = Rc::new(Shared::new(event_loop, steps)?);
+                LIVE.set(Rc::downgrade(&s));
+                s
+            }
+        };
         self.0.made.set(self.0.made.get() + 1);
         *self.0.shared.borrow_mut() = Rc::downgrade(&s);
         Ok(s)
     }
+
+    fn resets(&self) -> Rc<Resets> {
+        self.0.resets.clone()
+    }
 }
 
 impl Shared {
-    fn new(
-        event_loop: &ActiveEventLoop,
-        resets: Rc<Resets>,
-        steps: &mut Steps,
-    ) -> Result<Self, String> {
+    fn new(event_loop: &ActiveEventLoop, steps: &mut Steps) -> Result<Self, String> {
         let attrs = Window::default_attributes()
             .with_title("")
             .with_visible(false)
@@ -386,18 +419,27 @@ impl Shared {
             next_id: Cell::new(1),
             lost: Cell::new(false),
             reset_query,
-            resets,
         })
     }
 
     /// Make `surface` (of window `id`; 0: the anchor) current. Skia's
     /// pending work for the surface current until now is sent first:
     /// framebuffer 0 means whichever surface is current when GL runs.
+    ///
+    /// After an error Skia's context is abandoned: nothing calls GL for it.
+    /// A lost context does not become current again, or it would take the
+    /// place of the one made after it.
     fn make_current(&self, id: u64, surface: &Surface<WindowSurface>) -> Result<(), String> {
         if self.current.get() == id && self.context.is_current() {
             return Ok(());
         }
-        if self.context.is_current() && !self.is_lost() {
+        let lost = self.is_lost();
+        if !self.context.is_current() {
+            if lost {
+                self.lose();
+                return Err("the GL context was lost".into());
+            }
+        } else if !lost {
             // A failed flush shows up as a lost device or a failed present.
             let _ = self.skia.borrow_mut().flush_and_submit();
         }
@@ -411,12 +453,12 @@ impl Shared {
 
     /// Fails if the driver was reset, and with it this context lost. The
     /// driver may tell only once; `lose` keeps it.
-    fn check_reset(&self) -> Result<(), String> {
+    fn check_reset(&self, resets: &Resets) -> Result<(), String> {
         let answer = self.ask_driver();
         if answer.is_some() {
-            self.resets.asked.set(self.resets.asked.get() + 1);
+            resets.asked.set(resets.asked.get() + 1);
         }
-        let pretend = self.resets.pretend.borrow_mut().pop_front();
+        let pretend = resets.pretend.borrow_mut().pop_front();
         let found = [answer, pretend].into_iter().flatten().find_map(reset_loss);
         match found {
             None => Ok(()),
@@ -459,16 +501,21 @@ impl Shared {
 }
 
 impl Drop for Shared {
-    /// Make the context current so Skia can free its GPU objects; then the
-    /// fields drop in their documented order.
+    /// Make the context current so Skia can free its GPU objects, then
+    /// abandon it: images and surfaces that a host still has call no GL when
+    /// they go. The fields then drop in their documented order.
     fn drop(&mut self) {
-        let _ = self.context.make_current(&self.anchor_surface);
+        if self.make_current(0, &self.anchor_surface).is_ok() && !self.is_lost() {
+            self.skia.get_mut().release_resources_and_abandon();
+        } else {
+            self.lose();
+        }
     }
 }
 
 impl GlWindow {
-    /// Create one window with a context of its own: [GlShare::window] on a
-    /// share nothing else uses. A host with several windows keeps one
+    /// Create one window: [GlShare::window] on a share nothing else uses. A
+    /// host with several windows keeps one
     /// [GlShare] instead. The note there about events applies here too.
     pub fn new(
         event_loop: &ActiveEventLoop,
@@ -480,6 +527,7 @@ impl GlWindow {
 
     fn on(
         shared: Rc<Shared>,
+        resets: Rc<Resets>,
         window: Rc<Window>,
         vsync: bool,
         steps: &mut Steps,
@@ -535,6 +583,7 @@ impl GlWindow {
             window,
             info,
             id,
+            resets,
             shared,
         })
     }
@@ -569,8 +618,35 @@ impl GlWindow {
     }
 
     /// The Skia Surface: lend a painter or an offscreen renderer for a pass.
+    ///
+    /// This makes the window current, as [GlWindow::make_current] does; if it
+    /// cannot, the context is lost ([GlWindow::is_lost]) and drawing does
+    /// nothing. Keep the reference for one pass of one window: once another
+    /// window is current, what is drawn here may appear there.
     pub fn surface(&mut self) -> &mut GlSurface {
+        // A failure has abandoned Skia's context; `present` reports it.
+        let _ = self.make_current();
         &mut self.skia
+    }
+
+    /// Draw with `context`, made by the caller over this window's GL context
+    /// (`backend::replace_context`), in place of the one there was.
+    #[cfg(feature = "_backend-access")]
+    pub(crate) fn replace_context(&mut self, context: DirectContext) -> Result<(), String> {
+        self.make_current()?;
+        let skia = GlSurface::with_context(
+            context.clone(),
+            self.skia.width(),
+            self.skia.height(),
+            usize::from(self.info.samples),
+            usize::from(self.info.stencil_bits),
+            self.skia.device_scale(),
+        )
+        .map_err(|e| e.to_string())?;
+        self.skia = skia;
+        let mut old = self.shared.skia.replace(context);
+        old.release_resources_and_abandon();
+        Ok(())
     }
 
     /// The surface, to read its size and counters.
@@ -584,6 +660,8 @@ impl GlWindow {
         let (Some(w), Some(h)) = (NonZeroU32::new(width), NonZeroU32::new(height)) else {
             return Ok(());
         };
+        // If this fails, Skia's context is abandoned and refuses a new size.
+        let _ = self.make_current();
         if w.get() != self.skia.width() || h.get() != self.skia.height() {
             self.surface.resize(&self.shared.context, w, h);
         }
@@ -593,9 +671,11 @@ impl GlWindow {
     }
 
     /// Make the shared context current on this window. A host with several
-    /// `GlWindow`s calls it before each window's pass and before dropping
-    /// anything that holds GPU images. Work Skia still holds for the
-    /// window that was current is sent there first.
+    /// `GlWindow`s calls it before each window's pass, to learn of a failure
+    /// there ([GlWindow::surface] does the same, but cannot tell). Work Skia
+    /// still holds for the window that was current is sent there first.
+    ///
+    /// Fails if the context was lost and another is current by now.
     pub fn make_current(&self) -> Result<(), String> {
         self.shared.make_current(self.id, &self.surface)
     }
@@ -607,11 +687,12 @@ impl GlWindow {
         if self.is_lost() {
             return Err("the GL context was lost".into());
         }
+        self.make_current()?;
         if !self.skia.flush() {
             self.shared.lose();
             return Err("Skia could not flush to GL".into());
         }
-        self.shared.check_reset()?;
+        self.shared.check_reset(&self.resets)?;
         self.surface
             .swap_buffers(&self.shared.context)
             .map_err(|e| {
@@ -830,6 +911,36 @@ fn create_window_surface(
     unsafe { config.display().create_window_surface(config, &attrs) }
         .map_err(|e| format!("GL window surface: {e}"))
 }
+
+/// One live context at a time is enough because nothing that calls GL can
+/// change threads. A window cannot, and neither can a surface, a share or an
+/// image:
+///
+/// ```compile_fail,E0277
+/// fn sent<T: Send>() {}
+/// sent::<stavro_graphics_skia::GlWindow>();
+/// ```
+/// ```compile_fail,E0277
+/// fn sent<T: Send>() {}
+/// sent::<stavro_graphics_skia::GlSurface>();
+/// ```
+/// ```compile_fail,E0277
+/// fn sent<T: Send>() {}
+/// sent::<stavro_graphics_skia::GlShare>();
+/// ```
+/// ```compile_fail,E0277
+/// fn sent<T: Send>() {}
+/// sent::<stavro_graphics::Image>();
+/// ```
+///
+/// The control, with what a window says about itself:
+///
+/// ```
+/// fn sent<T: Send>() {}
+/// sent::<stavro_graphics_skia::GlInfo>();
+/// ```
+#[cfg(doctest)]
+struct StaysOnItsThread;
 
 #[cfg(test)]
 mod tests {

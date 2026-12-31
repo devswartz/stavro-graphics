@@ -84,16 +84,16 @@ pub fn purge_caches() {
 pub mod backend {
     pub use skia_safe;
 
-    /// A [GlSurface](crate::GlSurface) that draws with a Skia context the
-    /// caller made over the current GL context.
-    #[cfg(any(feature = "gl", windows, target_os = "linux"))]
-    pub fn gl_surface(
+    /// Draw `window` with a Skia context the caller made over its GL context
+    /// (with that current), in place of the library's own, which is freed.
+    /// From here on the window treats it as its own: it abandons it when the GL
+    /// context is lost or goes, so clones the caller kept call no GL then. Other
+    /// windows of the old context draw nothing more.
+    #[cfg(all(feature = "desktop-gl", any(windows, target_os = "linux")))]
+    pub fn replace_context(
+        window: &mut crate::GlWindow,
         context: skia_safe::gpu::DirectContext,
-        (width, height): (u32, u32),
-        samples: usize,
-        stencil_bits: usize,
-        device_scale: f64,
-    ) -> Result<crate::GlSurface, crate::GlError> {
-        crate::GlSurface::with_context(context, width, height, samples, stencil_bits, device_scale)
+    ) -> Result<(), String> {
+        window.replace_context(context)
     }
 }

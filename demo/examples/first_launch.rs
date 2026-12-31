@@ -322,7 +322,8 @@ mod diagnostic {
         window: Rc<Window>,
         /// Always there except while the context is replaced.
         gl: Option<GlWindow>,
-        /// The Skia context made here, if any (a clone; `gl` has the other).
+        /// The Skia context made here, if any (a clone; `gl` has the other and
+        /// abandons it when it goes).
         context: Option<gpu::DirectContext>,
         options: Options,
         size: (f64, f64),
@@ -364,7 +365,7 @@ mod diagnostic {
         }
 
         /// Draw this window with a Skia context of our own, over the same GL
-        /// context. The library's stays, unused: it never draws.
+        /// context.
         fn replace_context(&mut self) -> Result<(), String> {
             if self.options.stock {
                 return Ok(());
@@ -378,17 +379,7 @@ mod diagnostic {
             let mut context = direct_contexts::make_gl(interface, &self.options.context())
                 .ok_or("Skia refused the GL context")?;
             context.set_resource_cache_limit(CACHE_LIMIT);
-            let (samples, stencil) = (gl.info().samples, gl.info().stencil_bits);
-            let old = gl.surface_ref();
-            let surface = backend::gl_surface(
-                context.clone(),
-                (old.width(), old.height()),
-                samples.into(),
-                stencil.into(),
-                old.device_scale(),
-            )
-            .map_err(|e| e.to_string())?;
-            *gl.surface() = surface;
+            backend::replace_context(gl, context.clone())?;
             self.context = Some(context);
             self.trace.borrow_mut().phase("Skia context");
             Ok(())
@@ -567,16 +558,6 @@ mod diagnostic {
         PointerSample::new(PointerId(77), PointerKind::Pen, phase, at).with_pressure(pressure)
     }
 
-    /// Our Skia context goes before the GL context it draws with, as in
-    /// `renew`. Fields drop in the order they are declared, which would be the
-    /// other way round: on Windows (NVIDIA) the process then never ended.
-    impl Drop for Host<'_> {
-        fn drop(&mut self) {
-            self.context = None;
-            self.gl = None;
-        }
-    }
-
     impl PerfHost for Host<'_> {
         fn target(&self) -> Option<Target> {
             Target::native_demo()
@@ -612,10 +593,7 @@ mod diagnostic {
         }
         fn lose(&mut self) -> Result<Loss, String> {
             self.trace.borrow_mut().phase("before the context loss");
-            // As the library does with its own context.
-            if let Some(mut c) = self.context.take() {
-                c.abandon();
-            }
+            self.context = None;
             self.share.lose();
             self.gl = None;
             self.trace.borrow_mut().phase("context lost");

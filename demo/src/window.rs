@@ -66,6 +66,8 @@ use winit::window::{Window, WindowId};
 mod neighbours;
 #[cfg(any(windows, target_os = "linux"))]
 mod recovery;
+#[cfg(any(windows, target_os = "linux"))]
+mod shares;
 
 /// Title of the demo window.
 pub const TITLE: &str = "Stavro Graphics M0";
