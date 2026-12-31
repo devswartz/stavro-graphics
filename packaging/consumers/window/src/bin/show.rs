@@ -1,6 +1,7 @@
 //! Shows the badge of ../../two-libraries in a window until it is closed: one
 //! library measures the label, the other draws. With `--once`, one frame.
-#![forbid(unsafe_code)]
+// One call allows it: opening the window.
+#![deny(unsafe_code)]
 
 use stavro_graphics_sdk::{fonts::bundled, Damage, FontBook, TextLayout};
 use stavro_graphics_window::GlfwWindow;
@@ -41,7 +42,10 @@ fn check(shown: &mut GlfwWindow, scale: f64) -> usize {
 fn main() {
     let once = std::env::args().any(|a| a == "--once");
     let mut glfw = glfw::init_no_callbacks().expect("a display");
-    let mut shown = GlfwWindow::open(&mut glfw, "Two libraries, one SDK", None);
+    // SAFETY: the only window. Its surface stays in it, no image is made with
+    // it, and nothing else here calls GL.
+    #[allow(unsafe_code)]
+    let mut shown = unsafe { GlfwWindow::open(&mut glfw, "Two libraries, one SDK") };
     let fonts = bundled::book().expect("the bundled fonts load");
 
     // The control: a shorter label has fewer dark pixels.

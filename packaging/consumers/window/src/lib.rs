@@ -1,5 +1,5 @@
 //! A GLFW window whose OpenGL context the SDK draws with.
-// One call allows it: the surface on the window's context, in `GlfwWindow::open`.
+// One function allows it: `GlfwWindow::open`, whose caller has a rule to keep.
 #![deny(unsafe_code)]
 
 use glfw::{Context, Glfw, PWindow, WindowEvent, WindowHint, WindowMode};
@@ -10,9 +10,7 @@ use std::ffi::{c_void, CStr};
 pub const WIDTH: u32 = 720;
 pub const HEIGHT: u32 = 460;
 
-/// The window and its surface. Use a surface before the next window's is asked
-/// for, and drop images made with it before the window, while a window that
-/// shares its objects is current: neither is checked.
+/// The window and its surface, to be used as [GlfwWindow::open] says.
 pub struct GlfwWindow {
     // Field order: the surface goes before the context.
     surface: GlSurface,
@@ -21,17 +19,27 @@ pub struct GlfwWindow {
 }
 
 impl GlfwWindow {
-    /// A window of its own or, with `share`, one whose context shares that
-    /// window's objects.
-    pub fn open(glfw: &mut Glfw, title: &str, share: Option<&Self>) -> Self {
+    /// A window with its own OpenGL context.
+    ///
+    /// # Safety
+    ///
+    /// [GlfwWindow::surface] makes the window's context current, and dropping
+    /// the window does so for its surface. The rest is the caller's part of
+    /// `GlSurface::with_loader`:
+    ///
+    /// - Use a surface only until another window is opened or dropped, another
+    ///   window's surface is asked for, or another context is made current.
+    /// - Leave each surface in its window: do not swap or replace it.
+    /// - Drop the images made with a surface before its window, and draw or
+    ///   drop them only while that window's context is the current one.
+    /// - Your own GL calls restore the state they change and leave the
+    ///   renderer's objects alone.
+    #[allow(unsafe_code)]
+    pub unsafe fn open(glfw: &mut Glfw, title: &str) -> Self {
         glfw.window_hint(WindowHint::AlphaBits(Some(8)));
         glfw.window_hint(WindowHint::StencilBits(Some(8)));
         glfw.window_hint(WindowHint::Samples(Some(0)));
-        let mode = WindowMode::Windowed;
-        let made = match share {
-            None => glfw.create_window(WIDTH, HEIGHT, title, mode),
-            Some(with) => with.window.create_shared(WIDTH, HEIGHT, title, mode),
-        };
+        let made = glfw.create_window(WIDTH, HEIGHT, title, WindowMode::Windowed);
         let (mut window, events) = made.expect("a window with an OpenGL context");
         window.make_current();
         let (w, h) = window.get_framebuffer_size();
@@ -45,9 +53,7 @@ impl GlfwWindow {
         // SAFETY: the window's context is current, and `load` returns what GLFW
         // finds for it, or null. Both fields are private: `surface` and `drop`
         // make the context current first, and the surface drops before the window
-        // that owns the context. The rest is the rule on `GlfwWindow`, which both
-        // programs here keep.
-        #[allow(unsafe_code)]
+        // that owns the context. The caller keeps the rest.
         let surface = unsafe { GlSurface::with_loader(load, w as u32, h as u32, 0, 8, 1.) };
         GlfwWindow {
             surface: surface.expect("a surface on the window"),

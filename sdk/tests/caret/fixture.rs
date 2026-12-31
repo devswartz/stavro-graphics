@@ -40,6 +40,9 @@ pub trait Stage {
     fn screen(&self) -> &[u8];
     /// The meters of the document's image and of the frame over it.
     fn meters(&self) -> &Meters;
+    /// Make what this stage draws with the current one, as OpenGL needs before
+    /// images made with it are dropped.
+    fn current(&self) {}
 }
 
 #[derive(Default)]
@@ -425,7 +428,12 @@ impl<S: Stage> Scene<S> {
         let (a, b) = (self.stage.screen(), whole.stage.screen());
         assert_eq!(a.len(), b.len(), "the screens' sizes");
         let wrong = a.chunks(4).zip(b.chunks(4)).filter(|(a, b)| a != b);
-        (wrong.count(), whole.stage)
+        let wrong = wrong.count();
+        // The other scene's images go with their own stage current; then this
+        // scene's is, for whatever its caller drops next.
+        whole.forget();
+        self.stage.current();
+        (wrong, whole.stage)
     }
 }
 

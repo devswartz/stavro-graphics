@@ -99,9 +99,9 @@ The conditions, and how each is met:
 - **Scope of the allowance.**
   - A build of the crate with `GlSurface` (Windows, Linux and the web) is
     `deny(unsafe_code)`. Only those four functions carry
-    `#[allow(unsafe_code)]`, and `GlSurface::with_loader`: it has no unsafe
-    operation but is an `unsafe fn`, which the lint rejects too. A unit test
-    calls it.
+    `#[allow(unsafe_code)]`, and `GlSurface::new_current` and
+    `GlSurface::with_loader`: they have no unsafe operation but are
+    `unsafe fn`s, which the lint rejects too. A unit test calls the second.
   - A build without `GlSurface` keeps `forbid(unsafe_code)`.
   - The portable crate keeps `forbid(unsafe_code)`, and so does the demo.
 - **The CPU path does not depend on this module.**

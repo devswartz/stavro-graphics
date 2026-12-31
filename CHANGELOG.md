@@ -20,7 +20,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - `painter(..)` of every surface returns `impl Painter`. Write `&mut dyn Painter` or `impl Painter` where `SkiaPainter` stood, and have the trait `Painter` in scope. The compiler now keeps the surface borrowed until the painter is dropped, not only until its last use: call it in the argument, as in `draw(&mut surface.painter(&fonts))`, or end its scope before the surface is used again.
   - `SkiaOffscreen` is `PoolOffscreen`.
   - `skia_safe::graphics::purge_all_caches()` is `purge_caches()`.
-  - A GL surface is made on the context the program made current, with `GlSurface::new_current` or, instead of `with_interface`, with `GlSurface::with_loader`, which takes a function that finds GL functions and the sample count. `with_loader` is an `unsafe fn`: its `# Safety` section says what the caller keeps. There is no public way left to pass an existing context of the renderer.
+  - A GL surface is made on the context the program made current, with `GlSurface::new_current` or, instead of `with_interface`, with `GlSurface::with_loader`, which takes a function that finds GL functions and the sample count. Both are `unsafe fn`s (next entry). There is no public way left to pass an existing context of the renderer.
+- **Breaking:** `GlSurface::new_current` is an `unsafe fn`, as `with_loader` is. The renderer keeps calling GL and cannot check the context, so a safe call could lead to undefined behaviour. **Migration:** call it in an `unsafe` block and keep the rules of its `# Safety` section: the same context is current whenever the surface is used or dropped, and whenever its images are drawn or dropped. A crate with `forbid(unsafe_code)` needs `deny` and one `allow` there.
 - **Breaking:** public structs gained fields: `ShapedRun::direction`; `PlacedRun::fonts` and `LaidOutLine::fonts`; `ParagraphLine::ascent`, `descent` and `fonts`. Only code that writes these structs out is affected. **Migration:** `direction: Direction::Ltr` and `fonts: None`, or `..Default::default()` for the two lines.
 - **Breaking:** `PdfDocument::new` takes a `&mut Vec<u8>`, not any `io::Write`: the renderer did not report a writer that failed, so a cut-off file looked complete. **Migration:** for a file or another writer call `PdfDocument::write_to(&mut file, |doc| ..)`, which returns `PdfError::Write`; code that passes a `Vec` is unchanged.
 
@@ -80,6 +81,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- A right-to-left `paragraph` at `f64::INFINITY` had positions near 3.4e38. Its lines now end at the paragraph's own width, so they start at 0 or right of it.
+- Laying out many clusters without width at one place, in both directions, could panic in the sort of the visual order.
 - `FontBook::paragraph` no longer asks the renderer for the direction of every run again. This extra step, new in 0.3.0, had raised the 95th percentile of the demo's frame time from 4.51 to 5.42 ms on an RTX A2000; it is 4.62 ms now.
 - On the GPU a shape's pixels no longer depend on what else the frame draws. A slanted line or a skewed rectangle or image anywhere took the faint edge column from bars under a pixel wide and changed the corners of rectangles between pixels, so a partial frame could differ slightly from a whole one.
 - The large document frees the page images it is about to lose before it makes a new one, and those at an old scale once a zoom or resize is at rest. The web's WebGL page therefore no longer grows its memory now and then on a resize, and holds less of it on the graphics card. Pages are rendered again if their old scale comes back ([KNOWN-GAPS.md](docs/KNOWN-GAPS.md)).

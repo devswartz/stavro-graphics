@@ -218,7 +218,10 @@ impl Long {
         assert!(ink.count() > 500, "there is something to compare");
         let far = |(a, b): (&u8, &u8)| a.abs_diff(*b) > self.slack;
         let pixels = a.chunks(4).zip(b.chunks(4));
-        pixels.filter(|(a, b)| a.iter().zip(*b).any(far)).count()
+        let wrong = pixels.filter(|(a, b)| a.iter().zip(*b).any(far)).count();
+        // The tiles are this stage's, and may be dropped next.
+        stage.current();
+        wrong
     }
 
     fn same(&self, stage: &mut impl Stage, compare: &mut impl Stage, what: &str) {

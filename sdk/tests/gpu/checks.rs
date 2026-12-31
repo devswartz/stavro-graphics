@@ -87,6 +87,9 @@ impl<T: Target> Stage for Gpu<T> {
     fn meters(&self) -> &Meters {
         &self.meters
     }
+    fn current(&self) {
+        self.with(|_| ());
+    }
 }
 
 /// Partial frames of a scene that changes in every way are those of a

@@ -28,15 +28,16 @@
 //! The only first-party unsafe operations are in four functions of the
 //! `desktop-gl` module (GL context creation, window surface creation, the
 //! driver's reset status, and the WGL display and pixel format;
-//! docs/DESKTOP-GPU.md). `GlSurface::with_loader` is an `unsafe fn`, because
-//! its caller has rules to keep. A build without [GlSurface] is
-//! `forbid(unsafe_code)`; one with it is `deny(unsafe_code)`, and only those
-//! five functions allow it.
+//! docs/DESKTOP-GPU.md). `GlSurface::new_current` and `GlSurface::with_loader`
+//! are each an `unsafe fn`, because their caller has rules to keep. A build
+//! without [GlSurface] is `forbid(unsafe_code)`; one with it is
+//! `deny(unsafe_code)`, and only those six functions allow it.
 #![cfg_attr(
     not(any(feature = "gl", windows, target_os = "linux")),
     forbid(unsafe_code)
 )]
 #![cfg_attr(any(feature = "gl", windows, target_os = "linux"), deny(unsafe_code))]
+#![deny(unsafe_op_in_unsafe_fn)]
 #![warn(missing_docs)]
 
 /// Compiles and runs the README's example.

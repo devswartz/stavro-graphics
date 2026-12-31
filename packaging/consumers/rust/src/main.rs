@@ -1,7 +1,9 @@
 //! A drawing outside the Stavro Graphics repository, made with the SDK
 //! alone: to pixels, to a PDF page and to an offscreen image that is
 //! then used twice. No window, no input and no `View`.
-#![forbid(unsafe_code)]
+#![cfg_attr(not(feature = "gl"), forbid(unsafe_code))]
+// One call allows it: the surface on the program's GL context, in `on_gpu`.
+#![cfg_attr(feature = "gl", deny(unsafe_code))]
 
 use stavro_graphics_sdk::fonts::bundled;
 use stavro_graphics_sdk::{
@@ -34,7 +36,11 @@ fn sheet() -> RasterSurface {
 #[cfg(feature = "gl")]
 fn on_gpu(fonts: &stavro_graphics_sdk::FontBook, label: &TextLayout) {
     use stavro_graphics_sdk::GlSurface;
-    match GlSurface::new_current(240, 100, 0, 2.) {
+    // SAFETY: this program makes no GL context, so there is none to keep
+    // current. One that does would make it current before this and leave it so.
+    #[allow(unsafe_code)]
+    let surface = unsafe { GlSurface::new_current(240, 100, 0, 2.) };
+    match surface {
         Ok(mut surface) => {
             surface.clear(PAPER);
             draw(&mut surface.painter(fonts), label);

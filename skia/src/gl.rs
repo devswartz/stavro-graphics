@@ -51,8 +51,8 @@ impl std::error::Error for GlError {}
 
 /// The default framebuffer of the current GL context as a Skia surface.
 ///
-/// The GL context must stay current on this thread for the Surface's
-/// lifetime (a browser page has one thread and one context, so it does).
+/// The GL context it was made in must be the current one whenever the surface
+/// is used or dropped: the rules are at [GlSurface::with_loader].
 pub struct GlSurface {
     // Field order: the surface must drop before the context that owns it.
     surface: skia_safe::Surface,
@@ -83,7 +83,28 @@ impl GlSurface {
     /// The renderer finds the GL functions itself on Windows and on the web. On
     /// Linux it cannot, and this returns [GlError::NoInterface] also with a
     /// current context: use [GlSurface::with_loader] there.
-    pub fn new_current(
+    ///
+    /// # Safety
+    ///
+    /// The renderer calls GL, also after this call, and cannot check the
+    /// context. The caller makes sure of all of this:
+    ///
+    /// - A GL context is current on this thread during the call. Without one,
+    ///   this returns an error.
+    /// - The context stays valid until the surface and every image made with
+    ///   [GlSurface::offscreen] are dropped, or until [GlSurface::abandon].
+    /// - Until then that same context is current on this thread whenever the
+    ///   surface or something it lent (a painter, an offscreen renderer) is
+    ///   used or dropped, and whenever one of those images is drawn, on any
+    ///   surface or page, or dropped. Those are all safe calls, and none of
+    ///   them checks it. A context that shares its objects will not do.
+    /// - The program's own GL calls in that context restore the state they
+    ///   change and leave the renderer's objects alone.
+    ///
+    /// Wrong `stencil_bits` give wrong pixels or an error, not undefined
+    /// behaviour.
+    #[allow(unsafe_code)] // the declaration; the body has no unsafe operation
+    pub unsafe fn new_current(
         width: u32,
         height: u32,
         stencil_bits: usize,
@@ -113,12 +134,15 @@ impl GlSurface {
     /// - The context and the addresses stay valid until the surface and every
     ///   image made with [GlSurface::offscreen] are dropped, or until
     ///   [GlSurface::abandon].
-    /// - Until then that context, or one that shares its objects and for which
-    ///   the addresses are valid too, is current on this thread whenever the
+    /// - Until then that same context is current on this thread whenever the
     ///   surface or something it lent (a painter, an offscreen renderer) is
     ///   used or dropped, and whenever one of those images is drawn, on any
     ///   surface or page, or dropped. Those are all safe calls, and none of
-    ///   them checks it.
+    ///   them checks it. A context that shares its objects will not do:
+    ///   framebuffers and vertex arrays are not shared, and the renderer
+    ///   remembers their names.
+    /// - The program's own GL calls in that context restore the state they
+    ///   change and leave the renderer's objects alone.
     ///
     /// Wrong `samples` or `stencil_bits` give wrong pixels or an error, not
     /// undefined behaviour.
@@ -620,6 +644,23 @@ fn wrap(
 /// ```
 #[cfg(doctest)]
 struct WithLoaderIsUnsafe;
+
+/// Nor can [GlSurface::new_current]:
+///
+/// ```compile_fail
+/// use stavro_graphics_skia::GlSurface;
+/// let _ = GlSurface::new_current(64, 64, 8, 1.);
+/// ```
+///
+/// The control:
+///
+/// ```
+/// use stavro_graphics_skia::GlSurface;
+/// // SAFETY: no context is current, and none is made.
+/// let _ = unsafe { GlSurface::new_current(64, 64, 8, 1.) };
+/// ```
+#[cfg(doctest)]
+struct NewCurrentIsUnsafe;
 
 #[cfg(test)]
 mod tests {

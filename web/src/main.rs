@@ -3,7 +3,9 @@
 //! On `wasm32-unknown-emscripten` this is the browser host (see `web.rs`);
 //! with `--parity` it prints the layout dump instead. Natively it only
 //! prints the desktop reference dump for the parity test.
-#![forbid(unsafe_code)]
+#![cfg_attr(not(target_os = "emscripten"), forbid(unsafe_code))]
+// Three calls allow it, where `web.rs` makes a surface on a WebGL context.
+#![cfg_attr(target_os = "emscripten", deny(unsafe_code))]
 
 #[cfg(target_os = "emscripten")]
 mod sdk_check;

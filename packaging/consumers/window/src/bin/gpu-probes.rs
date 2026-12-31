@@ -1,6 +1,7 @@
 //! The SDK's OpenGL checks (`sdk/tests/gpu`) with the compiled SDK. The files are
 //! the repository's own: packaging/bundle-consumer.py puts them in ../probes/tests.
-#![forbid(unsafe_code)]
+// One block allows it: opening the windows.
+#![deny(unsafe_code)]
 
 #[path = "../../../probes/tests/gpu/checks.rs"]
 mod checks;
@@ -31,12 +32,16 @@ impl checks::Target for Target {
     }
 }
 
-/// Two windows. Their contexts share objects, because an image may be dropped
-/// while the other window's context is current.
+/// Two windows, each with its own context.
 fn open(glfw: &mut Glfw) -> [Target; 2] {
-    let first = GlfwWindow::open(glfw, "Stavro Graphics GPU probes", None);
-    let second = GlfwWindow::open(glfw, "Stavro Graphics GPU probes", Some(&first));
-    [Target(first), Target(second)]
+    let title = "Stavro Graphics GPU probes";
+    // SAFETY: the checks reach a surface only through `Target::current`, for one
+    // pass at a time, and leave it in its window. A scene's images go while its
+    // own window is current (`Stage::current`), and before the windows do.
+    // Nothing else here calls GL.
+    #[allow(unsafe_code)]
+    let windows = unsafe { [GlfwWindow::open(glfw, title), GlfwWindow::open(glfw, title)] };
+    windows.map(Target)
 }
 
 fn main() {

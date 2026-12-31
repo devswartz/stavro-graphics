@@ -4,8 +4,16 @@
 //! functions on `window.stavro`. A requestAnimationFrame loop drains the
 //! queue in order, runs the fade while it is animating and draws the chart
 //! when a `Reply` asked for it. When nothing is pending the loop pauses; the
-//! page resumes it on the next input. All of it is safe Rust through the
-//! `emscripten-functions` wrappers.
+//! page resumes it on the next input. The page is reached through the
+//! safe `emscripten-functions` wrappers.
+//!
+//! The only unsafe calls are the three of `GlSurface::new_current`, which needs
+//! its own context current whenever the surface or its images are used or
+//! dropped. Each area has its own context. The loop calls `stavro.use(id)`,
+//! which makes the area's context current, before it opens, runs, warms up or
+//! closes that area, and the area keeps its surface and its images to itself.
+//! After a lost context `abandon` comes first. Nothing else calls GL while an
+//! area is drawn.
 //!
 //! Two renderers draw the same view through the same `SkiaPainter`:
 //!
@@ -378,8 +386,11 @@ impl PerfHost for WebPerfHost<'_> {
             // GL calls and build Skia's context again on the restored one.
             surface.abandon();
             run_script(format!("stavro.sizeCanvas({w}, {h})"));
-            *surface = GlSurface::new_current(w, h, STENCIL_BITS, self.dpr)
-                .map_err(|e| format!("WebGL after the restore: {e}"))?;
+            // SAFETY: the area's restored context is current, and the old
+            // surface is abandoned. The rest is at the top of this file.
+            #[allow(unsafe_code)]
+            let made = unsafe { GlSurface::new_current(w, h, STENCIL_BITS, self.dpr) };
+            *surface = made.map_err(|e| format!("WebGL after the restore: {e}"))?;
             surface.set_resource_cache_limit(GPU_CACHE_LIMIT);
             *self.warmed = false;
         }
@@ -892,8 +903,11 @@ impl Instance {
             return Ok(());
         };
         run_script(format!("stavro.sizeCanvas({w}, {h})"));
-        *surface =
-            GlSurface::new_current(w, h, STENCIL_BITS, self.host.dpr).map_err(|e| e.to_string())?;
+        // SAFETY: the area's restored context is current, and `gl_lost`
+        // abandoned the old surface. The rest is at the top of this file.
+        #[allow(unsafe_code)]
+        let made = unsafe { GlSurface::new_current(w, h, STENCIL_BITS, self.host.dpr) };
+        *surface = made.map_err(|e| e.to_string())?;
         surface.set_resource_cache_limit(GPU_CACHE_LIMIT);
         // Its shader programs went with the old context.
         self.warmed = false;
@@ -1220,7 +1234,11 @@ impl Instance {
         let renderer = match run_script_string("stavro.startRenderer()").as_deref() {
             Some("gl") => {
                 run_script(format!("stavro.sizeCanvas({w}, {h})"));
-                match GlSurface::new_current(w, h, STENCIL_BITS, dpr) {
+                // SAFETY: `startRenderer` made the area's own new context
+                // current. The rest is at the top of this file.
+                #[allow(unsafe_code)]
+                let made = unsafe { GlSurface::new_current(w, h, STENCIL_BITS, dpr) };
+                match made {
                     Ok(mut surface) => {
                         surface.set_resource_cache_limit(GPU_CACHE_LIMIT);
                         let book = bundled::book().map_err(|e| format!("bundled fonts: {e}"))?;
