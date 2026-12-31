@@ -61,7 +61,7 @@ apps keep their CPU raster; Metal there waits for a decision
   and then calls `present()`, which flushes Skia and swaps buffers. Nothing
   is read back. The traits are unchanged.
 - **Offscreen caches (M5)** on the GPU path are GPU render targets on the
-  same context (`SkiaOffscreen::gl`), refreshed before each pass, as on
+  same context (`PoolOffscreen::gl`), refreshed before each pass, as on
   WebGL 2. The CPU path keeps the raster pool (`OffscreenPool::raster`).
 - **Renderer choice** is `--renderer=auto|gpu|cpu` (default `auto`).
   - `auto` tries the GPU, then falls back to the CPU in a fresh window. The

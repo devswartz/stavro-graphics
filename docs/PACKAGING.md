@@ -1,11 +1,11 @@
 # Packages
 
-The SDK is two Rust crates: `stavro-graphics` and `stavro-graphics-skia`. This page says how to use them outside this repository, how CI proves they work, and how to publish them. CI also builds two demo artifacts, for Swift and for the web, which are not part of the SDK. **Nothing is published yet**: CI builds everything up to the upload, and the upload is a command a maintainer runs ([Publishing](#publishing)).
+The SDK is one Rust crate to use, `stavro-graphics-sdk`, and the two it is made of: `stavro-graphics` (the portable part) and `stavro-graphics-skia` (the renderer). This page says how to use them outside this repository, how CI proves they work, and how to publish them. CI also builds two demo artifacts, for Swift and for the web, which are not part of the SDK. **Nothing is published yet**: CI builds everything up to the upload, and the upload is a command a maintainer runs ([Publishing](#publishing)).
 
 | What | For | Built by | Run artifact |
 | --- | --- | --- | --- |
-| **SDK:** `stavro-graphics`, `stavro-graphics-skia` (`.crate`) | Rust, on Windows, macOS and Linux | `packages.yml`, `packaging/crates.sh` | `packages-crates` |
-| **SDK:** API reference of the two crates (`cargo doc`) | readers | `packages.yml`, `packaging/docs.sh` | `packages-docs` |
+| **SDK:** `stavro-graphics-sdk`, `stavro-graphics`, `stavro-graphics-skia` (`.crate`) | Rust, on Windows, macOS and Linux | `packages.yml`, `packaging/crates.sh` | `packages-crates` |
+| **SDK:** API reference of the three crates (`cargo doc`) | readers | `packages.yml`, `packaging/docs.sh` | `packages-docs` |
 | **Companion demo artifact:** `StavroGraphicsKit` (SwiftPM, with an XCFramework) | macOS and iPad apps in Swift | `apple.yml`, `packaging/swift.py` | `packages-swift` |
 | **Companion demo artifact:** `stavro-graphics-web` (npm tarball) | web pages | `web.yml`, `packaging/npm.py` | `packages-npm` |
 
@@ -13,7 +13,7 @@ The SDK is two Rust crates: `stavro-graphics` and `stavro-graphics-skia`. This p
 
 All of them share one version, `[workspace.package]` in the root `Cargo.toml`.
 
-**What each one lets you do.** With the two crates you measure text, draw to pixels, keep images and write PDFs, without a window. The Swift and npm packages contain the finished demonstration chart, built with the companion: Swift and JavaScript code can show and drive it, but cannot supply a view, because a view is Rust code compiled into the binary. An application with its own views on those targets builds its own binary; `ffi/` and `web/` are the hosts to copy.
+**What each one lets you do.** With the SDK you measure text, draw to pixels, keep images and write PDFs, without a window. The Swift and npm packages contain the finished demonstration chart, built with the companion: Swift and JavaScript code can show and drive it, but cannot supply a view, because a view is Rust code compiled into the binary. An application with its own views on those targets builds its own binary; `ffi/` and `web/` are the hosts to copy.
 
 ## Checksums and identity
 
@@ -32,16 +32,18 @@ Once published:
 
 ```toml
 [dependencies]
-stavro-graphics = "0.3"
-stavro-graphics-skia = "0.3"
+stavro-graphics-sdk = "0.3"
 ```
 
-Before that, unpack the `.crate` files (they are `tar.gz`) and add them to the application's `.cargo/config.toml` or `Cargo.toml`; the dependencies above stay as they are, and nothing else of this repository is needed:
+The feature `gl` adds a surface for the current OpenGL or WebGL 2 context, and `test-support` a recording surface for tests ([README](../sdk/README.md)).
+
+Before that, unpack the `.crate` files (they are `tar.gz`) and add them to the application's `.cargo/config.toml` or `Cargo.toml`; the dependency above stays as it is, and nothing else of this repository is needed:
 
 ```toml
 [patch.crates-io]
 stavro-graphics = { path = "packages/stavro-graphics-0.3.0" }
 stavro-graphics-skia = { path = "packages/stavro-graphics-skia-0.3.0" }
+stavro-graphics-sdk = { path = "packages/stavro-graphics-sdk-0.3.0" }
 ```
 
 The first build downloads a prebuilt Skia. Linux also needs the fontconfig and FreeType development packages. The smallest complete program is [packaging/consumers/rust](../packaging/consumers/rust/src/main.rs).
@@ -66,7 +68,7 @@ Version 0.3.0 no longer packages `stavro-graphics-host` and `stavro-application`
 
 `stavro-graphics-host = { path = "../stavro-graphics/host" }` keeps the older paths of `DrawingArea` and the rest, but not those of `View` and the types that left the core. The companion is experimental: its API may change in any commit, so stay on one commit until you choose to move. [packaging/consumers/companion](../packaging/consumers/companion/src/main.rs) is a complete example.
 
-A project that uses only the two SDK crates changes its version requirement to `0.3` and the folder names in its `[patch.crates-io]` lines. If it only draws with functions, its code stays as it is. If it implements `View` or uses input, accessibility, routing, `move_caret` or the viewport's scroll and fling, it needs the companion or its own version of them.
+A project that uses only the SDK depends on `stavro-graphics-sdk = "0.3"`, adds its line to `[patch.crates-io]`, changes the folder names there and imports from `stavro_graphics_sdk`. If it only draws with functions, little else changes; the [changelog](../CHANGELOG.md) lists what does. If it implements `View` or uses input, accessibility, routing, `move_caret` or the viewport's scroll and fling, it needs the companion or its own version of them.
 
 Not part of the Graphics SDK: it shows the demonstration chart.
 
@@ -104,7 +106,7 @@ Each has a small project in `packaging/consumers`. CI copies `rust`, `swift` and
 
 | Project | Runs on | What it proves |
 | --- | --- | --- |
-| `rust` | Linux, Windows, macOS | **The SDK.** Text is measured and drawn to pixels, to a kept image and to a PDF, from the two crates alone. The script fails unless Cargo resolved both to the unpacked packages, and if any other crate of this repository is there. |
+| `rust` | Linux, Windows, macOS | **The SDK.** Text is measured and drawn to pixels, to a kept image and to a PDF, from the packaged crates alone. The same source is built for the CPU and, except on macOS, with the GPU surface compiled in; a headless run has no GL context, so nothing is drawn there. The script fails unless Cargo resolved all three crates to the unpacked packages, if any other crate of this repository is there, and if the test recorder is there without its feature. |
 | `companion` | Linux, Windows, macOS | The companion, from a checkout: a view of its own is drawn and pressed through `DrawingArea`. Run by `packaging/companion.sh`. |
 | `swift` | macOS; built for the iOS simulator | The AppKit view and its controller render, and a click selects a word. The iPad view compiles. The `-source` manifest names the checksum of the packed XCFramework. |
 | `web` | headless Chromium, WebGL 2 and CPU | The tarball installs, its types compile and the mounted area draws. |
@@ -122,15 +124,17 @@ packaging/npm-consumer.sh dist/packages/npm /tmp/clean-web
 packaging/swift-consumer.sh dist/packages/swift /tmp/clean-swift
 ```
 
-**The SDK stays separate.** `packaging/check-sdk.py` fails if the companion, the adapter or any other crate of this repository is among the shipped files, or in the dependency tree of the two crates. It counts every feature, every target, and build and dev-dependencies. Its `--self-test` puts the companion or the adapter back in a copy, once in each of those ways, and fails unless each one is reported.
+**The SDK stays separate.** `packaging/check-sdk.py` fails if the companion, the adapter or any other crate of this repository is among the shipped files, or in the dependency tree of the three crates. It counts every feature, every target, and build and dev-dependencies. Its `--self-test` puts the companion or the adapter back in a copy, once in each of those ways, and fails unless each one is reported.
+
+**The renderer stays hidden.** `packaging/check-backend.py` reads the public API of the three crates and fails if an item, signature or re-export uses a type from outside the SDK and the standard library, or has the renderer's name. It also fails if `stavro-graphics-sdk` does not re-export exactly what the renderer crate offers. Its `--self-test` puts backend types back in a copy. The renderer crate has two features for this repository only: `_backend-access`, which exposes Skia to the demo's diagnostics, and `desktop-gl`.
 
 Not proved before a release: SwiftPM downloading the XCFramework from its URL. The iPad view is compiled, not run, and no package is tried on a real iPad.
 
 ## Compatibility
 
-Versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: while the version is 0.x, `0.3.1` must work for code written against `0.3.0`, and a break needs `0.4.0`. The promise covers the public API of `stavro-graphics` and `stavro-graphics-skia`. It does not cover the companion and its adapter, pixels, the Swift and JavaScript APIs (no tool compares them; list their breaks in the changelog) or the minimum Rust version.
+Versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: while the version is 0.x, `0.3.1` must work for code written against `0.3.0`, and a break needs `0.4.0`. The promise covers the public API of `stavro-graphics` and `stavro-graphics-skia`, and so of `stavro-graphics-sdk`, which re-exports them. It does not cover the companion and its adapter, pixels, the Swift and JavaScript APIs (no tool compares them; list their breaks in the changelog) or the minimum Rust version.
 
-**CI enforces it.** The API compatibility job runs `packaging/check-api.sh`, which compares the two crates with the commit named in `packaging/api-baseline` using [cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks). Removing or changing something public fails; adding passes. The tool finds most breaks, not all: a parameter's changed type, for example, can get through. The packaged consumer and `tests/m0_painter.rs` catch some of the rest, and review has to catch the others. As a negative control, `check-api.sh --self-test` makes a public method of each crate private in a copy and fails unless the same comparison reports both. It therefore also fails while the version is ahead of the baseline, when breaks are allowed.
+**CI enforces it.** The API compatibility job runs `packaging/check-api.sh`, which compares those two crates with the commit named in `packaging/api-baseline` using [cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks). Removing or changing something public fails; adding passes. The tool finds most breaks, not all: a parameter's changed type, for example, can get through. The packaged consumer and `tests/m0_painter.rs` catch some of the rest, and review has to catch the others. As a negative control, `check-api.sh --self-test` makes a public method of each crate private in a copy and fails unless the same comparison reports both. It therefore also fails while the version is ahead of the baseline, when breaks are allowed.
 
 **Moving the baseline** (always in a commit that says why):
 
@@ -150,7 +154,7 @@ A new method therefore needs a default body, a `Capability` variant if the defau
 
 ## Publishing
 
-For a maintainer with the accounts; CI has no credentials for any registry. Nothing goes to a registry without the owner's decision, and the Swift and web steps publish companion demo artifacts, not the SDK. First cut the release as in [RELEASING.md](RELEASING.md), so that every file comes from the tagged commit's runs. Check that the names of the two crates and the npm name are still free. A published version can never be replaced, only yanked or deprecated.
+For a maintainer with the accounts; CI has no credentials for any registry. Nothing goes to a registry without the owner's decision, and the Swift and web steps publish companion demo artifacts, not the SDK. First cut the release as in [RELEASING.md](RELEASING.md), so that every file comes from the tagged commit's runs. Check that the names of the three crates and the npm name are still free. A published version can never be replaced, only yanked or deprecated.
 
 ### Rust
 
@@ -158,10 +162,10 @@ From a clean checkout of the tag:
 
 ```sh
 cargo login
-cargo publish --locked -p stavro-graphics -p stavro-graphics-skia
+cargo publish --locked -p stavro-graphics -p stavro-graphics-skia -p stavro-graphics-sdk
 ```
 
-Cargo uploads the core first and waits for it. Every other crate here is `publish = false`, so Cargo refuses it. docs.rs then builds the API reference.
+Cargo uploads them in the order of their dependencies and waits for each. Every other crate here is `publish = false`, so Cargo refuses it. docs.rs then builds the API reference.
 
 ### Web
 

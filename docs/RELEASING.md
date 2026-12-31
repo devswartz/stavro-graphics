@@ -1,6 +1,6 @@
 # Releasing
 
-A release is a `vX.Y.Z` tag on a commit of `main` whose CI is green, plus a GitHub release carrying the files that CI built from that commit. No workflow creates the GitHub release; it is made by hand. What CI packages (the two Rust crates of the SDK, and the Swift and npm companion demo artifacts) is published separately, also by hand: [PACKAGING.md](PACKAGING.md).
+A release is a `vX.Y.Z` tag on a commit of `main` whose CI is green, plus a GitHub release carrying the files that CI built from that commit. No workflow creates the GitHub release; it is made by hand. What CI packages (the three Rust crates of the SDK, and the Swift and npm companion demo artifacts) is published separately, also by hand: [PACKAGING.md](PACKAGING.md).
 
 ## What a tag push runs
 

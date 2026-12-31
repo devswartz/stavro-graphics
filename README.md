@@ -13,8 +13,9 @@ A shared Rust drawing library (View / Painter / Surface on Skia) for Stavro's ap
 
 | Crate | Path | Role |
 |---|---|---|
-| `stavro-graphics` | `.` | Portable traits (`Painter`, `TextMeasure`), geometry, text, images, animation maths, recorder `Surface`. No GPU, no window, `forbid(unsafe_code)`. |
-| `stavro-graphics-skia` | `skia/` | Skia raster and SkPDF `Surface`s, `SkiaPainter`, SkParagraph-backed `TextMeasure`, bundled fonts. |
+| `stavro-graphics` | `.` | Portable traits (`Painter`, `TextMeasure`), geometry, text, images, animation maths; with the feature `test-support`, the recorder `Surface`. No GPU, no window, `forbid(unsafe_code)`. |
+| `stavro-graphics-skia` | `skia/` | The renderer: Skia raster and SkPDF `Surface`s, SkParagraph-backed `TextMeasure`, bundled fonts. |
+| `stavro-graphics-sdk` | `sdk/` | What an application depends on: the two crates above in one, with neutral names ([README](sdk/README.md)). |
 | `stavro-graphics-host` | `host/` | **Not part of the library, not packaged.** Adapter without code of its own: re-exports the host support of `stavro-application` under its older paths. `forbid(unsafe_code)`. |
 | `stavro-application` | `application/` | **Experimental, not part of the library, not packaged** ([README](application/README.md)). The interactive side, with no window system: `View` with its input, accessibility and text-input types, `DrawingArea` (a view as one embeddable control), `Session` (scheduling) and `PointerRouter`. `forbid(unsafe_code)`. Smallest use: `cargo run -p stavro-application --example embed`. |
 | `stavro-graphics-chart` | `chart/` | Part of the demo application, not of the library: the demo views (`ChartView`, the monospace unit-test fixture; `FixtureChart`, the real ChordPro chart), the cards, the command catalog, `ChartArea` and the check suites. Every demo host shows it. `forbid(unsafe_code)`. |
@@ -25,7 +26,7 @@ A shared Rust drawing library (View / Painter / Surface on Skia) for Stavro's ap
 | `stavro-graphics-web` | `web/` | Web host: the same `FixtureChart` compiled to `wasm32-unknown-emscripten`, a canvas page, and the desktop/web layout parity test ([docs/WEB.md](docs/WEB.md)). `forbid(unsafe_code)`. |
 | Swift package and apps | `apple/` | Companion demo artifact, not part of the SDK: `StavroGraphicsKit` (`ChartNSView`, `ChartUIView`, SwiftUI wrapper), the macOS and iPad apps "Stavro Graphics M0" ([apple/README.md](apple/README.md)). |
 
-Ownership: the library is the core crate and its Skia backend; `stavro-application` is an experimental companion beside it, and `stavro-graphics-host` re-exports it; the demo application is `stavro-graphics-demo` and `stavro-graphics-chart`. The library never depends on the companion or the demo application, and the core, companion and host crates contain no music or chart code. The `ffi`, `web` and `gtk` hosts use the library, the companion and the chart crate, not the `demo` crate. They, the chart and the demo import the interactive types from `stavro_application`.
+Ownership: the library is the core crate and its Skia backend, offered together as `stavro-graphics-sdk`; `stavro-application` is an experimental companion beside it, and `stavro-graphics-host` re-exports it; the demo application is `stavro-graphics-demo` and `stavro-graphics-chart`. The library never depends on the companion or the demo application, and the core, companion and host crates contain no music or chart code. The `ffi`, `web` and `gtk` hosts use the library, the companion and the chart crate, not the `demo` crate. They, the chart and the demo import the interactive types from `stavro_application`.
 
 ```sh
 cargo test --workspace --locked   # PDF test needs poppler-utils (pdfinfo, pdffonts, pdftotext, pdftoppm)
