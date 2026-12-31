@@ -4,7 +4,7 @@
 //! line) changes how its whole batch computes the edges.
 
 use super::BACKDROP;
-use stavro_graphics::path::{Path, Verb};
+use stavro_graphics::path::{Cap, Path, Verb};
 use stavro_graphics::{
     Affine, Damage, Image, Offscreen, Paint, Painter, Point, Rect, Rgba, Stroke,
 };
@@ -71,7 +71,7 @@ pub(super) fn check(surface: &mut GlSurface, book: &FontBook, scale: f64) -> Res
         ),
     ];
     let slanted = || path(&[(150., 20.), (220., 50.)]);
-    let beside: [(&str, Draw); 6] = [
+    let beside: [(&str, Draw); 7] = [
         (
             "slanted line",
             Box::new(|p| p.line(Point(150., 20.), Point(220., 50.), 2., INK)),
@@ -99,6 +99,15 @@ pub(super) fn check(surface: &mut GlSurface, book: &FontBook, scale: f64) -> Res
         (
             "skewed image",
             Box::new(|p| skewed(p, |p| p.draw_image(&image, whole, whole, 1.))),
+        ),
+        (
+            "skewed point",
+            Box::new(|p| {
+                let mut square = Stroke::new(9.);
+                square.cap = Cap::Square;
+                let point = path(&[(5., 5.), (5., 5.)]);
+                skewed(p, |p| p.stroke_path(&point, &square, &Paint::Solid(INK)));
+            }),
         ),
     ];
     // Left of the split and right of it.

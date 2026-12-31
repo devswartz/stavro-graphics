@@ -476,7 +476,7 @@ impl<'a> SkiaPainter<'a> {
         let length = dx.hypot(dy);
         if !self.gpu
             || half <= 0.
-            || length <= 0.
+            || (length <= 0. && cap != paint::Cap::Square)
             || cap == paint::Cap::Round
             || stroke.path_effect().is_some()
         {
