@@ -22,6 +22,9 @@ const INK: Rgba = [32, 39, 47, 255];
 const SELECTION: Rgba = [150, 190, 240, 255];
 const TEXT_AT: Point = Point(16., 12.);
 const CARET_WIDTH: f64 = 1.;
+const UNDER_TEXT: &str = "The next page waits here and is uncovered as the first one slides away.";
+/// The cache's key for that page; the first page's are its editions.
+const UNDER: u64 = u64::MAX;
 const CACHE_BYTES: usize = 8 << 20;
 pub const TEXT: &str =
     "A stationary page keeps its glyphs, its picture and its selection while the caret blinks.";
@@ -136,6 +139,13 @@ impl Document {
             drawn: Cell::new(0),
         }
     }
+    /// Draw the retained image, or the document without one.
+    fn show(&self, image: Option<&Image>, p: &mut dyn Painter) {
+        match image {
+            Some(i) => p.draw_image(i, i.bounds(), i.bounds(), 1.),
+            None => self.draw(p),
+        }
+    }
     fn draw(&self, p: &mut dyn Painter) {
         self.drawn.set(self.drawn.get() + 1);
         p.fill(Rect(0., 0., PAGE.0, PAGE.1), PAPER);
@@ -202,6 +212,8 @@ pub struct Scene<S> {
     /// Before the stage: a GPU image must go before its context.
     cache: ByteCache<u64, Image>,
     document: Document,
+    /// A second page that lies still under the first, if there is one.
+    under: Option<Document>,
     edition: u64,
     /// False makes the control, which draws the document in every frame.
     retain: bool,
@@ -234,6 +246,7 @@ impl<S: Stage> Scene<S> {
         Scene {
             cache: ByteCache::new(CACHE_BYTES),
             document,
+            under: None,
             edition: 0,
             retain,
             place,
@@ -245,6 +258,12 @@ impl<S: Stage> Scene<S> {
             fonts,
             stage,
         }
+    }
+
+    /// Lay another page under this one, where [ALIGNED] has it.
+    pub fn lay_under(&mut self) {
+        self.under = Some(Document::new(shape(&self.fonts, UNDER_TEXT)));
+        self.shaped += 1;
     }
 
     /// Replace the text. The old image goes, so no later frame can show it.
@@ -304,15 +323,19 @@ impl<S: Stage> Scene<S> {
     /// Draw one frame of which `damage` changed.
     pub fn show(&mut self, damage: Damage) {
         self.frames += 1;
-        let document = &self.document;
-        if self.retain && self.cache.get(&self.edition).is_none() {
+        let pages = [
+            Some((self.edition, &self.document, self.place.at.scale)),
+            self.under.as_ref().map(|d| (UNDER, d, 1.)),
+        ];
+        for (key, document, zoom) in pages.into_iter().flatten() {
+            if !self.retain || self.cache.get(&key).is_some() {
+                continue;
+            }
             // Draw into the pixels of the edition before, if it has gone.
-            let mut old = self
-                .cache
-                .keys_by_age()
-                .first()
-                .and_then(|k| self.cache.remove(k));
-            let scale = self.stage.scale() * self.place.at.scale;
+            let ages = self.cache.keys_by_age();
+            let last = ages.iter().find(|k| key != UNDER && **k != UNDER);
+            let mut old = last.and_then(|k| self.cache.remove(k));
+            let scale = self.stage.scale() * zoom;
             let mut made = None;
             self.stage.offscreen(&mut |o| {
                 let image = o.paint(PAGE.0, PAGE.1, scale, old.take(), &mut |p| document.draw(p));
@@ -322,21 +345,27 @@ impl<S: Stage> Scene<S> {
             let (w, h) = image.pixel_size();
             let bytes = w as usize * h as usize * 4;
             self.cache
-                .insert(self.edition, image, bytes)
+                .insert(key, image, bytes)
                 .expect("the page fits the cache");
         }
         let image = self.cache.peek(&self.edition);
+        let (document, under) = (&self.document, self.under.as_ref());
+        let under = under.map(|d| (d, self.cache.peek(&UNDER)));
         let caret = self.caret_shown.then(|| self.caret_rect());
         let (place, marks) = (self.place, &self.marks);
         self.stage.frame(damage, &mut |p| {
             p.save();
             p.clip(place.window);
+            if let Some((document, image)) = under {
+                p.save();
+                p.transform(ALIGNED.at);
+                p.clip(ALIGNED.pane);
+                document.show(image, p);
+                p.restore();
+            }
             p.transform(place.at);
             p.clip(place.pane);
-            match image {
-                Some(i) => p.draw_image(i, i.bounds(), i.bounds(), 1.),
-                None => document.draw(p),
-            }
+            document.show(image, p);
             for m in marks {
                 draw_mark(p, *m);
             }
@@ -357,6 +386,9 @@ impl<S: Stage> Scene<S> {
         self.stage.meters().document.take();
         self.stage.meters().frame.take();
         self.document.drawn.set(0);
+        if let Some(d) = &self.under {
+            d.drawn.set(0);
+        }
         (self.shaped, self.frames) = (0, 0);
     }
 
@@ -365,7 +397,7 @@ impl<S: Stage> Scene<S> {
             document: self.stage.meters().document.work(),
             frame: self.stage.meters().frame.work(),
             cache: self.cache.stats(),
-            drawn: self.document.drawn.get(),
+            drawn: self.document.drawn.get() + self.under.as_ref().map_or(0, |d| d.drawn.get()),
             shaped: self.shaped,
             frames: self.frames,
         }
@@ -383,6 +415,9 @@ impl<S: Stage> Scene<S> {
     pub fn unlike(&self, stage: S, retain: bool, text: &str) -> (usize, S) {
         let mut whole = Scene::new(stage, self.place, retain);
         whole.edit(text);
+        if self.under.is_some() {
+            whole.lay_under();
+        }
         whole.caret = self.caret;
         whole.caret_shown = self.caret_shown;
         whole.marks = self.marks.clone();

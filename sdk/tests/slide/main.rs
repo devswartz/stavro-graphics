@@ -26,3 +26,10 @@ fn a_sliding_page_is_never_drawn_again() {
 fn a_page_that_arrived_asks_for_no_frame() {
     checks::settles(|| Cpu::new(1.));
 }
+
+#[test]
+fn a_page_slides_over_the_next_one_on_every_path() {
+    for scale in [1., 1.25] {
+        checks::paths(|| Cpu::new(scale));
+    }
+}

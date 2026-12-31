@@ -218,6 +218,7 @@ mod gpu {
             println!("  document {:?}", part.document);
             println!("  control {:?}", control.frame);
             slide::settles(stage);
+            slide::paths(stage);
         }
         size.set((1., 0));
         varied(

@@ -34,6 +34,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `stavro-graphics-sdk`: the SDK in one crate, without the name of the renderer. It re-exports `stavro-graphics` and the renderer's surfaces, fonts and image functions; the feature `gl` adds `GlSurface`, and `test-support` the module `recording`.
 - `WorkMeter` and `Work`: counters for passes, rasterized shapes and glyph runs, composited images and layers, and changed, repainted and presented pixels. Off until a surface is given a meter with `set_meter` (`RasterSurface`, `RetainedFrame`, `OffscreenPool`, `GlSurface`; `GlSurface::set_offscreen_meter` for its images). The module `work` tells how damage grows and which part the caller adds. Cache hits and evictions stay in `CacheStats`.
 - A caret fixture that uses only the SDK (`sdk/tests/caret`): a document kept as an image, with a caret that blinks over it on the caller's timer. It runs on the CPU as a test and on OpenGL as the demo's example `caret_gpu`.
+- `GlSurface::paint`: repaints only the damaged part of a frame on OpenGL and WebGL. It keeps the last frame in a texture and puts that back whole, so it relies on nothing in the back buffer. A frame that repaints everything keeps no copy and costs what it did.
+- `Work::copied_pixels`: the pixels copied between the framebuffer and that texture.
+- `DrawingArea::take_damage`, for a host that draws a partial frame itself, and `DrawingArea::set_meter` and `set_offscreen_meter` (`stavro-application`).
+- A sliding page fixture that uses only the SDK (`sdk/tests/slide`), on the CPU as a test and on OpenGL in `caret_gpu`.
 - `purge_caches`: frees the process-wide caches of fonts, glyphs and decoded images.
 - `Offscreen::paint`: draws an offscreen image from a closure, without a `View`.
 - `Paragraph::caret_left` and `caret_right`: the next caret stop on the same line.
@@ -48,6 +52,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- The desktop demo and the web page repaint only the damage on the GPU too, and report the work counters: the demo under `work` in `--smoke` and `--shell-smoke`, the page as `metrics().work`. The Mac and iPad still repaint the whole view.
+- A partial frame composites only the damaged part of a page image that lies pixel for pixel on the surface; the pixels stay the same.
 - The Swift and npm packages are labelled companion demo artifacts, which are not part of the SDK. Their names and what they do are unchanged.
 - The demo application (`chart`, `demo`, `ffi`, `web`, `gtk`) imports the interactive types from `stavro_application` and no longer depends on `stavro-graphics-host`. Imports only: behaviour and public signatures are unchanged.
 - The bundled fonts, Bravura's metadata and the board's photo are in a program once, not once per codegen unit, and Skia reads the bundled fonts where they lie instead of from a copy. The Windows demo shrinks from 41.3 to 25.5 MiB, and its first launch on an RTX A2000 peaks about 11 MB lower: at most 187.04 MB as the suite judges it (budget 192), 193.05 as Windows counts it, over the 189 MB aimed at for the whole process ([FIRST-LAUNCH-MEMORY.md](docs/FIRST-LAUNCH-MEMORY.md#results-of-the-first-comparison-2026-12-27)). No public item changes.

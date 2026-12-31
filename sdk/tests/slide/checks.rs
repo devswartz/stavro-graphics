@@ -3,6 +3,7 @@
 //! [Slide].
 
 use crate::fixture::{blink_faults, Report, Scene, Stage, ALIGNED, TEXT};
+use stavro_graphics_sdk::anim::{Easing, Track};
 use stavro_graphics_sdk::{Damage, Point};
 use std::time::Duration;
 
@@ -126,4 +127,124 @@ pub fn settles<S: Stage>(stage: impl Fn() -> S) {
     assert_eq!(frames(&mut scene, 20..140), 0);
     assert_eq!(scene.place.at.offset, Point(-180., 20.));
     scene.matches(stage(), true, TEXT, "at rest");
+}
+
+/// What happens to the page at one tick of the clock.
+#[derive(Debug, Clone, Copy)]
+enum Do {
+    /// A finger holds the page here.
+    Drag(Point),
+    /// Time takes it there, from wherever it is.
+    Go(Point),
+    /// Back the way it came.
+    Reverse,
+    /// It stops where it is.
+    Cancel,
+    /// It is there at once.
+    Jump(Point),
+}
+
+const HOME: Point = ALIGNED.at.offset;
+/// Quite out of view, so that the next page is uncovered.
+const AWAY: Point = Point(-330., 8.);
+
+type Path = (&'static str, &'static [(u32, Do)], Option<Point>);
+
+/// Every way a page can move, as steps at ticks of a 60 Hz clock, and where
+/// it comes to rest; `None` is on the way.
+const PATHS: [Path; 7] = [
+    ("complete", &[(1, Do::Go(AWAY))], Some(AWAY)),
+    (
+        "drag, then complete",
+        &[
+            (1, Do::Drag(Point(-20.25, 8.))),
+            (3, Do::Drag(Point(-90.5, 8.))),
+            (4, Do::Go(AWAY)),
+        ],
+        Some(AWAY),
+    ),
+    (
+        "drag, then back",
+        &[(1, Do::Drag(Point(-60.5, 8.))), (5, Do::Go(HOME))],
+        Some(HOME),
+    ),
+    (
+        "reverse",
+        &[(1, Do::Go(AWAY)), (8, Do::Reverse)],
+        Some(HOME),
+    ),
+    ("cancel", &[(1, Do::Go(AWAY)), (8, Do::Cancel)], None),
+    (
+        "cancel, then resume",
+        &[(1, Do::Go(AWAY)), (8, Do::Cancel), (12, Do::Go(AWAY))],
+        Some(AWAY),
+    ),
+    (
+        "immediate, also on the way",
+        &[(1, Do::Jump(AWAY)), (3, Do::Go(HOME)), (8, Do::Jump(AWAY))],
+        Some(AWAY),
+    ),
+];
+
+/// Move a page over a still one along `steps`, for 40 ticks and then two
+/// seconds in which no frame may be asked for.
+fn travel<S: Stage>(
+    stage: S,
+    retain: bool,
+    steps: &[(u32, Do)],
+    check: impl Fn(&Scene<S>, u32),
+) -> (Report, Point) {
+    let mut scene = Scene::new(stage, ALIGNED, retain);
+    scene.lay_under();
+    scene.show(Damage::All);
+    scene.reset();
+    let mut track = Track::new(HOME);
+    let mut moving = 0;
+    for tick in 0..160 {
+        let now = Duration::from_secs(1) * tick / 60;
+        let mut wanted = !track.is_settled();
+        track.advance(now);
+        for (_, what) in steps.iter().filter(|s| s.0 == tick) {
+            wanted = true;
+            match *what {
+                Do::Drag(to) | Do::Jump(to) => drop(track.set(to, now)),
+                Do::Go(to) => {
+                    track.animate_to(to, now, Slide::TIME, Easing::EaseInOut);
+                }
+                Do::Reverse => assert_eq!(track.reverse_all(now), 1),
+                Do::Cancel => assert_eq!(track.cancel_all(now).len(), 1),
+            }
+        }
+        if wanted {
+            step(&mut scene, track.value_at(now), false);
+        }
+        if tick == 40 {
+            moving = scene.report().frames;
+        }
+        if [3, 10, 159].contains(&tick) {
+            check(&scene, tick);
+        }
+    }
+    let r = scene.report();
+    assert!(moving > 0 && r.frames == moving, "a frame once at rest");
+    (r, scene.place.at.offset)
+}
+
+/// No path draws either page again, all show what a full redraw shows, and
+/// all end idle where they should. Without retained pages it must fail.
+pub fn paths<S: Stage>(stage: impl Fn() -> S) {
+    for (name, steps, rest) in PATHS {
+        let (r, at) = travel(stage(), true, steps, |scene, tick| {
+            scene.matches(stage(), true, TEXT, &format!("{name}, tick {tick}"));
+        });
+        assert_eq!(r.document, Default::default(), "{name}");
+        assert_eq!((r.drawn, r.shaped, r.cache.misses), (0, 0, 2), "{name}");
+        assert_eq!((r.frame.glyph_runs, r.frame.shapes), (0, 0), "{name}");
+        match rest {
+            Some(rest) => assert_eq!(at, rest, "{name}"),
+            None => assert!(AWAY.0 < at.0 && at.0 < HOME.0, "{name}: {at:?}"),
+        }
+    }
+    let (control, _) = travel(stage(), false, PATHS[0].1, |_, _| ());
+    assert!(control.drawn > 0 && control.frame.glyph_runs > 0);
 }

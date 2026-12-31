@@ -954,6 +954,8 @@ fn context_loss_steps(app: &mut App, el: &ActiveEventLoop) -> Result<(), String>
     use stavro_graphics_demo::commands::Card;
     use stavro_graphics_demo::window::{compare_frames, EDGE_OFF_MAX_BOARD};
     let before = app.share.contexts_made();
+    // The steps before left changes that no frame has shown yet.
+    app.paint(0)?;
     let alone = capture(app, 0)?;
     // The second window zooms and gets ink, the third opens the document.
     let zoomed = app.open_window(el)?;

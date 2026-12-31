@@ -79,7 +79,7 @@ path = "src/main.rs"
 name = "gpu_cache"
 required-features = ["window"]
 
-# The SDK's caret checks on OpenGL. Exits with an error if one fails.
+# The SDK's caret and sliding page checks on OpenGL. Exits with an error if one fails.
 [[example]]
 name = "caret_gpu"
 required-features = ["window"]
