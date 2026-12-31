@@ -229,6 +229,7 @@ struct Host {
     /// renderer comparison (must be 0), and that comparison's JSON line.
     interactive_readbacks: Option<u64>,
     /// Readbacks made to check the kept frame ([Host::check_kept_frame]).
+    #[cfg(any(windows, target_os = "linux"))]
     test_readbacks: u64,
     renderer_parity: Option<String>,
     /// Smoke mode: resident memory (MB) of the window's own session, taken
@@ -290,6 +291,7 @@ impl Host {
             lost: false,
             gpu_info: None,
             interactive_readbacks: None,
+            #[cfg(any(windows, target_os = "linux"))]
             test_readbacks: 0,
             renderer_parity: None,
             rss_mb: None,

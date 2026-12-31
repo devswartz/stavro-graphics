@@ -15,7 +15,9 @@ use serde_json::{json, Value};
 use stavro_application::access::{AccessAction, AccessRole};
 use stavro_application::{Modifiers, PointerId, PointerKind, PointerPhase, PointerSample, View};
 use stavro_graphics::recording::{self, Op};
-use stavro_graphics::{Damage, Point, Rect};
+#[cfg(any(windows, target_os = "linux"))]
+use stavro_graphics::Damage;
+use stavro_graphics::{Point, Rect};
 use stavro_graphics_demo::area::{self, ChartArea, LiveCounts};
 use stavro_graphics_demo::commands::{Command, Kind, ALTERNATE_SHORTCUTS, CATALOG};
 use stavro_graphics_demo::create_steps::{adds_up, Create};
