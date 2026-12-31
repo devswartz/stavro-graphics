@@ -17,7 +17,8 @@ the bundle's own message.
 
 CI runs this without a checkout: it needs only this file, identity.py and
 consumers/ beside it, and ../sdk/tests. Runs on Windows, macOS and Linux with
-Python 3.9 or later. The compiler is the one `cargo` runs, so set RUSTUP_TOOLCHAIN to choose.
+Python 3.9 or later. The compiler is the one `cargo` runs, so set
+RUSTUP_TOOLCHAIN to choose.
 """
 
 import json
@@ -155,7 +156,7 @@ if not gl:
     print("  the feature gl is refused")
 # Each probe holds its own controls, which must fail inside it.
 said = built("probes", "test")
-probes = re.findall(r"^name = \"(\w+)\"$", (work / "probes" / "Cargo.toml").read_text(encoding="utf-8"), re.M)[1:]
+probes = re.findall(r"^name = \"(\w+)\"$", (work / "probes" / "Cargo.toml").read_text(encoding="utf-8"), re.M)
 ran = dict(re.findall(r"Running \S+ \(\S*[/\\](\w+)-\w+(?:\.exe)?\)\n+running (\d+) tests?\n", said))
 passed = re.findall(r"^test result: ok\. (\d+) passed; 0 failed; 0 ignored;", said, re.M)
 if sorted(ran) != sorted(probes) or list(ran.values()) != passed or "0" in passed:
