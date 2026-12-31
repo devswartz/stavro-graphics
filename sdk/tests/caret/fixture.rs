@@ -429,7 +429,7 @@ impl<S: Stage> Scene<S> {
     }
 }
 
-fn shape(fonts: &FontBook, text: &str) -> Paragraph {
+pub fn shape(fonts: &FontBook, text: &str) -> Paragraph {
     let span = TextSpan {
         range: 0..text.len(),
         style: TextStyle {

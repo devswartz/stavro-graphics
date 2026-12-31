@@ -1,6 +1,7 @@
 //! The SDK's caret fixture (`sdk/tests/caret`) on OpenGL: B01 to B04 and B06,
-//! its sliding page (`sdk/tests/slide`), and partial frames against full ones
-//! over a resize, a new scale and a lost context.
+//! its sliding page (`sdk/tests/slide`), its recording and its tiles with a lost
+//! context (B05, `sdk/tests/recording` and `sdk/tests/tiles`), and partial frames
+//! against full ones over a resize, a new scale and a lost context.
 //!
 //! `cargo run -p stavro-graphics-demo --example caret_gpu`
 //!
@@ -18,9 +19,17 @@ mod fixture;
 mod slide;
 
 #[cfg(any(windows, target_os = "linux"))]
+#[path = "../../sdk/tests/recording/checks.rs"]
+mod recording;
+
+#[cfg(any(windows, target_os = "linux"))]
+#[path = "../../sdk/tests/tiles/checks.rs"]
+mod tiles;
+
+#[cfg(any(windows, target_os = "linux"))]
 mod gpu {
     use super::fixture::{self, Meters, Scene, Stage, DESK, FRACTIONAL, TEXT, VIEW};
-    use super::slide;
+    use super::{recording, slide, tiles};
     use stavro_graphics_sdk::fonts::bundled;
     use stavro_graphics_sdk::{Damage, FontBook, Offscreen, Painter, Rect};
     use stavro_graphics_skia::{GlShare, GlWindow};
@@ -33,6 +42,8 @@ mod gpu {
     use winit::window::{Window, WindowId};
 
     const SCALES: [f64; 3] = [1., 1.25, 2.];
+    /// How far a tile's blurred shadow may be from one drawn directly.
+    const SLACK: u8 = 4;
 
     /// What every stage draws at: the scale, and pixels added to the view.
     type Size = Rc<Cell<(f64, u32)>>;
@@ -220,21 +231,40 @@ mod gpu {
             slide::settles(stage);
             slide::paths(stage);
         }
+        // A real loss: both windows get a context of a new share group.
+        let renew = || {
+            share.lose();
+            let old = windows.each_ref().map(|w| {
+                let gl = w.borrow_mut().take().expect("a window");
+                gl.window().clone()
+            });
+            for (w, old) in windows.iter().zip(old) {
+                let gl = share.attach(event_loop, old, false);
+                *w.borrow_mut() = Some(gl.expect("a new context"));
+            }
+        };
+        for scale in SCALES {
+            size.set((scale, 0));
+            recording::replays(|| gpu(&windows[0], false));
+            recording::rebuilds(gpu(&windows[0], false));
+            let pair = || (gpu(&windows[0], false), gpu(&windows[1], true));
+            for rings in [false, true] {
+                let (mut stage, mut compare) = pair();
+                let [cold, evicted, lost] =
+                    tiles::b05(&mut stage, &mut compare, (rings, SLACK), renew);
+                println!(
+                    "scale {scale}: B05 cold {cold:?}\n  evicted {evicted:?}\n  lost {lost:?}"
+                );
+            }
+            let (mut stage, mut compare) = pair();
+            tiles::too_small(&mut stage, &mut compare, SLACK);
+            println!("scale {scale}: recording and B05 pass");
+        }
         size.set((1., 0));
         varied(
             &|whole| gpu(&windows[usize::from(whole)], whole),
             &size,
-            &|| {
-                share.lose();
-                let old = windows.each_ref().map(|w| {
-                    let gl = w.borrow_mut().take().expect("a window");
-                    gl.window().clone()
-                });
-                for (w, old) in windows.iter().zip(old) {
-                    let gl = share.attach(event_loop, old, false);
-                    *w.borrow_mut() = Some(gl.expect("a new context"));
-                }
-            },
+            &renew,
         );
         Ok(())
     }

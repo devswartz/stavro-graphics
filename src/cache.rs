@@ -117,10 +117,7 @@ impl<K: Eq + Hash + Clone, V> ByteCache<K, V> {
             self.stats.bytes -= old.bytes;
             out.push(old.value);
         }
-        while self.stats.bytes + bytes > self.stats.budget {
-            let Some(v) = self.evict_one() else { break };
-            out.push(v);
-        }
+        out.extend(self.make_room(bytes));
         let used = self.touch();
         self.entries.insert(key, Entry { value, bytes, used });
         self.stats.inserts += 1;
@@ -128,6 +125,20 @@ impl<K: Eq + Hash + Clone, V> ByteCache<K, V> {
         self.stats.peak_bytes = self.stats.peak_bytes.max(self.stats.bytes);
         self.stats.entries = self.entries.len();
         Ok(out)
+    }
+
+    /// Evict least recently used entries until `bytes` more fit in the budget
+    /// (all of them if `bytes` alone exceeds it), and return their values. To
+    /// be called before making a value, so that it can be built in an evicted
+    /// one's storage and the two never exist together;
+    /// [ByteCache::insert] by itself makes room only after the fact.
+    pub fn make_room(&mut self, bytes: usize) -> Vec<V> {
+        let mut out = Vec::new();
+        while self.stats.bytes.saturating_add(bytes) > self.stats.budget {
+            let Some(v) = self.evict_one() else { break };
+            out.push(v);
+        }
+        out
     }
 
     fn evict_one(&mut self) -> Option<V> {
@@ -255,6 +266,19 @@ mod tests {
             (0, 0, 2, 2, 60)
         );
         assert!(c.is_empty());
+    }
+
+    #[test]
+    fn room_is_made_before_the_value_exists() {
+        let mut c: ByteCache<u32, u32> = ByteCache::new(100);
+        for k in 0..4 {
+            c.insert(k, k, 25).unwrap();
+        }
+        c.get(&0);
+        assert_eq!(c.make_room(30), vec![1, 2]);
+        assert_eq!(c.make_room(30), vec![], "there is room now");
+        assert_eq!((c.stats().bytes, c.stats().evictions), (50, 2));
+        assert_eq!(c.make_room(usize::MAX), vec![3, 0]);
     }
 
     #[test]

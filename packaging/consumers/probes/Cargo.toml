@@ -31,4 +31,12 @@ path = "tests/caret/main.rs"
 name = "slide"
 path = "tests/slide/main.rs"
 
+[[test]]
+name = "recording"
+path = "tests/recording/main.rs"
+
+[[test]]
+name = "tiles"
+path = "tests/tiles/main.rs"
+
 [workspace]

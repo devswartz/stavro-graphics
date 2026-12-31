@@ -47,6 +47,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `Work::copied_pixels`: the pixels copied between the framebuffer and that texture.
 - `DrawingArea::take_damage`, for a host that draws a partial frame itself, and `DrawingArea::set_meter` and `set_offscreen_meter` (`stavro-application`).
 - A sliding page fixture that uses only the SDK (`sdk/tests/slide`), on the CPU as a test and on OpenGL in `caret_gpu`.
+- `Recording`: a drawing kept as its commands and replayed into any painter, with the same pixels and, on a PDF page, the same text. Shaping and layout do not run again.
+- `Tiles`: a drawing larger than a surface or its memory budget, kept as square images of what is in view, painted again after an eviction or a lost context. `TileStats` counts the tiles painted and the places drawn without one.
+- `ByteCache::make_room`: evicts before a new value is made, and hands back what it evicted for reuse.
 - `purge_caches`: frees the process-wide caches of fonts, glyphs and decoded images.
 - `Offscreen::paint`: draws an offscreen image from a closure, without a `View`.
 - `Paragraph::caret_left` and `caret_right`: the next caret stop on the same line.

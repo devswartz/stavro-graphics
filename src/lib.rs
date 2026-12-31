@@ -9,7 +9,8 @@
 //! and [cache] holds a byte-budget LRU cache with hit, miss and eviction
 //! counters for rebuildable resources (rendered pages, layouts), and
 //! [text_input] converts between UTF-8 and UTF-16 text offsets, and [work]
-//! counts what a frame cost.
+//! counts what a frame cost. [record] keeps a drawing as its commands, to
+//! replay it, and [tiles] keeps a large one as images under a memory budget.
 //!
 //! Every text position is a byte offset into the UTF-8 text. The places where
 //! text can be inserted are the carets of [Paragraph::carets], never inside a
@@ -40,10 +41,12 @@ pub mod nest;
 mod paragraph;
 pub mod path;
 pub mod print;
+pub mod record;
 #[cfg(any(test, feature = "test-support"))]
 pub mod recording;
 mod text;
 pub mod text_input;
+pub mod tiles;
 pub mod viewport;
 pub mod work;
 
@@ -62,10 +65,12 @@ pub use paragraph::{
     validate_spans, Affinity, Caret, CaretRect, Cluster, Direction, Grapheme, Paragraph,
     ParagraphLine, TextSpan,
 };
+pub use record::Recording;
 pub use text::{
     GlyphText, LaidOutLine, PlacedRun, ShapedGlyph, ShapedRun, TextError, TextLayout, TextMeasure,
     TextStyle, WordBreak,
 };
+pub use tiles::{TileStats, Tiles};
 pub use work::{Work, WorkMeter};
 
 /// A position or displacement, `(x, y)` in logical units (logical px), x right
