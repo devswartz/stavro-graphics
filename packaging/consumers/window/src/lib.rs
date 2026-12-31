@@ -1,5 +1,6 @@
 //! A GLFW window whose OpenGL context the SDK draws with.
-#![forbid(unsafe_code)]
+// One call allows it: the surface on the window's context, in `GlfwWindow::open`.
+#![deny(unsafe_code)]
 
 use glfw::{Context, Glfw, PWindow, WindowEvent, WindowHint, WindowMode};
 use stavro_graphics_sdk::GlSurface;
@@ -9,11 +10,13 @@ use std::ffi::{c_void, CStr};
 pub const WIDTH: u32 = 720;
 pub const HEIGHT: u32 = 460;
 
-/// The window and its surface. Drop images made with it first.
+/// The window and its surface. Use a surface before the next window's is asked
+/// for, and drop images made with it before the window, while a window that
+/// shares its objects is current: neither is checked.
 pub struct GlfwWindow {
     // Field order: the surface goes before the context.
-    pub surface: GlSurface,
-    pub window: PWindow,
+    surface: GlSurface,
+    window: PWindow,
     _events: glfw::GlfwReceiver<(f64, WindowEvent)>,
 }
 
@@ -39,12 +42,38 @@ impl GlfwWindow {
                 .map_or(std::ptr::null(), |f| f as *const c_void),
             _ => std::ptr::null(),
         };
-        let surface = GlSurface::with_loader(load, w as u32, h as u32, 0, 8, 1.);
+        // SAFETY: the window's context is current, and `load` returns what GLFW
+        // finds for it, or null. Both fields are private: `surface` and `drop`
+        // make the context current first, and the surface drops before the window
+        // that owns the context. The rest is the rule on `GlfwWindow`, which both
+        // programs here keep.
+        #[allow(unsafe_code)]
+        let surface = unsafe { GlSurface::with_loader(load, w as u32, h as u32, 0, 8, 1.) };
         GlfwWindow {
             surface: surface.expect("a surface on the window"),
             window,
             _events: events,
         }
+    }
+
+    /// The surface, with the window's context made current.
+    pub fn surface(&mut self) -> &mut GlSurface {
+        self.window.make_current();
+        &mut self.surface
+    }
+
+    /// The size in device pixels; 0 for a minimized window.
+    pub fn size(&self) -> (i32, i32) {
+        self.window.get_framebuffer_size()
+    }
+
+    /// Show the frame.
+    pub fn present(&mut self) {
+        self.window.swap_buffers();
+    }
+
+    pub fn should_close(&self) -> bool {
+        self.window.should_close()
     }
 }
 

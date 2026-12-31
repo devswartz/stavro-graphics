@@ -25,19 +25,18 @@
 //! - [RetainedFrame] keeps the last CPU frame and repaints only its
 //!   [Damage](stavro_graphics::Damage), to the same pixels as a full paint.
 //!
-//! No first-party unsafe code, except four functions in the `desktop-gl`
-//! module (GL context creation, window surface creation, the driver's reset
-//! status, and the WGL display and pixel format; docs/DESKTOP-GPU.md).
-//! Without that feature the crate is `forbid(unsafe_code)`; with it, it is
-//! `deny(unsafe_code)` and only those functions allow it.
+//! The only first-party unsafe operations are in four functions of the
+//! `desktop-gl` module (GL context creation, window surface creation, the
+//! driver's reset status, and the WGL display and pixel format;
+//! docs/DESKTOP-GPU.md). `GlSurface::with_loader` is an `unsafe fn`, because
+//! its caller has rules to keep. A build without [GlSurface] is
+//! `forbid(unsafe_code)`; one with it is `deny(unsafe_code)`, and only those
+//! five functions allow it.
 #![cfg_attr(
-    not(all(feature = "desktop-gl", any(windows, target_os = "linux"))),
+    not(any(feature = "gl", windows, target_os = "linux")),
     forbid(unsafe_code)
 )]
-#![cfg_attr(
-    all(feature = "desktop-gl", any(windows, target_os = "linux")),
-    deny(unsafe_code)
-)]
+#![cfg_attr(any(feature = "gl", windows, target_os = "linux"), deny(unsafe_code))]
 #![warn(missing_docs)]
 
 /// Compiles and runs the README's example.

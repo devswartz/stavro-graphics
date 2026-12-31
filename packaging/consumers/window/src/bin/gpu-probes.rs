@@ -14,7 +14,7 @@ mod slide;
 #[path = "../../../probes/tests/tiles/checks.rs"]
 mod tiles;
 
-use glfw::{Context, Glfw};
+use glfw::Glfw;
 use stavro_graphics_sdk::GlSurface;
 use stavro_graphics_window::GlfwWindow;
 
@@ -22,13 +22,12 @@ struct Target(GlfwWindow);
 
 impl checks::Target for Target {
     fn current(&mut self, width: u32, height: u32, scale: f64) -> &mut GlSurface {
-        self.0.window.make_current();
-        let surface = &mut self.0.surface;
+        let surface = self.0.surface();
         surface.resize(width, height, scale).expect("a size");
         surface
     }
     fn present(&mut self) {
-        self.0.window.swap_buffers();
+        self.0.present();
     }
 }
 
@@ -45,8 +44,7 @@ fn main() {
     let windows = open(&mut glfw.clone());
     checks::all(windows, |mut old| {
         for Target(w) in &mut old {
-            w.window.make_current();
-            w.surface.abandon();
+            w.surface().abandon();
         }
         drop(old);
         open(&mut glfw.clone())

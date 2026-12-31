@@ -76,7 +76,7 @@ apps keep their CPU raster; Metal there waits for a decision
 
 ### First-party `unsafe`
 
-This is the only first-party `unsafe` code in the crate. The first two
+These are the only first-party `unsafe` operations in the crate. The first two
 glutin calls were approved provisionally, with the conditions listed below. The
 reset status call was approved on 2026-12-26. `find_wgl_config` came on
 2026-12-27: it makes two calls that glutin-winit made for us until then, in the
@@ -97,10 +97,12 @@ The conditions, and how each is met:
   order is load-bearing.
   Rust cannot test drop order, so the comments and review pin it.
 - **Scope of the allowance.**
-  - With `desktop-gl` on Windows and Linux, the crate is
-    `deny(unsafe_code)`, and only those four functions carry
-    `#[allow(unsafe_code)]`.
-  - Every other build of the crate keeps `forbid(unsafe_code)`.
+  - A build of the crate with `GlSurface` (Windows, Linux and the web) is
+    `deny(unsafe_code)`. Only those four functions carry
+    `#[allow(unsafe_code)]`, and `GlSurface::with_loader`: it has no unsafe
+    operation but is an `unsafe fn`, which the lint rejects too. A unit test
+    calls it.
+  - A build without `GlSurface` keeps `forbid(unsafe_code)`.
   - The portable crate keeps `forbid(unsafe_code)`, and so does the demo.
 - **The CPU path does not depend on this module.**
 

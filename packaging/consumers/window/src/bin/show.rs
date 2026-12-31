@@ -2,7 +2,6 @@
 //! library measures the label, the other draws. With `--once`, one frame.
 #![forbid(unsafe_code)]
 
-use glfw::Context;
 use stavro_graphics_sdk::{fonts::bundled, Damage, FontBook, TextLayout};
 use stavro_graphics_window::GlfwWindow;
 
@@ -13,12 +12,12 @@ const SIZE: (f64, f64) = (120., 50.);
 /// Draw the badge as large as fits. Returns the scale, or nothing for a
 /// window without a size, as a minimized one has.
 fn frame(shown: &mut GlfwWindow, fonts: &FontBook, label: &TextLayout) -> Option<f64> {
-    let (w, h) = shown.window.get_framebuffer_size();
+    let (w, h) = shown.size();
     let scale = (f64::from(w) / SIZE.0).min(f64::from(h) / SIZE.1);
     if scale <= 0. {
         return None;
     }
-    let surface = &mut shown.surface;
+    let surface = shown.surface();
     surface.resize(w as u32, h as u32, scale).expect("a size");
     surface
         .paint(PAPER, fonts, Damage::All, |p| badge::draw(p, label))
@@ -30,7 +29,7 @@ fn frame(shown: &mut GlfwWindow, fonts: &FontBook, label: &TextLayout) -> Option
 /// Read the frame back, before it is shown: the square, the paper and the
 /// label's dark pixels, which are counted.
 fn check(shown: &mut GlfwWindow, scale: f64) -> usize {
-    let pixels = shown.surface.pixels().expect("the frame can be read");
+    let pixels = shown.surface().pixels().expect("the frame can be read");
     let at = |x: f64, y: f64| pixels.get((x * scale) as u32, (y * scale) as u32);
     assert_eq!(at(30., 25.), badge::BLUE);
     assert_eq!(at(2., 2.), PAPER);
@@ -56,13 +55,13 @@ fn main() {
     let label = labels::label(&fonts, "Colour");
     loop {
         if frame(&mut shown, &fonts, &label).is_some() {
-            shown.window.swap_buffers();
+            shown.present();
         }
         if once {
             break;
         }
         glfw.wait_events();
-        if shown.window.should_close() {
+        if shown.should_close() {
             break;
         }
     }

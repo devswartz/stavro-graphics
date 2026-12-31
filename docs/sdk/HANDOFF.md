@@ -2,16 +2,16 @@
 
 What the Stavro Graphics SDK 0.3.0 offers, where it works, and how each requirement was checked. How each step was done is in the [requirements map](REQUIREMENTS-MAP.md).
 
-**Not finished.** Open: a GPU route on Apple systems, a decision on `with_loader`, every check on Apple hardware, and every screen reader. On one PC a cold launch of the demo is [over its memory limit](#two-measurements).
+**Not finished.** Open: a GPU route on Apple systems, every check on Apple hardware, and every screen reader. On one PC a cold launch of the demo is [over its memory limit](#two-measurements).
 
 ## What was tested
 
 | | |
 | --- | --- |
-| Revision | `4c26fc55e539df75d3599e26564564a76617f87f`. The packages are of `ea7f3e6`. Later commits fix the window project's build on Windows and the frame time below; their CI run is pending |
+| Revision | `d6eb50a528d3ef39ea0fd1a0ce50746758d904f8`. A later commit makes `GlSurface::with_loader` an `unsafe fn`; its CI run is pending |
 | Packages | `stavro-graphics-sdk`, `stavro-graphics` and `stavro-graphics-skia`, all 0.3.0, the proposed release for every row below. Nothing is published |
-| Artifacts | [Packages run](https://github.com/devswartz/stavro-graphics/actions/runs/52994941845): source crates, compiled bundles, API reference. Each has checksums, commit and toolchain ([how to check](../PACKAGING.md#checksums-and-identity)) |
-| CI logs | [Desktop](https://github.com/devswartz/stavro-graphics/actions/runs/52999934749), [Apple](https://github.com/devswartz/stavro-graphics/actions/runs/52999934760), [web](https://github.com/devswartz/stavro-graphics/actions/runs/52999934783), [scans](https://github.com/devswartz/stavro-graphics/actions/runs/52999934902): all passed |
+| Artifacts | [Packages run](https://github.com/devswartz/stavro-graphics/actions/runs/53004061117): source crates, compiled bundles, API reference. Each has checksums, commit and toolchain ([how to check](../PACKAGING.md#checksums-and-identity)) |
+| CI logs | [Desktop](https://github.com/devswartz/stavro-graphics/actions/runs/53004061139), [Apple](https://github.com/devswartz/stavro-graphics/actions/runs/53004061153), [web](https://github.com/devswartz/stavro-graphics/actions/runs/53004061131), [scans](https://github.com/devswartz/stavro-graphics/actions/runs/53004061106): all passed |
 | Recovery point (A01) | Commit `485057f349e94a3b6e260380db48e105e4b8eef6`, tagged `sdk-extraction-baseline` in the maintainer's clone only. [Record](BASELINE.md) |
 
 To repeat the checks, from a checkout. Every command must exit with 0.
@@ -48,7 +48,7 @@ On the first three and iPadOS a worker thread makes its own `FontBook` and sends
 - **Backends.** CPU (`RasterSurface`, `RetainedFrame`, `OffscreenPool`), PDF (`PdfDocument`) and, with the feature `gl`, OpenGL or WebGL 2 (`GlSurface`). No GPU is needed for anything but `GlSurface`.
 - **CPU fallback.** The same drawing code runs on both, and both support every `Capability`. Differences: antialiased edges and blurred shadows can differ by a few levels, a surface's size limit depends on the driver, and only the GPU can lose its context.
 - **When to redraw everything.** After a new surface, size, scale or backdrop, after an error, and after a lost context. `RetainedFrame` and `GlSurface::paint` do so by themselves for a new size, scale or backdrop. After a lost GL context make a new `GlSurface` and `OffscreenPool`, call `Tiles::clear`, and draw again with `Damage::All`. On the GPU `Damage::All` is the right default; `GlSurface::paint` says when a partial frame helps.
-- **`unsafe`.** The SDK's API is safe Rust. One duty is not checked: `GlSurface::with_loader` calls the addresses its loader returns, so a wrong address is undefined behaviour although the function is not marked `unsafe`. Whether to change that is open. A Metal surface would need two `unsafe` calls ([proposal](../METAL-PROPOSAL.md)).
+- **`unsafe`.** One function of the SDK is `unsafe`: `GlSurface::with_loader`, needed for OpenGL on Linux. Its `# Safety` section has the caller's rules: a loader with the right addresses, and the right context current whenever the surface or its images are used or dropped. `GlSurface::new_current` is a safe function and finds the addresses itself, but the rule about the current context holds for it too and is not checked. A Metal surface would need two `unsafe` calls ([proposal](../METAL-PROPOSAL.md)).
 
 **Limitations.** A compiled bundle works with one exact Rust version. In a PDF, layers with filters become pictures at 288 dpi, Bravura is embedded as outlines (Type 3), and page sizes are to the quarter point. There is no SVG output. On the CPU a curve that crosses the edge of a tile may be antialiased a little differently there. Bundled anchors are for Bravura only.
 
@@ -69,7 +69,7 @@ From `485057f` to 0.3.0. What is not listed keeps its name in `stavro_graphics` 
 | Module `recording` | The same, with the feature `test-support`. For production: `Recording` |
 | `stavro_graphics_skia::skia_safe`, `SkiaPainter`, `SkiaImage` | Private. Use `impl Painter` and `Image` |
 | `SkiaOffscreen` | `PoolOffscreen` |
-| `GlSurface::with_interface` | `GlSurface::with_loader` |
+| `GlSurface::with_interface` | `GlSurface::with_loader`, an `unsafe fn` |
 | `GlSurface::with_context` | None |
 | `skia_safe::graphics::purge_all_caches` | `purge_caches` |
 | `PdfDocument::new(writer)` | `PdfDocument::new(&mut Vec<u8>)`, or `PdfDocument::write_to(writer, ..)` |
@@ -95,7 +95,7 @@ Status words: **available**, **needs exposure**, **needs implementation**, **blo
 | S08 | All | `Viewport`, `anim` | Available | **sdk** | None |
 | S09 | Desktop, web, iPad | `demo/`, `application/examples/embed.rs` | Available | Desktop, Apple and web logs, **api** | None |
 | S10 | CPU, OpenGL | `Recording`, `test-support` | Available | **sdk** (`recording`), **gpu** | None |
-| S11 | All | `stavro-graphics-sdk` | Available | **api** (`check-backend.py`), **package** | Open: decision on `with_loader` |
+| S11 | All | `stavro-graphics-sdk` | Available | **api** (`check-backend.py`), **package** | None. `GlSurface::with_loader` is `unsafe`: [using it safely](#using-it-safely) |
 | T01 | All | `FontBook` | Available | **sdk** | None |
 | T02 | All | `TextLayout`, `Paragraph`, `TextMeasure` | Available | **sdk** | None |
 | T03 | All | `glyph_metrics`, `fonts::bundled::glyph_anchors` | Available | **sdk** | None |

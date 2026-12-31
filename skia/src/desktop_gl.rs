@@ -8,7 +8,7 @@
 //! second window therefore costs a window surface, not a context: Skia's
 //! programs, glyph atlas and resource cache are already warm.
 //!
-//! This module holds the crate's **only first-party unsafe code**, in four
+//! This module holds the crate's **only first-party unsafe operations**, in four
 //! functions. Two make glutin calls that create the GL context
 //! ([create_context]) and a window surface ([create_window_surface]) from a
 //! window's raw handle. glutin marks them `unsafe` because the handle must

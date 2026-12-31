@@ -98,12 +98,32 @@ impl GlSurface {
     /// the default framebuffer's sample count (0 or 1: none).
     ///
     /// `load` is called with the name of each GL function, only during this
-    /// call, and returns its address, or null if there is none. The addresses
-    /// are called as those functions, so each must be the named function of
-    /// the current context. GLX and WGL may return a pointer for any name:
-    /// unless the context is an EGL one, return null for names that start
-    /// with `egl`.
-    pub fn with_loader(
+    /// call, and returns its address, or null if there is none.
+    ///
+    /// # Safety
+    ///
+    /// The renderer calls the addresses, also after this call, and cannot
+    /// check them or the context. The caller makes sure of all of this:
+    ///
+    /// - A GL context is current on this thread during the call.
+    /// - `load` returns null, or the address of the function of that name for
+    ///   that context, with GL's own signature and calling convention. GLX and
+    ///   WGL may return a pointer for any name: unless the context is an EGL
+    ///   one, return null for names that start with `egl`.
+    /// - The context and the addresses stay valid until the surface and every
+    ///   image made with [GlSurface::offscreen] are dropped, or until
+    ///   [GlSurface::abandon].
+    /// - Until then that context, or one that shares its objects and for which
+    ///   the addresses are valid too, is current on this thread whenever the
+    ///   surface or something it lent (a painter, an offscreen renderer) is
+    ///   used or dropped, and whenever one of those images is drawn, on any
+    ///   surface or page, or dropped. Those are all safe calls, and none of
+    ///   them checks it.
+    ///
+    /// Wrong `samples` or `stencil_bits` give wrong pixels or an error, not
+    /// undefined behaviour.
+    #[allow(unsafe_code)] // the declaration; the body has no unsafe operation
+    pub unsafe fn with_loader(
         load: impl FnMut(&CStr) -> *const c_void,
         width: u32,
         height: u32,
@@ -584,6 +604,23 @@ fn wrap(
     .ok_or(bad)
 }
 
+/// [GlSurface::with_loader] cannot be called from safe code:
+///
+/// ```compile_fail
+/// use stavro_graphics_skia::GlSurface;
+/// let _ = GlSurface::with_loader(|_| std::ptr::null(), 64, 64, 0, 8, 1.);
+/// ```
+///
+/// The control, which differs only in the `unsafe` block:
+///
+/// ```
+/// use stavro_graphics_skia::GlSurface;
+/// // SAFETY: the loader returns only null.
+/// let _ = unsafe { GlSurface::with_loader(|_| std::ptr::null(), 64, 64, 0, 8, 1.) };
+/// ```
+#[cfg(doctest)]
+struct WithLoaderIsUnsafe;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -595,7 +632,10 @@ mod tests {
             asked += 1;
             std::ptr::null()
         };
-        let made = GlSurface::with_loader(load, 64, 64, 4, 8, 1.);
+        // SAFETY: the loader returns only null, so there is nothing to call
+        // and no surface is made.
+        #[allow(unsafe_code)]
+        let made = unsafe { GlSurface::with_loader(load, 64, 64, 4, 8, 1.) };
         assert_eq!(made.err(), Some(GlError::NoInterface));
         assert!(asked > 0, "the loader was never asked");
     }

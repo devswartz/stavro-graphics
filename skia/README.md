@@ -22,7 +22,7 @@ assert_eq!(surface.pixels().get(20, 20), [32, 39, 47, 255]);
 
 | Feature | Adds |
 | --- | --- |
-| `gl` | Skia Ganesh over OpenGL or WebGL 2, and `GlSurface`. Always on for Windows and Linux. |
+| `gl` | Skia Ganesh over OpenGL or WebGL 2, and `GlSurface`. Always on for Windows and Linux. `GlSurface::with_loader`, for a host's own GL function loader, is `unsafe`. |
 | `desktop-gl` | `GlWindow`, a GL context and surface for a winit window (Windows and Linux). For this repository's demo, not part of the SDK. |
 | `_backend-access` | Skia itself, for this repository's diagnostics. Not part of the SDK. |
 

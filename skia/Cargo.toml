@@ -56,7 +56,7 @@ raw-window-handle = { version = "0.6", optional = true }
 gl = ["skia-safe/gl"]
 # The desktop window GL context and its Surface (`GlWindow`): glutin +
 # winit, Windows and Linux only (a no-op elsewhere). The demo's `window`
-# feature enables it. This module holds the crate's only unsafe code.
+# feature enables it. This module holds the crate's only unsafe operations.
 desktop-gl = ["dep:glutin", "dep:glutin-winit", "dep:winit", "dep:raw-window-handle"]
 
 # Not part of the SDK: Skia itself and a GL surface on a caller's Skia context
