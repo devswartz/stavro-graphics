@@ -37,22 +37,17 @@ pub mod area;
 pub mod nest;
 pub mod pointers;
 pub mod session;
+pub mod text_input;
 mod view;
 
 pub use area::{DrawingArea, Hooks};
 pub use pointers::PointerRouter;
 pub use session::{Session, Stats};
+pub use text_input::{TextEdit, TextTarget};
 pub use view::{dispatch, render_offscreen, Event, Reply, View};
 
 pub use stavro_graphics::pointer;
 pub use stavro_graphics::Modifiers;
 pub use stavro_graphics::{
-    PointerId, PointerKind, PointerPhase, PointerSample, TextEdit, TextTarget, Tilt,
-    VelocityTracker,
+    PointerId, PointerKind, PointerPhase, PointerSample, Tilt, VelocityTracker,
 };
-
-/// Text input from an input method. The conversions between UTF-8 and UTF-16
-/// offsets are text geometry and stay in `stavro_graphics::text_input`.
-pub mod text_input {
-    pub use stavro_graphics::text_input::{TextEdit, TextTarget};
-}

@@ -53,7 +53,6 @@ pub use text::{
     GlyphText, LaidOutLine, PlacedRun, ShapedGlyph, ShapedRun, TextError, TextLayout, TextMeasure,
     TextStyle, WordBreak,
 };
-pub use text_input::{TextEdit, TextTarget};
 
 /// A position or displacement, `(x, y)` in logical units (logical px), x right
 /// and y down.
