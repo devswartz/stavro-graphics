@@ -159,7 +159,6 @@ fn an_accessibility_action_moves_focus_and_text_follows_it() {
 #[test]
 fn both_import_paths_name_the_same_items() {
     let _: stavro_graphics::Modifiers = Modifiers::SHIFT;
-    let _: fn(stavro_graphics::access::AccessTree) -> AccessTree = |x| x;
     let _: fn(stavro_graphics::pointer::Tilt) -> stavro_application::pointer::Tilt = |x| x;
     let _: fn(stavro_graphics::VelocityTracker) -> stavro_application::VelocityTracker = |x| x;
     let _: fn(TextTarget) -> stavro_application::text_input::TextTarget = |x| x;

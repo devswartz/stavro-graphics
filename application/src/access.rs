@@ -14,7 +14,7 @@
 //! Ids are chosen by the view and stay stable for the same content, so a
 //! host can keep native objects across rebuilds.
 
-use crate::{Affine, Direction, Paragraph, Point, Rect};
+use stavro_graphics::{Affine, Direction, Paragraph, Point, Rect};
 
 /// A node's identity, chosen by the view and stable for the same content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
