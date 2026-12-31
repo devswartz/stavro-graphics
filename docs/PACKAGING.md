@@ -70,6 +70,8 @@ Version 0.3.0 no longer packages `stavro-graphics-host` and `stavro-application`
 
 A project that uses only the SDK depends on `stavro-graphics-sdk = "0.3"`, adds its line to `[patch.crates-io]`, changes the folder names there and imports from `stavro_graphics_sdk`. If it only draws with functions, little else changes; the [changelog](../CHANGELOG.md) lists what does. If it implements `View` or uses input, accessibility, routing, `move_caret` or the viewport's scroll and fling, it needs the companion or its own version of them.
 
+### Swift (companion demo artifact)
+
 Not part of the Graphics SDK: it shows the demonstration chart.
 
 Unzip `StavroGraphicsKit-<version>.zip`, which contains the XCFramework, rename the folder to `StavroGraphicsKit` and depend on it by path (or drag it into an Xcode project):

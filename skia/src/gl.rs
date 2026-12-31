@@ -18,6 +18,7 @@ use skia_safe::gpu::{
 };
 use skia_safe::{AlphaType, Color, ColorType, ImageInfo};
 use stavro_graphics::{Painter, Rgba};
+use std::ffi::{c_void, CStr};
 
 /// `GL_RGBA8`, the format of a WebGL 2 / GLES default framebuffer with alpha.
 const GL_RGBA8: u32 = 0x8058;
@@ -81,9 +82,35 @@ impl GlSurface {
         Self::with_interface(interface, width, height, 0, stencil_bits, device_scale)
     }
 
-    /// Like [GlSurface::new_current], with a GL interface the host built
-    /// (a desktop host loads it through its context's `get_proc_address`)
-    /// and the default framebuffer's sample count (0 or 1: none).
+    /// Like [GlSurface::new_current], with the GL functions the host finds
+    /// for the current context, usually through its `get_proc_address`, and
+    /// the default framebuffer's sample count (0 or 1: none).
+    ///
+    /// `load` is called with the name of each GL function, only during this
+    /// call, and returns its address, or null if there is none. The addresses
+    /// are called as those functions, so each must be the named function of
+    /// the current context. GLX and WGL may return a pointer for any name:
+    /// unless the context is an EGL one, return null for names that start
+    /// with `egl`.
+    pub fn with_loader(
+        load: impl FnMut(&CStr) -> *const c_void,
+        width: u32,
+        height: u32,
+        samples: usize,
+        stencil_bits: usize,
+        device_scale: f64,
+    ) -> Result<Self, GlError> {
+        let interface = Interface::new_load_with_cstr(load).ok_or(GlError::NoInterface)?;
+        Self::with_interface(
+            interface,
+            width,
+            height,
+            samples,
+            stencil_bits,
+            device_scale,
+        )
+    }
+
     fn with_interface(
         interface: Interface,
         width: u32,
@@ -340,4 +367,21 @@ fn wrap(
         None,
     )
     .ok_or(bad)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_loader_without_functions_is_no_interface() {
+        let mut asked = 0;
+        let load = |_: &CStr| {
+            asked += 1;
+            std::ptr::null()
+        };
+        let made = GlSurface::with_loader(load, 64, 64, 4, 8, 1.);
+        assert_eq!(made.err(), Some(GlError::NoInterface));
+        assert!(asked > 0, "the loader was never asked");
+    }
 }

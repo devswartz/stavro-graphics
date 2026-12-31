@@ -20,7 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - `painter(..)` of every surface returns `impl Painter`. Write `&mut dyn Painter` or `impl Painter` where `SkiaPainter` stood, and have the trait `Painter` in scope. The compiler now keeps the surface borrowed until the painter is dropped, not only until its last use: call it in the argument, as in `draw(&mut surface.painter(&fonts))`, or end its scope before the surface is used again.
   - `SkiaOffscreen` is `PoolOffscreen`.
   - `skia_safe::graphics::purge_all_caches()` is `purge_caches()`.
-  - A GL surface is made with `GlSurface::new_current` on the context the program made current. There is no public way left to pass a GL loader, a sample count or an existing context of the renderer.
+  - A GL surface is made on the context the program made current, with `GlSurface::new_current` or, instead of `with_interface`, with `GlSurface::with_loader`, which takes a function that finds GL functions and the sample count. There is no public way left to pass an existing context of the renderer.
 
 ### Documentation
 
