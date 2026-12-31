@@ -61,8 +61,10 @@ def build(target, features):
             found = [f for f in found if target_dir / target in f.parents]
             if found:
                 rlibs += found
-                name, _, version = message["package_id"].rpartition("#")[2].rpartition("@")
-                crates.append(f"{name or message['target']['name']} {version}")
+                # Cargo leaves the name out when the package's folder has it.
+                source, _, package = message["package_id"].rpartition("#")
+                name, _, version = package.rpartition("@")
+                crates.append(f"{name or source.rpartition('/')[2]} {version}")
         elif message["reason"] == "build-script-executed":
             for folder in message["linked_paths"]:
                 folder = pathlib.Path(folder.partition("=")[2] or folder)
