@@ -71,6 +71,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- On the GPU a shape's pixels no longer depend on what else the frame draws. A slanted line or a skewed rectangle or image anywhere took the faint edge column from bars under a pixel wide and changed the corners of rectangles between pixels, so a partial frame could differ slightly from a whole one.
 - The large document frees the page images it is about to lose before it makes a new one, and those at an old scale once a zoom or resize is at rest. The web's WebGL page therefore no longer grows its memory now and then on a resize, and holds less of it on the graphics card. Pages are rendered again if their old scale comes back ([KNOWN-GAPS.md](docs/KNOWN-GAPS.md)).
 - The large document draws the spread view from page images at once when it is opened during a pinch, an eased zoom or scroll, or a fling. It painted both pages in full on every frame until that motion came to rest.
 - On a large view whose page images are over 12.8 MiB each, the large document no longer renders the same pages again and again. With four pages visible (more than about 4,350 pixels, such as a portrait 5K display), visible pages were rendered again on every other frame, and when a page scrolled in from above. With three, two neighbours took each other's place, one page render a frame, also while a page turned in the spread on a full 3840 × 2160 view. A neighbour is now made ready only when its image fits beside the others ([KNOWN-GAPS.md](docs/KNOWN-GAPS.md)).

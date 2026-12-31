@@ -93,6 +93,8 @@ pub(crate) struct SkiaPainter<'a> {
     cull: Option<Cull>,
     /// Where to count what is drawn, if anywhere.
     meter: Option<WorkMeter>,
+    /// The canvas draws on a GPU: see [SkiaPainter::draw_rect].
+    gpu: bool,
 }
 
 /// What the matching `restore` must undo.
@@ -161,6 +163,7 @@ impl<'a> SkiaPainter<'a> {
             source_text: false,
             cull: None,
             meter: None,
+            gpu: on_gpu(canvas),
         }
     }
 
@@ -427,6 +430,85 @@ impl<'a> SkiaPainter<'a> {
         }
     }
 
+    /// Fill a rectangle.
+    ///
+    /// Skia's GPU renderer batches rectangles, and one that is skewed on the
+    /// device makes its whole batch compute the edges another way: a stem
+    /// under a pixel wide loses its faint side column. A frame drawn in part
+    /// has other batches than a whole one, so the two would differ. A skewed
+    /// rectangle is therefore drawn as a path, by itself.
+    fn draw_rect(&self, r: skia_safe::Rect, p: &Paint) {
+        if self.gpu && self.skewed() {
+            self.draw_alone(&skia_safe::Path::rect(r, None), p);
+        } else {
+            self.canvas.draw_rect(r, p);
+        }
+    }
+
+    fn skewed(&self) -> bool {
+        !self
+            .canvas
+            .local_to_device_as_3x3()
+            .preserves_right_angles()
+    }
+
+    /// Fill `path` in device coordinates, where Skia does not see that it
+    /// was a rectangle.
+    fn draw_alone(&self, path: &skia_safe::Path, p: &Paint) {
+        let m = self.canvas.local_to_device_as_3x3();
+        let mut p = p.clone();
+        if let Some(s) = p.shader() {
+            p.set_shader(s.with_local_matrix(&m));
+        }
+        self.canvas.save();
+        self.canvas.reset_matrix();
+        self.canvas.draw_path(&path.with_transform(&m), &p);
+        self.canvas.restore();
+    }
+
+    /// Draw a straight stroke on a GPU as the rectangle it covers: Skia's
+    /// own line, even an upright one, counts as skewed (see
+    /// [SkiaPainter::draw_rect]). False if Skia should stroke it.
+    fn draw_segment(&self, a: skia_safe::Point, b: skia_safe::Point, stroke: &Paint) -> bool {
+        let half = stroke.stroke_width() / 2.;
+        let cap = stroke.stroke_cap();
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let length = dx.hypot(dy);
+        if !self.gpu
+            || half <= 0.
+            || length <= 0.
+            || cap == paint::Cap::Round
+            || stroke.path_effect().is_some()
+        {
+            return false;
+        }
+        let ext = if cap == paint::Cap::Square { half } else { 0. };
+        let mut p = stroke.clone();
+        p.set_style(paint::Style::Fill);
+        if dx == 0. || dy == 0. {
+            let along = if dy == 0. { (ext, half) } else { (half, ext) };
+            let r = skia_safe::Rect::from_ltrb(a.x, a.y, b.x, b.y).sorted();
+            self.draw_rect(r.with_outset(along), &p);
+            return true;
+        }
+        let (cos, sin) = (dx / length, dy / length);
+        let turn = Matrix::new_all(cos, -sin, a.x, sin, cos, a.y, 0., 0., 1.);
+        if let Some(s) = p.shader() {
+            let Some(back) = turn.invert() else {
+                return false;
+            };
+            p.set_shader(s.with_local_matrix(&back));
+        }
+        self.canvas.save();
+        self.canvas.concat(&turn);
+        self.draw_rect(
+            skia_safe::Rect::from_ltrb(-ext, -half, length + ext, half),
+            &p,
+        );
+        self.canvas.restore();
+        true
+    }
+
     fn finite(&mut self, what: &'static str, values: &[f64]) -> bool {
         let ok = values.iter().all(|v| v.is_finite());
         if !ok {
@@ -448,6 +530,17 @@ impl Drop for SkiaPainter<'_> {
         }
         self.canvas.restore_to_count(self.base);
     }
+}
+
+#[cfg(any(feature = "gl", windows, target_os = "linux"))]
+fn on_gpu(canvas: &Canvas) -> bool {
+    canvas.recording_context().is_some()
+}
+
+/// This build has no GPU renderer.
+#[cfg(not(any(feature = "gl", windows, target_os = "linux")))]
+fn on_gpu(_: &Canvas) -> bool {
+    false
 }
 
 fn texcoord_bounds(mesh: &stavro_graphics::Mesh) -> Option<Rect> {
@@ -753,6 +846,16 @@ impl Painter for SkiaPainter<'_> {
         };
         let Some(parts) = self.damaged_parts(&src_px, &dst) else {
             self.composited(Some(&dst), |w| w.images += 1);
+            if self.gpu && self.skewed() {
+                // As with rectangles (see [SkiaPainter::draw_rect]): a layer
+                // keeps it out of the batches of other images.
+                self.composited(Some(&dst), |_| ());
+                self.canvas
+                    .save_layer(&SaveLayerRec::default().bounds(&dst));
+                draw();
+                self.canvas.restore();
+                return;
+            }
             return draw();
         };
         self.count(|w| w.images += 1);
@@ -852,7 +955,7 @@ impl Painter for SkiaPainter<'_> {
     fn fill(&mut self, r: Rect, color: Rgba) {
         if self.finite("fill", &[r.0, r.1, r.2, r.3]) && !self.culled(&rect(r), 0.) {
             self.count(|w| w.shapes += 1);
-            self.canvas.draw_rect(rect(r), &paint(color));
+            self.draw_rect(rect(r), &paint(color));
         }
     }
 
@@ -873,7 +976,9 @@ impl Painter for SkiaPainter<'_> {
             p.set_stroke_width(width as f32);
             p.set_stroke_cap(paint::Cap::Butt);
             self.count(|w| w.shapes += 1);
-            self.canvas.draw_line(from, to, &p);
+            if !self.draw_segment(from.into(), to.into(), &p) {
+                self.canvas.draw_line(from, to, &p);
+            }
         }
     }
 
@@ -1022,7 +1127,10 @@ impl Painter for SkiaPainter<'_> {
                 let path = sk_path(path);
                 if !self.culled(path.bounds(), 0.) {
                     self.count(|w| w.shapes += 1);
-                    self.canvas.draw_path(&path, &paint);
+                    match path.is_rect() {
+                        Some(_) if self.gpu && self.skewed() => self.draw_alone(&path, &paint),
+                        _ => _ = self.canvas.draw_path(&path, &paint),
+                    }
                 }
             }
             Err(e) => self.errors.push(PaintError::InvalidPaint(e)),
@@ -1047,7 +1155,10 @@ impl Painter for SkiaPainter<'_> {
         let reach = stroke.width * (stroke.miter_limit / 2.).max(1.);
         if !self.culled(path.bounds(), reach as f32) {
             self.count(|w| w.shapes += 1);
-            self.canvas.draw_path(&path, &paint);
+            let line = path.is_line();
+            if !line.is_some_and(|(a, b)| self.draw_segment(a, b, &paint)) {
+                self.canvas.draw_path(&path, &paint);
+            }
         }
     }
 }

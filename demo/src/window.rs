@@ -63,6 +63,8 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
 #[cfg(any(windows, target_os = "linux"))]
+mod neighbours;
+#[cfg(any(windows, target_os = "linux"))]
 mod recovery;
 
 /// Title of the demo window.
@@ -1898,6 +1900,12 @@ impl Host {
     fn context_loss(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
         if self.active != "gpu" {
             return Ok(());
+        }
+        if let Some(gfx) = self.gfx.as_mut() {
+            if let Target::Gpu(gl) = &mut gfx.target {
+                neighbours::check(gl.surface(), &self.book, gfx.window.scale_factor())?;
+                println!("{{\"shapes_alone\": true}}");
+            }
         }
         let before = self.gpu_capture()?;
         let made = self.share.contexts_made();
