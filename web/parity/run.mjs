@@ -735,6 +735,7 @@ try {
   // repaints built up is the one a whole repaint draws, byte for byte, also
   // after a resize and on a new context. A frame that misses its damage must
   // show, or the comparison proves nothing.
+  const differ = [];
   if (RENDERERS.includes("gl")) for (const dpr of [1, 1.25]) {
     console.log(`partial WebGL frames at devicePixelRatio ${dpr}`);
     const context = await browser.newContext({ viewport: { width: 816, height: 900 }, deviceScaleFactor: dpr });
@@ -765,11 +766,20 @@ try {
       await settle();
       return [c, w];
     };
+    // How many pixels differ, by how much at most, where, and the first few.
     const different = (a, b) => {
-      if (a.width !== b.width || a.height !== b.height) return -1;
-      let n = 0;
-      for (let i = 0; i < a.data.length; i += 4) if (a.data.readUInt32LE(i) !== b.data.readUInt32LE(i)) n++;
-      return n;
+      if (a.width !== b.width || a.height !== b.height) return { pixels: -1 };
+      const d = { pixels: 0, max: 0, box: [a.width, a.height, 0, 0], first: [] };
+      for (let i = 0; i < a.data.length; i += 4) {
+        if (a.data.readUInt32LE(i) === b.data.readUInt32LE(i)) continue;
+        const [x, y] = [(i / 4) % a.width, Math.floor(i / 4 / a.width)];
+        const [p, q] = [a, b].map((c) => [...c.data.subarray(i, i + 4)]);
+        d.pixels += 1;
+        d.max = Math.max(d.max, ...p.map((v, k) => Math.abs(v - q[k])));
+        d.box = [Math.min(d.box[0], x), Math.min(d.box[1], y), Math.max(d.box[2], x), Math.max(d.box[3], y)];
+        if (d.first.length < 4) d.first.push([x, y, p, q]);
+      }
+      return d;
     };
     const rows = [];
     for (const [i, state] of ["start", "resized", "new context"].entries()) {
@@ -787,33 +797,39 @@ try {
         await page.waitForFunction(() => window.stavro.stats().glRecoveries > 0 || document.body.dataset.error, null, { timeout: 10000 });
       }
       await settle();
-      const y = 200 + 130 * i;
-      await stroke(y); // drawn whole, and kept
-      await stroke(y + 25);
-      const part = await work();
-      const [kept, put] = await keptFrame();
-      const whole = await capture(page);
-      const full = await work();
-      const pixels = whole.width * whole.height;
-      const blank = whole.data.every((b, j) => b === whole.data[j % 4]);
-      check(part.presented_pixels === pixels && full.repainted_pixels === pixels, `${state}: the counters know the canvas (${whole.width}x${whole.height})`);
-      check(part.replays === 1 && part.repainted_pixels > 0 && part.repainted_pixels * 20 < pixels && part.copied_pixels === part.repainted_pixels + pixels, `${state}: a stroke repaints ${part.repainted_pixels} of ${pixels} pixels and copies ${part.copied_pixels}`);
-      check(put.replays === 0 && put.glyph_runs === 0 && put.repainted_pixels === 0 && put.copied_pixels === pixels, `${state}: the kept frame is put back without drawing`);
-      const wrong = different(kept, whole);
-      check(wrong === 0 && !blank, `${state}: the partial frames are the whole frame (${wrong} pixels differ${blank ? ", but blank" : ""})`);
-      // The control: a stroke whose damage is lost.
-      await stroke(y + 50);
-      await push("damage-off");
-      await stroke(y + 75);
-      const [stale] = await keptFrame();
-      const missed = different(stale, await capture(page));
-      check(missed > 0, `${state}: a stroke whose damage is lost shows (${missed} pixels differ)`);
-      rows.push({ state, partial: part, kept: put, whole: full, differing: wrong, control_differing: missed });
+      // The same places in every state, so that a place is not taken for one.
+      for (const y of [200, 330, 460]) {
+        const at = `${state}, y ${y}`;
+        await stroke(y); // drawn whole, and kept
+        await stroke(y + 25);
+        const part = await work();
+        const [kept, put] = await keptFrame();
+        const whole = await capture(page);
+        const full = await work();
+        const again = different(whole, await capture(page));
+        const pixels = whole.width * whole.height;
+        const blank = whole.data.every((b, j) => b === whole.data[j % 4]);
+        check(part.presented_pixels === pixels && full.repainted_pixels === pixels, `${at}: the counters know the canvas (${whole.width}x${whole.height})`);
+        check(part.replays === 1 && part.repainted_pixels > 0 && part.repainted_pixels * 20 < pixels && part.copied_pixels === part.repainted_pixels + pixels, `${at}: a stroke repaints ${part.repainted_pixels} of ${pixels} pixels and copies ${part.copied_pixels}`);
+        check(put.replays === 0 && put.glyph_runs === 0 && put.repainted_pixels === 0 && put.copied_pixels === pixels, `${at}: the kept frame is put back without drawing`);
+        const wrong = different(kept, whole);
+        console.log(`      ${at}: partial against whole ${JSON.stringify(wrong)}, whole against whole ${JSON.stringify(again)}`);
+        // The control: a stroke whose damage is lost.
+        await stroke(y + 50);
+        await push("damage-off");
+        await stroke(y + 75);
+        const [stale] = await keptFrame();
+        const missed = different(stale, await capture(page));
+        check(missed.pixels > 0 && !blank, `${at}: a stroke whose damage is lost shows (${missed.pixels} pixels differ)`);
+        rows.push({ state, y, partial: part, kept: put, whole: full, differing: wrong, whole_again: again, control_differing: missed.pixels });
+      }
     }
+    differ.push(...rows.filter((r) => r.differing.pixels !== 0).map((r) => `${r.state} y ${r.y} at ${dpr}`));
     metrics[`partial-gl-dpr${dpr}`] = rows;
     check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
     await context.close();
   }
+  check(differ.length === 0, `partial WebGL frames are whole frames, byte for byte (not: ${differ.join(", ") || "none"})`);
   // 4. Renderer parity: WebGL 2 against the CPU raster, pixel by pixel.
   if (RENDERERS.includes("gl") && RENDERERS.includes("cpu")) {
     const pixelReport = await rendererParity(lamp, ox, oy, scale);
