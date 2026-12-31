@@ -852,6 +852,7 @@ try {
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
+    page.on("crash", () => errors.push("the page crashed"));
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
     await page.goto(`${base}/index.html?renderer=gl`);
     await ready(page);
@@ -859,8 +860,22 @@ try {
     const settle = () => page.waitForFunction(() => document.body.dataset.idle || document.body.dataset.error, null, { timeout: 30000 });
     const run = async (name) => {
       await page.evaluate((n) => { window.__sdk = null; window.stavro.hook(n).then((v) => { window.__sdk = v; }); }, name);
-      await page.waitForFunction(() => window.__sdk || document.body.dataset.error, null, { timeout: 300000 });
-      return page.evaluate(() => window.__sdk);
+      const t0 = Date.now();
+      const seconds = () => ((Date.now() - t0) / 1000).toFixed(1);
+      try {
+        await page.waitForFunction(() => window.__sdk || document.body.dataset.error, null, { timeout: 300000 });
+        const [v, error] = await page.evaluate(() => [window.__sdk, document.body.dataset.error]);
+        console.log(`  ${name} took ${seconds()} s${error ? `, page error: ${error}` : ""}`);
+        return v;
+      } catch (e) {
+        // The check blocks the page, so a timeout is reported only once the
+        // page is free again: a check that then has its result was slow.
+        console.error(`  ${name} gave up after ${seconds()} s; page errors: ${errors.join("; ") || "none"}`);
+        const state = page.evaluate(() => ({ finished: !!window.__sdk, error: document.body.dataset.error || null, gl: document.querySelector(".area").dataset.gl || null })).catch((x) => x.message);
+        const blocked = new Promise((r) => setTimeout(r, 5000, "no answer in 5 s"));
+        console.error("  page state: " + JSON.stringify(await Promise.race([state, blocked])));
+        throw e;
+      }
     };
     await settle();
     const page0 = await capture(page);

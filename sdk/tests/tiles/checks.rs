@@ -37,11 +37,19 @@ fn draw_page(p: &mut dyn Painter, page: Page) {
         for (run, color) in text.placed(Point(16., y + 8.5)) {
             p.glyph_run(&run, color);
         }
-        p.save_layer(&Layer::opacity(0.8).shadow(Shadow {
+        let mut layer = Layer::opacity(0.8).shadow(Shadow {
             offset: Point(1., 2.),
             blur: 2.,
             color: [20, 20, 40, 160],
-        }));
+        });
+        // A layer without bounds is blurred for every tile, near or far, which
+        // software WebGL is slow at. The first has none, to cover that case: it
+        // is in view at once and crosses tiles at every scale. The bounds of
+        // the others hold the box and its shadow (the offset and three blurs).
+        if i > 0 {
+            layer = layer.bounds(Rect(82.5, y + 52.25, 96., 43.));
+        }
+        p.save_layer(&layer);
         let hue = (i * 6) as u8;
         p.fill(Rect(90.5, y + 60.25, 80., 25.), [hue, 120, 200, 255]);
         p.restore();
