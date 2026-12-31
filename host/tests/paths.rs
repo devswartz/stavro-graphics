@@ -1,15 +1,11 @@
-//! Every public path of stavro-graphics-host in packaging/api-baseline, named
-//! once with its type. packaging/rust-consumer.py compiles this against the
-//! packaged crates, so it proves that a user of the real adapter still
-//! reaches each of them. packaging/host-paths.py compiles it against the
-//! baseline too, and fails if a baseline path is missing here.
+//! Every public path this crate had when it still held its own code (commit
+//! 34383451), named once with its type, and the hand-written trait
+//! implementations with their bounds. Derived and auto traits are not listed.
 //!
-//! The hand-written trait implementations are listed too, with their bounds,
-//! because packaging/check-api.sh does not compare them. It does compare the
-//! derived and the auto traits, which are not listed.
-//!
-//! Nothing here runs: that it compiles is the test.
-#![allow(dead_code)]
+//! That it compiles is the test: a path that is gone or has another type
+//! stops the build. The test at the end only shows that it was built.
+
+#![allow(clippy::type_complexity)] // the full types are the point
 
 use stavro_graphics::access::{AccessAction, AccessId, AccessTree};
 use stavro_graphics::{
@@ -200,4 +196,21 @@ fn impls<V: View>() {
     is_deref::<host::area::RouterMut<'_, V>, host::pointers::PointerRouter>();
     is_deref_mut::<host::area::RouterMut<'_, V>, host::pointers::PointerRouter>();
     is_drop::<host::area::RouterMut<'_, V>>();
+}
+
+struct Blank;
+
+impl View for Blank {
+    fn render(&self, _: &mut dyn Painter) {}
+}
+
+#[test]
+fn every_old_path_still_compiles() {
+    root::<Blank>();
+    area_items::<Blank>();
+    area_methods::<Blank>();
+    pointers_items();
+    session_items::<Blank>();
+    unbounded_impls::<Blank>();
+    impls::<Blank>();
 }

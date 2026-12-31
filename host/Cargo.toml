@@ -3,16 +3,14 @@ name = "stavro-graphics-host"
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
-documentation = "https://docs.rs/stavro-graphics-host"
 readme = "README.md"
-keywords = ["graphics", "canvas", "widget", "embedding", "2d"]
-categories = ["graphics", "gui"]
-include = ["/src/**", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+# Not part of the SDK, and never packaged (docs/PACKAGING.md).
+publish = false
 license.workspace = true
 description = "Host support for Stavro Graphics: the embeddable drawing area, its session and pointer routing, for any View."
 
-# An adapter: the code is in stavro-application, and this crate keeps the
-# published name and paths working.
+# An adapter: the code is in stavro-application, and this crate keeps the older
+# name and paths working.
 [dependencies]
 stavro-application.workspace = true
 

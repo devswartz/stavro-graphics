@@ -1,0 +1,15 @@
+# A project of its own that uses the experimental companion from a checkout of
+# this repository, the only way to get it. All the crates come from that one
+# checkout, or their types do not match. packaging/companion.sh runs it.
+[package]
+name = "stavro-companion-consumer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+stavro-application = { path = "../../../application" }
+stavro-graphics = { path = "../../.." }
+stavro-graphics-skia = { path = "../../../skia" }
+
+[workspace]

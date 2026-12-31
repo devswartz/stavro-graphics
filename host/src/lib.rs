@@ -13,8 +13,6 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
-// packaging/check-api.sh compiles this file with stavro_application as a
-// module, to compare the whole API with the baseline.
 #[doc(inline)]
 pub use stavro_application::{area, pointers, session};
 #[doc(inline)]

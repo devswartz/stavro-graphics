@@ -2752,7 +2752,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "stavro-application"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "stavro-graphics",
  "stavro-graphics-skia",
@@ -2760,14 +2760,14 @@ dependencies = [
 
 [[package]]
 name = "stavro-graphics"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "unicode-segmentation",
 ]
 
 [[package]]
 name = "stavro-graphics-chart"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chordsketch-chordpro",
  "lopdf",
@@ -2779,7 +2779,7 @@ dependencies = [
 
 [[package]]
 name = "stavro-graphics-demo"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -2803,7 +2803,7 @@ dependencies = [
 
 [[package]]
 name = "stavro-graphics-ffi"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "memory-stats",
  "serde_json",
@@ -2816,7 +2816,7 @@ dependencies = [
 
 [[package]]
 name = "stavro-graphics-gtk"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "gtk4",
  "memory-stats",
@@ -2829,7 +2829,7 @@ dependencies = [
 
 [[package]]
 name = "stavro-graphics-host"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "stavro-application",
  "stavro-graphics",
@@ -2838,7 +2838,7 @@ dependencies = [
 
 [[package]]
 name = "stavro-graphics-skia"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "glutin",
  "glutin-winit",
@@ -2851,14 +2851,14 @@ dependencies = [
 
 [[package]]
 name = "stavro-graphics-uniffi-bindgen"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "uniffi",
 ]
 
 [[package]]
 name = "stavro-graphics-web"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "emscripten-functions",
  "serde_json",
@@ -2870,7 +2870,7 @@ dependencies = [
 
 [[package]]
 name = "stavro-win-menu"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "muda",
  "winit",

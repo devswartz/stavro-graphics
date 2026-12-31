@@ -1,8 +1,10 @@
-# The Rust packages (docs/PACKAGING.md): the .crate files crates.io would get,
-# the API reference, the API compatibility check, and a clean project that
-# uses only the .crate files on Windows, macOS and Linux. The Swift package is
-# built and tried in apple.yml, the npm package in web.yml, beside the builds
-# they need. Nothing here publishes anything.
+# The SDK (docs/PACKAGING.md): the .crate files crates.io would get, the API
+# reference, a check that nothing else is in them or in their dependencies, the
+# API compatibility check, and a clean project that uses only the .crate files
+# on Windows, macOS and Linux. The experimental companion is not in the SDK and
+# has a job of its own on the same systems. The Swift and npm packages are demo
+# artifacts of the companion: apple.yml and web.yml build and try them, beside
+# the builds they need. Nothing here publishes anything.
 name: Packages
 
 "on":
@@ -22,7 +24,7 @@ env:
 
 jobs:
   crates:
-    name: Crates and API reference
+    name: SDK crates and API reference
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -30,11 +32,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check the consumer's formatting (outside the workspace)
+      - name: Check the consumers' formatting (outside the workspace)
         run: |
           rustup component add rustfmt
           rustfmt --check --edition 2021 packaging/consumers/rust/src/main.rs \
-            packaging/consumers/rust/tests/host_paths.rs
+            packaging/consumers/companion/src/main.rs
 
       - name: Package the crates (cargo publish --dry-run)
         run: packaging/crates.sh
@@ -49,6 +51,12 @@ jobs:
 
       - name: API reference, warnings are errors
         run: packaging/docs.sh
+
+      - name: The SDK holds and needs neither the companion nor the host adapter
+        run: python3 -I packaging/check-sdk.py
+
+      - name: Negative controls, either one put back is noticed
+        run: python3 -I packaging/check-sdk.py --self-test
 
       - name: Upload the API reference
         uses: actions/upload-artifact@v7
@@ -90,14 +98,11 @@ jobs:
       - name: Compare with packaging/api-baseline
         run: packaging/check-api.sh
 
-      - name: Negative control, breaks in the host crate are noticed
+      - name: Negative control, a break in each crate is noticed
         run: packaging/check-api.sh --self-test
 
-      - name: The list of host paths matches the baseline
-        run: python3 -I packaging/host-paths.py
-
   consumer:
-    name: Clean Rust project / ${{ matrix.platform }}
+    name: Clean SDK project / ${{ matrix.platform }}
     needs: crates
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -132,6 +137,38 @@ jobs:
           name: packages-crates
           path: packages
 
-      - name: Build and run a view that uses only the packages, and name every host path
+      - name: Build and run a headless program that uses only the two crates
         shell: bash
         run: ${{ matrix.python }} -I packaging/rust-consumer.py packages "$RUNNER_TEMP/clean"
+
+  companion:
+    name: Companion / ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+          - platform: windows-x86_64
+            runner: windows-2025
+          - platform: macos-arm64
+            runner: macos-15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install the libraries Skia links to
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential libfontconfig1-dev libfreetype-dev
+
+      - name: Build, lint, test and run stavro-application and its adapter
+        shell: bash
+        run: |
+          rustup component add clippy rustfmt
+          packaging/companion.sh
