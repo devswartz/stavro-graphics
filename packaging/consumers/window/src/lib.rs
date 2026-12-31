@@ -1,6 +1,6 @@
 //! A GLFW window whose OpenGL context the SDK draws with.
 // One function allows it: `GlfwWindow::open`, whose caller has a rule to keep.
-#![deny(unsafe_code)]
+#![deny(unsafe_code, unsafe_op_in_unsafe_fn)]
 
 use glfw::{Context, Glfw, PWindow, WindowEvent, WindowHint, WindowMode};
 use stavro_graphics_sdk::GlSurface;

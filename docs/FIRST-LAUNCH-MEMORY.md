@@ -54,7 +54,7 @@ So the two belong together, in a build of their own, under the same rule.
 
 On the same PC, with the limit and the method unchanged, cold launches are again over 192 MB:
 
-- **Not from newer code. [measured]** `485057f` and `f273c7b1`, measured the same day, have medians of 192.20 and 192.11.
+- **Not from newer code. [measured]** `485057f` and `f273c7b1`, measured the same day, have medians of 192.20 and 192.11. The highest peak was 192.76 MiB, in a run with the display off, and 192.50 with it on; the limit is 192.
 - **The first start of a new program file costs extra. [measured]** About 0.5 s after the start the first 16 MiB of the program file become resident, while the demo uses no CPU time, so something outside the process does it. When the same copy was started once with the CPU renderer first, the cold GPU launch peaked at 180.80 (180.67 to 181.03), under the limit in 6 of 6.
 - **The likely cause is an antivirus scan of the new file. [inferred]** This is not proven. Why the launches measured on 27 and 28 December read lower is not known.
 

@@ -8,7 +8,7 @@ What the Stavro Graphics SDK 0.3.0 offers, where it works, and how each requirem
 
 | | |
 | --- | --- |
-| Revision | `d6eb50a528d3ef39ea0fd1a0ce50746758d904f8`. Later commits make both constructors of `GlSurface` `unsafe` and fix unbounded right-to-left paragraphs; their CI run is pending |
+| Revision | `d6eb50a528d3ef39ea0fd1a0ce50746758d904f8`. Later commits make both constructors of `GlSurface` `unsafe` and fix unbounded right-to-left paragraphs, and the Mac and iPad demo reports its drawing work; their CI run is pending |
 | Packages | `stavro-graphics-sdk`, `stavro-graphics` and `stavro-graphics-skia`, all 0.3.0, the proposed release for every row below. Nothing is published |
 | Artifacts | [Packages run](https://github.com/devswartz/stavro-graphics/actions/runs/53004061117): source crates, compiled bundles, API reference. Each has checksums, commit and toolchain ([how to check](../PACKAGING.md#checksums-and-identity)) |
 | CI logs | [Desktop](https://github.com/devswartz/stavro-graphics/actions/runs/53004061139), [Apple](https://github.com/devswartz/stavro-graphics/actions/runs/53004061153), [web](https://github.com/devswartz/stavro-graphics/actions/runs/53004061131), [scans](https://github.com/devswartz/stavro-graphics/actions/runs/53004061106): all passed |

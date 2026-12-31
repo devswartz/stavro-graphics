@@ -451,6 +451,8 @@ struct Inner {
     view: (f64, f64),
     scale: f64,
     frame: RetainedFrame,
+    /// The pixels of the last frame handed out, 0 before the first.
+    frame_pixels: u64,
     /// M5: the board's page caches render into surfaces from this pool.
     offscreen: OffscreenPool,
     layouts: u64,
@@ -471,6 +473,15 @@ struct Inner {
 struct Meters {
     frames: WorkMeter,
     caches: WorkMeter,
+}
+
+impl Meters {
+    /// An empty window frame that counts here.
+    fn frame(&self) -> RetainedFrame {
+        let mut frame = RetainedFrame::default();
+        frame.set_meter(Some(self.frames.clone()));
+        frame
+    }
 }
 
 impl Drop for Inner {
@@ -527,8 +538,7 @@ impl Inner {
                 message: e.to_string(),
             })?;
         let work = Meters::default();
-        let mut frame = RetainedFrame::default();
-        frame.set_meter(Some(work.frames.clone()));
+        let frame = work.frame();
         let mut offscreen = OffscreenPool::new();
         offscreen.set_meter(Some(work.caches.clone()));
         Ok(Self {
@@ -537,6 +547,7 @@ impl Inner {
             view: (width, height),
             scale,
             frame,
+            frame_pixels: 0,
             offscreen,
             layouts: 1,
             renders: 0,
@@ -618,6 +629,7 @@ impl Inner {
         })?;
         let rgba = self.frame.data().to_vec();
         self.repaint_all = false;
+        self.frame_pixels = PixelRect::full(width, height).area();
         self.renders += 1;
         self.stats.frames_drawn += 1;
         self.stats
@@ -634,10 +646,8 @@ impl Inner {
 
     /// The host showed the last frame, which it always does whole.
     fn presented(&mut self) {
-        if let Ok((w, h)) = check_view(self.view.0, self.view.1, self.scale) {
-            let pixels = PixelRect::full(w, h).area();
-            self.work.frames.record(|w| w.presented_pixels += pixels);
-        }
+        let pixels = self.frame_pixels;
+        self.work.frames.record(|w| w.presented_pixels += pixels);
     }
 
     fn work_summary(&self) -> String {
@@ -676,6 +686,11 @@ impl Inner {
             }
             stavro_application::Reply::default()
         });
+        // The kept frame: its surface and its pixels, as large as the view
+        // each. The next one has nothing to add to.
+        self.frame = self.work.frame();
+        self.surface_live = None;
+        self.repaint_all = true;
         // The renderer's process-wide font, glyph and image caches.
         purge_caches();
         self.count_offscreens();
@@ -1570,4 +1585,101 @@ pub fn perf_check(
             .map_err(|message| EngineError::Export { message })?;
     }
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WHOLE: u64 = 800 * 600;
+
+    /// An engine that shows a caret, so that a key changes few pixels.
+    fn with_caret() -> std::sync::Arc<ChartEngine> {
+        let e = ChartEngine::new(PageWidth::MacWindow, 800., 600., 1.).unwrap();
+        e.key("8".into(), 1.);
+        let mut t = 1.;
+        while e.frame(t).wants_frame {
+            t += 1. / 60.;
+        }
+        let text: serde_json::Value = serde_json::from_str(&e.text_summary()).unwrap();
+        let at = &text["probes"]["click"]["at"];
+        e.click(at[0].as_f64().unwrap(), at[1].as_f64().unwrap(), t);
+        assert!(e.state().unwrap().text_focused);
+        e.render().unwrap();
+        e
+    }
+
+    /// Move the caret and draw: how many pixels counted as changed, and how
+    /// many were repainted.
+    fn move_caret(e: &ChartEngine) -> Result<[u64; 2], EngineError> {
+        let count = || {
+            let work = e.call(|i| i.work.frames.work()).unwrap();
+            [work.damage_pixels, work.repainted_pixels]
+        };
+        assert!(
+            e.text_key("ArrowRight".into(), false, false, false, 9.)
+                .handled
+        );
+        let before = count();
+        e.render()?;
+        let after = count();
+        Ok([after[0] - before[0], after[1] - before[1]])
+    }
+
+    #[test]
+    fn a_purge_frees_the_kept_frame_and_the_next_one_is_drawn_whole() {
+        let e = with_caret();
+        assert!(move_caret(&e).unwrap()[1] < WHOLE / 20);
+        let held = || {
+            let held = |i: &mut Inner| {
+                let bytes = i.frame.data().len() as u64;
+                (i.frame.is_allocated(), i.surface_live.is_some(), bytes)
+            };
+            e.call(held).unwrap()
+        };
+        assert_eq!(held(), (true, true, 4 * WHOLE));
+        e.purge().unwrap();
+        assert_eq!(held(), (false, false, 0));
+        assert_eq!(move_caret(&e).unwrap(), [WHOLE; 2]);
+        assert_eq!(held(), (true, true, 4 * WHOLE));
+        assert!(move_caret(&e).unwrap()[1] < WHOLE / 20);
+    }
+
+    #[test]
+    fn a_whole_frame_follows_a_failed_one() {
+        let e = with_caret();
+        // Text measured with other fonts than the painter's is an error.
+        let right = e
+            .call(|i| {
+                let fonts = [("other", bundled::NOTO_SANS)];
+                std::mem::replace(&mut i.book, FontBook::from_bytes(fonts).unwrap()).id()
+            })
+            .unwrap();
+        let failed = move_caret(&e);
+        assert!(
+            matches!(failed, Err(EngineError::Render { .. })),
+            "{failed:?}"
+        );
+        e.call(|i| i.book = bundled::book().unwrap()).unwrap();
+        assert_eq!(e.call(|i| i.book.id()).unwrap(), right);
+        assert_eq!(move_caret(&e).unwrap(), [WHOLE; 2]);
+        assert!(move_caret(&e).unwrap()[1] < WHOLE / 20);
+    }
+
+    /// A host may resize the view between a frame and the word that it is on
+    /// the screen.
+    #[test]
+    fn presented_counts_the_frame_that_was_drawn() {
+        let e = ChartEngine::new(PageWidth::MacWindow, 800., 600., 1.).unwrap();
+        let shown = || {
+            e.presented();
+            e.call(|i| i.work.frames.work().presented_pixels).unwrap()
+        };
+        assert_eq!(shown(), 0);
+        e.render().unwrap();
+        e.resize(400., 300., 1.).unwrap();
+        assert_eq!(shown(), WHOLE);
+        e.render().unwrap();
+        assert_eq!(shown(), WHOLE + WHOLE / 4);
+    }
 }
