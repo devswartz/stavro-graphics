@@ -1,4 +1,6 @@
 > **Stavro's revisions in docs/REVISIONS.md take precedence over M0.md where they conflict.**
+>
+> **The SDK direction of 2026-12-30, recorded there under Decisions, takes precedence over this file where they conflict.**
 
 # Stavro Graphics · Instructions for Claude Code
 
@@ -14,7 +16,7 @@ Follow the Salami Method. Share drawing geometry, interaction behavior and tests
 
 | Owner | Responsibility |
 | --- | --- |
-| **View** | A portable trait for rendering and interaction. Borrow a `Painter` during `render`. Receive portable input and monotonic time. Return small requests the host can act on. A static view needs only `render`. |
+| **View** | A portable trait for rendering and interaction, owned by the optional companion `stavro-application`, not by the graphics-only core. Borrow a `Painter` during `render`. Receive portable input and monotonic time. Return small requests the host can act on. A static view needs only `render`. |
 | **Painter** | A portable drawing trait. Support save/restore, translation and scale, scoped clipping, filled rectangles, a stroked line and positioned glyph runs with a font identity. The renderer implements this contract. |
 | **Surface** | A concrete drawing destination in a backend, such as a window target, a PDF page or the test recorder. The host manages its lifetime and obtains a painter for a draw pass. Keep it out of the portable trait signatures. |
 | **Demo application** | Supply the actual chart view, sample text, staff and note geometry, glyph positions, selection, hit testing, zoom policy, shortcut and fade. Consume only public library APIs. |

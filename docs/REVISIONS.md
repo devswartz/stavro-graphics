@@ -45,6 +45,7 @@ GitHub Actions workflows live in `.github/workflows/`. `m0-desktop.yml` runs the
 - **Windows in M0** had CI plus PDF only. From 2026-12-15 it also has the winit window host and the scripted smoke run; WinUI hosting is M11 (native integration).
 - **The fixture** uses original lyrics written for this project.
 - **Flutter** is not being pursued.
+- **2026-12-30: SDK direction.** The M2 handoff takes precedence over this file, `CLAUDE.md` and `M0.md` where they conflict. The core library is graphics only. `View`, events and input live in the optional `stavro-application`. `Painter` and `Surface` stay in the SDK. Skia remains the renderer, but is not part of the public API. Rules on unsafe code, tests and memory limits are unchanged.
 
 ## Build vs reuse
 Reuse first; write only the glue. Each dependency, its license, and what we therefore do not write:
