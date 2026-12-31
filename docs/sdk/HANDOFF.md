@@ -2,16 +2,16 @@
 
 What the Stavro Graphics SDK 0.3.0 offers, where it works, and how each requirement was checked. How each step was done is in the [requirements map](REQUIREMENTS-MAP.md).
 
-**Not finished.** Open: the SDK fixtures in a browser, a frame in the two-library example, a GPU route on Apple systems, every check on Apple hardware, and every screen reader. On one PC a cold launch of the demo is [over its memory limit](#two-measurements).
+**Not finished.** Open: a GPU route on Apple systems, a decision on `with_loader`, every check on Apple hardware, and every screen reader. On one PC a cold launch of the demo is [over its memory limit](#two-measurements).
 
 ## What was tested
 
 | | |
 | --- | --- |
-| Revision | `ea7f3e6060a56651102a480993feaa573582127f`. Rows marked **after** depend on a later commit whose CI run is pending |
+| Revision | `4c26fc55e539df75d3599e26564564a76617f87f`. The packages are of `ea7f3e6`. Later commits fix the window project's build on Windows and the frame time below; their CI run is pending |
 | Packages | `stavro-graphics-sdk`, `stavro-graphics` and `stavro-graphics-skia`, all 0.3.0, the proposed release for every row below. Nothing is published |
 | Artifacts | [Packages run](https://github.com/devswartz/stavro-graphics/actions/runs/52994941845): source crates, compiled bundles, API reference. Each has checksums, commit and toolchain ([how to check](../PACKAGING.md#checksums-and-identity)) |
-| CI logs | [Desktop](https://github.com/devswartz/stavro-graphics/actions/runs/52990054725), [Apple](https://github.com/devswartz/stavro-graphics/actions/runs/52990054821), [web](https://github.com/devswartz/stavro-graphics/actions/runs/52990054657), [scans](https://github.com/devswartz/stavro-graphics/actions/runs/52994941867): all passed |
+| CI logs | [Desktop](https://github.com/devswartz/stavro-graphics/actions/runs/52999934749), [Apple](https://github.com/devswartz/stavro-graphics/actions/runs/52999934760), [web](https://github.com/devswartz/stavro-graphics/actions/runs/52999934783), [scans](https://github.com/devswartz/stavro-graphics/actions/runs/52999934902): all passed |
 | Recovery point (A01) | Commit `485057f349e94a3b6e260380db48e105e4b8eef6`, tagged `sdk-extraction-baseline` in the maintainer's clone only. [Record](BASELINE.md) |
 
 To repeat the checks, from a checkout. Every command must exit with 0.
@@ -22,7 +22,7 @@ To repeat the checks, from a checkout. Every command must exit with 0.
 | **gpu** | `cargo run --locked -p stavro-graphics-demo --example caret_gpu` on Windows or Linux (`xvfb-run -a` without a screen) | "pass" lines for B01 to B06, recording and slide at scales 1, 1.25 and 2, with counters and the driver's name. Passed on a software driver and on an RTX A2000. In CI from the compiled SDK, on Linux: **package**, project `window` |
 | **package** | The commands under [Proof](../PACKAGING.md#proof-clean-projects) | Clean projects build from the artifacts alone; the SDK's tests run against the compiled bundle |
 | **companion** | `packaging/companion.sh` | Companion tests and example pass ([instructions](../../application/README.md)) |
-| **web** | `./scripts/web.sh package` with `STAVRO_INSTALL_BROWSER=1` | The page passes in headless Chromium |
+| **web** | `./scripts/web.sh package` with `STAVRO_INSTALL_BROWSER=1` | The page and the SDK's caret, recording and tile fixtures pass in headless Chromium, on WebGL 2 with a software driver |
 | **api** | `packaging/check-api.sh`, `python3 packaging/check-backend.py`, `python3 packaging/check-sdk.py` | No API break, no backend type, no companion in the SDK. The last two read files made by `packaging/crates.sh` and `packaging/docs.sh` |
 
 ## Platforms
@@ -31,13 +31,13 @@ To repeat the checks, from a checkout. Every command must exit with 0.
 
 | Platform | SDK package | Build | Automated | Device | Open or different |
 | --- | --- | --- | --- | --- | --- |
-| Windows x64 | Source crates, or bundle with `gl` | Yes | SDK tests from the bundle, CPU. Demo on CPU and software GL | **gpu** and demo passed on one RTX A2000 (driver 597.21) | Integrated graphics not tried. The bundle needs the dynamic C runtime |
-| macOS arm64 | Source crates, or bundle without `gl` | Yes | SDK tests from the bundle, CPU. AppKit demo, CPU | None | No GPU surface for Metal. Redraws the whole view |
-| Linux x64 | Source crates, or bundle with `gl` | Yes | SDK tests from the bundle, CPU. Demo on CPU and software GL | None | Needs fontconfig, FreeType and a C library as new as Ubuntu 24.04's |
+| Windows x64 | Source crates, or bundle with `gl` | Yes | SDK tests from the bundle, CPU. Demo on CPU and software GL | **gpu** and demo passed on one RTX A2000 (driver 597.21) | The project `window` is only built in CI, whose Windows machines have no OpenGL 2. Integrated graphics not tried. The bundle needs the dynamic C runtime |
+| macOS arm64 | Source crates, or bundle without `gl` | Yes | SDK tests from the bundle, CPU. AppKit demo, CPU | None | No GPU surface for Metal, and no SDK example shows a window. Redraws the whole view |
+| Linux x64 | Source crates, or bundle with `gl` | Yes | SDK tests from the bundle, CPU and software GL, and a window. Demo on CPU and software GL | None | Needs fontconfig, FreeType and a C library as new as Ubuntu 24.04's |
 | iPadOS | None for the SDK. The Swift package holds the demo | Demo | Demo package tests on a simulator, CPU | None for the SDK | An app links its Rust code as a static library in an XCFramework. Redraws the whole view |
 | iOS (iPhone) | **Unsupported** | No | None | None | Same Rust target as iPadOS, but no phone host or test |
 | Android | **Unsupported** | No | None | None | No host, build or font check |
-| WebAssembly | Source crates, Skia built from source with Emscripten 6.0.9. No `.rlib` bundle | Yes | Demo page on WebGL 2 and CPU in Chromium. SDK fixtures: **after**, pending | Demo page passed in Chrome on that Windows PC, on an earlier build | No worker setup: measuring in the background needs a second module with its own fonts |
+| WebAssembly | Source crates, Skia built from source with Emscripten 6.0.9. No `.rlib` bundle | Yes | Demo page on WebGL 2 and CPU, and the SDK fixtures on WebGL 2, in Chromium | Demo page passed in Chrome on that Windows PC, on an earlier build | No worker setup: measuring in the background needs a second module with its own fonts |
 
 On the first three and iPadOS a worker thread makes its own `FontBook` and sends the finished layouts. This is tested on the three desktop systems.
 
@@ -78,7 +78,7 @@ From `485057f` to 0.3.0. What is not listed keeps its name in `stavro_graphics` 
 
 ## Requirements
 
-Status words: **available**, **needs exposure**, **needs implementation**, **blocked**. "Pending" is a check that has not run. A name in bold in the check column is a command above. "Desktop" is Windows, macOS and Linux.
+Status words: **available**, **needs exposure**, **needs implementation**, **blocked**. A name in bold in the check column is a command above. "Desktop" is Windows, macOS and Linux.
 
 | ID | Target and backend | API or example | Status | Check and evidence | Remaining work |
 | --- | --- | --- | --- | --- | --- |
@@ -103,25 +103,25 @@ Status words: **available**, **needs exposure**, **needs implementation**, **blo
 | T05 | Desktop | `FontSetId`, crate documentation | Available | Compile-time checks in **sdk** | A web worker is not tried |
 | T06 | Desktop, CPU | `sdk/tests/worker_text.rs` | Available | **package** (`probes`) | None |
 | P01 | Desktop | Compiled bundle | Available | **package** | None. A bundle is a set of `.rlib` files for one target and one compiler version. The macOS one has no `gl`, as planned |
-| P02 | Desktop, CPU | `packaging/consumers/two-libraries` | Headless: available. Frame: needs implementation | **package** checks pixels and a PDF | Show the result as a frame |
+| P02 | Desktop, CPU | `packaging/consumers/two-libraries`; in a window: `packaging/consumers/window` (`show`) | Available | **package** checks pixels and a PDF, and on Linux the frame in a window | None. The window needs `gl`, so macOS has none |
 | P03 | Seven targets | [Platforms](#platforms) | Available | That table | iPhone and Android are unsupported |
 | R01 | CPU, OpenGL | `OffscreenPool`, `GlSurface::offscreen` | Available | **sdk** (`caret`), **gpu** | None |
 | R02 | All | `Damage`, `nest::Placement`, module `work` | Available | **sdk** | None |
 | R03 | All | `Damage` | Available | **sdk** | None |
 | R04 | CPU, OpenGL, WebGL | `WorkMeter`, `RetainedFrame`, `GlSurface::paint` | Available. Metal: blocked | **sdk**, **gpu**, web log | Open: decision on Metal. Until then Apple hosts redraw everything and report no counters |
-| R05 | CPU, OpenGL, WebGL | `Tiles`, `ByteCache` | Available | **sdk** (`tiles`), **gpu** | WebGL pending (**after**) |
+| R05 | CPU, OpenGL, WebGL | `Tiles`, `ByteCache` | Available | **sdk** (`tiles`), **gpu**, **web** | None |
 | R06 | CPU | [Using it safely](#using-it-safely) | Available | Same fixtures in **sdk** and **gpu** | None |
-| R07 | CPU, OpenGL, WebGL | `sdk/tests/caret` | Available | **sdk**, **gpu** | WebGL pending (**after**). The GPU runs use a checkout, not the package. Metal: blocked |
+| R07 | CPU, OpenGL, WebGL | `sdk/tests/caret` | Available | **sdk**, **gpu**, **web**; on Linux from the package (`gpu-probes`) | Metal: blocked |
 | R08 | CPU, OpenGL | `sdk/tests/slide` | Available | **sdk**, **gpu** | None |
-| B01 | CPU, OpenGL, WebGL | `caret` | Available | **sdk**, **gpu**: no document pass, shaping or glyph run in 100 toggles | WebGL pending (**after**). Glyphs rasterized inside the renderer cannot be counted, only glyph runs |
-| B02 | CPU, OpenGL, WebGL | `caret` | Available | **sdk**, **gpu** | WebGL pending (**after**) |
-| B03 | CPU, OpenGL, WebGL | `caret` | Available | **sdk**, **gpu** | WebGL pending (**after**) |
-| B04 | CPU, OpenGL, WebGL | `caret` | Available | **sdk**, **gpu** | WebGL pending (**after**) |
-| B05 | CPU, OpenGL, WebGL | `sdk/tests/tiles` | Available | **sdk**, **gpu**: recovery counted apart, then B01 again | WebGL pending (**after**) |
-| B06 | CPU, OpenGL, WebGL | `caret` | Available | **sdk**, **gpu** | WebGL pending (**after**) |
+| B01 | CPU, OpenGL, WebGL | `caret` | Available | **sdk**, **gpu**, **web**: no document pass, shaping or glyph run in 100 toggles | None. Glyphs rasterized inside the renderer cannot be counted, only glyph runs |
+| B02 | CPU, OpenGL, WebGL | `caret` | Available | **sdk**, **gpu**, **web** | None |
+| B03 | CPU, OpenGL, WebGL | `caret` | Available | **sdk**, **gpu**, **web** | None |
+| B04 | CPU, OpenGL, WebGL | `caret` | Available | **sdk**, **gpu**, **web** | None |
+| B05 | CPU, OpenGL, WebGL | `sdk/tests/tiles` | Available | **sdk**, **gpu**, **web**: recovery counted apart, then B01 again | None |
+| B06 | CPU, OpenGL, WebGL | `caret` | Available | **sdk**, **gpu**, **web** | None |
 | O01 | Desktop, CPU, PDF | `sdk/tests/output` | Available | **sdk**, **package** (`probes`) | The screen frame is the CPU's; nothing was printed on paper. No SVG |
-| D01 | All | This table | Available | This page | Fill in the pending checks |
-| D02 | All | This page, [PACKAGING.md](../PACKAGING.md) | Available | API reference in the packages run | Pending platform checks are in the table above |
+| D01 | All | This table | Available | This page | None |
+| D02 | All | This page, [PACKAGING.md](../PACKAGING.md) | Available | API reference in the packages run | None. Checks not run are under [Platforms](#platforms) |
 
 ## Two measurements
 
