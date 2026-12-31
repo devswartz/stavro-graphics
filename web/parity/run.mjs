@@ -731,9 +731,9 @@ try {
     check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
     await context.close();
   }
-  // Partial WebGL frames (`GlSurface::paint`): the frame that partial
-  // repaints built up is the one a whole repaint draws, byte for byte, also
-  // after a resize and on a new context. A frame that misses its damage must
+  // Partial WebGL frames (`GlSurface::paint`), which the page draws only when
+  // asked: the frame that partial repaints built up is the one a whole
+  // repaint draws, byte for byte, also after a resize and on a new context. A frame that misses its damage must
   // show, or the comparison proves nothing.
   const differ = [];
   if (RENDERERS.includes("gl")) for (const dpr of [1, 1.25]) {
@@ -782,6 +782,19 @@ try {
       return d;
     };
     const rows = [];
+    // The default: whole frames, and no copy of them kept. The strokes below
+    // are the control: they copy, and take the memory.
+    const gpuBytes = () => page.evaluate(() => window.stavro.metrics().gpuResourceBytes);
+    await settle();
+    await stroke(140);
+    await stroke(165);
+    const plain = await work();
+    const plainBytes = await gpuBytes();
+    check(plain.presented_pixels > 0 && plain.repainted_pixels === plain.presented_pixels && plain.copied_pixels === 0, `by default a stroke repaints all ${plain.repainted_pixels} pixels and copies ${plain.copied_pixels}`);
+    await push("partial-on");
+    await stroke(190);
+    const keptBytes = await gpuBytes();
+    check(keptBytes >= plainBytes + 4 * plain.presented_pixels, `only partial frames keep a copy (${plainBytes} -> ${keptBytes} bytes on the GPU)`);
     for (const [i, state] of ["start", "resized", "new context"].entries()) {
       if (i === 1) {
         const n = await page.evaluate(() => window.stavro.metrics().frames);
@@ -830,6 +843,53 @@ try {
     await context.close();
   }
   check(differ.length === 0, `partial WebGL frames are whole frames, byte for byte (not: ${differ.join(", ") || "none"})`);
+  // The SDK's own fixtures on WebGL (web/src/sdk_check.rs): the caret, the
+  // recording, and tiles after evictions and on a new context. They compare
+  // pixels and counters with their own controls; one that fails panics.
+  if (RENDERERS.includes("gl")) {
+    console.log("the SDK's recording and tiles on WebGL");
+    const context = await browser.newContext({ viewport: { width: 816, height: 900 } });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    await page.goto(`${base}/index.html?renderer=gl`);
+    await ready(page);
+    await checkRenderer(page, "gl");
+    const settle = () => page.waitForFunction(() => document.body.dataset.idle || document.body.dataset.error, null, { timeout: 30000 });
+    const run = async (name) => {
+      await page.evaluate((n) => { window.__sdk = null; window.stavro.hook(n).then((v) => { window.__sdk = v; }); }, name);
+      await page.waitForFunction(() => window.__sdk || document.body.dataset.error, null, { timeout: 300000 });
+      return page.evaluate(() => window.__sdk);
+    };
+    await settle();
+    const page0 = await capture(page);
+    const first = await run("sdk-check");
+    check(first && first.pass && first.blinks.length === 3, "caret, recording and tiles up to the loss");
+    for (const b of (first && first.blinks) || []) {
+      check(b.whole_document.replays === 0 && b.whole.copied_pixels === 0 && b.control.replays + b.control.glyph_runs > b.whole.replays + b.whole.glyph_runs, `scale ${b.scale}: a warm caret blinks in whole frames without drawing the document or keeping a copy`);
+      check(b.partial_document.replays === 0 && b.partial.copied_pixels > 0 && b.partial.repainted_pixels * 100 < b.whole.repainted_pixels, `scale ${b.scale}: in part it repaints ${b.partial.repainted_pixels} of ${b.whole.repainted_pixels} pixels`);
+    }
+    await settle();
+    await page.evaluate(() => {
+      window.__lose = document.getElementById("chart").getContext("webgl2").getExtension("WEBGL_lose_context");
+      window.__lose.loseContext();
+    });
+    await page.waitForFunction(() => document.querySelector(".area").dataset.gl === "lost", null, { timeout: 10000 });
+    await page.evaluate(() => window.__lose.restoreContext());
+    await page.waitForFunction(() => window.stavro.stats().glRecoveries > 0 || document.body.dataset.error, null, { timeout: 10000 });
+    await settle();
+    const second = await run("sdk-check-lost");
+    check(second && second.pass && second.tiles.length === 6, "tiles are painted again on the new context");
+    for (const t of (second && second.tiles) || []) {
+      check(t.evicted.evictions > 0 && t.evicted.painted > 0 && t.lost.painted > 0, `scale ${t.scale}: ${t.evicted.evictions} tiles evicted, ${t.evicted.painted} painted again, ${t.lost.painted} after the loss`);
+    }
+    await settle();
+    check(page0.data.equals((await capture(page)).data), "the page draws its own frame again");
+    metrics["sdk-gl"] = { first, second };
+    check(errors.length === 0, `no page errors (${errors.join("; ") || "none"})`);
+    await context.close();
+  }
   // 4. Renderer parity: WebGL 2 against the CPU raster, pixel by pixel.
   if (RENDERERS.includes("gl") && RENDERERS.includes("cpu")) {
     const pixelReport = await rendererParity(lamp, ox, oy, scale);

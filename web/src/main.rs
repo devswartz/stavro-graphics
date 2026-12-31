@@ -6,6 +6,10 @@
 #![forbid(unsafe_code)]
 
 #[cfg(target_os = "emscripten")]
+mod sdk_check;
+#[cfg(target_os = "emscripten")]
+use sdk_check::fixture; // the SDK's checks name `crate::fixture`
+#[cfg(target_os = "emscripten")]
 mod web;
 
 use stavro_graphics_skia::fonts::bundled;

@@ -217,6 +217,10 @@ mod gpu {
             assert!(a.repainted_pixels * 100 < b.repainted_pixels);
             assert!(a.composited_pixels * 100 < b.composited_pixels);
             assert_eq!(a.replays, b.replays);
+            // Whole frames, the hosts' default, keep no copy; [fixture::b01]
+            // holds them to no document work too.
+            assert_eq!(b.copied_pixels, 0);
+            assert!(a.copied_pixels > 0);
             fixture::b02(stage);
             // An image is filtered on the GPU, so it is compared with images.
             fixture::b03(stage, false);

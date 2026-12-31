@@ -406,6 +406,11 @@ pub(crate) struct App {
     /// The GL context every window draws with.
     #[cfg(any(windows, target_os = "linux"))]
     share: GlShare,
+    /// Repaint only the damage on the GPU too. Off: a whole frame of what is
+    /// retained costs less (`GlSurface::paint`). The smoke run turns it on to
+    /// check it.
+    #[cfg(any(windows, target_os = "linux"))]
+    partial_gpu: bool,
 }
 
 impl App {
@@ -440,6 +445,8 @@ impl App {
             gpu_info: None,
             #[cfg(any(windows, target_os = "linux"))]
             share: GlShare::new(),
+            #[cfg(any(windows, target_os = "linux"))]
+            partial_gpu: false,
         })
     }
 
@@ -1071,8 +1078,9 @@ impl App {
                 let surface = gl.surface();
                 surface.set_meter(meter);
                 surface.set_offscreen_meter(caches);
+                let given = (!self.partial_gpu).then_some(Damage::All);
                 draw_gpu(
-                    gl, book, toolbar, area, *strip, top, size, scale, look, None,
+                    gl, book, toolbar, area, *strip, top, size, scale, look, given,
                 )?;
                 self.laps.mark("first_paint");
                 gl.present()?;
@@ -1377,7 +1385,14 @@ fn draw_gpu(
     let below = Affine::translate(0., top);
     // Taken once the caches are fresh. If the frame then fails, the surface
     // forgets the one it kept, and draws the next one whole.
-    let damage = given.unwrap_or_else(|| area.take_damage());
+    let damage = match given {
+        Some(Damage::All) => {
+            area.take_damage(); // A whole frame shows it.
+            Damage::All
+        }
+        Some(part) => part,
+        None => area.take_damage(),
+    };
     let mut damage = damage.mapped(below).within(Rect(0., top, aw, ah));
     if surface.offscreen_stats().renders != cached {
         damage = Damage::All;

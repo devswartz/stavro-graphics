@@ -365,17 +365,33 @@ pub fn b05<S: Stage>(
     (rings, slack): (bool, u8),
     lose: impl FnOnce(),
 ) -> [Cost; 3] {
-    let scale = stage.scale();
-    let mut long = Long::new(scale, budget(scale, 6), rings);
-    long.slack = slack;
-    let [cold, evicted] = long.evicted(stage, compare);
-    long.suspend();
+    let started = Started::new(stage, compare, (rings, slack));
     lose();
-    let lost = long.recovered(stage, compare);
-    if !rings {
-        long.changes(stage, compare);
+    started.finish(stage, compare)
+}
+
+/// B05 up to the loss, for a surface that is not lost and back at once.
+pub struct Started(Long, [Cost; 2]);
+
+impl Started {
+    pub fn new<S: Stage>(stage: &mut S, compare: &mut S, (rings, slack): (bool, u8)) -> Started {
+        let scale = stage.scale();
+        let mut long = Long::new(scale, budget(scale, 6), rings);
+        long.slack = slack;
+        let costs = long.evicted(stage, compare);
+        long.suspend();
+        Started(long, costs)
     }
-    [cold, evicted, lost]
+
+    /// The rest, on what the stage draws with now.
+    pub fn finish<S: Stage>(self, stage: &mut S, compare: &mut S) -> [Cost; 3] {
+        let Started(mut long, [cold, evicted]) = self;
+        let lost = long.recovered(stage, compare);
+        if !long.content.rings {
+            long.changes(stage, compare);
+        }
+        [cold, evicted, lost]
+    }
 }
 
 /// A budget smaller than the view: right pixels, but the document is drawn

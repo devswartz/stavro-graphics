@@ -26,6 +26,7 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
+use crate::sdk_check::SdkCheck;
 use emscripten_functions::emscripten::{
     get_now, pause_main_loop, run_script, run_script_string, set_main_loop,
 };
@@ -193,8 +194,14 @@ struct Instance {
     work: (WorkMeter, WorkMeter),
     /// The page asked for this frame's pixels (parity test only).
     capture: bool,
+    /// Repaint only the damage under WebGL too. Off: a whole frame of what is
+    /// retained costs less (`GlSurface::paint`). The browser tests turn it on
+    /// to check it.
+    partial_gl: bool,
     /// The page turned the damage off (browser test only).
     ignore_damage: bool,
+    /// The SDK's fixtures, waiting for a new context (browser test only).
+    sdk_check: Option<SdkCheck>,
     /// Last ink state sent to the page's toolbar.
     ink_state: String,
     /// Last accessibility tree sent to the page's ARIA mirror.
@@ -443,6 +450,14 @@ impl Instance {
                 // Test hook: while off, WebGL frames repaint nothing and show
                 // the frame the surface kept, right or stale.
                 self.ignore_damage = line == "damage-off";
+                continue;
+            }
+            if line == "partial-on" || line == "partial-off" {
+                self.partial_gl = line == "partial-on";
+                continue;
+            }
+            if line == "sdk-check" || line == "sdk-check-lost" {
+                self.sdk_check(line == "sdk-check");
                 continue;
             }
             if line == "gl-lost" {
@@ -889,6 +904,29 @@ impl Instance {
         Ok(())
     }
 
+    /// Test hook: the SDK's caret, recording and tiles fixtures on this
+    /// canvas's context. The first half ends where the page takes the context
+    /// away; the second runs on the new one. A failed check panics, which the
+    /// page reports.
+    fn sdk_check(&mut self, start: bool) {
+        let Renderer::Gl(surface) = &mut self.renderer else {
+            return fail("the SDK check needs WebGL");
+        };
+        let v = if start {
+            let (check, v) = SdkCheck::start(surface);
+            self.sdk_check = Some(check);
+            v
+        } else {
+            match self.sdk_check.take() {
+                Some(check) => check.finish(surface),
+                None => return fail("the SDK check was not started"),
+            }
+        };
+        // The fixtures drew over the page and sized the canvas.
+        self.dirty = true;
+        run_script(format!("stavro.summary({v})"));
+    }
+
     fn perf_step(&mut self, start: bool) {
         let reply = |v: serde_json::Value| run_script(format!("stavro.summary({v})"));
         if start {
@@ -1016,11 +1054,12 @@ impl Instance {
                     &mut self.warmed,
                 )?;
                 // The browser may clear the drawing buffer between frames, so
-                // the surface keeps its own copy. The damage is taken once the
-                // caches are fresh; if the frame then fails, that copy goes
-                // and the next one is drawn whole.
+                // the frame is whole unless the page asked for partial ones,
+                // for which the surface keeps its own copy. The damage is taken
+                // once the caches are fresh; if the frame then fails, that copy
+                // goes and the next one is drawn whole.
                 let mut damage = area.take_damage();
-                if renders(surface, &self.pages) != cached {
+                if !self.partial_gl || renders(surface, &self.pages) != cached {
                     damage = Damage::All;
                 }
                 if self.ignore_damage {
@@ -1211,7 +1250,9 @@ impl Instance {
             dirty: true,
             work: Default::default(),
             capture: false,
+            partial_gl: false,
             ignore_damage: false,
+            sdk_check: None,
             ink_state: String::new(),
             access: String::new(),
             perf: None,

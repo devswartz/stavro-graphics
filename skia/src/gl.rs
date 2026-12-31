@@ -224,8 +224,30 @@ impl GlSurface {
     /// pixels to the kept frame and puts that back whole. The pixels are
     /// those of a full frame.
     ///
-    /// The whole view is drawn for [Damage::All], which keeps no copy, so an
-    /// animation that repaints everything costs what it did. It is also drawn
+    /// # When a partial frame helps
+    ///
+    /// **Pass [Damage::All] unless you have measured that a part is cheaper.**
+    /// It draws the whole view and keeps no copy. A partial frame saves
+    /// drawing but adds copies: the damaged pixels once and the whole frame
+    /// once.
+    ///
+    /// - It can help when the view has costly content that is not retained,
+    ///   and the damage is small beside it.
+    /// - It does not help when the content is an image or
+    ///   [Tiles](stavro_graphics::Tiles) already: a full frame then draws a
+    ///   few textures. On the one graphics card this was measured on, a blinking
+    ///   caret over such a page took 80 microseconds whole and 126 in part at
+    ///   1024 x 768, and 204 and 386 at 3840 x 2160; a sliding page took 202
+    ///   and 3074 there. Integrated graphics and browsers were not timed.
+    /// - It takes `width * height * 4` bytes of graphics memory while partial
+    ///   frames go on, 32 MiB at 3840 x 2160, and what the driver adds.
+    ///
+    /// Either way keep the content in an image or tiles: a caret then blinks
+    /// over it without any of its drawing code running.
+    ///
+    /// # When the whole view is drawn
+    ///
+    /// For [Damage::All]. It is also drawn
     /// whole for the first partial damage after that, after
     /// [GlSurface::painter] or [GlSurface::clear], at a new size, scale or
     /// backdrop, and if the copy does not fit the resource cache's limit.

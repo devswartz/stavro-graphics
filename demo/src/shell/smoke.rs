@@ -944,7 +944,17 @@ fn context_loss(app: &mut App, el: &ActiveEventLoop) -> Result<(), String> {
     }
     // These frames include readbacks and rebuilds: not frame-time samples.
     let samples = (app.paint_us.len(), app.open_us.len());
+    let whole = app.work.0.work().copied_pixels;
+    app.partial_gpu = true;
     let result = context_loss_steps(app, el);
+    app.partial_gpu = false;
+    let part = app.work.0.work().copied_pixels;
+    check(
+        app,
+        "GPU frames: whole ones by default, with no kept copy",
+        whole == 0 && part > 0,
+        json!({"copied_pixels_by_default": whole, "copied_pixels_in_part": part}),
+    );
     app.paint_us.truncate(samples.0);
     app.open_us.truncate(samples.1);
     app.open_steps.truncate(samples.1);

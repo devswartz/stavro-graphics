@@ -222,6 +222,11 @@ struct Host {
     /// can be made again for it.
     #[cfg(any(windows, target_os = "linux"))]
     share: GlShare,
+    /// Repaint only the damage on the GPU too. Off: a whole frame of what is
+    /// retained costs less (`GlSurface::paint`). The smoke run turns it on to
+    /// check it.
+    #[cfg(any(windows, target_os = "linux"))]
+    partial_gpu: bool,
     /// The last paint found the GL context lost; the event handler that
     /// asked for it recovers ([Host::recover]).
     lost: bool,
@@ -290,6 +295,8 @@ impl Host {
             renderer_why: None,
             #[cfg(any(windows, target_os = "linux"))]
             share: GlShare::new(),
+            #[cfg(any(windows, target_os = "linux"))]
+            partial_gpu: false,
             lost: false,
             gpu_info: None,
             interactive_readbacks: None,
@@ -344,6 +351,10 @@ impl Host {
                 let surface = gl.surface();
                 surface.set_meter(meter);
                 surface.set_offscreen_meter(caches);
+                let damage = match self.partial_gpu {
+                    true => damage,
+                    false => Damage::All,
+                };
                 paint_gpu(gl, &scene, &mut self.session, scale, damage, look)
                     .and_then(|()| gl.present())
                     .map(|()| u64::from(size.width) * u64::from(size.height))
@@ -1580,6 +1591,7 @@ impl Host {
     /// the ink against the fixture's expected file.
     fn replay_fixtures(&mut self) -> Result<(), String> {
         let saved = (self.router.clone(), self.mouse_down);
+        self.repaint_in_part(true)?;
         let m0 = Session::new(&config(replay::PAGE_WIDTH), &self.book)
             .map_err(|e| format!("chart: {e}"))?;
         let m0 = std::mem::replace(&mut self.session, m0);
@@ -1626,8 +1638,28 @@ impl Host {
         // The window shows the fixtures' chart.
         self.session.invalidate();
         self.set_view_bounds();
+        self.repaint_in_part(false)?;
         // Repaint the M0 chart so the idle period starts from its frame.
         self.paint();
+        Ok(())
+    }
+
+    /// Test only: turn partial GPU frames on or off. While they were off no
+    /// frame may have been kept, which its copies would show; while they were
+    /// on some must have been.
+    fn repaint_in_part(&mut self, on: bool) -> Result<(), String> {
+        #[cfg(any(windows, target_os = "linux"))]
+        if matches!(self.gfx.as_ref().map(|g| &g.target), Some(Target::Gpu(_))) {
+            let copied = self.work.frame.work().copied_pixels;
+            if (copied == 0) != on {
+                return Err(format!(
+                    "{copied} pixels copied with partial GPU frames {}",
+                    if on { "off" } else { "on" }
+                ));
+            }
+            self.partial_gpu = on;
+        }
+        let _ = on;
         Ok(())
     }
 
