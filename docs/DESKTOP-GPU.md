@@ -139,7 +139,11 @@ glyph atlases and the GPU cache are shared.
 - A thread has at most one live context. A second `GlShare` on the thread joins
   the live one, and Skia's context is abandoned before its GL context goes. A
   surface or image that is swapped, kept too long or used out of turn is
-  therefore in the current context or makes no GL calls.
+  therefore in the current context or makes no GL calls. The host's part: a GL
+  context this crate did not make (GTK's, or one from the host's own glutin) must
+  not be current while a `GlWindow`'s surface or image is used or dropped. Safe
+  calls can make one current, and nothing checks it.
+- The shares of a thread have one cache limit, as they have one cache.
 - `GlShare::contexts_made()` counts the contexts. The smoke run checks that
   it stays at one however many windows open.
 
@@ -296,7 +300,7 @@ board, the desk, the book and the document) and prints one line:
 A second line, `{"gl_shares": {"pass": true}}`, covers what safe code can do with
 `GlWindow::surface`: use a window's surface after another share's window, draw one
 share's image in another's window, swap two surfaces, keep an image longer than
-its share, and close a window after its context was lost.
+its share, close a window after its context was lost, and abandon a surface.
 
 On a machine with no usable GL, `--renderer=auto` prints the line with only
 `pass`, `start_cpu_fallback` (`"injected": false`) and one negative control.

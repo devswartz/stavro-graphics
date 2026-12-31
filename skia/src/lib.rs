@@ -87,8 +87,13 @@ pub mod backend {
     /// Draw `window` with a Skia context the caller made over its GL context
     /// (with that current), in place of the library's own, which is freed.
     /// From here on the window treats it as its own: it abandons it when the GL
-    /// context is lost or goes, so clones the caller kept call no GL then. Other
-    /// windows of the old context draw nothing more.
+    /// context is lost or goes, so clones the caller kept call no GL then.
+    ///
+    /// Use it with one window on the context: the next present of another one
+    /// fails, and this window's context is then lost too.
+    ///
+    /// After an error the window has not taken `context`, and does not abandon
+    /// it: the caller drops every clone while the GL context is current.
     #[cfg(all(feature = "desktop-gl", any(windows, target_os = "linux")))]
     pub fn replace_context(
         window: &mut crate::GlWindow,

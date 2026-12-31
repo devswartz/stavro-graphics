@@ -156,14 +156,31 @@ fn lost(event_loop: &ActiveEventLoop, book: &FontBook) -> Result<(), String> {
     d.present()
 }
 
+/// A host abandons a surface: its context counts as lost, and the next window
+/// gets one that works.
+fn abandoned(event_loop: &ActiveEventLoop, book: &FontBook) -> Result<(), String> {
+    let mut a = open(&GlShare::new(), event_loop)?;
+    let red = made(&mut a, book, None, &mut fill(RED))?;
+    a.surface().abandon();
+    if !a.is_lost() {
+        return Err("an abandoned context does not count as lost".into());
+    }
+    let mut b = open(&GlShare::new(), event_loop)?;
+    let blue = made(&mut b, book, None, &mut fill(BLUE))?;
+    drop((a, red));
+    is(&mut b, &blue, BLUE, "after the abandoned window closed")?;
+    b.present()
+}
+
 pub(super) fn check(event_loop: &ActiveEventLoop, book: &FontBook) -> Result<(), String> {
     type Route = fn(&ActiveEventLoop, &FontBook) -> Result<(), String>;
-    let routes: [(&str, Route); 5] = [
+    let routes: [(&str, Route); 6] = [
         ("used out of turn", used_out_of_turn),
         ("drawn elsewhere", drawn_elsewhere),
         ("swapped", swapped),
         ("outlived", outlived),
         ("lost", lost),
+        ("abandoned", abandoned),
     ];
     let failed: Vec<String> = routes
         .iter()

@@ -16,6 +16,13 @@
 //! moved anywhere (`std::mem::swap` on [GlWindow::surface]): their context is
 //! then either the current one, or abandoned, and Skia calls nothing.
 //!
+//! **One assumption is the host's to keep:** it does not make a GL context
+//! that this module did not make (a toolkit's, or one from its own glutin)
+//! current while a surface or image from here is used or dropped. Such calls
+//! can be safe Rust, and nothing here sees them. A [GlWindow] makes its own
+//! context current when it is made, asked for its surface, resized, presented
+//! or dropped, but not when an image goes.
+//!
 //! This module holds the crate's **only first-party unsafe operations**, in four
 //! functions. Two make glutin calls that create the GL context
 //! ([create_context]) and a window surface ([create_window_surface]) from a
@@ -77,6 +84,8 @@ const GPU_CACHE_LIMIT: usize = 96 << 20;
 /// Shares made apart use the same context too while one is alive on the
 /// thread, and lose it together: a second context would cost its own
 /// programs, atlases and cache, and could not draw the images of the first.
+/// So they also have one cache limit: [GlSurface::set_resource_cache_limit]
+/// on one window sets it for all of them.
 #[derive(Clone, Default)]
 pub struct GlShare(Rc<Slot>);
 
@@ -496,7 +505,9 @@ impl Shared {
     }
 
     fn is_lost(&self) -> bool {
-        self.lost.get() || self.skia.borrow_mut().is_device_lost()
+        // Or a host abandoned it through a window's [GlSurface::abandon].
+        let mut skia = self.skia.borrow_mut();
+        self.lost.get() || skia.abandoned() || skia.is_device_lost()
     }
 }
 
@@ -590,7 +601,7 @@ impl GlWindow {
 
     /// The context is gone: making it current, flushing or swapping failed,
     /// Skia noticed a lost device, the driver reported a reset, or the host
-    /// called [GlShare::lose].
+    /// called [GlShare::lose] or [GlSurface::abandon].
     /// Nothing drawn here shows any more. Drop this `GlWindow` and every GPU
     /// image made with it, then [GlShare::attach] its window again.
     pub fn is_lost(&self) -> bool {

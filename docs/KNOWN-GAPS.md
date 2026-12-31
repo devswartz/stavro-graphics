@@ -123,6 +123,10 @@ Logged, not fixed in M0.
   reports says why) and a reset shows only when making the context current,
   presenting or Skia fails. A window that draws nothing notices a reset at
   its next frame.
+- **A host's own GL context is not noticed.** If a host makes one current, which
+  can be a safe call, while a `GlWindow`'s surface or image is used or dropped,
+  the renderer calls GL in the wrong context: undefined behaviour
+  ([DESKTOP-GPU.md](DESKTOP-GPU.md)).
 - **Repeated GPU resets are not counted.** A window whose new GL context is
   lost in its first frame goes on with the CPU (`auto`). If each new context
   first presents a frame and is reset later, every reset makes another new
