@@ -267,7 +267,9 @@ public final class ChartUIView: UIView, UIGestureRecognizerDelegate {
     // UIView is its layer's delegate; supplying contents here replaces draw(_:).
     public override func display(_ layer: CALayer) {
         layer.contentsScale = displayScale
-        layer.contents = controller.currentImage()
+        let image = controller.currentImage()
+        layer.contents = image
+        if image != nil { controller.didPresent() }
     }
 
     private var displayScale: Double {

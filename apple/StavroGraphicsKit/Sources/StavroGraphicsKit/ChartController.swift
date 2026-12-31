@@ -271,6 +271,14 @@ public final class ChartController {
         }
     }
 
+    /// The view set the current image on its layer.
+    func didPresent() { engine.presented() }
+
+    /// Draw time and work counters as JSON (see `ChartEngine.workSummary`).
+    public func workSummary() -> String {
+        engine.workSummary()
+    }
+
     // MARK: Export and accessibility
 
     /// Write the print sheet. The same PDF the headless demo writes.

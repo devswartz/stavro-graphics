@@ -744,6 +744,12 @@ public protocol ChartEngineProtocol: AnyObject, Sendable {
     func predicted(id: UInt64, points: [ViewPoint], time: Double)  -> Reply
     
     /**
+     * The host showed the last rendered frame: counts its pixels as
+     * presented in [ChartEngine::work_summary]. Does not wait.
+     */
+    func presented() 
+    
+    /**
      * M9: hosts offer every key here before their other shortcuts. Cmd+P
      * (Ctrl+P elsewhere) opens and closes the print preview; while it is
      * open it takes every key (`+` `-` `0` zoom, `a` paper, `Escape`
@@ -831,6 +837,14 @@ public protocol ChartEngineProtocol: AnyObject, Sendable {
      * selected word, navigation counts).
      */
     func viewportSummary()  -> String
+    
+    /**
+     * What drawing has cost so far, as JSON: the frames drawn, the time to
+     * draw one (`draw_ms`: min, median, max) and the library's work
+     * counters, `work.frames` for the window and `work.caches` for the
+     * cached page images, as the other hosts report them.
+     */
+    func workSummary()  -> String
     
     /**
      * Pinch or magnify samples, dispatched in the given order.
@@ -1181,6 +1195,18 @@ open func predicted(id: UInt64, points: [ViewPoint], time: Double) -> Reply  {
 }
     
     /**
+     * The host showed the last rendered frame: counts its pixels as
+     * presented in [ChartEngine::work_summary]. Does not wait.
+     */
+open func presented()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_presented(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+    
+    /**
      * M9: hosts offer every key here before their other shortcuts. Cmd+P
      * (Ctrl+P elsewhere) opens and closes the print preview; while it is
      * open it takes every key (`+` `-` `0` zoom, `a` paper, `Escape`
@@ -1374,6 +1400,21 @@ open func viewportSummary() -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_stavro_graphics_ffi_fn_method_chartengine_viewport_summary(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * What drawing has cost so far, as JSON: the frames drawn, the time to
+     * draw one (`draw_ms`: min, median, max) and the library's work
+     * counters, `work.frames` for the window and `work.caches` for the
+     * cached page images, as the other hosts report them.
+     */
+open func workSummary() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_stavro_graphics_ffi_fn_method_chartengine_work_summary(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -5792,6 +5833,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_predicted() != 21721) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_presented() != 58210) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_preview_key() != 11700) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -5829,6 +5873,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_viewport_summary() != 43559) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_work_summary() != 36179) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_stavro_graphics_ffi_checksum_method_chartengine_zoom() != 50121) {

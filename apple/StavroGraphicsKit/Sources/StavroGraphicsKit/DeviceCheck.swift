@@ -116,6 +116,8 @@ public enum DeviceCheck {
         var timed: [(ms: Double, steps: CreateSteps)] = []
         var dispose: [Double] = []
         var samples: [String] = []
+        // Report only: the last view's draw time and work counters.
+        var drawing: [String: Any] = [:]
         for cycle in 0 ..< 55 {
             var steps = CreateSteps()
             let start = ChartController.now()
@@ -135,6 +137,7 @@ public enum DeviceCheck {
                 CATransaction.flush()
                 steps.mark("commit_first_frame")
                 shown = view.layer.contents != nil
+                drawing = object(controller.workSummary())
                 create.append(shown ? (ChartController.now() - start) * 1000 : .infinity)
                 if shown, let ms = create.last { timed.append((ms, steps)) }
                 turn()
@@ -165,7 +168,7 @@ public enum DeviceCheck {
             cold: timed.first, warm: Array(timed.dropFirst(5)),
             median: percentile(warm, 0.5), p95: percentile(warm, 0.95)
         )
-        return ["cycles": warm.count, "checks": checks, "create_breakdown": breakdown, "pass": warm.count == 50 && checks.allSatisfy { $0["pass"] as? Bool == true }]
+        return ["cycles": warm.count, "checks": checks, "create_breakdown": breakdown, "drawing": drawing, "pass": warm.count == 50 && checks.allSatisfy { $0["pass"] as? Bool == true }]
     }
 
     /// Let the main run loop deliver what the views posted.

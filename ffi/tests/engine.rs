@@ -1067,3 +1067,46 @@ fn print_exports_and_the_cmd_p_preview_through_the_ffi() {
     e.preview_key("p".into(), true, false, 1.5);
     assert!(!state(&e).preview_open);
 }
+
+fn work(e: &ChartEngine) -> serde_json::Value {
+    serde_json::from_str(&e.work_summary()).unwrap()
+}
+
+/// The Apple hosts' report: a caret that moves repaints its own pixels, runs
+/// no cached page's drawing again, and gives the pixels of a whole repaint.
+#[test]
+fn a_moved_caret_repaints_only_itself_and_the_work_is_reported() {
+    let e = engine(PageWidth::MacWindow, 800., 600., 2.);
+    e.key("8".into(), 1.);
+    let (t, _) = settle(&e, 1.);
+    let at = text(&e)["probes"]["click"]["at"].clone();
+    e.pointer(vec![mouse(&at, PointerPhase::Down, t, false)]);
+    e.pointer(vec![mouse(&at, PointerPhase::Up, t, false)]);
+    assert!(state(&e).text_focused);
+    e.render().unwrap();
+    let before = work(&e);
+    e.text_key("ArrowRight".into(), false, false, false, t);
+    let part = e.render().unwrap();
+    e.presented();
+    let after = work(&e);
+    let spent = |set: &str, count: &str| {
+        let n = |w: &serde_json::Value| w["work"][set][count].as_u64().unwrap();
+        n(&after) - n(&before)
+    };
+    let whole = u64::from(part.width) * u64::from(part.height);
+    assert_eq!(spent("frames", "replays"), 1);
+    assert!(spent("frames", "repainted_pixels") > 0, "{after}");
+    assert!(spent("frames", "repainted_pixels") * 20 < whole, "{after}");
+    assert!(spent("frames", "skipped") > 0, "{after}");
+    assert_eq!(spent("frames", "presented_pixels"), whole);
+    assert_eq!(spent("caches", "replays"), 0, "{after}");
+    assert_eq!(after["frames_drawn"], state(&e).renders);
+    assert!(after["draw_ms"]["median"].as_f64().unwrap() > 0.);
+
+    // A purge changes nothing on the page and asks for the whole frame.
+    e.purge().unwrap();
+    e.resize(801., 600., 2.).unwrap();
+    e.render().unwrap();
+    e.resize(800., 600., 2.).unwrap();
+    assert!(e.render().unwrap().rgba == part.rgba, "pixels differ");
+}

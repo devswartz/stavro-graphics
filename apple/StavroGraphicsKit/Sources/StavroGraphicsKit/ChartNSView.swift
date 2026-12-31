@@ -169,7 +169,9 @@ public final class ChartNSView: NSView, NSMenuItemValidation {
     public override func updateLayer() {
         guard let layer else { return }
         layer.contentsScale = backingScale
-        layer.contents = controller.currentImage()
+        let image = controller.currentImage()
+        layer.contents = image
+        if image != nil { controller.didPresent() }
         framesShown += 1
         onFrameShown()
     }
