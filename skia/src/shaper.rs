@@ -152,6 +152,15 @@ fn direction_of(run: &ShapedRun, paragraph: &SkParagraph) -> Direction {
     }
 }
 
+/// The same, from the clusters of the text, in text order.
+fn direction_in(run: &ShapedRun, clusters: &[Cluster]) -> Direction {
+    let holding = |at: usize| clusters.get(clusters.partition_point(|c| c.range.end <= at));
+    match run.glyphs.first().and_then(|g| holding(g.cluster)) {
+        Some(c) if c.rtl => Direction::Rtl,
+        _ => Direction::Ltr,
+    }
+}
+
 /// Positions closer than this (logical units) are one breakpoint.
 const SAME_X: f64 = 0.004;
 
@@ -491,9 +500,6 @@ impl TextMeasure for FontBook {
         }
 
         say_source(text, lines.iter_mut().flat_map(|l| &mut l.runs).collect());
-        for run in lines.iter_mut().flat_map(|l| &mut l.runs) {
-            run.direction = direction_of(run, &paragraph);
-        }
 
         let mut clusters = Vec::new();
         let mut i = 0;
@@ -512,6 +518,12 @@ impl TextMeasure for FontBook {
                 }
                 _ => i += 1,
             }
+        }
+        // From the clusters just read: asking the paragraph once more for every
+        // run ([direction_of]) made the layout of a full page measurably slower.
+        for run in lines.iter_mut().flat_map(|l| &mut l.runs) {
+            run.direction = direction_in(run, &clusters);
+            debug_assert_eq!(run.direction, direction_of(run, &paragraph));
         }
         // A space that became a break hangs past the line's end edge, as a
         // trailing space does.
