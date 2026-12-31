@@ -32,9 +32,9 @@ To repeat the checks, from a checkout. Every command must exit with 0.
 | Platform | SDK package | Build | Automated | Device | Open or different |
 | --- | --- | --- | --- | --- | --- |
 | Windows x64 | Source crates, or bundle with `gl` | Yes | SDK tests from the bundle, CPU. Demo on CPU and software GL | **gpu** and demo passed on one RTX A2000 (driver 597.21) at `3522fc5` and `ea7f3e6`. The GPU code has changed since, and this revision has not run on a real card | The project `window` is only built in CI, whose Windows machines have no OpenGL 2. Integrated graphics not tried. The bundle needs the dynamic C runtime |
-| macOS arm64 | Source crates, or bundle without `gl` | Yes | SDK tests from the bundle, CPU. AppKit demo, CPU | None | No GPU surface for Metal, and no SDK example shows a window. Redraws the whole view |
+| macOS arm64 | Source crates, or bundle without `gl` | Yes | SDK tests from the bundle, CPU. AppKit demo, CPU | None | Draws with the processor; graphics card drawing is not measured or included. No SDK example shows a window. Presents the whole view |
 | Linux x64 | Source crates, or bundle with `gl` | Yes | SDK tests from the bundle, CPU and software GL, and a window. Demo on CPU and software GL | None | Needs fontconfig, FreeType and a C library as new as Ubuntu 24.04's |
-| iPadOS | None for the SDK. The Swift package holds the demo | Demo | Demo package tests on a simulator, CPU | None for the SDK | An app links its Rust code as a static library in an XCFramework. Redraws the whole view |
+| iPadOS | None for the SDK. The Swift package holds the demo | Demo | Demo package tests on a simulator, CPU | None for the SDK | An app links its Rust code as a static library in an XCFramework. Draws with the processor; graphics card drawing is not measured or included. Presents the whole view |
 | iOS (iPhone) | **Unsupported** | No | None | None | Same Rust target as iPadOS, but no phone host or test |
 | Android | **Unsupported** | No | None | None | No host, build or font check |
 | WebAssembly | Source crates, Skia built from source with Emscripten 6.0.9. No `.rlib` bundle | Yes | Demo page on WebGL 2 and CPU, and the SDK fixtures on WebGL 2, in Chromium | Demo page passed in Chrome on that Windows PC, on an earlier build | No worker setup: measuring in the background needs a second module with its own fonts |
@@ -109,10 +109,10 @@ Status words: **available**, **needs exposure**, **needs implementation**, **blo
 | R01 | CPU, OpenGL | `OffscreenPool`, `GlSurface::offscreen` | Available | **sdk** (`caret`), **gpu** | None |
 | R02 | All | `Damage`, `nest::Placement`, module `work` | Available | **sdk** | None |
 | R03 | All | `Damage` | Available | **sdk** | None |
-| R04 | CPU, OpenGL, WebGL | `WorkMeter`, `RetainedFrame`, `GlSurface::paint` | Available. Metal: blocked | **sdk**, **gpu**, web log | Open: decision on Metal. Until then Apple hosts redraw everything and report no counters |
+| R04 | CPU, OpenGL, WebGL | `WorkMeter`, `RetainedFrame`, `GlSurface::paint` | Available | **sdk**, **gpu**, web log | Mac and iPad draw with the processor; graphics card drawing there is not measured or included |
 | R05 | CPU, OpenGL, WebGL | `Tiles`, `ByteCache` | Available | **sdk** (`tiles`), **gpu**, **web** | None |
 | R06 | CPU | [Using it safely](#using-it-safely) | Available | Same fixtures in **sdk** and **gpu** | None |
-| R07 | CPU, OpenGL, WebGL | `sdk/tests/caret` | Available | **sdk**, **gpu**, **web**; on Linux from the package (`gpu-probes`) | Metal: blocked |
+| R07 | CPU, OpenGL, WebGL | `sdk/tests/caret` | Available | **sdk**, **gpu**, **web**; on Linux from the package (`gpu-probes`) | As R04 on Mac and iPad |
 | R08 | CPU, OpenGL | `sdk/tests/slide` | Available | **sdk**, **gpu** | None |
 | B01 | CPU, OpenGL, WebGL | `caret` | Available | **sdk**, **gpu**, **web**: no document pass, shaping or glyph run in 100 toggles | None. Glyphs rasterized inside the renderer cannot be counted, only glyph runs |
 | B02 | CPU, OpenGL, WebGL | `caret` | Available | **sdk**, **gpu**, **web** | None |

@@ -579,6 +579,23 @@ final class ControllerTests: XCTestCase {
     }
 
     #if os(macOS)
+    /// A shown frame is in the work report: drawn once, presented whole.
+    func testTheViewReportsItsWork() throws {
+        let c = try ChartController(page: .macWindow, size: CGSize(width: 400, height: 300), scale: 2)
+        let view = ChartNSView(controller: c)
+        defer { view.shutdown() }
+        view.updateLayer()
+        let json = try JSONSerialization.jsonObject(with: Data(c.workSummary().utf8))
+        let report = try XCTUnwrap(json as? [String: Any])
+        let work = try XCTUnwrap(report["work"] as? [String: Any])
+        let frames = try XCTUnwrap(work["frames"] as? [String: Any])
+        XCTAssertEqual(report["frames_drawn"] as? Int, 1)
+        XCTAssertNotNil(report["draw_ms"] as? [String: Any])
+        XCTAssertEqual(frames["replays"] as? Int, 1)
+        let state = try XCTUnwrap(c.state())
+        XCTAssertEqual(frames["presented_pixels"] as? Int, Int(state.pixelWidth) * Int(state.pixelHeight))
+    }
+
     /// The view's memory-pressure handler purges. Only the system can raise
     /// the pressure event, so the test calls the handler itself.
     func testMemoryPressurePurgesAndKeepsStateAndPixels() throws {

@@ -35,16 +35,18 @@
 //! same clock.
 #![deny(unsafe_code)]
 
-use stavro_application::{dispatch, Event, PointerId, PointerRouter};
-use stavro_graphics::{self as graphics, Point};
+use stavro_application::{dispatch, Event, PointerId, PointerRouter, Stats};
+use stavro_graphics::{self as graphics, Damage, Point, WorkMeter};
 use stavro_graphics_chart::area::{AreaLayout, ChartArea};
 use stavro_graphics_chart::chart::{self as chart, IPAD_PORTRAIT, MAC_WINDOW};
 use stavro_graphics_chart::export;
 use stavro_graphics_chart::ink::{self, Control};
 use stavro_graphics_chart::replay;
-use stavro_graphics_skia::{fonts::bundled, purge_caches, FontBook, OffscreenPool, RasterSurface};
+use stavro_graphics_skia::{
+    fonts::bundled, purge_caches, FontBook, OffscreenPool, PixelRect, RetainedError, RetainedFrame,
+};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 uniffi::setup_scaffolding!();
 
@@ -439,23 +441,36 @@ fn region((x, y, width, height): (f64, f64, f64, f64)) -> Bounds {
 /// M11: the chart is the shared [ChartArea] (the same control the GTK,
 /// Win32 and web hosts embed): input, keys, commands, focus, control state
 /// and the accessibility tree all go through it. The engine keeps its own
-/// window raster surface and offscreen pool (its frames are the M0 pixels on
+/// window frame and offscreen pool (its frames are the M0 pixels on
 /// [BACKGROUND], and `offscreen_summary` reports that pool), and paints
-/// with the area's two-step `refresh_caches` / `render`.
+/// with the area's two-step `refresh_caches` / `render`: only what changed
+/// since the last frame, to the pixels of a full repaint.
 struct Inner {
     book: FontBook,
     area: ChartArea,
     view: (f64, f64),
     scale: f64,
-    surface: Option<RasterSurface>,
+    frame: RetainedFrame,
     /// M5: the board's page caches render into surfaces from this pool.
     offscreen: OffscreenPool,
     layouts: u64,
     renders: u64,
+    /// The next frame must be drawn whole.
+    repaint_all: bool,
+    /// What the frames and the caches cost, counted apart, and how long
+    /// each frame took to draw.
+    work: Meters,
+    stats: Stats,
     /// M11 live counts: this worker, its window surface, its offscreens.
     _worker: app::Live,
     surface_live: Option<app::Live>,
     offscreens_counted: i64,
+}
+
+#[derive(Default)]
+struct Meters {
+    frames: WorkMeter,
+    caches: WorkMeter,
 }
 
 impl Drop for Inner {
@@ -511,15 +526,23 @@ impl Inner {
             .map_err(|e| EngineError::Layout {
                 message: e.to_string(),
             })?;
+        let work = Meters::default();
+        let mut frame = RetainedFrame::default();
+        frame.set_meter(Some(work.frames.clone()));
+        let mut offscreen = OffscreenPool::new();
+        offscreen.set_meter(Some(work.caches.clone()));
         Ok(Self {
             book,
             area,
             view: (width, height),
             scale,
-            surface: None,
-            offscreen: OffscreenPool::new(),
+            frame,
+            offscreen,
             layouts: 1,
             renders: 0,
+            repaint_all: true,
+            work,
+            stats: Stats::default(),
             _worker: app::Live::new(&app::LIVE_WORKERS),
             surface_live: None,
             offscreens_counted: 0,
@@ -551,49 +574,86 @@ impl Inner {
     }
 
     fn render(&mut self) -> Result<Frame, EngineError> {
-        let (pw, ph) = check_view(self.view.0, self.view.1, self.scale)?;
-        let reuse = matches!(&self.surface, Some(s) if s.width() == pw && s.height() == ph);
-        if !reuse {
-            self.surface = None;
-            self.surface_live = None;
-            self.surface = Some(RasterSurface::new(pw, ph, self.scale).ok_or_else(|| {
-                EngineError::InvalidSize {
-                    message: format!("could not allocate a {pw} x {ph} raster surface"),
-                }
-            })?);
-            self.surface_live = Some(app::Live::new(&app::LIVE_SURFACES));
-        }
+        let began = Instant::now();
+        let (width, height) = check_view(self.view.0, self.view.1, self.scale)?;
         // M5: re-render stale offscreen caches first (usually nothing; only
         // while the image board is in view).
-        self.area
-            .refresh_caches(&mut self.offscreen.raster(&self.book))
-            .map_err(|message| EngineError::Render { message })?;
+        let cached = self.offscreen.stats().renders;
+        let refreshed = self
+            .area
+            .refresh_caches(&mut self.offscreen.raster(&self.book));
         self.count_offscreens();
-        let surface = self.surface.as_mut().expect("surface was just created");
-        surface.clear(BACKGROUND);
-        {
-            let mut painter = surface.painter(&self.book);
-            self.area.render(&mut painter);
+        let mut damage = self.area.take_damage();
+        // After a failure the frame before is not one to add to.
+        let failed = std::mem::replace(&mut self.repaint_all, true);
+        refreshed.map_err(|message| EngineError::Render { message })?;
+        if failed || self.offscreen.stats().renders != cached {
+            damage = Damage::All;
         }
-        let errors = surface.take_errors();
-        if !errors.is_empty() {
-            return Err(EngineError::Render {
+        let area = &self.area;
+        let painted = self.frame.paint(
+            (width, height),
+            self.scale,
+            BACKGROUND,
+            &self.book,
+            damage,
+            |p| area.render(p),
+        );
+        match (self.frame.is_allocated(), &self.surface_live) {
+            (true, None) => self.surface_live = Some(app::Live::new(&app::LIVE_SURFACES)),
+            (false, Some(_)) => self.surface_live = None,
+            _ => {}
+        }
+        painted.map_err(|e| match e {
+            RetainedError::Surface => EngineError::InvalidSize {
+                message: format!("could not allocate a {width} x {height} raster surface"),
+            },
+            RetainedError::Paint(errors) => EngineError::Render {
                 message: errors
                     .iter()
                     .map(|e| e.to_string())
                     .collect::<Vec<_>>()
                     .join("; "),
-            });
-        }
-        let pixels = surface.pixels();
+            },
+        })?;
+        let rgba = self.frame.data().to_vec();
+        self.repaint_all = false;
         self.renders += 1;
+        self.stats.frames_drawn += 1;
+        self.stats
+            .draw_micros
+            .push(began.elapsed().as_micros() as u64);
         Ok(Frame {
-            width: pixels.width,
-            height: pixels.height,
-            bytes_per_row: pixels.width * 4,
+            width,
+            height,
+            bytes_per_row: width * 4,
             device_scale: self.scale,
-            rgba: pixels.data,
+            rgba,
         })
+    }
+
+    /// The host showed the last frame, which it always does whole.
+    fn presented(&mut self) {
+        if let Ok((w, h)) = check_view(self.view.0, self.view.1, self.scale) {
+            let pixels = PixelRect::full(w, h).area();
+            self.work.frames.record(|w| w.presented_pixels += pixels);
+        }
+    }
+
+    fn work_summary(&self) -> String {
+        use stavro_graphics_chart::perf_check::work_json;
+        let draw = self.stats.draw_ms().map(
+            |(min, median, max)| serde_json::json!({"min": min, "median": median, "max": max}),
+        );
+        serde_json::json!({
+            "frames_drawn": self.stats.frames_drawn,
+            "draw_ms": draw,
+            "work": {
+                "frames": work_json(&self.work.frames.work()),
+                "caches": work_json(&self.work.caches.work()),
+            },
+        })
+        .to_string()
     }
 
     /// Bring the M11 live count up to date with the pool.
@@ -1109,6 +1169,22 @@ impl ChartEngine {
             .to_string()
         })
         .unwrap_or_default()
+    }
+
+    /// The host showed the last rendered frame: counts its pixels as
+    /// presented in [ChartEngine::work_summary]. Does not wait.
+    pub fn presented(&self) {
+        if let Some(jobs) = &self.jobs {
+            let _ = jobs.send(Box::new(Inner::presented));
+        }
+    }
+
+    /// What drawing has cost so far, as JSON: the frames drawn, the time to
+    /// draw one (`draw_ms`: min, median, max) and the library's work
+    /// counters, `work.frames` for the window and `work.caches` for the
+    /// cached page images, as the other hosts report them.
+    pub fn work_summary(&self) -> String {
+        self.call(|i| i.work_summary()).unwrap_or_default()
     }
 
     /// The M8 text card as JSON for host tests: focus, caret and anchor

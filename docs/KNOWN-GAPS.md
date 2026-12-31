@@ -65,12 +65,11 @@ Logged, not fixed in M0.
   word's highlight from zero and drops the previous one at once; only
   toggling the same word fades out.
 - **Wrapped lines reserve a chord row** even when they carry no chord.
-- **Apple hosts render on the CPU and redraw the whole view.** Every
-  repaint (including each fade frame) rasterises the full view at the
-  backing scale and swaps the layer contents. Fine for the fixture, too slow
-  for long scores at 2x on large windows. A Metal `Surface` with damage
-  regions is the fix. It needs two new `unsafe` calls, which are not approved
-  ([METAL-PROPOSAL.md](METAL-PROPOSAL.md)).
+- **Apple hosts render on the CPU and present the whole view.** A repaint
+  rasterises only what changed, but copies the full frame at the backing
+  scale and swaps the layer contents, and a scroll or zoom changes all of it.
+  `ChartController.workSummary` reports the draw time and the work counters.
+  Graphics card drawing on the Mac and iPad is not measured or included.
 - **The PDF rasterizes filtered layers.** On the M5 page (page 3), a layer
   with a soft mask or a shadow is written by SkPDF as an image with an
   `/SMask`, at 288 dpi (`stavro_graphics_skia::pdf::RASTER_DPI`); text and

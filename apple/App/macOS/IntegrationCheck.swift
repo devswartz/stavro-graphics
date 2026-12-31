@@ -895,6 +895,8 @@ final class AppIntegrationCheck {
             "samples": latency.count,
         ]
         out["idle_2s"] = ["ticks": idleTicks, "frames": idleFrames]
+        // Report only: the engine's own draw time and work counters.
+        out["drawing"] = Self.json(wc.controller.workSummary())
         out["backing_scale"] = Double(wc.window?.backingScaleFactor ?? 0)
         return out
     }
