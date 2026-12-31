@@ -1,7 +1,9 @@
 # The SDK (docs/PACKAGING.md): the .crate files crates.io would get, the API
 # reference, a check that nothing else is in them or in their dependencies, the
 # API compatibility check, and a clean project that uses only the .crate files
-# on Windows, macOS and Linux. The experimental companion is not in the SDK and
+# on Windows, macOS and Linux. Beside them the compiled SDK, a bundle for one
+# exact Rust version and target, proved in jobs that have no checkout of this
+# repository. The experimental companion is not in the SDK and
 # has a job of its own on the same systems. The Swift and npm packages are demo
 # artifacts of the companion: apple.yml and web.yml build and try them, beside
 # the builds they need. Nothing here publishes anything.
@@ -36,7 +38,8 @@ jobs:
         run: |
           rustup component add rustfmt
           rustfmt --check --edition 2021 packaging/consumers/rust/src/main.rs \
-            packaging/consumers/companion/src/main.rs
+            packaging/consumers/companion/src/main.rs packaging/bundle/*.rs \
+            packaging/consumers/two-libraries/*/src/*.rs
 
       - name: Package the crates (cargo publish --dry-run)
         run: packaging/crates.sh
@@ -146,6 +149,106 @@ jobs:
       - name: Build and run a headless program that uses only the SDK
         shell: bash
         run: ${{ matrix.python }} -I packaging/rust-consumer.py packages "$RUNNER_TEMP/clean"
+
+  bundle:
+    name: Compiled SDK / ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      # The exact version a user of the bundles needs. Keep it the same below.
+      RUSTUP_TOOLCHAIN: "1.100.1"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+            python: python3
+          - platform: windows-x86_64
+            runner: windows-2025
+            python: python
+          - platform: macos-arm64
+            runner: macos-15
+            python: python3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust
+        run: rustup toolchain install 1.100.1 --profile minimal --no-self-update
+
+      - name: Build the bundle
+        run: ${{ matrix.python }} -I packaging/bundle.py
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages-bundle-${{ matrix.platform }}
+          path: dist/packages/bundle
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Upload the clean projects for the next job
+        if: matrix.platform == 'linux-x86_64'
+        uses: actions/upload-artifact@v7
+        with:
+          name: bundle-proof
+          path: |
+            packaging/bundle-consumer.py
+            packaging/identity.py
+            packaging/consumers/rust
+            packaging/consumers/two-libraries
+          if-no-files-found: error
+          overwrite: true
+
+  bundle-consumer:
+    name: Clean projects with the compiled SDK / ${{ matrix.platform }}
+    needs: bundle
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: "1.100.1"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+            python: python3
+          - platform: windows-x86_64
+            runner: windows-2025
+            python: python
+          - platform: macos-arm64
+            runner: macos-15
+            python: python3
+    steps:
+      # No checkout: this machine never has the repository.
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages-bundle-${{ matrix.platform }}
+          path: bundle
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: bundle-proof
+          path: proof
+
+      - name: Install the pinned Rust
+        run: rustup toolchain install 1.100.1 --profile minimal --no-self-update
+
+      - name: Install the libraries Skia links to, and another Rust
+        if: runner.os == 'Linux'
+        run: |
+          rustup toolchain install 1.99.0 --profile minimal --no-self-update
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential libfontconfig1-dev libfreetype-dev
+
+      - name: A program and two libraries share one compiled SDK
+        shell: bash
+        run: >-
+          ${{ matrix.python }} -I proof/bundle-consumer.py bundle "$RUNNER_TEMP/clean"
+          ${{ runner.os == 'Linux' && '--wrong-toolchain 1.99.0' || '' }}
 
   companion:
     name: Companion / ${{ matrix.platform }}

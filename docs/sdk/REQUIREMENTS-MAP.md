@@ -1,6 +1,6 @@
 # Requirements map: the drawing SDK and its companion
 
-This maps every requirement of the SDK directive to what the source does today, what is missing, who is affected and which check would prove it. It proposes an order of work. The map itself changes no code and decides nothing. **Steps 2 to 10 have been carried out since it was written** ([Proposed steps](#proposed-steps)); the later steps have not started. Decisions 2 to 5 below are made; the others are still the owner's.
+This maps every requirement of the SDK directive to what the source does today, what is missing, who is affected and which check would prove it. It proposes an order of work. The map itself changes no code and decides nothing. **Steps 2 to 12 have been carried out since it was written** ([Proposed steps](#proposed-steps)); the later steps have not started. Decisions 2 to 5 below are made; the others are still the owner's.
 
 Base: `485057f349e94a3b6e260380db48e105e4b8eef6`. When this was written that commit was also the tip of `main`, so the reviewed baseline and the current source do not differ. Line numbers refer to it. Rows A02, A03 and S09 were updated after step 4, which moved the code of `host/` to `application/`; paths under `host/src` elsewhere mean the base. In those rows [test] is `packaging/companion.sh`, which runs `cargo test --locked -p stavro-application -p stavro-graphics-host`, and `packaging/check-sdk.py --self-test`, on Linux x86-64.
 
@@ -14,22 +14,24 @@ Steps 7 and 8 are done, also within 0.3.0. Rows S02 to S08, A02 and S09 and the 
 
 Steps 9 and 10 are done, also within 0.3.0. Rows S10 and S11, decision 4 and the steps say so. The list of [backend types](#s11-backend-types-in-the-public-api) describes the base.
 
+Steps 11 and 12 are done, also within 0.3.0. Rows A03, S11, P01 to P03, the platform table, decision 1 and the steps say so. [CI] there is the job `bundle-consumer` of `packages.yml`, which has no checkout of this repository. The [findings](#p01-and-p02-what-a-precompiled-rlib-requires) describe the experiments before them.
+
 ## Summary
 
 | Status | IDs, each counted once by its weakest part |
 | --- | --- |
-| Available: **15** | A01, A02, A03, S02–S09, S11, T04, R03, B06 |
+| Available: **16** | A01, A02, A03, S02–S09, S11, T04, P01, R03, B06 |
 | Needs exposure (it works; an API, a document or an SDK check is missing): **4** | T05, R01, R02, R06 |
-| Needs implementation: **21** | S01, S10, T01–T03, T06, P01–P03, R04, R05, R07, R08, B01–B05, O01, D01, D02 |
-| Blocked as a whole: **0** | Blocked parts: R04 and R07 on an Apple GPU (two `unsafe` calls need approval); P01 read as one toolchain-independent file |
+| Needs implementation: **20** | S01, S10, T01–T03, T06, P02, P03, R04, R05, R07, R08, B01–B05, O01, D01, D02 |
+| Blocked as a whole: **0** | Blocked parts: R04 and R07 on an Apple GPU (two `unsafe` calls need approval) |
 
-"Needs implementation" often means a small part. Most drawing, text, animation, PDF and cache code already exists; the largest gaps are packaging (P) and instrumented proof (R07, B).
+"Needs implementation" often means a small part. Most drawing, text, animation, PDF and cache code already exists; the largest gap is instrumented proof (R07, B).
 
 **P01, the short answer.** A clean Cargo project can use a precompiled SDK, and this was done on Linux x86-64 with the real crates. It works only as a *bundle for one exact compiler and one target*: a set of `.rlib` files and a small source package that points Cargo at them. One self-contained `.rlib` that works with any Rust version is not possible. [Details](#p01-and-p02-what-a-precompiled-rlib-requires).
 
 **Biggest risks**
 
-1. The precompiled bundle breaks on every compiler update, and only Linux is tried.
+1. The precompiled bundle breaks on every compiler update. Its build script says so and names the right version.
 2. A caret over content that is not cached redraws that content on every blink, on every backend. The cure exists (draw the document into an `Image` first), but the consumer has to know it.
 3. Moving `View`, `Event` and `Reply` breaks the public API and touches every host. The old paths cannot stay as re-exports, because the core cannot depend on the crate that depends on it.
 4. Settled in step 10: Skia types were public in more places than the re-export, including the only GPU constructors ([list](#s11-backend-types-in-the-public-api)).
@@ -39,7 +41,7 @@ Steps 9 and 10 are done, also within 0.3.0. Rows S10 and S11, decision 4 and the
 
 | # | Question | Recommendation |
 | --- | --- | --- |
-| 1 | What does P01 mean by "an `.rlib`"? | A bundle per compiler version and target, plus the source crates that ship today as the route for every other toolchain and for WebAssembly. |
+| 1 | What does P01 mean by "an `.rlib`"? | A bundle per compiler version and target, plus the source crates that ship today as the route for every other toolchain and for WebAssembly. Built so in step 11, for Linux x86-64, Windows x86-64 and macOS arm64. |
 | 2 | May `View`, `Event` and `Reply` leave the core, against the wording of `CLAUDE.md`, `M0.md` and `docs/REVISIONS.md`? | Yes. Keep the names, move the interactive trait to `stavro-application`, and have the owner record it where those rules live. **Decided: yes**, recorded in `docs/REVISIONS.md` on 2026-12-30. |
 | 3 | Which version carries the breaks? | `0.3.0`, with the API baseline moved after each finished breaking step so the check keeps working. **Decided: so**, since step 6. |
 | 4 | How is Skia hidden: remove it from signatures only, or also give consumers one SDK crate with neutral names? | Both: neutral names in a thin SDK crate, Skia types private behind it. **Decided: so**, since step 10: `stavro-graphics-sdk`. |
@@ -71,7 +73,7 @@ A check that is named but not marked is **pending**. "Consumers" means users ins
 | --- | --- | --- | --- | --- | --- |
 | **A01** recovery point | Available | [BASELINE.md](BASELINE.md) records the revision `485057f`, the toolchains, feature flags, test commands, demo results and known failures. The revision equals `main` and there were no pending edits. The tag `sdk-extraction-baseline` is local only; the commit ID is the durable reference. Its evidence is hosted CI runs of that commit, read from their logs: all workflows passed on a branch, and on `main` all but Packages, where a download failed. | Nothing blocks extraction. No physical device has checked this commit. The migration notes, once written, must repeat the tag and commit (D02). | All | Check out the commit and repeat the recorded commands. That repeat is pending; for this map only the four test suites named above were run there. |
 | **A02** companion crate | Available | `application/` is `stavro-application`. It holds `DrawingArea`, `Session` and `PointerRouter` with their unchanged tests and the example `embed`, and, since step 7, defines `View`, `Event`, `Reply`, `Modifiers`, `dispatch`, pointers, accessibility, text input and routing [test]. `stavro-graphics-host` is an adapter without code. Platform bridges stay in the demo hosts. | Nothing. Since step 5 the consumers import from the companion. | `host`; `chart`, `demo`, `ffi`, `web`, `gtk` | The 15 host tests pass in the companion [test]. `host/tests/paths.rs` names every path and field of the baseline host, with its type, against the adapter: it does not compile when a re-export is missing [test]. |
-| **A03** experimental status | (a) README and dependency direction: available. (b) Distribution: available since step 6 | `application/README.md` says experimental and that the API may change, and lists what is preserved, the gaps, the commands and how to resume. The dependency tree of the core and the renderer is the same as before the crate existed, without it [build]. | Nothing. Neither the companion nor the adapter is packaged any more, and both are `publish = false`. No separate repository, publication, stable API or new features. | `packaging`, CI workflows | `packaging/check-sdk.py`: the shipped files and the dependency tree of the two SDK crates, with every feature, target and dev-dependency, hold no other crate of this repository; each way of putting one back is noticed [test]. `packaging/companion.sh` builds, lints, tests and runs the companion in a CI job of its own on Linux, Windows and macOS [test]. The precompiled bundle (P01) does not exist yet and needs the same check at step 11. |
+| **A03** experimental status | (a) README and dependency direction: available. (b) Distribution: available since step 6 | `application/README.md` says experimental and that the API may change, and lists what is preserved, the gaps, the commands and how to resume. The dependency tree of the core and the renderer is the same as before the crate existed, without it [build]. | Nothing. Neither the companion nor the adapter is packaged any more, and both are `publish = false`. No separate repository, publication, stable API or new features. | `packaging`, CI workflows | `packaging/check-sdk.py`: the shipped files and the dependency tree of the two SDK crates, with every feature, target and dev-dependency, hold no other crate of this repository; each way of putting one back is noticed [test]. `packaging/companion.sh` builds, lints, tests and runs the companion in a CI job of its own on Linux, Windows and macOS [test]. `packaging/bundle.py` refuses to build a precompiled bundle (P01) with any other crate of this repository. |
 
 ### Separation
 
@@ -87,7 +89,7 @@ A check that is named but not marked is **pending**. "Consumers" means users ins
 | **S08** motion | Available since step 8 | `Track` with reverse and cancel (`src/anim.rs:302`, `src/anim.rs:421`, `src/anim.rs:450`); `Viewport` (`src/viewport.rs:148`, `src/viewport.rs:211`). Every call takes the caller's `Duration`; nothing reads a clock [src] [test]. | Done: `scroll_easy`, `scroll_by` and `fling` are in the companion's `scroll`; the viewport pans. `anim::Fling`, the decay curve, stays as maths. Gesture mapping and page choice are in the demo. | `chart`, `web`, `ffi` | Core viewport tests with a controlled clock; scroll and fling tests in the companion; the demo's replay fixtures are unchanged [test]. |
 | **S09** host demo | (a) Dependency direction: available. (b) Migration: available since step 5 | `stavro-graphics-skia` resolves to six crates (itself, core, `skia-safe`, `skia-bindings`, `bitflags`, `unicode-segmentation`) and neither the companion nor the host, by `cargo tree` on Linux [build]. `chart`, `demo`, `ffi`, `web` and `gtk` import the interactive types from `stavro_application`, and none depends on `stavro-graphics-host` ([check](#step-5-no-old-imports-in-the-demo-application)). `edge/win-menu` uses neither. The Swift bindings are unchanged [build]. | Nothing. | `chart`, `demo`, `ffi`, `web`, `gtk` | The full CI set is green for the demo. |
 | **S10** test support and recordings | (a) Fixtures: available, behind the feature `test-support` since step 9. (b) Production recording and replay: needs implementation | Recorder, mock surface, synthetic metrics: `src/recording.rs:127`, `src/recording.rs:214`, `src/recording.rs:290` [test]. | There is no way to replay recorded operations into a real painter, and the recorder drops source text (`src/recording.rs:167`; it does not override `glyphs_with_text`). Build a production recording with real fonts and images, and define resource lifetime, transforms, clipping, fidelity and invalidation. | `chart` checks, `demo`, `ffi`, `gtk`, `web`, core tests | Record, evict the image, replay and match the pixels. Then a warm overlay update with a replay counter at zero. |
-| **S11** private backend | Available since step 10 | Drawing itself needs no Skia type. Measuring, drawing, reuse of an image and PDF export already work from `forbid(unsafe_code)` code [exp]. | No backend type, path or name is in the API of `stavro-graphics-sdk` (`packaging/check-backend.py`, with a negative control). `GlSurface` and `GlError` keep their names: GL is the platform's context, not the renderer. `Image::new` and `backend` stay public for painters and recorders of one's own; the renderer's image type cannot be named. A host can no longer pass its own GL loader or sample count. [What it took](#s11-backend-types-in-the-public-api). | `ffi`, `web`, `demo`; every user of `GlSurface` | An API listing with no backend path; one consumer source built against the CPU and the GPU configuration, in safe Rust. |
+| **S11** private backend | Available since step 10 | Drawing itself needs no Skia type. Measuring, drawing, reuse of an image and PDF export already work from `forbid(unsafe_code)` code [exp]. | No backend type, path or name is in the API of `stavro-graphics-sdk` (`packaging/check-backend.py`, with a negative control). `GlSurface` and `GlError` keep their names: GL is the platform's context, not the renderer. `Image::new` and `backend` stay public for painters and recorders of one's own; the renderer's image type cannot be named. A host passes its own GL loader and sample count to `GlSurface::with_loader`; an existing context cannot be handed over. [What it took](#s11-backend-types-in-the-public-api). | `ffi`, `web`, `demo`; every user of `GlSurface` | An API listing with no backend path; one consumer source built against the CPU and the GPU configuration, in safe Rust. |
 
 ### Text and fonts
 
@@ -104,9 +106,9 @@ A check that is named but not marked is **pending**. "Consumers" means users ins
 
 | ID | Status | What exists | Gap | Targets and consumers | Check that proves it |
 | --- | --- | --- | --- | --- | --- |
-| **P01** static package | (a) Bundle for one toolchain and target: needs implementation, shown feasible. (b) One toolchain-independent file: blocked by Rust itself | Source crates are packed and tried in a clean project on three systems (`packaging/crates.sh`, the `consumer` job of `packages.yml`), without the companion since step 6. | A versioned bundle with all compiled dependencies, toolchain and target, feature flags, build and link instructions and rebuild rules, without the companion. No private source, C ABI wrapper or Stavro shared library. [Findings](#p01-and-p02-what-a-precompiled-rlib-requires). | All | A clean project builds and links statically from the bundle alone, with the repository out of reach. |
-| **P02** two libraries, one SDK | (a) Headless: needs implementation, shown feasible. (b) Rendered frame: needs implementation | Two libraries and a program shared types, one `FontBook` and the renderer through precompiled files; one measured, one drew, and the program wrote a PDF [exp]. | A maintained consumer: headless first, then a rendered frame, backend behind the SDK. Two consumer libraries sharing one SDK is a requirement of the directive. | Linux first | The same project in CI, against the bundle. |
-| **P03** platforms | Needs implementation | [Table](#p03-by-platform). | A support and blocker report for each platform, with its packaging or worker strategy. A cross-build shows compilation only. | All | One row per platform with its own evidence kind. |
+| **P01** static package | Available since step 11, as a bundle for one toolchain and target. One toolchain-independent file is not possible in Rust | `packaging/bundle.py` makes the bundle for Linux x86-64, Windows x86-64 and macOS arm64, with the toolchain, target, features and crates in `bundle.txt`; use and rebuild rules are in [PACKAGING.md](../PACKAGING.md#the-compiled-sdk). Source crates are packed and tried in a clean project on three systems (`packaging/crates.sh`, the `consumer` job of `packages.yml`), without the companion since step 6. | Nothing for these three targets; `gl` is not in the macOS bundle. [Findings](#p01-and-p02-what-a-precompiled-rlib-requires). | All | `packaging/bundle-consumer.py`: clean projects build from the bundle alone, offline, also with fat LTO; the program needs only system shared libraries; on Linux another compiler gets the bundle's message [CI]. |
+| **P02** two libraries, one SDK | (a) Headless: available since step 12. (b) Rendered frame: needs implementation | `packaging/consumers/two-libraries`: one library measures and one draws, with the program's types and one `FontBook`, to pixels and to a PDF, against the compiled SDK [CI]. | A frame in a window (step 17). | Linux, Windows, macOS | The same project with a frame. |
+| **P03** platforms | Desktop bundles: available since step 11. The rest needs implementation | [Table](#p03-by-platform). | A support and blocker report for each platform, with its packaging or worker strategy. A cross-build shows compilation only. | All | One row per platform with its own evidence kind. |
 
 ### Rendering
 
@@ -232,13 +234,13 @@ Recommendation: C to satisfy P01 on the desktop, with A beside it for other tool
 
 ### P03 by platform
 
-No bundle exists for any platform. "Source" is how a consumer can use the crates today. "Skia archive" was read from the 0.159 release's file list; only the Linux CPU and GL one was used here.
+Bundles exist for the first three platforms. "Source" is how a consumer can use the crates today. "Skia archive" was read from the 0.159 release's file list; only the Linux CPU and GL one was used here.
 
 | Platform | Source route | Skia archive | Bundle: blocker or difference | Threads |
 | --- | --- | --- | --- | --- |
-| Windows x64 | Clean project in CI | Yes, with GL | Untried. Skia `.lib` files separately; C runtime must match | Worker-local fonts |
-| macOS arm64 | Clean project in CI | Yes | Untried. Frameworks to link; no first-party GPU surface | Same |
-| Linux x64 | Clean project in CI | Yes, with GL | Works [exp]. System `fontconfig`, `freetype`; the C library version of the build machine is a floor | Same |
+| Windows x64 | Clean project in CI | Yes, with GL | Works [CI]. Skia's `.lib` files are beside the `.rlib` files; dynamic C runtime only | Worker-local fonts |
+| macOS arm64 | Clean project in CI | Yes | Works [CI], CPU only. Clang's runtime library is found with `xcrun` | Same |
+| Linux x64 | Clean project in CI | Yes, with GL | Works [CI]. System `fontconfig`, `freetype`; the C library version of the build machine is a floor | Same |
 | iPadOS | An XCFramework with the *demo* engine. CI runs its package tests on an iPad simulator (`docs/APPLE.md:230`); the packaged view is compiled, not run (`docs/PACKAGING.md:100`) | Yes | Untried. Rust and Swift need different packages | Same; not tried |
 | iOS (iPhone) | No host; same Rust target as iPadOS | Yes | Untried, no phone layout or test | Same; not tried |
 | Android | None in the repository | Yes, arm64 and x64 | Unsupported today: no host, no build, no font check | Unknown |
@@ -294,8 +296,8 @@ Each step leaves the demo and all suites working, and is checked against the A01
 | 8 | **Done:** separate caret, scroll and fling policy from geometry | S06, S08 | 7 | Yes | `chart`, `ffi`, `web` | Caret round trips and animation tests in the core; policy tests in the companion | Behaviour drift: compare with the replay fixtures |
 | 9 | **Done** (feature `test-support`): put recorder and synthetic metrics behind test support | S10 (fixtures) | 7 | Yes | `chart`, `demo`, `ffi`, `gtk`, `web`, tests | `m0_ops` and parity output unchanged; not in the SDK's default API | Feature unification can switch it back on: `packaging/rust-consumer.py` checks the packaged build |
 | 10 | **Done:** hide the backend: purge function, private constructors, neutral names, SDK crate | S11 | 7, decision 4 | Yes | `ffi`, `web`, `demo` | API listing without backend paths; one source, two backends | The desktop GL file did not move (approved `unsafe`). This repository's demo reaches Skia through the feature `_backend-access`, which is not part of the SDK |
-| 11 | Static bundle for Linux, with version check and `embed-bitcode`; then Windows and macOS | P01, P03 | 6, 10, decision 1 | No | CI only | Clean project with no repository access; wrong compiler gives the clear message | Windows native libraries; bundle size |
-| 12 | Package consumer with two libraries, headless | P02 | 11 | No | New | Shared types and font book, PDF bytes, `ldd` or its equivalent | Low |
+| 11 | **Done:** static bundle for Linux, with version check and `embed-bitcode`; then Windows and macOS | P01, P03 | 6, 10, decision 1 | No | CI only | Clean project with no repository access; wrong compiler gives the clear message | Windows native libraries; bundle size |
+| 12 | **Done:** package consumer with two libraries, headless | P02 | 11 | No | New | Shared types and font book, PDF bytes, `ldd` or its equivalent | Low |
 | 13 | Font identity, family list, style resolution, substitution report | T01, T05 | 10 | Perhaps (`FontId`) | All text users | Stale measurement refused; `Send` and `Sync` assertions | Changing `FontId` touches every glyph call: consider an identity on the book and layouts instead |
 | 14 | Glyph advance, bearings, ink bounds, run direction, paragraph ascent and descent; anchor access | T02, T03 | 13 | Perhaps (public fields) | Text users | Against the fonts' own values | Changing positions would break parity: add, do not recompute |
 | 15 | Worker probe from the package | T04, T06, T05 | 12, 14 | No | New | All cases in T06, with a foreground consumer drawing | None known on native targets |
@@ -316,8 +318,8 @@ Step 16 needs step 10 only for final names, so it can start earlier. Steps 13 to
 
 - **No physical device, GPU, browser, window or screen reader was used.** GPU and web statements are from source.
 - The suites for `demo`, `ffi`, `web`, `gtk`, `edge/win-menu`, Swift, print validation and UI Automation were not run for this map. Their hosted CI results at this commit are in [BASELINE.md](BASELINE.md).
-- Bundles for Windows, macOS, iOS, Android and WebAssembly were not built. The Windows library-file finding is from reading `skia-bindings`.
-- The compiler-mismatch, target and LTO results are from the toy library, not from the real crates.
+- Bundles for iOS, Android and WebAssembly were not built.
+- The target-mismatch results are from the toy library, not from the real crates.
 - The P02 experiment was headless. No frame was shown in a window.
 - The blink experiment counted document callbacks, glyph runs and pixels. It could not count glyph rasterization inside Skia.
 - The seam was compiled as a wrapper outside the crate, against the recorder only.

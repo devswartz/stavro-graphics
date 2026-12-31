@@ -32,6 +32,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - `stavro-graphics-sdk`: the SDK in one crate, without the name of the renderer. It re-exports `stavro-graphics` and the renderer's surfaces, fonts and image functions; the feature `gl` adds `GlSurface`, and `test-support` the module `recording`.
+- The compiled SDK: a bundle of `.rlib` files for one exact Rust version, for Linux x86-64, Windows x86-64 and macOS arm64, built by CI. Another compiler is refused with a message that names the right one ([PACKAGING.md](docs/PACKAGING.md#the-compiled-sdk)).
+- `GlSurface::with_loader`: a GL surface with the host's own function loader and sample count.
 - `purge_caches`: frees the process-wide caches of fonts, glyphs and decoded images.
 - `Offscreen::paint`: draws an offscreen image from a closure, without a `View`.
 - `Paragraph::caret_left` and `caret_right`: the next caret stop on the same line.

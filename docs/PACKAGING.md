@@ -5,6 +5,7 @@ The SDK is one Rust crate to use, `stavro-graphics-sdk`, and the two it is made 
 | What | For | Built by | Run artifact |
 | --- | --- | --- | --- |
 | **SDK:** `stavro-graphics-sdk`, `stavro-graphics`, `stavro-graphics-skia` (`.crate`) | Rust, on Windows, macOS and Linux | `packages.yml`, `packaging/crates.sh` | `packages-crates` |
+| **SDK, compiled:** one `.tar.gz` for one exact Rust version and target | Rust, on Windows x64, macOS arm64 and Linux x64 | `packages.yml`, `packaging/bundle.py` | `packages-bundle-<platform>` |
 | **SDK:** API reference of the three crates (`cargo doc`) | readers | `packages.yml`, `packaging/docs.sh` | `packages-docs` |
 | **Companion demo artifact:** `StavroGraphicsKit` (SwiftPM, with an XCFramework) | macOS and iPad apps in Swift | `apple.yml`, `packaging/swift.py` | `packages-swift` |
 | **Companion demo artifact:** `stavro-graphics-web` (npm tarball) | web pages | `web.yml`, `packaging/npm.py` | `packages-npm` |
@@ -49,6 +50,32 @@ stavro-graphics-sdk = { path = "packages/stavro-graphics-sdk-0.3.0" }
 The first build downloads a prebuilt Skia. Linux also needs the fontconfig and FreeType development packages. The smallest complete program is [packaging/consumers/rust](../packaging/consumers/rust/src/main.rs).
 
 The fonts inside `stavro-graphics-skia` are under the SIL Open Font License 1.1, beside the crate's own MIT OR Apache-2.0. An application must ship their notices.
+
+#### The compiled SDK
+
+The bundle holds the SDK as compiled `.rlib` files, with a small package that points Cargo at them. It works with **one exact Rust version**, the one in its file name, because Rust has no stable format for compiled libraries. For any other compiler or target, use the source crates above.
+
+1. Download `packages-bundle-<platform>` from a run of `packages.yml`, check it with `SHA256SUMS`, and unpack the `.tar.gz` beside your project. Bundles of the same version for other targets unpack into the same folder.
+2. Depend on that folder:
+
+   ```toml
+   [dependencies]
+   stavro-graphics-sdk = { path = "../stavro-graphics-sdk-0.3.0-rustc-1.100.1" }
+   ```
+
+3. Choose the compiler in a `rust-toolchain.toml` in your project. Another one is refused with a message that names the right one.
+
+   ```toml
+   [toolchain]
+   channel = "1.100.1"
+   ```
+
+The code is the same as with the source crates. Several libraries of one program can depend on the folder and pass the SDK's types to each other. No Stavro or Skia shared library is needed when the program runs. To build, Linux needs the fontconfig and FreeType development packages and a C library as new as Ubuntu 24.04's, macOS Xcode or its command line tools, and Windows the Visual Studio C++ build tools.
+
+- The features are fixed: `gl` is in the Windows and Linux bundles, not in the macOS one. `test-support` is in none.
+- A program can have one bundle, and not another copy of Skia beside it. On Windows it needs the dynamic C runtime, which is Rust's default.
+- `lto = "fat"` works. The SDK's own code keeps its release settings.
+- A new Rust version, target, feature set or SDK version needs a new bundle: `python3 packaging/bundle.py`, with `RUSTUP_TOOLCHAIN` set to the version.
 
 #### From the host crate to 0.3.0
 
@@ -104,11 +131,12 @@ await mount(element, { baseUrl: "/stavro/" });   // a copy of the package's dist
 
 ## Proof: clean projects
 
-Each has a small project in `packaging/consumers`. CI copies `rust`, `swift` and `web` out of the repository and builds them against the downloaded artifact only.
+Each has a small project in `packaging/consumers`. CI copies `rust`, `two-libraries`, `swift` and `web` out of the repository and builds them against the downloaded artifact only.
 
 | Project | Runs on | What it proves |
 | --- | --- | --- |
 | `rust` | Linux, Windows, macOS | **The SDK.** Text is measured and drawn to pixels, to a kept image and to a PDF, from the packaged crates alone. The same source is built for the CPU and, except on macOS, with the GPU surface compiled in; a headless run has no GL context, so nothing is drawn there. The script fails unless Cargo resolved all three crates to the unpacked packages, if any other crate of this repository is there, and if the test recorder is there without its feature. |
+| `two-libraries` | Linux, Windows, macOS | **The compiled SDK**, in a job that has no checkout. Cargo is offline and has no crates. One library measures and the other draws, with the program's one font book, to pixels and to a PDF. The program also builds with fat link-time optimization, and needs only the system's shared libraries. On Linux another Rust version is refused with the bundle's message. The project `rust` is built with the bundle too. |
 | `companion` | Linux, Windows, macOS | The companion, from a checkout: a view of its own is drawn and pressed through `DrawingArea`. Run by `packaging/companion.sh`. |
 | `swift` | macOS; built for the iOS simulator | The AppKit view and its controller render, and a click selects a word. The iPad view compiles. The `-source` manifest names the checksum of the packed XCFramework. |
 | `web` | headless Chromium, WebGL 2 and CPU | The tarball installs, its types compile and the mounted area draws. |
@@ -118,6 +146,8 @@ packaging/crates.sh                    # --allow-dirty with uncommitted changes
 packaging/docs.sh
 python3 packaging/check-sdk.py         # needs the files of both; --self-test for its controls
 python3 packaging/rust-consumer.py dist/packages/crates /tmp/clean-rust
+python3 packaging/bundle.py
+python3 packaging/bundle-consumer.py dist/packages/bundle /tmp/clean-bundle   # --wrong-toolchain 1.99.0
 
 ./scripts/web.sh build && packaging/npm.py
 packaging/npm-consumer.sh dist/packages/npm /tmp/clean-web

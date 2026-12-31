@@ -1,0 +1,8 @@
+[package]
+name = "labels"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+stavro-graphics-sdk.workspace = true

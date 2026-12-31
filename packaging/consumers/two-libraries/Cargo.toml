@@ -1,0 +1,13 @@
+# A program and two libraries outside the repository, which share one compiled
+# SDK. packaging/bundle-consumer.py puts the bundle beside this folder.
+[workspace]
+resolver = "2"
+members = ["app", "badge", "labels"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace.dependencies]
+stavro-graphics-sdk = { path = "../stavro-graphics-sdk" }

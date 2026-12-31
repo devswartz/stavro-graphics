@@ -1,0 +1,14 @@
+# Points Cargo at the compiled libraries in lib/. Written by packaging/bundle.py.
+[package]
+name = "stavro-graphics-sdk"
+version = "@VERSION@"
+edition = "2021"
+license = "(MIT OR Apache-2.0) AND OFL-1.1"
+description = "Stavro Graphics, compiled for one exact Rust version."
+publish = false
+# Only one copy of the renderer can be in a program.
+links = "stavro-graphics-bundle"
+
+[features]
+# Fixed when the bundle was built: build.rs refuses it where it is missing.
+gl = []
