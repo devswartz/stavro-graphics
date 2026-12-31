@@ -9,7 +9,7 @@ The SDK is two Rust crates: `stavro-graphics` and `stavro-graphics-skia`. This p
 | **Companion demo artifact:** `StavroGraphicsKit` (SwiftPM, with an XCFramework) | macOS and iPad apps in Swift | `apple.yml`, `packaging/swift.py` | `packages-swift` |
 | **Companion demo artifact:** `stavro-graphics-web` (npm tarball) | web pages | `web.yml`, `packaging/npm.py` | `packages-npm` |
 
-**Not in the SDK:** `stavro-application`, an [experimental companion](../application/README.md) for interactive programs, and `stavro-graphics-host`, an adapter that re-exports it under older paths. Both are crates of this workspace that are not packaged (`publish = false`), like `chart`, `demo`, `ffi`, `web`, `gtk` and `edge/win-menu`. Use them from a checkout ([below](#from-the-host-crate-to-030)). The interactive types that the companion re-exports, such as `View`, are still defined in `stavro-graphics` and are planned to move out of it ([map](sdk/REQUIREMENTS-MAP.md), step 7).
+**Not in the SDK:** `stavro-application`, an [experimental companion](../application/README.md) for interactive programs, and `stavro-graphics-host`, an adapter that re-exports it under older paths. Both are crates of this workspace that are not packaged (`publish = false`), like `chart`, `demo`, `ffi`, `web`, `gtk` and `edge/win-menu`. Use them from a checkout ([below](#from-the-host-crate-to-030)). The interactive types, such as `View`, are defined in the companion since 0.3.0.
 
 All of them share one version, `[workspace.package]` in the root `Cargo.toml`.
 
@@ -62,11 +62,11 @@ Version 0.3.0 no longer packages `stavro-graphics-host` and `stavro-application`
    stavro-graphics-skia = { path = "../stavro-graphics/skia" }
    ```
 
-3. Import from `stavro_application` what came from `stavro_graphics_host`: `DrawingArea`, `Session`, `PointerRouter` and the rest have the same names. Import `View`, `Event`, `Reply` and the other interactive types from there too, because they are planned to leave the core.
+3. Import from `stavro_application` what came from `stavro_graphics_host`: `DrawingArea`, `Session`, `PointerRouter` and the rest have the same names. Import `View`, `Event`, `Reply` and the other interactive types from there too: they have left `stavro_graphics` ([list](../CHANGELOG.md)).
 
-To change no code for now, depend on `stavro-graphics-host = { path = "../stavro-graphics/host" }` instead; its paths are unchanged. The companion is experimental: its API may change in any commit, so stay on one commit until you choose to move. [packaging/consumers/companion](../packaging/consumers/companion/src/main.rs) is a complete example.
+`stavro-graphics-host = { path = "../stavro-graphics/host" }` keeps the older paths of `DrawingArea` and the rest, but not those of `View` and the types that left the core. The companion is experimental: its API may change in any commit, so stay on one commit until you choose to move. [packaging/consumers/companion](../packaging/consumers/companion/src/main.rs) is a complete example.
 
-A project that uses only the two SDK crates changes its version requirement to `0.3` and the folder names in its `[patch.crates-io]` lines. No code changes.
+A project that uses only the two SDK crates changes its version requirement to `0.3` and the folder names in its `[patch.crates-io]` lines. If it only draws with functions, its code stays as it is. If it implements `View` or uses input, accessibility, routing, `move_caret` or the viewport's scroll and fling, it needs the companion or its own version of them.
 
 Not part of the Graphics SDK: it shows the demonstration chart.
 

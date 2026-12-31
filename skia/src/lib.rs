@@ -19,7 +19,7 @@
 //!
 //! - [load_image] makes a portable [Image](stavro_graphics::Image) from PNG
 //!   or JPEG bytes; [OffscreenPool] lends a [SkiaOffscreen] that draws a
-//!   closure or a View into a raster surface (or, with `gl`, a GPU render
+//!   closure into a raster surface (or, with `gl`, a GPU render
 //!   target) and returns its content as an image the painter can draw again.
 //!
 //! - [RetainedFrame] keeps the last CPU frame and repaints only its

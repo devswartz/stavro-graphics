@@ -1,20 +1,20 @@
-//! Stavro Graphics provides two portable traits, [View] and [Painter], and a
+//! Stavro Graphics provides a portable drawing trait, [Painter], and a
 //! portable text measurement trait, [TextMeasure]. [anim] animates values,
 //! [viewport] is an optional zoomable, scrollable page transform and [path]
 //! holds the vector types (paths, strokes, gradients, affine maps) the
 //! painter fills, strokes and clips with, and [image] holds images, layers
 //! and offscreen rendering, [mesh] holds textured triangle meshes that
-//! deform an image, and [nest] places child views in a parent and
-//! routes input to them, and [mod@print] holds physical page geometry (paper
+//! deform an image, and [nest] places a child drawing in a parent, and [mod@print] holds physical page geometry (paper
 //! sizes in points, margins, pixels at a dpi) for print and export surfaces,
 //! and [cache] holds a byte-budget LRU cache with hit, miss and eviction
 //! counters for rebuildable resources (rendered pages, layouts), and
-//! [text_input] is the composition model hosts translate input methods to.
+//! [text_input] converts between UTF-8 and UTF-16 text offsets.
 //!
-//! The host handles input and timing and owns a backend-specific Surface.
-//! The view borrows a painter for one render call. A backend implements
+//! The host owns a backend-specific Surface, and drawing code borrows a
+//! painter from it for one pass. Input, focus, accessibility and scheduling
+//! are not here: the optional crate `stavro-application` has them. A backend implements
 //! [Painter] for its surfaces and [TextMeasure] over the same font bytes, so a
-//! view can shape, measure and anchor text without depending on the renderer.
+//! drawing can shape, measure and anchor text without depending on the renderer.
 //! The portable traits work without a native window or GPU.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -168,7 +168,8 @@ impl Capability {
 }
 
 /// Draw into the current target. A backend can supply this through its
-/// concrete Surface without exposing that type to a [View].
+/// concrete Surface without exposing that type to the
+/// drawing code.
 /// All coordinates are logical, top-left origin, x right and y down.
 /// Save and restore cover both transform and clip.
 ///

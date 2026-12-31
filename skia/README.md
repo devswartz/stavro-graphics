@@ -1,22 +1,19 @@
 # stavro-graphics-skia
 
-The Skia backend for [Stavro Graphics](https://github.com/devswartz/stavro-graphics). It draws any `stavro_graphics::View` to a CPU raster surface, a PDF page or, with a feature, an OpenGL surface, and it shapes text with the same font bytes it draws.
+The Skia backend for [Stavro Graphics](https://github.com/devswartz/stavro-graphics). It gives a `stavro_graphics::Painter` for a CPU raster surface, a PDF page or, with a feature, an OpenGL surface, and it shapes text with the same font bytes it draws.
 
 ```rust
-use stavro_graphics::{Painter, Rect, View};
+use stavro_graphics::{Painter, Rect};
 use stavro_graphics_skia::{fonts::bundled, RasterSurface};
 
-struct Square;
-impl View for Square {
-    fn render(&self, painter: &mut dyn Painter) {
-        painter.fill(Rect(8., 8., 16., 16.), [32, 39, 47, 255]);
-    }
+fn square(painter: &mut dyn Painter) {
+    painter.fill(Rect(8., 8., 16., 16.), [32, 39, 47, 255]);
 }
 
 let fonts = bundled::book().expect("the bundled fonts load");
 let mut surface = RasterSurface::new(64, 64, 2.).expect("a small surface");
 surface.clear([255; 4]);
-Square.render(&mut surface.painter(&fonts));
+square(&mut surface.painter(&fonts));
 assert_eq!(surface.take_errors(), vec![]);
 assert_eq!(surface.pixels().get(20, 20), [32, 39, 47, 255]);
 ```

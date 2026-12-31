@@ -8,20 +8,23 @@ What an interactive program needs around a drawing, with no window system in it:
 
 Everything here worked before this crate existed and is kept as it was. No features were added.
 
-| Capability | Items | Defined in |
-| --- | --- | --- |
-| A view as one embeddable control: input, resize, scale, focus, partial repaint, resource counts, disposal | `DrawingArea`, `Hooks`, `area` | here |
-| Repaint and frame scheduling, frame counters | `Session`, `Stats` | here |
-| Pointer capture; the tap, pan and pinch fallback; cancellation on focus loss | `PointerRouter`, `pointers` | here |
-| The interactive view and its messages | `View`, `Event`, `Reply`, `Modifiers`, `dispatch` | `stavro-graphics` |
-| Mouse, touch and pen samples (pressure, tilt), release velocity | `pointer` | `stavro-graphics` |
-| Routing, capture and focus for child views | `nest::{Router, Routed, deliver, render_child}` | `stavro-graphics` |
-| The accessibility tree and its actions | `access` | `stavro-graphics` |
-| Input-method composition | `TextEdit`, `TextTarget`, `text_input` | `stavro-graphics` |
+| Capability | Items |
+| --- | --- |
+| A view as one embeddable control: input, resize, scale, focus, partial repaint, resource counts, disposal | `DrawingArea`, `Hooks`, `area` |
+| Repaint and frame scheduling, frame counters | `Session`, `Stats` |
+| Pointer capture; the tap, pan and pinch fallback; cancellation on focus loss | `PointerRouter`, `pointers` |
+| The interactive view and its messages | `View`, `Event`, `Reply`, `Modifiers`, `dispatch` |
+| Mouse, touch and pen samples (pressure, tilt), release velocity | `pointer` |
+| Routing, capture and focus for child views | `nest::{Router, Routed, deliver, render_child}` |
+| The accessibility tree and its actions | `access` |
+| Input-method composition | `TextEdit`, `TextTarget`, `text_input` |
+| Arrow, home and end keys in a paragraph | `caret::{move_caret, Motion}` |
+| Wheel scrolling and inertia in a viewport | `scroll::{scroll_easy, scroll_by, fling}` |
+| A view drawn into an offscreen image | `render_offscreen` |
 
 ## Which path to import
 
-**Import all of these from `stavro_application`.** That is the documented path. Items defined in `stavro-graphics` are re-exported here, so `stavro_application::View` and `stavro_graphics::View` are the same trait and code on either path works together. The definitions are planned to move here, and the `stavro_graphics` paths will then end.
+**Import all of these from `stavro_application`.** They are defined here; the paths in `stavro_graphics` that some of them had before 0.3.0 are gone ([changelog](https://github.com/devswartz/stavro-graphics/blob/main/CHANGELOG.md)).
 
 Import drawing from `stavro_graphics`: `Painter`, geometry, `Damage`, text, paths, images, animation, `nest::Placement`, and the UTF-8 and UTF-16 offset conversions in `text_input`.
 
@@ -44,8 +47,6 @@ Larger users in the repository are the demo's chart (`chart/`) and its native ho
 
 ## Known gaps
 
-- The view side is still defined in `stavro-graphics`, so a drawing-only program compiles it too.
-- The tests of `stavro-graphics` and `stavro-graphics-skia` still use the older paths, on purpose.
 - `DrawingArea` needs `stavro-graphics-skia`; there is no other renderer.
 - Platform bridges (UI Automation, AT-SPI, AppKit, UIKit, input methods, menus) are in the demo's hosts, not in this crate.
 - There is no widget set, layout, command system or view tree, and none is planned.
@@ -55,10 +56,7 @@ Larger users in the repository are the demo's chart (`chart/`) and its native ho
 
 It is not packaged or published, and no compatibility is promised. Use it from a checkout, with `stavro-graphics` and `stavro-graphics-skia` from the same one: [docs/PACKAGING.md](https://github.com/devswartz/stavro-graphics/blob/main/docs/PACKAGING.md#from-the-host-crate-to-030). [packaging/consumers/companion](https://github.com/devswartz/stavro-graphics/blob/main/packaging/consumers/companion/src/main.rs) is a project that does.
 
-To resume, read [docs/sdk/REQUIREMENTS-MAP.md](https://github.com/devswartz/stavro-graphics/blob/main/docs/sdk/REQUIREMENTS-MAP.md), "Proposed steps". This crate is step 4, step 5 pointed the repository's own crates at it, and step 6 took it out of the packaged set and gave it a CI job of its own. The next ones that concern it:
-
-1. Step 7: move the definitions of the view side here, one group at a time.
-2. Step 8: move caret, scroll and fling policy here.
+To resume, read [docs/sdk/REQUIREMENTS-MAP.md](https://github.com/devswartz/stavro-graphics/blob/main/docs/sdk/REQUIREMENTS-MAP.md), "Proposed steps". This crate is step 4, step 5 pointed the repository's own crates at it, and step 6 took it out of the packaged set and gave it a CI job of its own. Step 7 moved the definitions of the view side here, and step 8 the caret, scroll and fling policy. No later step is planned for it.
 
 Revision `485057f349e94a3b6e260380db48e105e4b8eef6` is the last one before this work, with its test results in [docs/sdk/BASELINE.md](https://github.com/devswartz/stavro-graphics/blob/main/docs/sdk/BASELINE.md). The host code was moved with `git mv`: `git log --follow application/src/area.rs` shows its history.
 

@@ -13,10 +13,10 @@ A shared Rust drawing library (View / Painter / Surface on Skia) for Stavro's ap
 
 | Crate | Path | Role |
 |---|---|---|
-| `stavro-graphics` | `.` | Portable traits (`View`, `Painter`, `TextMeasure`), geometry/events, recorder `Surface`. No GPU, no window, `forbid(unsafe_code)`. |
+| `stavro-graphics` | `.` | Portable traits (`Painter`, `TextMeasure`), geometry, text, images, animation maths, recorder `Surface`. No GPU, no window, `forbid(unsafe_code)`. |
 | `stavro-graphics-skia` | `skia/` | Skia raster and SkPDF `Surface`s, `SkiaPainter`, SkParagraph-backed `TextMeasure`, bundled fonts. |
 | `stavro-graphics-host` | `host/` | **Not part of the library, not packaged.** Adapter without code of its own: re-exports the host support of `stavro-application` under its older paths. `forbid(unsafe_code)`. |
-| `stavro-application` | `application/` | **Experimental, not part of the library, not packaged** ([README](application/README.md)). Host support for any `View`, with no window system: `DrawingArea` (a view as one embeddable control), `Session` (scheduling) and `PointerRouter`. `forbid(unsafe_code)`. Smallest use: `cargo run -p stavro-application --example embed`. |
+| `stavro-application` | `application/` | **Experimental, not part of the library, not packaged** ([README](application/README.md)). The interactive side, with no window system: `View` with its input, accessibility and text-input types, `DrawingArea` (a view as one embeddable control), `Session` (scheduling) and `PointerRouter`. `forbid(unsafe_code)`. Smallest use: `cargo run -p stavro-application --example embed`. |
 | `stavro-graphics-chart` | `chart/` | Part of the demo application, not of the library: the demo views (`ChartView`, the monospace unit-test fixture; `FixtureChart`, the real ChordPro chart), the cards, the command catalog, `ChartArea` and the check suites. Every demo host shows it. `forbid(unsafe_code)`. |
 | `stavro-graphics-demo` | `demo/` | The `stavro-graphics-demo` binary (the winit window and the headless command line) and its tests (public APIs only). |
 | `stavro-graphics-ffi` | `ffi/` | UniFFI 0.33 edge crate: `ChartEngine` for Swift hosts. Its generated scaffolding contains unsafe code; `deny(unsafe_code)`. The only handwritten unsafe code is in `edge/win-menu` and `skia/src/desktop_gl.rs`. |
