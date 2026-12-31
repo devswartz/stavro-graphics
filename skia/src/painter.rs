@@ -9,12 +9,13 @@ use skia_safe::{
     gradient, image_filters, paint,
     vertices::VertexMode,
     BlendMode, Canvas, ClipOp, Color, Color4f, FilterMode, Font, FontHinting, Matrix, MipmapMode,
-    Paint, PathBuilder, PathFillType, SamplingOptions, TextBlobBuilder, TileMode, Vertices,
+    Paint, PathBuilder, PathFillType, RoundOut, SamplingOptions, TextBlobBuilder, TileMode,
+    Vertices,
 };
 use stavro_graphics::path::{Cap, FillRule, Join, Verb};
 use stavro_graphics::{
     Affine, Blend, Capability, FontId, Glyph, GlyphText, Image, Layer, Mask, MeshError,
-    Paint as PathPaint, Painter, Path, Point, Rect, Rgba, Stroke, Transform,
+    Paint as PathPaint, Painter, Path, Point, Rect, Rgba, Stroke, Transform, Work, WorkMeter,
 };
 
 /// A drawing problem detected during a pass. Surfaces collect these; the
@@ -86,6 +87,8 @@ pub(crate) struct SkiaPainter<'a> {
     source_text: bool,
     /// Leave out what cannot touch these pixels (see [SkiaPainter::with_cull]).
     cull: Option<Cull>,
+    /// Where to count what is drawn, if anywhere.
+    meter: Option<WorkMeter>,
 }
 
 /// What the matching `restore` must undo.
@@ -153,7 +156,39 @@ impl<'a> SkiaPainter<'a> {
             filter_masks: false,
             source_text: false,
             cull: None,
+            meter: None,
         }
+    }
+
+    /// Count each operation that is drawn or left out.
+    pub(crate) fn with_meter(mut self, meter: Option<WorkMeter>) -> Self {
+        self.meter = meter;
+        self
+    }
+
+    fn count(&self, add: impl FnOnce(&mut Work)) {
+        if let Some(m) = &self.meter {
+            m.record(add);
+        }
+    }
+
+    /// Count something composited over these local bounds, or over the clip.
+    fn composited(&self, bounds: Option<&skia_safe::Rect>, add: impl FnOnce(&mut Work)) {
+        self.count(|w| {
+            add(w);
+            let Some(clip) = self.canvas.device_clip_bounds() else {
+                return;
+            };
+            let mut r = skia_safe::Rect::from(clip);
+            if let Some(b) = bounds {
+                let m = self.canvas.local_to_device_as_3x3();
+                if !r.intersect(m.map_rect(*b).0) {
+                    return;
+                }
+            }
+            let r: skia_safe::IRect = r.round_out();
+            w.composited_pixels += r.width() as u64 * r.height() as u64;
+        });
     }
 
     /// Leave out operations that cannot touch the pixels of `cull` and draw
@@ -167,11 +202,15 @@ impl<'a> SkiaPainter<'a> {
     /// True if a shape with these local bounds, stroked `reach` beyond them,
     /// can be left out.
     fn culled(&self, bounds: &skia_safe::Rect, reach: f32) -> bool {
-        self.cull.is_some_and(|c| {
+        let culled = self.cull.is_some_and(|c| {
             let r = bounds.with_outset((reach, reach));
             let m = self.canvas.local_to_device_as_3x3();
             c.misses(m.map_rect(r).0)
-        })
+        });
+        if culled {
+            self.count(|w| w.skipped += 1);
+        }
+        culled
     }
 
     /// Masks become part of the layer's image filter (content `DstIn` the
@@ -565,6 +604,7 @@ impl Painter for SkiaPainter<'_> {
             // The clip bounds the composited layer with its shadow.
             let clip = self.canvas.device_clip_bounds();
             if clip.is_none_or(|b| c.misses(b.into())) {
+                self.count(|w| w.skipped += 1);
                 return self.save();
             }
         }
@@ -621,6 +661,7 @@ impl Painter for SkiaPainter<'_> {
             .bounds
             .filter(|b| [b.0, b.1, b.2, b.3].iter().all(|v| v.is_finite()))
             .map(rect);
+        self.composited(bounds.as_ref(), |w| w.layers += 1);
         let mut rec = SaveLayerRec::default();
         if let Some(b) = &bounds {
             rec = rec.bounds(b);
@@ -658,6 +699,7 @@ impl Painter for SkiaPainter<'_> {
         p.set_anti_alias(true);
         p.set_alpha_f(opacity.clamp(0., 1.) as f32);
         let sampling = self.sampling(&src_px, &dst);
+        self.composited(Some(&dst), |w| w.images += 1);
         self.canvas.draw_image_rect_with_sampling_options(
             sk,
             Some((&src_px, SrcRectConstraint::Strict)),
@@ -725,6 +767,7 @@ impl Painter for SkiaPainter<'_> {
         p.set_anti_alias(true);
         p.set_shader(shader);
         p.set_alpha_f(opacity.clamp(0., 1.) as f32);
+        self.composited(Some(&rect(pb)), |w| w.images += 1);
         self.canvas
             .draw_vertices(&vertices, BlendMode::Modulate, &p);
     }
@@ -749,6 +792,7 @@ impl Painter for SkiaPainter<'_> {
 
     fn fill(&mut self, r: Rect, color: Rgba) {
         if self.finite("fill", &[r.0, r.1, r.2, r.3]) && !self.culled(&rect(r), 0.) {
+            self.count(|w| w.shapes += 1);
             self.canvas.draw_rect(rect(r), &paint(color));
         }
     }
@@ -769,6 +813,7 @@ impl Painter for SkiaPainter<'_> {
             p.set_style(paint::Style::Stroke);
             p.set_stroke_width(width as f32);
             p.set_stroke_cap(paint::Cap::Butt);
+            self.count(|w| w.shapes += 1);
             self.canvas.draw_line(from, to, &p);
         }
     }
@@ -833,6 +878,10 @@ impl Painter for SkiaPainter<'_> {
         }
         if let Some(blob) = builder.make() {
             if !self.culled(blob.bounds(), 0.) {
+                self.count(|w| {
+                    w.glyph_runs += 1;
+                    w.glyphs += glyphs.len() as u64;
+                });
                 self.canvas.draw_text_blob(&blob, (0., 0.), &paint(color));
             }
         }
@@ -860,6 +909,7 @@ impl Painter for SkiaPainter<'_> {
         p.set_stroke_join(paint::Join::Round);
         let path = b.detach();
         if !self.culled(path.bounds(), width.abs() as f32) {
+            self.count(|w| w.shapes += 1);
             self.canvas.draw_path(&path, &p);
         }
     }
@@ -905,6 +955,7 @@ impl Painter for SkiaPainter<'_> {
             Ok(paint) => {
                 let path = sk_path(path);
                 if !self.culled(path.bounds(), 0.) {
+                    self.count(|w| w.shapes += 1);
                     self.canvas.draw_path(&path, &paint);
                 }
             }
@@ -929,6 +980,7 @@ impl Painter for SkiaPainter<'_> {
         // than the width.
         let reach = stroke.width * (stroke.miter_limit / 2.).max(1.);
         if !self.culled(path.bounds(), reach as f32) {
+            self.count(|w| w.shapes += 1);
             self.canvas.draw_path(&path, &paint);
         }
     }

@@ -17,7 +17,7 @@ use skia_safe::gpu::{
     DirectContext, PurgeResourceOptions, SurfaceOrigin,
 };
 use skia_safe::{AlphaType, Color, ColorType, ImageInfo};
-use stavro_graphics::{Painter, Rgba};
+use stavro_graphics::{Painter, Rgba, WorkMeter};
 
 /// `GL_RGBA8`, the format of a WebGL 2 / GLES default framebuffer with alpha.
 const GL_RGBA8: u32 = 0x8058;
@@ -58,6 +58,7 @@ pub struct GlSurface {
     device_scale: f64,
     errors: Vec<PaintError>,
     pool: OffscreenPool,
+    meter: Option<WorkMeter>,
     /// GPU-to-CPU copies made through this surface ([GlSurface::pixels],
     /// [GlSurface::image_pixels]). Must stay 0 on the interactive path.
     readbacks: u64,
@@ -118,6 +119,7 @@ impl GlSurface {
             device_scale: checked_scale(device_scale)?,
             errors: Vec::new(),
             pool: OffscreenPool::new(),
+            meter: None,
             readbacks: 0,
             last_finish: Default::default(),
         })
@@ -159,10 +161,25 @@ impl GlSurface {
         self.surface.canvas().clear(Color::from_argb(a, r, g, b));
     }
 
+    /// Count the work of later passes in `meter`, or stop with `None` (the
+    /// default). Every painter lent is a replay of the whole
+    /// surface; [GlSurface::offscreen] is counted apart.
+    pub fn set_meter(&mut self, meter: Option<WorkMeter>) {
+        self.meter = meter;
+    }
+
+    /// Like [GlSurface::set_meter], for the images [GlSurface::offscreen]
+    /// draws.
+    pub fn set_offscreen_meter(&mut self, meter: Option<WorkMeter>) {
+        self.pool.set_meter(meter);
+    }
+
     /// Borrow a painter for one draw pass, in logical units.
     pub fn painter<'a>(&'a mut self, fonts: &'a FontBook) -> impl Painter + 'a {
         let scale = self.device_scale;
+        crate::raster::whole_pass(self.meter.as_ref(), self.width(), self.height());
         SkiaPainter::new(self.surface.canvas(), fonts, &mut self.errors, scale)
+            .with_meter(self.meter.clone())
     }
 
     /// Errors collected since the last check. Call after each pass.

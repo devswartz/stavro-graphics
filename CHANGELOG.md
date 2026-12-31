@@ -32,6 +32,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - `stavro-graphics-sdk`: the SDK in one crate, without the name of the renderer. It re-exports `stavro-graphics` and the renderer's surfaces, fonts and image functions; the feature `gl` adds `GlSurface`, and `test-support` the module `recording`.
+- `WorkMeter` and `Work`: counters for passes, rasterized shapes and glyph runs, composited images and layers, and changed, repainted and presented pixels. Off until a surface is given a meter with `set_meter` (`RasterSurface`, `RetainedFrame`, `OffscreenPool`, `GlSurface`; `GlSurface::set_offscreen_meter` for its images). The module `work` tells how damage grows and which part the caller adds. Cache hits and evictions stay in `CacheStats`.
+- A caret fixture that uses only the SDK (`sdk/tests/caret`): a document kept as an image, with a caret that blinks over it on the caller's timer. It runs on the CPU as a test and on OpenGL as the demo's example `caret_gpu`.
 - `purge_caches`: frees the process-wide caches of fonts, glyphs and decoded images.
 - `Offscreen::paint`: draws an offscreen image from a closure, without a `View`.
 - `Paragraph::caret_left` and `caret_right`: the next caret stop on the same line.

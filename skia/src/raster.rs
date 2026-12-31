@@ -6,13 +6,14 @@ use skia_safe::{
     surfaces, AlphaType, ClipOp, Color, ColorType, Data, EncodedImageFormat, Image, ImageInfo,
 };
 use stavro_graphics::print::{dots_per_metre, PageSize, POINTS_PER_INCH};
-use stavro_graphics::{Painter, Rgba};
+use stavro_graphics::{Painter, Rgba, WorkMeter};
 
 /// An RGBA raster target of a fixed pixel size.
 pub struct RasterSurface {
     surface: skia_safe::Surface,
     device_scale: f64,
     errors: Vec<PaintError>,
+    meter: Option<WorkMeter>,
 }
 
 impl RasterSurface {
@@ -28,6 +29,7 @@ impl RasterSurface {
             surface,
             device_scale,
             errors: Vec::new(),
+            meter: None,
         })
     }
 
@@ -65,9 +67,18 @@ impl RasterSurface {
         canvas.restore();
     }
 
+    /// Count the work of later passes in `meter`, or stop with `None` (the
+    /// default). Every painter lent is a replay of the whole
+    /// surface.
+    pub fn set_meter(&mut self, meter: Option<WorkMeter>) {
+        self.meter = meter;
+    }
+
     /// Borrow a painter for one draw pass, in logical units.
     pub fn painter<'a>(&'a mut self, fonts: &'a FontBook) -> impl Painter + 'a {
-        self.skia_painter(fonts)
+        let meter = self.meter.clone();
+        whole_pass(meter.as_ref(), self.width(), self.height());
+        self.skia_painter(fonts).with_meter(meter)
     }
 
     pub(crate) fn skia_painter<'a>(&'a mut self, fonts: &'a FontBook) -> SkiaPainter<'a> {
@@ -146,6 +157,18 @@ impl RasterSurface {
             return None;
         }
         with_phys(&self.encode_png()?, dots_per_metre(dpi))
+    }
+}
+
+/// Count a pass over every pixel of a surface.
+pub(crate) fn whole_pass(meter: Option<&WorkMeter>, width: u32, height: u32) {
+    if let Some(m) = meter {
+        let pixels = PixelRect::full(width, height).area();
+        m.record(|w| {
+            w.replays += 1;
+            w.damage_pixels += pixels;
+            w.repainted_pixels += pixels;
+        });
     }
 }
 

@@ -2,7 +2,7 @@
 
 use crate::painter::Cull;
 use crate::{FontBook, PaintError, RasterSurface};
-use stavro_graphics::{Damage, Painter, Rect, Rgba};
+use stavro_graphics::{Damage, Painter, Rect, Rgba, WorkMeter};
 
 /// A rectangle of whole device pixels.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -59,14 +59,19 @@ impl PixelRect {
         }
     }
 
-    /// The pixels `r` (logical units) can touch at `scale`, one pixel of
-    /// antialiasing margin included, inside a `w` × `h` frame.
-    fn covering(Rect(x, y, rw, rh): Rect, scale: f64, w: u32, h: u32) -> PixelRect {
+    /// The pixels `r` (logical units) can touch at `scale`, with `margin`
+    /// pixels around them, inside a `w` × `h` frame.
+    fn covering(
+        Rect(x, y, rw, rh): Rect,
+        scale: f64,
+        margin: f64,
+        (w, h): (u32, u32),
+    ) -> PixelRect {
         if !(rw > 0. && rh > 0.) {
             return PixelRect::default();
         }
-        let lo = |v: f64, max: u32| ((v * scale).floor() - 1.).clamp(0., f64::from(max)) as u32;
-        let hi = |v: f64, max: u32| ((v * scale).ceil() + 1.).clamp(0., f64::from(max)) as u32;
+        let lo = |v: f64, max: u32| ((v * scale).floor() - margin).clamp(0., f64::from(max)) as u32;
+        let hi = |v: f64, max: u32| ((v * scale).ceil() + margin).clamp(0., f64::from(max)) as u32;
         let (x0, y0) = (lo(x, w), lo(y, h));
         PixelRect {
             x: x0,
@@ -96,9 +101,20 @@ pub struct RetainedFrame {
     /// `data` holds a finished frame at this size, scale and backdrop.
     valid: bool,
     serial: u64,
+    meter: Option<WorkMeter>,
 }
 
+/// Pixels around damage for antialiasing.
+const MARGIN: f64 = 1.;
+
 impl RetainedFrame {
+    /// Count the work of later passes in `meter`, or stop with `None` (the
+    /// default). [stavro_graphics::work] tells how the
+    /// areas it reports relate.
+    pub fn set_meter(&mut self, meter: Option<WorkMeter>) {
+        self.meter = meter;
+    }
+
     /// Bring the frame up to date: `draw` draws the whole view, of which
     /// `damage` (in logical units) changed since the last paint. Returns the
     /// pixels repainted (up to two areas, perhaps empty). The whole frame is
@@ -128,7 +144,9 @@ impl RetainedFrame {
         }
         let full = PixelRect::full(w, h);
         let mut areas = match damage {
-            Damage::Rects(r) if self.valid => r.map(|r| PixelRect::covering(r, scale, w, h)),
+            Damage::Rects(r) if self.valid => {
+                r.map(|r| PixelRect::covering(r, scale, MARGIN, (w, h)))
+            }
             _ => [full, PixelRect::default()],
         };
         if areas.contains(&full) {
@@ -139,15 +157,31 @@ impl RetainedFrame {
             return Ok(areas);
         }
         self.valid = false;
+        if let Some(m) = &self.meter {
+            let changed: u64 = match damage {
+                Damage::Rects(r) => r
+                    .iter()
+                    .map(|r| PixelRect::covering(*r, scale, 0., (w, h)).area())
+                    .sum(),
+                _ => full.area(),
+            };
+            m.record(|work| {
+                work.replays += 1;
+                work.damage_pixels += changed;
+                work.repainted_pixels += areas.iter().map(|a| a.area()).sum::<u64>();
+            });
+        }
+        let meter = self.meter.clone();
         let surface = self.surface.as_mut().expect("created above");
         if areas[0] == full {
             surface.clear(backdrop);
-            draw(&mut surface.painter(fonts));
+            draw(&mut surface.skia_painter(fonts).with_meter(meter));
         } else {
             for a in areas {
                 surface.clear_rect(a, backdrop);
             }
-            draw(&mut surface.skia_painter(fonts).with_cull(Cull::to(areas)));
+            let painter = surface.skia_painter(fonts).with_meter(meter);
+            draw(&mut painter.with_cull(Cull::to(areas)));
         }
         let errors = surface.take_errors();
         if !errors.is_empty() {
