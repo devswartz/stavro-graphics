@@ -162,7 +162,6 @@ fn both_import_paths_name_the_same_items() {
     core_view(&Page::default());
     let _: stavro_graphics::Modifiers = Modifiers::SHIFT;
     let _: fn(stavro_graphics::access::AccessTree) -> AccessTree = |x| x;
-    let _: fn(stavro_graphics::nest::Router<u8>) -> Router<u8> = |x| x;
     let _: fn(stavro_graphics::pointer::Tilt) -> stavro_application::pointer::Tilt = |x| x;
     let _: fn(stavro_graphics::VelocityTracker) -> stavro_application::VelocityTracker = |x| x;
     let _: fn(TextTarget) -> stavro_application::text_input::TextTarget = |x| x;

@@ -33,6 +33,7 @@
 #![warn(missing_docs)]
 
 pub mod area;
+pub mod nest;
 pub mod pointers;
 pub mod session;
 
@@ -46,12 +47,6 @@ pub use stavro_graphics::{
     PointerId, PointerKind, PointerPhase, PointerSample, TextEdit, TextTarget, Tilt,
     VelocityTracker,
 };
-
-/// Drawing and routing to child views. Where a child sits, its
-/// `Placement`, is drawing geometry and stays in `stavro_graphics::nest`.
-pub mod nest {
-    pub use stavro_graphics::nest::{deliver, render_child, Routed, Router};
-}
 
 /// Text input from an input method. The conversions between UTF-8 and UTF-16
 /// offsets are text geometry and stay in `stavro_graphics::text_input`.
