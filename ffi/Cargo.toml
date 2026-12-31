@@ -18,7 +18,8 @@ crate-type = ["lib", "cdylib"]
 # Pinned: generated Swift bindings must match the scaffolding exactly, and
 # ffi/uniffi-bindgen pins the same version.
 uniffi = "=0.33.0"
-stavro-graphics.workspace = true
+# The parity and check suites compare recorded operations.
+stavro-graphics = { workspace = true, features = ["test-support"] }
 stavro-graphics-skia.workspace = true
 stavro-graphics-chart = { path = "../chart" }
 stavro-application.workspace = true

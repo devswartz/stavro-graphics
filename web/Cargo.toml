@@ -7,7 +7,8 @@ license.workspace = true
 description = "Web host for Stavro Graphics: the demo chart on wasm32-unknown-emscripten."
 
 [dependencies]
-stavro-graphics.workspace = true
+# The parity and check suites compare recorded operations.
+stavro-graphics = { workspace = true, features = ["test-support"] }
 stavro-graphics-skia.workspace = true
 # The chart without a window: the canvas is the window.
 stavro-graphics-chart = { path = "../chart" }

@@ -15,6 +15,9 @@ description = "Experimental application companion of Stavro Graphics: input, rou
 stavro-graphics.workspace = true
 stavro-graphics-skia.workspace = true
 
+[dev-dependencies]
+stavro-graphics = { workspace = true, features = ["test-support"] }
+
 [[example]]
 name = "embed"
 # Its self-check runs with the workspace tests.

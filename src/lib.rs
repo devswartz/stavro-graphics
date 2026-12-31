@@ -10,6 +10,10 @@
 //! counters for rebuildable resources (rendered pages, layouts), and
 //! [text_input] converts between UTF-8 and UTF-16 text offsets.
 //!
+//! The feature `test-support` adds the module `recording`: a painter, a
+//! surface and an offscreen that record what is drawn, and a synthetic text
+//! measure, for tests without a renderer. It is off by default.
+//!
 //! The host owns a backend-specific Surface, and drawing code borrows a
 //! painter from it for one pass. Input, focus, accessibility and scheduling
 //! are not here: the optional crate `stavro-application` has them. A backend implements
@@ -28,6 +32,7 @@ pub mod nest;
 mod paragraph;
 pub mod path;
 pub mod print;
+#[cfg(any(test, feature = "test-support"))]
 pub mod recording;
 mod text;
 pub mod text_input;

@@ -36,6 +36,16 @@ default-members = [".", "application", "host", "chart", "demo", "skia", "ffi"]
 # Grapheme clusters (UAX #29) for caret positions and selection.
 unicode-segmentation = "1.14"
 
+[features]
+# The recorder and the synthetic text measure (`recording`), for tests. Not
+# for production code, and never on by default.
+test-support = []
+
+# This crate itself, so that its tests and doc examples have the recorder.
+# Cargo leaves a path without a version out of the package.
+[dev-dependencies]
+stavro-graphics = { path = ".", features = ["test-support"] }
+
 # The desktop demo only (docs/FIRST-LAUNCH-MEMORY.md): smaller code lowers the
 # memory peak of its first launch. scripts/windows.ps1, linux.sh and macos.sh
 # build with it. Everything else is built with `release`, and a profile of
