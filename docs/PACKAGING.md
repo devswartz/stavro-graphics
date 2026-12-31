@@ -73,7 +73,7 @@ The bundle holds the SDK as compiled `.rlib` files, with a small package that po
 The code is the same as with the source crates. Several libraries of one program can depend on the folder and pass the SDK's types to each other. No Stavro or Skia shared library is needed when the program runs. To build, Linux needs the fontconfig and FreeType development packages and a C library as new as Ubuntu 24.04's, macOS Xcode or its command line tools, and Windows the Visual Studio C++ build tools.
 
 - The features are fixed: `gl` is in the Windows and Linux bundles, not in the macOS one. `test-support` is in none.
-- A program can have one bundle, and not another copy of Skia beside it. On Windows it needs the dynamic C runtime, which is Rust's default.
+- A program can have one bundle, and not another copy of Skia beside it. On Windows it needs the dynamic C runtime, which is Rust's default. Programs built with the Windows bundle need the Visual C++ runtime on the computer they run on.
 - `lto = "fat"` works. The SDK's own code keeps its release settings.
 - A new Rust version, target, feature set or SDK version needs a new bundle: `python3 packaging/bundle.py`, with `RUSTUP_TOOLCHAIN` set to the version.
 
