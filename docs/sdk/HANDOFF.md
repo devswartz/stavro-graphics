@@ -8,10 +8,10 @@ What the Stavro Graphics SDK 0.3.0 offers, where it works, and how each requirem
 
 | | |
 | --- | --- |
-| Revision | `d6eb50a528d3ef39ea0fd1a0ce50746758d904f8`. Later commits make both constructors of `GlSurface` `unsafe` and fix unbounded right-to-left paragraphs, and the Mac and iPad demo reports its drawing work; their CI run is pending |
+| Revision | `c7161e1c908b345435bac70281102932f0915ec2`. Later commits keep one live GL context per thread in the desktop windows (`GlWindow`, not part of the SDK) and correct these documents |
 | Packages | `stavro-graphics-sdk`, `stavro-graphics` and `stavro-graphics-skia`, all 0.3.0, the proposed release for every row below. Nothing is published |
-| Artifacts | [Packages run](https://github.com/devswartz/stavro-graphics/actions/runs/53004061117): source crates, compiled bundles, API reference. Each has checksums, commit and toolchain ([how to check](../PACKAGING.md#checksums-and-identity)) |
-| CI logs | [Desktop](https://github.com/devswartz/stavro-graphics/actions/runs/53004061139), [Apple](https://github.com/devswartz/stavro-graphics/actions/runs/53004061153), [web](https://github.com/devswartz/stavro-graphics/actions/runs/53004061131), [scans](https://github.com/devswartz/stavro-graphics/actions/runs/53004061106): all passed |
+| Artifacts | [Packages run](https://github.com/devswartz/stavro-graphics/actions/runs/53018183945): source crates, compiled bundles, API reference. Each has checksums, commit and toolchain ([how to check](../PACKAGING.md#checksums-and-identity)) |
+| CI logs | [Desktop](https://github.com/devswartz/stavro-graphics/actions/runs/53018183943), [Apple](https://github.com/devswartz/stavro-graphics/actions/runs/53018183944), [web](https://github.com/devswartz/stavro-graphics/actions/runs/53018184134), [scans](https://github.com/devswartz/stavro-graphics/actions/runs/53018184041): all passed |
 | Recovery point (A01) | Commit `485057f349e94a3b6e260380db48e105e4b8eef6`, tagged `sdk-extraction-baseline` in the maintainer's clone only. [Record](BASELINE.md) |
 
 To repeat the checks, from a checkout. Every command must exit with 0.
@@ -19,7 +19,7 @@ To repeat the checks, from a checkout. Every command must exit with 0.
 | Name | Command | Expected and observed |
 | --- | --- | --- |
 | **sdk** | `cargo test --locked -p stavro-graphics -p stavro-graphics-skia -p stavro-graphics-sdk` | All pass, on the CPU |
-| **gpu** | `cargo run --locked -p stavro-graphics-demo --example caret_gpu` on Windows or Linux (`xvfb-run -a` without a screen) | "pass" lines for B01 to B06, recording and slide at scales 1, 1.25 and 2, with counters and the driver's name. Passed on a software driver, and at earlier revisions on an RTX A2000 ([Platforms](#platforms)). In CI from the compiled SDK, on Linux: **package**, project `window` |
+| **gpu** | `cargo run --locked -p stavro-graphics-demo --example caret_gpu` on Windows or Linux (`xvfb-run -a` without a screen) | "pass" lines for B01 to B06, recording and slide at scales 1, 1.25 and 2, with counters and the driver's name. Passed on a software driver, and on an RTX A2000 ([Platforms](#platforms)). In CI from the compiled SDK, on Linux: **package**, project `window` |
 | **package** | The commands under [Proof](../PACKAGING.md#proof-clean-projects) | Clean projects build from the artifacts alone; the SDK's tests run against the compiled bundle |
 | **companion** | `packaging/companion.sh` | Companion tests and example pass ([instructions](../../application/README.md)) |
 | **web** | `./scripts/web.sh package` with `STAVRO_INSTALL_BROWSER=1` | The page and the SDK's caret, recording and tile fixtures pass in headless Chromium, on WebGL 2 with a software driver |
@@ -31,7 +31,7 @@ To repeat the checks, from a checkout. Every command must exit with 0.
 
 | Platform | SDK package | Build | Automated | Device | Open or different |
 | --- | --- | --- | --- | --- | --- |
-| Windows x64 | Source crates, or bundle with `gl` | Yes | SDK tests from the bundle, CPU. Demo on CPU and software GL | **gpu** and demo passed on one RTX A2000 (driver 597.21) at `3522fc5` and `ea7f3e6`. The GPU code has changed since, and this revision has not run on a real card | The project `window` is only built in CI, whose Windows machines have no OpenGL 2. Integrated graphics not tried. The bundle needs the dynamic C runtime |
+| Windows x64 | Source crates, or bundle with `gl` | Yes | SDK tests from the bundle, CPU. Demo on CPU and software GL | **gpu** and demo passed on one RTX A2000 (driver 597.21) at `3522fc5`, `ea7f3e6` and `c634697`, the commit after this revision that has the change to the desktop windows ([results](../DEVICE-RESULTS.md#windows-desktop-pc-2026-12-31-c634697)) | The project `window` is only built in CI, whose Windows machines have no OpenGL 2. Integrated graphics not tried. The bundle needs the dynamic C runtime |
 | macOS arm64 | Source crates, or bundle without `gl` | Yes | SDK tests from the bundle, CPU. AppKit demo, CPU | None | Draws with the processor; graphics card drawing is not measured or included. No SDK example shows a window. Presents the whole view |
 | Linux x64 | Source crates, or bundle with `gl` | Yes | SDK tests from the bundle, CPU and software GL, and a window. Demo on CPU and software GL | None | Needs fontconfig, FreeType and a C library as new as Ubuntu 24.04's |
 | iPadOS | None for the SDK. The Swift package holds the demo | Demo | Demo package tests on a simulator, CPU | None for the SDK | An app links its Rust code as a static library in an XCFramework. Draws with the processor; graphics card drawing is not measured or included. Presents the whole view |

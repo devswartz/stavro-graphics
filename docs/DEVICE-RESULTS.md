@@ -869,6 +869,21 @@ The CI build of `3cf50f9` (M0 run 52211537323), which loads the card's driver on
 - Graphics resources peaked at 97.78 MB in every GPU run. The program had been started before, so these are not first launches with a cold shader cache.
 - The faster cold creates than those of `b5601b1` above are not the thread's doing: in 144 launches of both builds in turn on the same day it saved about 15 ms there, and the first frame came later. That comparison: [COLD-CREATE.md](COLD-CREATE.md#result-on-the-real-card).
 
+#### Windows desktop PC, 2026-12-31, `c634697`
+
+A local build (profile `demo`) of `c634697`, which keeps one live GL context per thread. Same PC, card and driver (597.21), locked as quiet, 19:28 to 19:34 UTC. Three `--device-check` runs; all pass with exit code 0 and no failed check.
+
+| Run | M10 GPU: frame median / p95 / p99, ms (budget 25 / 50 / 100) | M10 GPU: `peak_rss` / `peak_rss_os`, MB (budget 192) | M10 CPU: `peak_rss`, MB | M11 GPU cold create, ms (budget 500) | M11 CPU cold create, ms |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 0.21 / 4.38 / 6.32 | 120.36 / 126.55 | 127.71 | 217.42 | 45.44 |
+| 2 | 0.22 / 4.29 / 6.35 | 119.30 / 125.39 | 128.03 | 204.74 | 55.38 |
+| 3 | 0.22 / 4.25 / 6.21 | 119.16 / 126.08 | 127.82 | 206.55 | 45.18 |
+
+- **The change costs no measurable frame time.** `--renderer=gpu --perf-check` in 8 pairs with `c7161e1`, the commit before it, in alternating order. Medians, before and after: frame p95 4.35 and 4.33 ms (ranges 4.33 to 4.52 and 4.26 to 4.45), `peak_rss_os` 126.15 and 126.34 MB.
+- Rule set before the run: a pair is left out and repeated once if another program used more than half a processor core. That took out the first three pairs. They passed too, and with them instead of their repeats the p95 medians are 4.38 and 4.36 ms.
+- `caret_gpu`, `first_launch probe` and the smoke runs of the M0 window and the shell on the GPU pass, with the line `gl_shares`.
+- The programs had been started before, so these are not cold first launches.
+
 #### Browser on the same PC, 2026-12-26
 
 The web ZIP from CI run 51795928242 (commit `800e8c6`), served on localhost and opened with `?device-check`, then `?renderer=cpu&device-check`. The browser was Chrome for Testing 159.0.8154.112 (Google Chrome is not installed on this PC) with a new, empty profile; the flags that stop Chrome pausing a covered window were set. The window was 1264 × 749 at device pixel ratio 1, in front and visible. No keyboard or mouse input during the runs; another program's Python process used about one CPU core, and the game client and remote-desktop service stayed running.

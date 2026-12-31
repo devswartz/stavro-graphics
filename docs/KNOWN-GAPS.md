@@ -95,7 +95,10 @@ Logged, not fixed in M0.
   cold launches pass at up to 187.04 MB, and built for size as well at up to 176.77;
   Windows' own peak is then up to 182.84, under the 189 MB aimed at. Why the build for
   size helps is not known, and it is measured on this one card only:
-  [FIRST-LAUNCH-MEMORY.md](FIRST-LAUNCH-MEMORY.md#results-of-the-third-comparison-2026-12-27));
+  [FIRST-LAUNCH-MEMORY.md](FIRST-LAUNCH-MEMORY.md#results-of-the-third-comparison-2026-12-27);
+  **on 2026-12-31 cold launches on the same card were over the limit again**, at up to
+  192.76 MiB against 192. The limit stays, this is a known gap, and the cause is not proven:
+  [Cold launches again](FIRST-LAUNCH-MEMORY.md#cold-launches-again-2026-12-31));
   other drivers, vsync feel and
   multi-monitor scale changes are hands-on rows ([DESKTOP-GPU.md](DESKTOP-GPU.md)).
   The winit demo on macOS stays on the CPU (Metal is the Apple hosts' task).

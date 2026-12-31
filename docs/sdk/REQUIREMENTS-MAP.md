@@ -25,15 +25,15 @@ Steps 13 to 15 are done, also within 0.3.0. Rows T01 to T06 and the steps say so
 | Available: **39** | A01, A02, A03, S01–S11, T01–T06, P01–P03, R01–R03, R05–R08, B01–B06, O01, D01, D02 |
 | Needs exposure (it works; an API, a document or an SDK check is missing): **0** | |
 | Needs implementation, or a run on hardware or in a browser: **1** | R04 |
-| Blocked as a whole: **0** | Blocked parts: R04 and R07 on an Apple GPU (two `unsafe` calls need approval) |
+| Blocked as a whole: **0** | Blocked parts: R04 and R07 on an Apple GPU. Metal is not in this version (decision 6 below) |
 
 "Needs implementation" often means a small part. Most drawing, text, animation, PDF and cache code already exists; the largest gap is instrumented proof (R07, B).
 
 **P01, the short answer.** A clean Cargo project can use a precompiled SDK, and this was done on Linux x86-64 with the real crates. It works only as a *bundle for one exact compiler and one target*: a set of `.rlib` files and a small source package that points Cargo at them. One self-contained `.rlib` that works with any Rust version is not possible. [Details](#p01-and-p02-what-a-precompiled-rlib-requires).
 
-**The caret steps (16 and 17).** [work] is `sdk/tests/work.rs` and [caret] is `sdk/tests/caret`, both run on Linux x86-64. The same caret checks run on OpenGL with the demo's example `caret_gpu`; it passes on a software driver (Mesa under Xvfb) and, at `3522fc5`, on an NVIDIA RTX A2000 on Windows, together with the demo's GPU smoke run [card]. [slide] is `sdk/tests/slide`, run in both places too. The job `bundle-consumer` also runs all of `sdk/tests` against the compiled SDK on Linux, Windows and macOS, on the CPU, and on Linux also `gpu-probes`, the same checks on OpenGL with a software driver. In headless Chromium they pass on WebGL 2 with a software driver, from the checkout [web].
+**The caret steps (16 and 17).** [work] is `sdk/tests/work.rs` and [caret] is `sdk/tests/caret`, both run on Linux x86-64. The same caret checks run on OpenGL with the demo's example `caret_gpu`; it passes on a software driver (Mesa under Xvfb) and, at `3522fc5` and `c634697`, on an NVIDIA RTX A2000 on Windows, together with the demo's GPU smoke run [card]. [slide] is `sdk/tests/slide`, run in both places too. The job `bundle-consumer` also runs all of `sdk/tests` against the compiled SDK on Linux, Windows and macOS, on the CPU, and on Linux also `gpu-probes`, the same checks on OpenGL with a software driver. In headless Chromium they pass on WebGL 2 with a software driver, from the checkout [web].
 
-**Recording and tiles (18 and 19).** [recording] is `sdk/tests/recording` and [tiles] is `sdk/tests/tiles`. Both run on the CPU, on Linux x86-64, and on OpenGL in `caret_gpu`, there with a context that is really lost; at `ea7f3e6` on the same graphics card too [card]. Both pass on WebGL 2 too, with a lost and restored context [web]. [web] is `web/src/sdk_check.rs`, run by `web/parity/run.mjs`.
+**Recording and tiles (18 and 19).** [recording] is `sdk/tests/recording` and [tiles] is `sdk/tests/tiles`. Both run on the CPU, on Linux x86-64, and on OpenGL in `caret_gpu`, there with a context that is really lost; at `ea7f3e6` and `c634697` on the same graphics card too [card]. Both pass on WebGL 2 too, with a lost and restored context [web]. [web] is `web/src/sdk_check.rs`, run by `web/parity/run.mjs`.
 
 **Biggest risks**
 
@@ -185,7 +185,7 @@ What else depends on the interactive types:
 | `skia/src/lib.rs:73` | `pub use skia_safe` | Remove. Three uses need a replacement: `ffi/src/lib.rs:620` and `web/src/web.rs:1279` (purge all caches) and `demo/examples/first_launch.rs:52` |
 | `skia/src/offscreen.rs:107` | `SkiaImage::image()` returns a Skia image | Make it private to the crate; no user outside it |
 | `skia/src/gl.rs:88`, `skia/src/gl.rs:105` | `with_interface`, `with_context` take a GL interface and a `DirectContext` | Make them private; keep `new_current` (`skia/src/gl.rs:75`). `demo/examples/first_launch.rs:379` uses the second and needs another way to measure a cold start |
-| `skia/src/desktop_gl.rs:213`, `skia/src/desktop_gl.rs:231`, `skia/src/desktop_gl.rs:473`, `skia/src/desktop_gl.rs:552` | winit window types (feature `desktop-gl`) | Not part of the SDK's API: keep the feature for the demo. The file holds approved `unsafe` code, so moving it needs a new approval |
+| `skia/src/desktop_gl.rs:230`, `skia/src/desktop_gl.rs:248`, `skia/src/desktop_gl.rs:520`, `skia/src/desktop_gl.rs:601` | winit window types (feature `desktop-gl`) | Not part of the SDK's API: keep the feature for the demo. The file holds approved `unsafe` code, so moving it needs a new approval |
 | `src/image.rs:73`, `src/image.rs:115`, `src/image.rs:121` | `Image` accepts and returns any backend value | Not a Skia type, but a public hole for one. Hide it from the documentation, or restrict it to backends |
 | `SkiaPainter`, `SkiaOffscreen`, `SkiaImage`, `GlSurface`, `GlError` and the crate name | The backend's name in consumer source, including return types (`skia/src/raster.rs:68`, `skia/src/offscreen.rs:172`) | Return `impl Painter` or neutral types; one SDK crate that picks the backend by feature |
 | `host/src/area.rs:193`, `host/src/area.rs:272`, `host/src/area.rs:277` | Companion signatures use renderer types | Harmless once those names are neutral |

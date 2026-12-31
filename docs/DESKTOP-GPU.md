@@ -135,6 +135,11 @@ any document window. Each `GlWindow` adds only its own surface. Programs,
 glyph atlases and the GPU cache are shared.
 - `GlWindow::make_current` (safe glutin API) runs before each window's pass,
   and again before a closing window's area drops its GPU cache images.
+  `surface`, `resize` and `present` make their window current themselves.
+- A thread has at most one live context. A second `GlShare` on the thread joins
+  the live one, and Skia's context is abandoned before its GL context goes. A
+  surface or image that is swapped, kept too long or used out of turn is
+  therefore in the current context or makes no GL calls.
 - `GlShare::contexts_made()` counts the contexts. The smoke run checks that
   it stays at one however many windows open.
 
@@ -287,6 +292,11 @@ board, the desk, the book and the document) and prints one line:
   at start and after a loss.
 - `negative_controls`: recoveries broken on purpose (old images kept, the last
   stroke lost). The checks must catch both.
+
+A second line, `{"gl_shares": {"pass": true}}`, covers what safe code can do with
+`GlWindow::surface`: use a window's surface after another share's window, draw one
+share's image in another's window, swap two surfaces, keep an image longer than
+its share, and close a window after its context was lost.
 
 On a machine with no usable GL, `--renderer=auto` prints the line with only
 `pass`, `start_cpu_fallback` (`"injected": false`) and one negative control.
