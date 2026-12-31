@@ -33,7 +33,9 @@
 use crate::board::{NotePage, Placer, PAGE};
 use crate::chart::Staff;
 use stavro_application::nest::{render_child, Router};
-use stavro_application::{dispatch, Event, PointerId, PointerPhase, PointerSample, Reply, View};
+use stavro_application::{
+    dispatch, render_offscreen, Event, PointerId, PointerPhase, PointerSample, Reply, View,
+};
 use stavro_graphics::anim::{Easing, Track};
 use stavro_graphics::nest::Placement;
 use stavro_graphics::viewport::Viewport;
@@ -855,7 +857,7 @@ impl Desk {
             }
             let clip = self.placement(k).clip;
             let old = self.caches[i].image.take();
-            let image = offscreen.render(self.kids.view(k), clip.2, clip.3, ks, old)?;
+            let image = render_offscreen(offscreen, self.kids.view(k), clip.2, clip.3, ks, old)?;
             self.caches[i] = Cache {
                 image: Some(image),
                 scale: ks,

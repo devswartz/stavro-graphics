@@ -1,7 +1,8 @@
 //! The paths of this crate still work and name the companion's own items, so
 //! code on either import path fits together.
 
-use stavro_graphics::{Painter, Rect, View};
+use stavro_application::View;
+use stavro_graphics::{Painter, Rect};
 use stavro_graphics_host::{area, pointers, session};
 use stavro_graphics_host::{DrawingArea, Hooks, PointerRouter, Session, Stats};
 use stavro_graphics_skia::fonts::bundled;

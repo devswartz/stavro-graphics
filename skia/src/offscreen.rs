@@ -16,7 +16,7 @@
 use crate::{FontBook, Pixels, SkiaPainter};
 use skia_safe::{surfaces, AlphaType, Color, ColorType, Data, ImageInfo};
 use stavro_graphics::image::pixel_size;
-use stavro_graphics::{Image, Offscreen, OffscreenError, Painter, View};
+use stavro_graphics::{Image, Offscreen, OffscreenError, Painter};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -236,17 +236,6 @@ impl<'a> SkiaOffscreen<'a> {
 }
 
 impl Offscreen for SkiaOffscreen<'_> {
-    fn render(
-        &mut self,
-        view: &dyn View,
-        width: f64,
-        height: f64,
-        scale: f64,
-        recycle: Option<Image>,
-    ) -> Result<Image, OffscreenError> {
-        self.paint(width, height, scale, recycle, &mut |p| view.render(p))
-    }
-
     fn paint(
         &mut self,
         width: f64,

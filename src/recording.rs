@@ -221,17 +221,6 @@ pub struct Offscreen {
 }
 
 impl crate::Offscreen for Offscreen {
-    fn render(
-        &mut self,
-        view: &dyn crate::View,
-        width: f64,
-        height: f64,
-        scale: f64,
-        recycle: Option<Image>,
-    ) -> Result<Image, OffscreenError> {
-        self.paint(width, height, scale, recycle, &mut |p| view.render(p))
-    }
-
     fn paint(
         &mut self,
         width: f64,

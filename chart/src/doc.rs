@@ -2280,13 +2280,13 @@ mod tests {
     }
 
     impl Offscreen for Meter {
-        fn render(
+        fn paint(
             &mut self,
-            _view: &dyn View,
             width: f64,
             height: f64,
             scale: f64,
             recycle: Option<Image>,
+            _draw: &mut dyn FnMut(&mut dyn Painter),
         ) -> Result<Image, OffscreenError> {
             let (w, h) = stavro_graphics::image::pixel_size(width, height, scale)?;
             let bytes = w as usize * h as usize * 4;
@@ -2747,13 +2747,13 @@ mod tests {
     fn a_failed_page_render_after_a_resize_leaves_no_blank_page() {
         struct Broken;
         impl Offscreen for Broken {
-            fn render(
+            fn paint(
                 &mut self,
-                _view: &dyn View,
                 _width: f64,
                 _height: f64,
                 _scale: f64,
                 _recycle: Option<Image>,
+                _draw: &mut dyn FnMut(&mut dyn Painter),
             ) -> Result<Image, OffscreenError> {
                 // Any error will do: this one is a size no surface can have.
                 stavro_graphics::image::pixel_size(0., 0., 0.)?;

@@ -274,9 +274,6 @@ impl<K: Copy + PartialEq> Router<K> {
                 }
                 out
             }
-            // `Event` is still another crate's, and non-exhaustive there. This
-            // arm goes when it moves here.
-            _ => Routed::none(),
         }
     }
 

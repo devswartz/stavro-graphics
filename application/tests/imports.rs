@@ -158,8 +158,6 @@ fn an_accessibility_action_moves_focus_and_text_follows_it() {
 
 #[test]
 fn both_import_paths_name_the_same_items() {
-    fn core_view(_: &dyn stavro_graphics::View) {}
-    core_view(&Page::default());
     let _: stavro_graphics::Modifiers = Modifiers::SHIFT;
     let _: fn(stavro_graphics::access::AccessTree) -> AccessTree = |x| x;
     let _: fn(stavro_graphics::pointer::Tilt) -> stavro_application::pointer::Tilt = |x| x;

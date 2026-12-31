@@ -7,11 +7,9 @@
 
 #![allow(clippy::type_complexity)] // the full types are the point
 
-use stavro_graphics::access::{AccessAction, AccessId, AccessTree};
-use stavro_graphics::{
-    Damage, Event, Offscreen, OffscreenError, Painter, PointerId, PointerSample, Rect, Reply, Rgba,
-    TextTarget, View,
-};
+use stavro_application::access::{AccessAction, AccessId, AccessTree};
+use stavro_application::{Event, PointerId, PointerSample, Reply, TextTarget, View};
+use stavro_graphics::{Damage, Offscreen, OffscreenError, Painter, Rect, Rgba};
 use stavro_graphics_host as host;
 use stavro_graphics_skia::{FontBook, OffscreenStats, PixelRect};
 use std::ops::{Deref, DerefMut};

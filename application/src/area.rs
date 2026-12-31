@@ -31,13 +31,11 @@
 //! reports. After [DrawingArea::dispose] or a drop, all of them return to
 //! what they were before the area was created.
 
+use crate::access::{AccessAction, AccessId, AccessTree};
 use crate::pointers::PointerRouter;
 use crate::session::{Session, Stats};
-use stavro_graphics::access::{AccessAction, AccessId, AccessTree};
-use stavro_graphics::{
-    Damage, Event, Offscreen, OffscreenError, Painter, Rect, Reply, Rgba, TextEdit, TextTarget,
-    View,
-};
+use crate::{Event, Reply, TextEdit, TextTarget, View};
+use stavro_graphics::{Damage, Offscreen, OffscreenError, Painter, Rect, Rgba};
 use stavro_graphics_skia::{FontBook, OffscreenPool, OffscreenStats, PixelRect, RetainedFrame};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicUsize, Ordering};

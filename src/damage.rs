@@ -4,7 +4,7 @@ use crate::{Affine, Point, Rect};
 
 const EMPTY: Rect = Rect(0., 0., 0., 0.);
 
-/// The part of a view a [crate::Reply] with `redraw` asks to repaint, in the
+/// The part of a view a host is asked to repaint, in the
 /// view's own coordinates. It is a promise: outside the rectangles the view
 /// draws exactly what it drew before. A host may repaint more, up to
 /// everything, and must when it did not keep the last frame.
@@ -148,7 +148,6 @@ fn corners(Rect(x, y, w, h): Rect) -> [Point; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Reply;
 
     const A: Damage = one(10., 10., 5., 5.);
     const B: Damage = one(20., 0., 10., 4.);
@@ -208,22 +207,5 @@ mod tests {
         assert_eq!(A.within(bounds), one(10., 10., 2., 2.));
         assert!(B.within(bounds).is_none());
         assert_eq!(Damage::All.within(bounds), Damage::All);
-    }
-
-    #[test]
-    fn replies_merge_the_damage_of_those_that_redraw() {
-        let quiet = Reply {
-            handled: true,
-            ..Reply::default()
-        };
-        assert_eq!(quiet.merge(Reply::repaint(A)).damage, A);
-        assert_eq!(Reply::repaint(A).merge(quiet).damage, A);
-        let both = Reply::repaint(A).merge(Reply::repaint(B));
-        assert_eq!(both.damage, A.union(B));
-        let old_style = Reply {
-            redraw: true,
-            ..Reply::default()
-        };
-        assert_eq!(both.merge(old_style).damage, Damage::All);
     }
 }

@@ -2,10 +2,11 @@
 //! control). The core crate only defines [Reply::capture]; this module is the
 //! host-side bookkeeping that acts on it, kept here so it is tested once.
 
-use stavro_graphics::{
-    dispatch, Event, Point, PointerId, PointerKind, PointerPhase, PointerSample, Rect, Reply,
-    VelocityTracker, View,
+use crate::{
+    dispatch, Event, PointerId, PointerKind, PointerPhase, PointerSample, Reply, VelocityTracker,
+    View,
 };
+use stavro_graphics::{Point, Rect};
 use std::time::Duration;
 
 /// Movement in view units below which an unclaimed contact still counts as

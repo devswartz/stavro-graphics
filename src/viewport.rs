@@ -259,7 +259,7 @@ impl Viewport {
     }
 
     /// Move the content by `delta` view units, eased. Positive x moves the
-    /// content right (as [crate::Event::Pan]).
+    /// content right.
     pub fn pan_easy(
         &mut self,
         delta: Point,
@@ -286,7 +286,7 @@ impl Viewport {
 
     /// Scroll the document by `delta` view units, eased: positive y shows
     /// more of the document below (the content moves up), as a wheel's
-    /// delta and [crate::Event::Scroll]. The same as panning by `-delta`.
+    /// delta. The same as panning by `-delta`.
     pub fn scroll_easy(
         &mut self,
         delta: Point,

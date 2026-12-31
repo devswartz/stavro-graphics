@@ -1,11 +1,12 @@
 //! The drawing area around a view that is not the demo's chart.
 
 use stavro_application::area::{exclusive, live, CacheUsage};
-use stavro_application::{DrawingArea, Hooks, Session};
-use stavro_graphics::{
-    recording, Damage, Event, Painter, Point, PointerId, PointerKind, PointerPhase, PointerSample,
-    Rect, Reply, TextEdit, TextTarget, View,
+use stavro_application::{
+    render_offscreen, Event, PointerId, PointerKind, PointerPhase, PointerSample, Reply, TextEdit,
+    TextTarget, View,
 };
+use stavro_application::{DrawingArea, Hooks, Session};
+use stavro_graphics::{recording, Damage, Painter, Point, Rect};
 use stavro_graphics_skia::{fonts::bundled, PixelRect};
 use std::time::Duration;
 
@@ -226,7 +227,7 @@ fn a_render_repaints_the_damage_and_falls_back_to_everything() {
     let hooks = Hooks {
         refresh_caches: |v: &mut Square, offscreen, _| {
             if std::mem::take(&mut v.stale_cache) {
-                offscreen.render(&Square::default(), 4., 4., 1., None)?;
+                render_offscreen(offscreen, &Square::default(), 4., 4., 1., None)?;
             }
             Ok(())
         },

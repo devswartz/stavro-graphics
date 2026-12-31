@@ -4,7 +4,8 @@
 //! times). A native host owns the window and the OS; this owns nothing but
 //! the view and the numbers, so tests drive it with no display.
 
-use stavro_graphics::{dispatch, Damage, Event, Reply, View};
+use crate::{dispatch, Event, Reply, View};
+use stavro_graphics::Damage;
 use std::time::Duration;
 
 /// Counters a host keeps from its first frame.
