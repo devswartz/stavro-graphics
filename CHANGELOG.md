@@ -22,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - `skia_safe::graphics::purge_all_caches()` is `purge_caches()`.
   - A GL surface is made on the context the program made current, with `GlSurface::new_current` or, instead of `with_interface`, with `GlSurface::with_loader`, which takes a function that finds GL functions and the sample count. There is no public way left to pass an existing context of the renderer.
 - **Breaking:** public structs gained fields: `ShapedRun::direction`; `PlacedRun::fonts` and `LaidOutLine::fonts`; `ParagraphLine::ascent`, `descent` and `fonts`. Only code that writes these structs out is affected. **Migration:** `direction: Direction::Ltr` and `fonts: None`, or `..Default::default()` for the two lines.
+- **Breaking:** `PdfDocument::new` takes a `&mut Vec<u8>`, not any `io::Write`: the renderer did not report a writer that failed, so a cut-off file looked complete. **Migration:** for a file or another writer call `PdfDocument::write_to(&mut file, |doc| ..)`, which returns `PdfError::Write`; code that passes a `Vec` is unchanged.
 
 ### Documentation
 
@@ -61,6 +62,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - macOS: `ChartNSView` drops the same caches on a memory-pressure warning or critical event.
 - `--renderer=gpu --perf-check` reports two memory targets for the desktop GPU, 192 MB for the process and 128 MB for GPU resources, under `gpu_targets`. The rows do not decide the result. The process peak is also judged, as before, by the `peak_rss` check at the same 192 MB; the GPU resources figure is report only ([M10-BUDGETS.md](docs/M10-BUDGETS.md#desktop-gpu-memory-targets-not-budgets)).
 - On Windows, `--perf-check` also judges the peak memory that Windows itself counted for the process, as `peak_rss_os`, at the same 192 MB as `peak_rss`. A peak between two samples of the suite now fails it, and so does a figure that cannot be read. `peak_rss` and every other check are unchanged. Linux reports the kernel's `VmHWM` without judging it. `--device-check` and `scripts/perf-summary.py` show the figure ([M10-BUDGETS.md](docs/M10-BUDGETS.md#the-systems-own-peak-added-2026-12-27)).
+- `PdfDocument::write_to`: builds the document in memory, then writes and flushes it, and returns a `PdfError` (`Paint`, `NoPages` or `Write`). Nothing is written unless the document is complete.
+- A probe of one content on screen frames, raster pages and a PDF (`sdk/tests/output`), which also runs against the compiled SDK.
 
 ### Changed
 
@@ -81,6 +84,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `--help` no longer says that `--integration-check` judges the system's memory peak. Only `--perf-check` does, and `--device-check` through it.
 - The demo's tests and examples build without its `window` feature again.
 - The M0 window on `--renderer=auto` goes on with the CPU when a new GL context is lost in its first frame. It closed with an error.
+- A PDF page with a side that is not a positive number panicked; it is now reported as `PaintError::NonFinite`.
 
 ## [0.2.0] - Unreleased
 

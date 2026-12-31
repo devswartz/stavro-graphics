@@ -7,11 +7,10 @@ Unpacks the bundle for this machine into WORK_DIR, which must be outside the
 repository, and builds the projects of packaging/consumers there: `two-libraries`,
 a program and two libraries that share the SDK's types and one font book, `rust`,
 the project that also proves the .crate files, and `probes`, which runs the
-probes of sdk/tests (text, counters, caret, sliding page,
-recording, tiles). Cargo works offline with
-an empty home, so nothing but the bundle can supply the SDK. The two libraries
-are built again with fat link-time optimization, and each program is checked to
-need only shared libraries of the system.
+probes of sdk/tests (text, counters, caret, sliding page, recording, tiles, output).
+Cargo works offline with an empty home, so nothing but the bundle can supply the
+SDK. The two libraries are built again with fat link-time optimization, and each
+program is checked to need only shared libraries of the system.
 
 With --wrong-toolchain, the same project must be refused by that toolchain, with
 the bundle's own message.

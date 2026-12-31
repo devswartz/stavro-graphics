@@ -66,7 +66,7 @@ pub use offscreen::{
     image_from_rgba, image_pixels, load_image, OffscreenPool, OffscreenStats, PoolOffscreen,
 };
 pub use painter::PaintError;
-pub use pdf::{PdfDocument, PdfPage};
+pub use pdf::{PdfDocument, PdfError, PdfPage};
 pub use raster::{decode_image, png_dpi, Pixels, RasterSurface};
 pub use retained::{PixelRect, RetainedError, RetainedFrame};
 

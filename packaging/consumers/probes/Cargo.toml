@@ -39,4 +39,8 @@ path = "tests/recording/main.rs"
 name = "tiles"
 path = "tests/tiles/main.rs"
 
+[[test]]
+name = "output"
+path = "tests/output/main.rs"
+
 [workspace]
