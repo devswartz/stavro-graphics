@@ -2,7 +2,7 @@
 
 A shared Rust drawing library (View / Painter / Surface on Skia) for Stavro's apps. The first user is Revive Song, a worship chord-chart and score app.
 
-**Status:** the roadmap's milestones M0 to M11 are implemented and checked in CI on Windows, macOS, Linux and web, plus iPad builds ([docs/ROADMAP.md](docs/ROADMAP.md)). Hands-on checks on real hardware are still pending; each `docs/M<n>-ACCEPTANCE.md` lists them. M11 (native integration) passes every judged CI row ([docs/M11-ACCEPTANCE.md](docs/M11-ACCEPTANCE.md)) and shipped to TestFlight as build 149. GPU rendering on Windows and Linux came after it ([docs/DESKTOP-GPU.md](docs/DESKTOP-GPU.md)). The current version is 0.2.0, not yet released; 0.1.0 is the last release ([CHANGELOG.md](CHANGELOG.md)). To use the library in another project: [docs/PACKAGING.md](docs/PACKAGING.md). Logged limitations: [docs/KNOWN-GAPS.md](docs/KNOWN-GAPS.md).
+**Status:** the roadmap's milestones M0 to M11 are implemented and checked in CI on Windows, macOS, Linux and web, plus iPad builds ([docs/ROADMAP.md](docs/ROADMAP.md)). Hands-on checks on real hardware are still pending; each `docs/M<n>-ACCEPTANCE.md` lists them. M11 (native integration) passes every judged CI row ([docs/M11-ACCEPTANCE.md](docs/M11-ACCEPTANCE.md)) and shipped to TestFlight as build 149. GPU rendering on Windows and Linux came after it ([docs/DESKTOP-GPU.md](docs/DESKTOP-GPU.md)). The current version is 0.3.0, not yet released; 0.1.0 is the last release ([CHANGELOG.md](CHANGELOG.md)). To use the SDK, the crates `stavro-graphics` and `stavro-graphics-skia`, in another project: [docs/PACKAGING.md](docs/PACKAGING.md). Logged limitations: [docs/KNOWN-GAPS.md](docs/KNOWN-GAPS.md).
 
 | Host | Where | Rendering |
 |---|---|---|
@@ -15,15 +15,15 @@ A shared Rust drawing library (View / Painter / Surface on Skia) for Stavro's ap
 |---|---|---|
 | `stavro-graphics` | `.` | Portable traits (`View`, `Painter`, `TextMeasure`), geometry/events, recorder `Surface`. No GPU, no window, `forbid(unsafe_code)`. |
 | `stavro-graphics-skia` | `skia/` | Skia raster and SkPDF `Surface`s, `SkiaPainter`, SkParagraph-backed `TextMeasure`, bundled fonts. |
-| `stavro-graphics-host` | `host/` | Adapter without code of its own: re-exports the host support of `stavro-application` under its older paths. `forbid(unsafe_code)`. |
-| `stavro-application` | `application/` | **Experimental, not part of the library** ([README](application/README.md)). Host support for any `View`, with no window system: `DrawingArea` (a view as one embeddable control), `Session` (scheduling) and `PointerRouter`. `forbid(unsafe_code)`. Smallest use: `cargo run -p stavro-application --example embed`. |
+| `stavro-graphics-host` | `host/` | **Not part of the library, not packaged.** Adapter without code of its own: re-exports the host support of `stavro-application` under its older paths. `forbid(unsafe_code)`. |
+| `stavro-application` | `application/` | **Experimental, not part of the library, not packaged** ([README](application/README.md)). Host support for any `View`, with no window system: `DrawingArea` (a view as one embeddable control), `Session` (scheduling) and `PointerRouter`. `forbid(unsafe_code)`. Smallest use: `cargo run -p stavro-application --example embed`. |
 | `stavro-graphics-chart` | `chart/` | Part of the demo application, not of the library: the demo views (`ChartView`, the monospace unit-test fixture; `FixtureChart`, the real ChordPro chart), the cards, the command catalog, `ChartArea` and the check suites. Every demo host shows it. `forbid(unsafe_code)`. |
 | `stavro-graphics-demo` | `demo/` | The `stavro-graphics-demo` binary (the winit window and the headless command line) and its tests (public APIs only). |
 | `stavro-graphics-ffi` | `ffi/` | UniFFI 0.33 edge crate: `ChartEngine` for Swift hosts. Its generated scaffolding contains unsafe code; `deny(unsafe_code)`. The only handwritten unsafe code is in `edge/win-menu` and `skia/src/desktop_gl.rs`. |
 | `stavro-graphics-gtk` | `gtk/` | The GTK 4 host (Linux). Not a default workspace member; needs `libgtk-4-dev`. `forbid(unsafe_code)`. |
 | `stavro-win-menu` | `edge/win-menu/` | Attaches the native Windows menus; holds the `unsafe` calls that needs. |
 | `stavro-graphics-web` | `web/` | Web host: the same `FixtureChart` compiled to `wasm32-unknown-emscripten`, a canvas page, and the desktop/web layout parity test ([docs/WEB.md](docs/WEB.md)). `forbid(unsafe_code)`. |
-| Swift package and apps | `apple/` | `StavroGraphicsKit` (`ChartNSView`, `ChartUIView`, SwiftUI wrapper), the macOS and iPad apps "Stavro Graphics M0" ([apple/README.md](apple/README.md)). |
+| Swift package and apps | `apple/` | Companion demo artifact, not part of the SDK: `StavroGraphicsKit` (`ChartNSView`, `ChartUIView`, SwiftUI wrapper), the macOS and iPad apps "Stavro Graphics M0" ([apple/README.md](apple/README.md)). |
 
 Ownership: the library is the core crate and its Skia backend; `stavro-application` is an experimental companion beside it, and `stavro-graphics-host` re-exports it; the demo application is `stavro-graphics-demo` and `stavro-graphics-chart`. The library never depends on the companion or the demo application, and the core, companion and host crates contain no music or chart code. The `ffi`, `web` and `gtk` hosts use the library, the companion and the chart crate, not the `demo` crate. They, the chart and the demo import the interactive types from `stavro_application`.
 
@@ -98,7 +98,7 @@ Every build has a benchmark that reports the performance budgets with what the m
 
 ### CI
 
-`.github/workflows/scans.yml` runs the dependency audit and secret scan on every push and pull request. `.github/workflows/packages.yml` packages the library crates, checks their API and documentation, and builds a clean project from the packages ([docs/PACKAGING.md](docs/PACKAGING.md)). `.github/workflows/web.yml` (the web ZIP and the parity test on every push and pull request), `.github/workflows/m0-desktop.yml` (Linux and Windows on every push and pull request) and `.github/workflows/apple.yml` (the macOS app, demo PDF and iPad builds on every push).
+`.github/workflows/scans.yml` runs the dependency audit and secret scan on every push and pull request. `.github/workflows/packages.yml` packages the two SDK crates, checks their API, documentation and contents, and builds a clean project from them; a separate job checks the companion on Linux, Windows and macOS ([docs/PACKAGING.md](docs/PACKAGING.md)). `.github/workflows/web.yml` (the web ZIP and the parity test on every push and pull request), `.github/workflows/m0-desktop.yml` (Linux and Windows on every push and pull request) and `.github/workflows/apple.yml` (the macOS app, demo PDF and iPad builds on every push).
 
 The fixture chart is `assets/fixture/chart.cho` (original ChordPro, parsed with `chordsketch-chordpro` 0.11.0, parser crate only). The print sheet puts the chart at 100% in the upper region and at 125% with the word "lamp" selected below it on US Letter; the placement is `print_placements` in `chart/src/chart.rs`.
 

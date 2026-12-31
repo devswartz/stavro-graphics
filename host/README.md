@@ -8,6 +8,8 @@ Host support for [Stavro Graphics](https://github.com/devswartz/stavro-graphics)
 
 The host creates the window, translates the platform's input and presents the pixels.
 
-This crate is an adapter. The code, its tests and the `embed` example are in `stavro-application`, the experimental companion crate, and this one re-exports it under the paths it has always had.
+This crate is an adapter. The code, its tests and the `embed` example are in `stavro-application`, the experimental companion crate, and this one re-exports it under the paths it has always had. `tests/paths.rs` names each of them.
+
+Neither is part of the SDK, and neither is packaged since 0.3.0. New code uses `stavro-application`; how to move: [docs/PACKAGING.md](https://github.com/devswartz/stavro-graphics/blob/main/docs/PACKAGING.md#from-the-host-crate-to-030).
 
 Licensed under MIT OR Apache-2.0.

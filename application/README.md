@@ -32,18 +32,20 @@ Import drawing from `stavro_graphics`: `Painter`, geometry, `Damage`, text, path
 From the root of the repository. The first build downloads a prebuilt Skia; Linux also needs the fontconfig and FreeType development packages.
 
 ```sh
+packaging/companion.sh     # format, clippy, build, tests, embed, documentation and a project outside the workspace
+
 cargo test --locked -p stavro-application -p stavro-graphics-host
 cargo run --locked -p stavro-application --example embed
 ```
 
-`embed` is a complete host for a small view, without a window: it presses a box, drags it, lets go, runs the frames the view asks for and checks the pixels. The same check runs as a test. CI runs all of this with the workspace tests on Linux, Windows and macOS.
+`embed` is a complete host for a small view, without a window: it presses a box, drags it, lets go, runs the frames the view asks for and checks the pixels. The same check runs as a test. CI runs `packaging/companion.sh` in the Packages workflow on Linux, Windows and macOS, and the tests again with the whole workspace. The iPad and web builds compile the crate for iOS and WebAssembly.
 
 Larger users in the repository are the demo's chart (`chart/`) and its native hosts (`demo/`, `gtk/`, `ffi/` with the Swift package, `web/`). All of them import the interactive types from `stavro_application`.
 
 ## Known gaps
 
 - The view side is still defined in `stavro-graphics`, so a drawing-only program compiles it too.
-- The tests of `stavro-graphics` and `stavro-graphics-skia`, and the clean projects in `packaging/consumers`, still use the older paths, on purpose.
+- The tests of `stavro-graphics` and `stavro-graphics-skia` still use the older paths, on purpose.
 - `DrawingArea` needs `stavro-graphics-skia`; there is no other renderer.
 - Platform bridges (UI Automation, AT-SPI, AppKit, UIKit, input methods, menus) are in the demo's hosts, not in this crate.
 - There is no widget set, layout, command system or view tree, and none is planned.
@@ -51,13 +53,12 @@ Larger users in the repository are the demo's chart (`chart/`) and its native ho
 
 ## Status and resuming development
 
-It is packaged only because `stavro-graphics-host` is packaged and depends on it. Nothing is published, and no compatibility is promised for this crate.
+It is not packaged or published, and no compatibility is promised. Use it from a checkout, with `stavro-graphics` and `stavro-graphics-skia` from the same one: [docs/PACKAGING.md](https://github.com/devswartz/stavro-graphics/blob/main/docs/PACKAGING.md#from-the-host-crate-to-030). [packaging/consumers/companion](https://github.com/devswartz/stavro-graphics/blob/main/packaging/consumers/companion/src/main.rs) is a project that does.
 
-To resume, read [docs/sdk/REQUIREMENTS-MAP.md](https://github.com/devswartz/stavro-graphics/blob/main/docs/sdk/REQUIREMENTS-MAP.md), "Proposed steps". This crate is step 4, and step 5 pointed the repository's own crates at it. The next ones that concern it:
+To resume, read [docs/sdk/REQUIREMENTS-MAP.md](https://github.com/devswartz/stavro-graphics/blob/main/docs/sdk/REQUIREMENTS-MAP.md), "Proposed steps". This crate is step 4, step 5 pointed the repository's own crates at it, and step 6 took it out of the packaged set and gave it a CI job of its own. The next ones that concern it:
 
-1. Step 6: take this crate and `stavro-graphics-host` out of the packaged set, and give this crate its own CI command.
-2. Step 7: move the definitions of the view side here, one group at a time.
-3. Step 8: move caret, scroll and fling policy here.
+1. Step 7: move the definitions of the view side here, one group at a time.
+2. Step 8: move caret, scroll and fling policy here.
 
 Revision `485057f349e94a3b6e260380db48e105e4b8eef6` is the last one before this work, with its test results in [docs/sdk/BASELINE.md](https://github.com/devswartz/stavro-graphics/blob/main/docs/sdk/BASELINE.md). The host code was moved with `git mv`: `git log --follow application/src/area.rs` shows its history.
 

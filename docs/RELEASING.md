@@ -1,6 +1,6 @@
 # Releasing
 
-A release is a `vX.Y.Z` tag on a commit of `main` whose CI is green, plus a GitHub release carrying the files that CI built from that commit. No workflow creates the GitHub release; it is made by hand. The packages CI builds (Rust crates, a Swift package, an npm tarball) are published separately, also by hand: [PACKAGING.md](PACKAGING.md).
+A release is a `vX.Y.Z` tag on a commit of `main` whose CI is green, plus a GitHub release carrying the files that CI built from that commit. No workflow creates the GitHub release; it is made by hand. What CI packages (the two Rust crates of the SDK, and the Swift and npm companion demo artifacts) is published separately, also by hand: [PACKAGING.md](PACKAGING.md).
 
 ## What a tag push runs
 
@@ -20,8 +20,8 @@ TestFlight is separate: starting **Stavro Graphics Apple** by hand, on any ref i
 ## Steps
 
 1. On a branch, prepare the release commit:
-   - In the root `Cargo.toml`, set `version` in `[workspace.package]` and for every crate in `[workspace.dependencies]`, then run `cargo update --workspace` so `Cargo.lock` follows. Set `MARKETING_VERSION` in `apple/project.yml` to match. If the minor version changed while it is 0.x (or the major after that), also change the versions in `packaging/consumers/rust/Cargo.toml`.
-   - In [CHANGELOG.md](../CHANGELOG.md), move the Unreleased entries under `## [X.Y.Z] - YYYY-MM-DD` and leave an empty Unreleased section. For 0.2.0 the section and the versions are already there; it only needs its date.
+   - In the root `Cargo.toml`, set `version` in `[workspace.package]` and for every crate in `[workspace.dependencies]`, then run `cargo update --workspace` so `Cargo.lock` follows. Set `MARKETING_VERSION` in `apple/project.yml` to match. If the minor version changed while it is 0.x (or the major after that), also change the versions in `packaging/consumers/rust/Cargo.toml`, and move `packaging/api-baseline` to that commit in a second one ([PACKAGING.md](PACKAGING.md#compatibility)).
+   - In [CHANGELOG.md](../CHANGELOG.md), move the Unreleased entries under `## [X.Y.Z] - YYYY-MM-DD` and leave an empty Unreleased section. For 0.3.0 the section and the versions are already there; it only needs its date. 0.2.0 was never released, so the notes for 0.3.0 cover both sections.
 2. Merge to `main`. Wait for **Stavro Graphics M0**, **Stavro Graphics Apple**, **Stavro Graphics M0 · web**, **Packages** and **Scans** to pass on that commit. A failed run blocks the release, including a performance budget miss. If a rerun passes, say so in the release notes and keep the link to the failed attempt.
 3. Tag that commit and push the tag:
 

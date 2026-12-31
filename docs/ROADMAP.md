@@ -23,9 +23,9 @@ status per milestone: [M0-ACCEPTANCE.md](M0-ACCEPTANCE.md), [M1-ACCEPTANCE.md](M
 ## Crates and ownership
 
 - **The library** is the core crate (`stavro-graphics`) and its Skia backend (`skia/`).
-- **The companion**, `stavro-application` (`application/`), is experimental and not part of the library. It gives a native host a `DrawingArea`, a `Session` and a `PointerRouter` for any `View`. `stavro-graphics-host` (`host/`) re-exports them under their older paths and has no code of its own. The core, companion and host crates contain no music or chart code.
+- **The companion**, `stavro-application` (`application/`), is experimental, not part of the library and not packaged. It gives a native host a `DrawingArea`, a `Session` and a `PointerRouter` for any `View`. `stavro-graphics-host` (`host/`) re-exports them under their older paths and has no code of its own. The core, companion and host crates contain no music or chart code.
 - **The demo application** is `demo/` (the winit window and the command line) and `stavro-graphics-chart` (`chart/`: the chart, the cards, the command catalog, `ChartArea` and the check suites).
-- **The demo's other hosts** (`ffi/`, `web/`, `gtk/`) use the library, the host crate and the chart crate, not `demo/`. `application/` and `host/` never depend on `chart/`.
+- **The demo's other hosts** (`ffi/`, `web/`, `gtk/`) use the library, the companion and the chart crate, not `demo/`. `application/` and `host/` never depend on `chart/`.
 
 This split came after 0.1.0. The milestone acceptance files describe the tree as it was when each was measured, so their `demo/src/…` paths are now mostly under `chart/src/`, and `pointers.rs` is under `application/src/`.
 

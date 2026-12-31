@@ -1,5 +1,7 @@
 # StavroGraphicsKit
 
+**Companion demo artifact.** This package is not part of the Graphics SDK, which is the Rust crates `stavro-graphics` and `stavro-graphics-skia`. It holds the project's demonstration chart and the experimental companion `stavro-application`.
+
 The Swift package of [Stavro Graphics](https://github.com/devswartz/stavro-graphics), for macOS 14 and iOS 17 or later on Apple silicon: native views over the Rust and Skia engine in `StavroGraphicsRust.xcframework`.
 
 ```swift

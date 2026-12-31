@@ -1,5 +1,7 @@
 # stavro-graphics-web
 
+**Companion demo artifact.** This package is not part of the Graphics SDK, which is the Rust crates `stavro-graphics` and `stavro-graphics-skia`. It holds the project's demonstration chart and the experimental companion `stavro-application`.
+
 The browser build of [Stavro Graphics](https://github.com/devswartz/stavro-graphics): the drawing area, its toolbar and its accessibility tree, rendered by Skia compiled to WebAssembly.
 
 ```html
