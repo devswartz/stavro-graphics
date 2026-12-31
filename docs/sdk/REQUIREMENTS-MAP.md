@@ -14,13 +14,15 @@ Steps 7 and 8 are done, also within 0.3.0. Rows S02 to S08, A02 and S09 and the 
 
 Steps 9 and 10 are done, also within 0.3.0. Rows S10 and S11, decision 4 and the steps say so. The list of [backend types](#s11-backend-types-in-the-public-api) describes the base.
 
+Steps 13 and 14 are done, also within 0.3.0, and step 15 as far as it goes without the package. Rows T01 to T06 and the steps say so.
+
 ## Summary
 
 | Status | IDs, each counted once by its weakest part |
 | --- | --- |
-| Available: **15** | A01, A02, A03, S02–S09, S11, T04, R03, B06 |
-| Needs exposure (it works; an API, a document or an SDK check is missing): **4** | T05, R01, R02, R06 |
-| Needs implementation: **21** | S01, S10, T01–T03, T06, P01–P03, R04, R05, R07, R08, B01–B05, O01, D01, D02 |
+| Available: **19** | A01, A02, A03, S02–S09, S11, T01–T05, R03, B06 |
+| Needs exposure (it works; an API, a document or an SDK check is missing): **4** | T06, R01, R02, R06 |
+| Needs implementation: **17** | S01, S10, P01–P03, R04, R05, R07, R08, B01–B05, O01, D01, D02 |
 | Blocked as a whole: **0** | Blocked parts: R04 and R07 on an Apple GPU (two `unsafe` calls need approval); P01 read as one toolchain-independent file |
 
 "Needs implementation" often means a small part. Most drawing, text, animation, PDF and cache code already exists; the largest gaps are packaging (P) and instrumented proof (R07, B).
@@ -33,7 +35,7 @@ Steps 9 and 10 are done, also within 0.3.0. Rows S10 and S11, decision 4 and the
 2. A caret over content that is not cached redraws that content on every blink, on every backend. The cure exists (draw the document into an `Image` first), but the consumer has to know it.
 3. Moving `View`, `Event` and `Reply` breaks the public API and touches every host. The old paths cannot stay as re-exports, because the core cannot depend on the crate that depends on it.
 4. Settled in step 10: Skia types were public in more places than the re-export, including the only GPU constructors ([list](#s11-backend-types-in-the-public-api)).
-5. A `FontId` is a bare number. After fonts change, an old measurement is accepted silently and can draw wrong glyphs.
+5. Settled in step 13: after fonts changed, an old measurement was accepted silently and could draw wrong glyphs, because a `FontId` is a bare number.
 
 **Decisions needed**
 
@@ -93,12 +95,12 @@ A check that is named but not marked is **pending**. "Consumers" means users ins
 
 | ID | Status | What exists | Gap | Targets and consumers | Check that proves it |
 | --- | --- | --- | --- | --- | --- |
-| **T01** fonts | (a) Load bytes, family of a face, fallback within the given list: available. (b) The rest: needs implementation | `FontBook::from_bytes` (`skia/src/fonts.rs:46`), `family_name` (`skia/src/fonts.rs:99`). Each run names its face (`src/text.rs:154`). Missing glyphs are errors with character and byte (`src/text.rs:91`). No system fallback: `skia/tests/fontmgr.rs:75` [test]. | List families; resolve weight and style; report requested against used face as a substitution; an identity that changes when fonts change, so caches can be invalidated. `FontId` is a public `u32` (`src/lib.rs:121`) and carries none. | All | Load two books, swap them, and see the stale measurement refused. |
-| **T02** positioned text | (a) Glyph IDs, positions, line baseline, ascent and descent, clusters: available. (b) The rest: needs implementation | `ShapedGlyph` (`src/text.rs:167`), `LaidOutLine` (`src/text.rs:136`), `Cluster` with direction (`src/paragraph.rs:106`), valid stops (`src/paragraph.rs:857`). Ligatures and mixed direction: `skia/tests/paragraph.rs:73` [test]. | No glyph advance and no ink bounds. No direction on `ShapedRun`; no ascent or descent in `Paragraph`. State in one place that indices are UTF-8 bytes and how to obtain the insertion stops. | All | One table per script: advance, offset, ink box and source range against the font's own values, with combining characters. |
-| **T03** music glyphs | (a) Metadata: available. (b) Measurement: needs implementation | Bravura metadata is in the crate (`skia/src/fonts.rs:154`) and symbols resolve to glyph IDs (`skia/tests/render.rs:176`) [test]. | No call returns bearings, advance or bounds for a font and glyph ID. Document access to anchors; interpretation stays with the caller. | All | Measured boxes of a few symbols against the font's published metadata. |
-| **T04** paint what was measured | Available | `PlacedRun::draw` passes the shaped glyphs on unchanged as one call (`src/text.rs:277`; test `src/text.rs:458`). PDF text extracts as the source text (`skia/tests/pdf.rs:22`) [test]. No second wrap or shape pass. | None in the code. The packaged probe (T06) must repeat it. | All | Existing tests, then T06 on screen and PDF. |
-| **T05** threads | Needs exposure | Compile checks: `FontBook`, `Image`, `RasterSurface`, `GlSurface`, `RetainedFrame` are neither `Send` nor `Sync`; `TextLayout`, `Paragraph`, `Damage` are both [exp]. The bundled book is per thread (`skia/src/fonts.rs:246`). Works without window or GPU. | Not documented or guarded by a test. So: each worker makes its own `FontBook` from the same bytes in the same order, and only results move. How long font and glyph identity stays valid depends on T01. | Native targets. WebAssembly has no worker setup here | Compile-time assertions in the crate; T06. |
-| **T06** text probe | Needs implementation | Parts exist in `skia/tests/paragraph.rs` and `skia/tests/render.rs`. | No probe measures in a worker while another consumer draws. It must cover a ligature, combining and mixed-direction text, a fallback character, music symbols, a font change with stale results refused, and a missing font, with pinned fonts. Needs T01 to T03. | Native first; WebAssembly separately | Positions, caret stops and bounds compared with the drawn pixels. |
+| **T01** fonts | Available since step 13 | Load bytes, families, faces, and weight and style resolution (`FontBook`, `skia/src/fonts.rs`). `FontBook::id` is made from the bytes and their order; layouts and runs carry it, and one from other fonts is refused when drawn or asked for ink bounds. `FontId` is unchanged. Substitutions: `substitutions` on `TextLayout` and `Paragraph`. Missing glyphs are errors with character and byte. No system fallback. | A layout made by a backend that gives no identity (`fonts: None`), and glyphs passed to the painter by hand, are not checked. | All | `skia/tests/fonts.rs`; `sdk/tests/worker_text.rs`: swap the book and see the stale measurement refused. |
+| **T02** positioned text | Available since step 14 | Glyph IDs, positions, clusters, baseline, ascent and descent, run direction; advance, bearings and ink box by `TextMeasure::glyph_metrics`, `ink_bounds` for a run. The crate documentation of `stavro-graphics` says that indices are UTF-8 bytes and that `Paragraph::carets` gives the insertion stops. | None known. | All | `skia/tests/fonts.rs`: every glyph of six bundled fonts against the font's own tables. `sdk/tests/worker_text.rs`: against the pixels. |
+| **T03** music glyphs | Available since step 14 | The same metrics for a music glyph; anchors as plain metadata from `fonts::bundled::glyph_anchors`, in staff spaces with y up. Interpretation stays with the caller. | Anchors of the bundled Bravura only. | All | Advances and boxes against Bravura's published metadata; stem anchors against the drawn noteheads. |
+| **T04** paint what was measured | Available | `PlacedRun::draw` passes the shaped glyphs on unchanged as one call (`src/text.rs:277`; test `src/text.rs:458`). PDF text extracts as the source text (`skia/tests/pdf.rs:22`) [test]. No second wrap or shape pass. | None in the code. T06 repeats it on screen and PDF; its packaged run is open. | All | Existing tests, then T06 on screen and PDF. |
+| **T05** threads | Available since step 13 | Measured results and what is in them are `Send` and `Sync`; `FontBook` and the surfaces are neither. Each worker makes its own `FontBook` from the same bytes in the same order, and only results move; `FontSetId` shows that both have the same fonts. Documented in the crate. | None known. | Native targets. WebAssembly has no worker setup here | Compile-time assertions in `src/font_data.rs` and `skia/src/fonts.rs`; T06. |
+| **T06** text probe | Needs exposure | `sdk/tests/worker_text.rs`: a worker measures while another thread draws. All the cases asked for, with the bundled fonts, using only `stavro-graphics-sdk`. | Not yet built against the package (step 12). | Native first; WebAssembly separately | Positions, caret stops and bounds compared with the drawn pixels. |
 
 ### Packaging
 
@@ -296,9 +298,9 @@ Each step leaves the demo and all suites working, and is checked against the A01
 | 10 | **Done:** hide the backend: purge function, private constructors, neutral names, SDK crate | S11 | 7, decision 4 | Yes | `ffi`, `web`, `demo` | API listing without backend paths; one source, two backends | The desktop GL file did not move (approved `unsafe`). This repository's demo reaches Skia through the feature `_backend-access`, which is not part of the SDK |
 | 11 | Static bundle for Linux, with version check and `embed-bitcode`; then Windows and macOS | P01, P03 | 6, 10, decision 1 | No | CI only | Clean project with no repository access; wrong compiler gives the clear message | Windows native libraries; bundle size |
 | 12 | Package consumer with two libraries, headless | P02 | 11 | No | New | Shared types and font book, PDF bytes, `ldd` or its equivalent | Low |
-| 13 | Font identity, family list, style resolution, substitution report | T01, T05 | 10 | Perhaps (`FontId`) | All text users | Stale measurement refused; `Send` and `Sync` assertions | Changing `FontId` touches every glyph call: consider an identity on the book and layouts instead |
-| 14 | Glyph advance, bearings, ink bounds, run direction, paragraph ascent and descent; anchor access | T02, T03 | 13 | Perhaps (public fields) | Text users | Against the fonts' own values | Changing positions would break parity: add, do not recompute |
-| 15 | Worker probe from the package | T04, T06, T05 | 12, 14 | No | New | All cases in T06, with a foreground consumer drawing | None known on native targets |
+| 13 | **Done:** font identity, family list, style resolution, substitution report | T01, T05 | 10 | No; the new `fonts` fields only in struct literals | All text users | Stale measurement refused; `Send` and `Sync` assertions | Changing `FontId` touches every glyph call: consider an identity on the book and layouts instead |
+| 14 | **Done:** glyph advance, bearings, ink bounds, run direction, paragraph ascent and descent; anchor access | T02, T03 | 13 | Struct literals only | Text users | Against the fonts' own values | Changing positions would break parity: add, do not recompute |
+| 15 | **Done in the repository** (`sdk/tests/worker_text.rs`), packaged run open: worker probe from the package | T04, T06, T05 | 12, 14 | No | New | All cases in T06, with a foreground consumer drawing | None known on native targets |
 | 16 | Counters for replay, raster, cache, damage, composite and presentation; caller-expansion document | R02, R04, R06, R07 | 10 | No | Hosts may report them | Known scene gives known numbers; a deliberate replay is caught | Counting must cost nothing when off, within the M10 budgets |
 | 17 | Caret fixture, CPU then GPU | R01, R03, R07, B01–B04, B06, P02 (frame) | 12, 16 | No | New | Each case, with an uncached control that must fail B01 | GPU evidence on real hardware stays pending until run there |
 | 18 | Production recording and replay | S10 (recording) | 13, 16 | No | New | Pixel match after eviction; source text kept in PDF | Images are thread-local; lifetime rules must say so |

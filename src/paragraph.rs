@@ -47,7 +47,8 @@
 //! back to the same screen position exactly.
 
 use crate::{
-    Glyph, GlyphText, Painter, PlacedRun, Point, Rect, Rgba, ShapedRun, TextError, TextStyle,
+    font_data, FontSetId, Glyph, GlyphText, Painter, PlacedRun, Point, Rect, Rgba, ShapedRun,
+    Substitution, TextError, TextStyle,
 };
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -128,6 +129,11 @@ pub struct ParagraphLine {
     pub bottom: f64,
     /// Baseline y relative to the paragraph's top.
     pub baseline: f64,
+    /// From the baseline up to the top of the line's text, positive, as in
+    /// [crate::LaidOutLine]; 0 when the backend does not say.
+    pub ascent: f64,
+    /// From the baseline down to the bottom of the line's text, positive.
+    pub descent: f64,
     /// Left edge and width of the line's content (without trailing spaces),
     /// after alignment to the base direction's start edge.
     pub left: f64,
@@ -136,6 +142,8 @@ pub struct ParagraphLine {
     /// Runs in visual order, positioned like [crate::LaidOutLine]'s runs:
     /// x relative to the paragraph's left, y relative to `baseline`.
     pub runs: Vec<ShapedRun>,
+    /// The fonts it was measured with; `None` when made by hand.
+    pub fonts: Option<FontSetId>,
 }
 
 /// One grapheme cluster with its box on its line.
@@ -716,6 +724,23 @@ impl Paragraph {
         out
     }
 
+    /// The fonts it was measured with; `None` when made by hand.
+    pub fn fonts(&self) -> Option<FontSetId> {
+        self.lines.first().and_then(|l| l.fonts)
+    }
+
+    /// Where the text needed another face than the first of its span.
+    /// `spans` are those it was measured with. In text order. Runs without
+    /// source text are not covered.
+    pub fn substitutions(&self, spans: &[TextSpan<'_>]) -> Vec<Substitution> {
+        let first = |byte: usize| {
+            let i = spans.partition_point(|s| s.range.end <= byte);
+            spans.get(i).and_then(|s| s.style.fonts.first().copied())
+        };
+        let runs = self.lines.iter().flat_map(|l| &l.runs);
+        font_data::join(runs.flat_map(|r| r.substitutions(first)).collect())
+    }
+
     /// The span colour of the text at `byte`.
     pub fn color_at(&self, byte: usize) -> Rgba {
         let i = self.colors.partition_point(|(r, _)| r.end <= byte);
@@ -739,7 +764,10 @@ impl Paragraph {
                         baseline: Point(origin.0 + g.x, origin.1 + l.baseline + g.y),
                     };
                     let same = |(r, c): &(PlacedRun, Rgba)| {
-                        r.font == run.font && r.size == run.size && *c == color
+                        r.font == run.font
+                            && r.size == run.size
+                            && r.fonts == l.fonts
+                            && *c == color
                     };
                     if !out.last().is_some_and(same) {
                         let (font, size) = (run.font, run.size);
@@ -749,6 +777,7 @@ impl Paragraph {
                                 size,
                                 glyphs: Vec::new(),
                                 source: GlyphText::default(),
+                                fonts: l.fonts,
                             },
                             color,
                         ));

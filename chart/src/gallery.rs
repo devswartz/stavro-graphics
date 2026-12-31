@@ -159,6 +159,7 @@ impl Gallery {
                             baseline: Point(g.baseline.0 - o.0, g.baseline.1 - o.1),
                         }],
                         source: Default::default(),
+                        fonts: run.fonts,
                     },
                     stem: Rect(
                         note.stem.0 - o.0,

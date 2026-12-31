@@ -6,7 +6,11 @@
 //! line metrics. A view can cache it, anchor chords to byte offsets, and draw
 //! it through any [Painter](crate::Painter) without knowing the renderer.
 
-use crate::{Direction, FontId, Glyph, GlyphId, Painter, Paragraph, Point, Rgba, TextSpan};
+use crate::font_data::{join, union};
+use crate::{
+    Direction, FontId, FontSetId, Glyph, GlyphId, GlyphMetrics, MetricsError, Painter, Paragraph,
+    Point, Rect, Rgba, StaleFonts, Substitution, TextSpan,
+};
 use std::ops::Range;
 
 /// Font selection for one layout request.
@@ -84,6 +88,53 @@ pub trait TextMeasure {
     ) -> Result<Paragraph, TextError> {
         self.paragraph(text, spans, base, max_width)
     }
+
+    /// The identity of the fonts this measures with. Layouts carry it, so a
+    /// result can be refused where the fonts are others. The default is
+    /// `None`: this backend does not say, and nothing is refused.
+    fn font_set(&self) -> Option<FontSetId> {
+        None
+    }
+
+    /// The advance and ink box of one glyph at `size`, unhinted. `None` for
+    /// an unknown font or glyph, and by default.
+    fn glyph_metrics(&self, _font: FontId, _size: f64, _id: GlyphId) -> Option<GlyphMetrics> {
+        None
+    }
+
+    /// Whether a text measured with the fonts `measured` still fits the
+    /// current ones. A text or a backend without an identity passes.
+    fn check_fonts(&self, measured: Option<FontSetId>) -> Result<(), StaleFonts> {
+        match (measured, self.font_set()) {
+            (Some(measured), Some(current)) if measured != current => {
+                Err(StaleFonts { measured, current })
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The box around the outlines of a placed run, in the coordinates it was
+    /// placed in; `None` when it draws nothing. Edges are not smoothed:
+    /// pixels at an edge can be partly covered. Refuses a run measured with
+    /// other fonts.
+    fn ink_bounds(&self, run: &PlacedRun) -> Result<Option<Rect>, MetricsError> {
+        self.check_fonts(run.fonts)
+            .map_err(MetricsError::StaleFonts)?;
+        let mut all = None;
+        for g in &run.glyphs {
+            let m =
+                self.glyph_metrics(run.font, run.size, g.id)
+                    .ok_or(MetricsError::UnknownGlyph {
+                        font: run.font,
+                        id: g.id,
+                    })?;
+            if let Some(Rect(x, y, w, h)) = m.ink {
+                let Point(gx, gy) = g.baseline;
+                all = Some(union(all, Rect(gx + x, gy + y, w, h)));
+            }
+        }
+        Ok(all)
+    }
 }
 
 /// Why text could not be shaped or laid out.
@@ -147,6 +198,8 @@ pub struct LaidOutLine {
     pub width: f64,
     /// Runs in visual order. Each run uses one face.
     pub runs: Vec<ShapedRun>,
+    /// The fonts it was measured with; `None` when made by hand.
+    pub fonts: Option<FontSetId>,
 }
 
 /// Glyphs from one face, positioned relative to the line's baseline origin.
@@ -160,6 +213,8 @@ pub struct ShapedRun {
     pub glyphs: Vec<ShapedGlyph>,
     /// What the glyphs spell; empty when the backend does not say.
     pub source: GlyphText,
+    /// Which way the run reads. The glyphs are in visual order either way.
+    pub direction: Direction,
 }
 
 /// One glyph of a [ShapedRun], placed relative to its line.
@@ -270,16 +325,35 @@ pub struct PlacedRun {
     pub glyphs: Vec<Glyph>,
     /// What the glyphs spell; empty when unknown.
     pub source: GlyphText,
+    /// The fonts it was measured with. `None` makes no claim: the glyphs are
+    /// drawn with whatever fonts the surface has.
+    pub fonts: Option<FontSetId>,
 }
 
 impl PlacedRun {
-    /// Draw the run with [Painter::glyphs_with_text].
+    /// Draw the run with [Painter::glyph_run].
     pub fn draw(&self, painter: &mut dyn Painter, color: Rgba) {
-        painter.glyphs_with_text(self.font, self.size, &self.glyphs, &self.source, color);
+        painter.glyph_run(self, color);
     }
 }
 
 impl TextLayout {
+    /// The fonts it was measured with; `None` when made by hand.
+    pub fn fonts(&self) -> Option<FontSetId> {
+        self.lines.first().and_then(|l| l.fonts)
+    }
+
+    /// Where the text needed another face than the first of `style`, the
+    /// style it was measured with. In text order. Runs without source text
+    /// are not covered.
+    pub fn substitutions(&self, style: TextStyle<'_>) -> Vec<Substitution> {
+        let runs = self.lines.iter().flat_map(|l| &l.runs);
+        join(
+            runs.flat_map(|r| r.substitutions(|_| style.fonts.first().copied()))
+                .collect(),
+        )
+    }
+
     /// The line containing byte `byte` (the last line for `byte == len`).
     pub fn line_at(&self, byte: usize) -> Option<&LaidOutLine> {
         self.lines
@@ -302,6 +376,28 @@ impl TextLayout {
         let mut out = Vec::new();
         for line in &self.lines {
             line.place_into(Point(origin.0, origin.1 + line.baseline), &mut out);
+        }
+        out
+    }
+}
+
+impl ShapedRun {
+    /// Every cluster not in the face its style asked for first.
+    pub(crate) fn substitutions(
+        &self,
+        requested: impl Fn(usize) -> Option<FontId>,
+    ) -> Vec<Substitution> {
+        let mut out = Vec::new();
+        for (i, g) in self.glyphs.iter().enumerate() {
+            let len = self.source.cluster(i).len();
+            match requested(g.cluster) {
+                Some(requested) if requested != self.font && len > 0 => out.push(Substitution {
+                    range: g.cluster..g.cluster + len,
+                    requested,
+                    used: self.font,
+                }),
+                _ => {}
+            }
         }
         out
     }
@@ -337,7 +433,11 @@ impl LaidOutLine {
                 baseline: Point(origin.0 + g.x, origin.1 + g.y),
             });
             match out.last_mut() {
-                Some(last) if last.font == run.font && last.size == run.size => {
+                Some(last)
+                    if last.font == run.font
+                        && last.size == run.size
+                        && last.fonts == self.fonts =>
+                {
                     last.source
                         .append(last.glyphs.len(), &run.source, run.glyphs.len());
                     last.glyphs.extend(glyphs)
@@ -347,6 +447,7 @@ impl LaidOutLine {
                     size: run.size,
                     glyphs: glyphs.collect(),
                     source: run.source.clone(),
+                    fonts: self.fonts,
                 }),
             }
         }
@@ -381,14 +482,17 @@ mod tests {
                     size: 10.,
                     glyphs: vec![g(5, 0., 0), g(6, 7.5, 1)],
                     source: GlyphText::default(),
+                    direction: Direction::Ltr,
                 },
                 ShapedRun {
                     font: FontId(2),
                     size: 10.,
                     glyphs: vec![g(9, 15., 3)],
                     source: GlyphText::default(),
+                    direction: Direction::Ltr,
                 },
             ],
+            fonts: None,
         }
     }
 
@@ -426,6 +530,7 @@ mod tests {
             size: 10.,
             glyphs: vec![],
             source: GlyphText::default(),
+            fonts: None,
         }];
         LaidOutLine {
             runs: vec![line().runs[1].clone()],

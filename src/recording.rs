@@ -347,7 +347,9 @@ impl TextMeasure for MonospaceMeasure {
                     size: style.size,
                     glyphs,
                     source,
+                    direction: Direction::Ltr,
                 }],
+                fonts: None,
             }],
         })
     }
@@ -420,6 +422,7 @@ impl TextMeasure for MonospaceMeasure {
                         t.push(ch.encode_utf8(&mut [0; 4]));
                         t
                     },
+                    direction: Direction::Ltr,
                 }),
             }
             x += w;
@@ -430,6 +433,7 @@ impl TextMeasure for MonospaceMeasure {
             l.top = i as f64 * (ascent + descent);
             l.bottom = l.top + ascent + descent;
             l.baseline = l.top + ascent;
+            (l.ascent, l.descent) = (ascent, descent);
         }
         let colors = spans.iter().map(|s| (s.range.clone(), s.color)).collect();
         Ok(Paragraph::new(text, base, lines, clusters, colors))

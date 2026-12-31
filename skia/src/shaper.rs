@@ -8,8 +8,9 @@ use skia_safe::textlayout::{
     TextStyle as SkTextStyle,
 };
 use stavro_graphics::{
-    validate_spans, Cluster, Direction, GlyphText, LaidOutLine, Paragraph, ParagraphLine,
-    ShapedGlyph, ShapedRun, TextError, TextLayout, TextMeasure, TextSpan, TextStyle, WordBreak,
+    validate_spans, Cluster, Direction, FontId, FontSetId, GlyphId, GlyphMetrics, GlyphText,
+    LaidOutLine, Paragraph, ParagraphLine, ShapedGlyph, ShapedRun, TextError, TextLayout,
+    TextMeasure, TextSpan, TextStyle, WordBreak,
 };
 
 impl FontBook {
@@ -142,6 +143,15 @@ fn say_source(text: &str, mut runs: Vec<&mut ShapedRun>) {
     }
 }
 
+/// The direction the shaper gave a run; it never mixes two.
+fn direction_of(run: &ShapedRun, paragraph: &SkParagraph) -> Direction {
+    let first = run.glyphs.first();
+    match first.and_then(|g| paragraph.get_glyph_cluster_at(g.cluster)) {
+        Some(c) if c.position == TextDirection::RTL => Direction::Rtl,
+        _ => Direction::Ltr,
+    }
+}
+
 /// Positions closer than this (logical units) are one breakpoint.
 const SAME_X: f64 = 0.004;
 
@@ -165,7 +175,7 @@ fn snap_to_font_units(
     lines: &mut [ParagraphLine],
     clusters: &mut [Cluster],
     base: Direction,
-    upem: impl Fn(stavro_graphics::FontId) -> Option<f64>,
+    upem: impl Fn(FontId) -> Option<f64>,
 ) {
     for (index, line) in lines.iter_mut().enumerate() {
         // (x, units per logical unit of the glyph starting there)
@@ -249,6 +259,14 @@ fn nearest(edges: &[f64], x: f64) -> usize {
 }
 
 impl TextMeasure for FontBook {
+    fn font_set(&self) -> Option<FontSetId> {
+        Some(self.id())
+    }
+
+    fn glyph_metrics(&self, font: FontId, size: f64, id: GlyphId) -> Option<GlyphMetrics> {
+        self.metrics_of(font, size, id)
+    }
+
     fn layout(
         &self,
         text: &str,
@@ -301,6 +319,7 @@ impl TextMeasure for FontBook {
                 descent: m.descent,
                 width: m.width,
                 runs: Vec::new(),
+                fonts: Some(self.id()),
             })
             .collect();
 
@@ -332,6 +351,7 @@ impl TextMeasure for FontBook {
                 size,
                 glyphs,
                 source: GlyphText::default(),
+                direction: Direction::Ltr,
             });
         });
         if let Some(e) = error {
@@ -339,6 +359,9 @@ impl TextMeasure for FontBook {
         }
 
         say_source(text, lines.iter_mut().flat_map(|l| &mut l.runs).collect());
+        for run in lines.iter_mut().flat_map(|l| &mut l.runs) {
+            run.direction = direction_of(run, &paragraph);
+        }
 
         // Line byte ranges: each line runs from its first cluster to the next
         // line's first cluster (so trailing spaces and newlines stay with it).
@@ -424,9 +447,12 @@ impl TextMeasure for FontBook {
                     top,
                     bottom: top + m.height,
                     baseline: m.baseline,
+                    ascent: m.ascent,
+                    descent: m.descent,
                     left: m.left,
                     width: m.width,
                     runs: Vec::new(),
+                    fonts: Some(self.id()),
                 };
                 top += m.height;
                 line
@@ -457,6 +483,7 @@ impl TextMeasure for FontBook {
                 size,
                 glyphs,
                 source: GlyphText::default(),
+                direction: Direction::Ltr,
             });
         });
         if let Some(e) = error {
@@ -464,6 +491,9 @@ impl TextMeasure for FontBook {
         }
 
         say_source(text, lines.iter_mut().flat_map(|l| &mut l.runs).collect());
+        for run in lines.iter_mut().flat_map(|l| &mut l.runs) {
+            run.direction = direction_of(run, &paragraph);
+        }
 
         let mut clusters = Vec::new();
         let mut i = 0;
