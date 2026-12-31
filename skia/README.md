@@ -1,6 +1,6 @@
 # stavro-graphics-skia
 
-The Skia backend for [Stavro Graphics](https://github.com/devswartz/stavro-graphics). It gives a `stavro_graphics::Painter` for a CPU raster surface, a PDF page or, with a feature, an OpenGL surface, and it shapes text with the same font bytes it draws.
+The Skia backend for [Stavro Graphics](https://github.com/devswartz/stavro-graphics). It gives a `stavro_graphics::Painter` for a CPU raster surface, a PDF page or, with a feature, an OpenGL surface, and it shapes text with the same font bytes it draws. Applications depend on `stavro-graphics-sdk`, which re-exports this crate without its name.
 
 ```rust
 use stavro_graphics::{Painter, Rect};
@@ -23,7 +23,8 @@ assert_eq!(surface.pixels().get(20, 20), [32, 39, 47, 255]);
 | Feature | Adds |
 | --- | --- |
 | `gl` | Skia Ganesh over OpenGL or WebGL 2, and `GlSurface`. Always on for Windows and Linux. |
-| `desktop-gl` | `GlWindow`, a GL context and surface for a winit window (Windows and Linux). |
+| `desktop-gl` | `GlWindow`, a GL context and surface for a winit window (Windows and Linux). For this repository's demo, not part of the SDK. |
+| `_backend-access` | Skia itself, for this repository's diagnostics. Not part of the SDK. |
 
 `skia-safe` is pinned to one version, because its feature set selects a prebuilt Skia binary. The first build downloads that binary; a target without one builds Skia from source.
 

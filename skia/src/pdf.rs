@@ -1,8 +1,10 @@
 //! PDF Surface through SkPDF. Text stays vector with subset-embedded fonts.
 
-use crate::{FontBook, PaintError, SkiaPainter};
+use crate::painter::SkiaPainter;
+use crate::{FontBook, PaintError};
 use skia_safe::{document, pdf, Document};
 use stavro_graphics::print::PageSize;
+use stavro_graphics::Painter;
 use std::io::Write;
 
 /// Filtered layers (shadows, masks) are rasterized into the PDF at this
@@ -79,7 +81,7 @@ pub struct PdfPage<'d, 'w> {
 
 impl<'w> PdfPage<'_, 'w> {
     /// Borrow a painter. One logical unit is one point.
-    pub fn painter<'a>(&'a mut self, fonts: &'a FontBook) -> SkiaPainter<'a> {
+    pub fn painter<'a>(&'a mut self, fonts: &'a FontBook) -> impl Painter + 'a {
         let canvas = self.page.as_mut().expect("page is open").canvas();
         SkiaPainter::new(canvas, fonts, &mut self.owner.errors, 1.)
             .with_filter_masks()

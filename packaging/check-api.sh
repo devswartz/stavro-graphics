@@ -8,6 +8,9 @@
 # this comparison allows breaks, so the self-test fails until the baseline
 # moves to that version.
 #
+# stavro-graphics-sdk only re-exports the two; packaging/check-backend.py holds
+# its list to theirs.
+#
 # usage: packaging/check-api.sh [--self-test] [baseline-rev]
 #   --self-test  in a copy, make a public method of each crate private; fail unless
 #                the same comparison rejects both

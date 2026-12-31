@@ -1276,7 +1276,7 @@ impl Loop {
             drop(inst);
             // Skia's process-wide font, glyph and image caches keep what the
             // area drew; a closed area gives that back to the allocator.
-            stavro_graphics_skia::skia_safe::graphics::purge_all_caches();
+            stavro_graphics_skia::purge_caches();
         }
         run_script("stavro.disposed()");
         self.changed = Some(Instant::now());

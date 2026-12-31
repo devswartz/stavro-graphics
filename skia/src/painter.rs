@@ -72,7 +72,7 @@ impl std::error::Error for PaintError {}
 
 /// The painter a Skia Surface lends for one draw pass. Dropping it restores
 /// the canvas to the state the surface handed over.
-pub struct SkiaPainter<'a> {
+pub(crate) struct SkiaPainter<'a> {
     canvas: &'a Canvas,
     fonts: &'a FontBook,
     errors: &'a mut Vec<PaintError>,

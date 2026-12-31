@@ -17,7 +17,7 @@ edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/devswartz/stavro-graphics"
 
-# The SDK (docs/PACKAGING.md): the only two crates that are packaged. The version is what a package
+# The SDK (docs/PACKAGING.md): the only three crates that are packaged. The version is what a package
 # asks a registry for; in this tree the path wins.
 [workspace.dependencies]
 stavro-graphics = { path = ".", version = "0.3.0" }
@@ -29,8 +29,8 @@ stavro-application = { path = "application" }
 [workspace]
 resolver = "2"
 exclude = ["packaging/consumers"]
-members = ["application", "host", "chart", "demo", "skia", "ffi", "ffi/uniffi-bindgen", "web", "gtk", "edge/win-menu"]
-default-members = [".", "application", "host", "chart", "demo", "skia", "ffi"]
+members = ["sdk", "application", "host", "chart", "demo", "skia", "ffi", "ffi/uniffi-bindgen", "web", "gtk", "edge/win-menu"]
+default-members = [".", "sdk", "application", "host", "chart", "demo", "skia", "ffi"]
 
 [dependencies]
 # Grapheme clusters (UAX #29) for caret positions and selection.

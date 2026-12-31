@@ -2838,6 +2838,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "stavro-graphics-sdk"
+version = "0.3.0"
+dependencies = [
+ "stavro-graphics",
+ "stavro-graphics-skia",
+]
+
+[[package]]
 name = "stavro-graphics-skia"
 version = "0.3.0"
 dependencies = [

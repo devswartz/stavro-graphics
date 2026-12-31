@@ -1,11 +1,12 @@
 //! CPU raster Surface. Needs no GPU or window.
 
-use crate::{FontBook, PaintError, PixelRect, SkiaPainter};
+use crate::painter::SkiaPainter;
+use crate::{FontBook, PaintError, PixelRect};
 use skia_safe::{
     surfaces, AlphaType, ClipOp, Color, ColorType, Data, EncodedImageFormat, Image, ImageInfo,
 };
 use stavro_graphics::print::{dots_per_metre, PageSize, POINTS_PER_INCH};
-use stavro_graphics::Rgba;
+use stavro_graphics::{Painter, Rgba};
 
 /// An RGBA raster target of a fixed pixel size.
 pub struct RasterSurface {
@@ -65,7 +66,11 @@ impl RasterSurface {
     }
 
     /// Borrow a painter for one draw pass, in logical units.
-    pub fn painter<'a>(&'a mut self, fonts: &'a FontBook) -> SkiaPainter<'a> {
+    pub fn painter<'a>(&'a mut self, fonts: &'a FontBook) -> impl Painter + 'a {
+        self.skia_painter(fonts)
+    }
+
+    pub(crate) fn skia_painter<'a>(&'a mut self, fonts: &'a FontBook) -> SkiaPainter<'a> {
         let scale = self.device_scale;
         SkiaPainter::new(self.surface.canvas(), fonts, &mut self.errors, scale)
     }

@@ -46,6 +46,11 @@ rfd = { version = "0.18", optional = true, default-features = false }
 muda = { version = "0.22", optional = true, default-features = false }
 stavro-win-menu = { path = "../edge/win-menu", optional = true }
 
+# The first_launch example replaces the window's Skia context.
+[dev-dependencies.stavro-graphics-skia]
+workspace = true
+features = ["_backend-access"]
+
 # The screen reader's side of the tree, to check text positions and
 # selection headlessly (accesskit_winit's adapters read the tree with it).
 [dev-dependencies.accesskit_consumer]

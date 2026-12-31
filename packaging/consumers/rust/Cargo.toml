@@ -8,7 +8,10 @@ edition = "2021"
 publish = false
 
 [dependencies]
-stavro-graphics = "0.3"
-stavro-graphics-skia = "0.3"
+stavro-graphics-sdk = "0.3"
+
+[features]
+# The same drawing on the GPU, when a GL context is current.
+gl = ["stavro-graphics-sdk/gl"]
 
 [workspace]

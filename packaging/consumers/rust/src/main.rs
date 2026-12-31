@@ -1,13 +1,13 @@
-//! A drawing outside the Stavro Graphics repository, made with the two SDK
-//! crates alone: to pixels, to a PDF page and to an offscreen image that is
+//! A drawing outside the Stavro Graphics repository, made with the SDK
+//! alone: to pixels, to a PDF page and to an offscreen image that is
 //! then used twice. No window, no input and no `View`.
 #![forbid(unsafe_code)]
 
-use stavro_graphics::{
-    FontId, Offscreen, Painter, Point, Rect, Rgba, TextLayout, TextMeasure, TextStyle,
+use stavro_graphics_sdk::fonts::bundled;
+use stavro_graphics_sdk::{
+    FontId, Offscreen, OffscreenPool, Painter, PdfDocument, Point, RasterSurface, Rect, Rgba,
+    TextLayout, TextMeasure, TextStyle,
 };
-use stavro_graphics_skia::fonts::bundled;
-use stavro_graphics_skia::{OffscreenPool, PdfDocument, RasterSurface};
 
 const INK: Rgba = [32, 39, 47, 255];
 const BLUE: Rgba = [60, 90, 160, 255];
@@ -27,6 +27,22 @@ fn sheet() -> RasterSurface {
     let mut raster = RasterSurface::new(240, 100, 2.).expect("a small surface");
     raster.clear(PAPER);
     raster
+}
+
+/// On the GPU, into the GL context the program made current. A headless run has
+/// none, and the SDK says so.
+#[cfg(feature = "gl")]
+fn on_gpu(fonts: &stavro_graphics_sdk::FontBook, label: &TextLayout) {
+    use stavro_graphics_sdk::GlSurface;
+    match GlSurface::new_current(240, 100, 0, 2.) {
+        Ok(mut surface) => {
+            surface.clear(PAPER);
+            draw(&mut surface.painter(fonts), label);
+            assert_eq!(surface.take_errors(), vec![]);
+            println!("drawn on the GPU");
+        }
+        Err(error) => println!("no GPU surface here: {error}"),
+    }
 }
 
 fn main() {
@@ -77,6 +93,9 @@ fn main() {
         assert_eq!(pixels.get(x, 25), BLUE, "the copy at {x}");
     }
     assert_eq!(pixels.get(2, 2), PAPER);
+
+    #[cfg(feature = "gl")]
+    on_gpu(&fonts, &label);
 
     println!("consumer ok: {inked} label pixels, {} PDF bytes", pdf.len());
 }

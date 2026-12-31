@@ -3,13 +3,14 @@
 
     check-sdk.py [--self-test]
 
-The SDK is stavro-graphics and stavro-graphics-skia. This looks at
+The SDK is stavro-graphics-sdk with the two crates it is made of,
+stavro-graphics and stavro-graphics-skia. This looks at
 
 - the shipped files in dist/packages (crates.sh and docs.sh write them): the
-  two .crate files and nothing else, each with only the files of its own
+  three .crate files and nothing else, each with only the files of its own
   crate and with no other crate of this repository in its manifest or its lock
-  file, and an API reference of the two crates alone;
-- the workspace: only those two crates can be published, and no other crate of
+  file, and an API reference of the three crates alone;
+- the workspace: only those three crates can be published, and no other crate of
   this repository is in their dependency tree, with every feature, every
   target and normal, build and dev-dependencies included.
 
@@ -28,7 +29,8 @@ import sys
 import tarfile
 import tomllib
 
-SDK = {"stavro-graphics": "", "stavro-graphics-skia": "skia/"}
+SDK = {"stavro-graphics": "", "stavro-graphics-skia": "skia/",
+       "stavro-graphics-sdk": "sdk/"}
 GENERATED = {"Cargo.toml", "Cargo.toml.orig", "Cargo.lock", ".cargo_vcs_info.json"}
 repo = pathlib.Path(__file__).resolve().parent.parent
 
@@ -247,7 +249,7 @@ def dist_controls(dist, version, sources):
     dependency = b'\n[target."cfg(windows)".dev-dependencies.x]\nversion = "0.3"\npackage = "stavro-application"\n'
     locked = b'\n[[package]]\nname = "stavro-graphics-host"\nversion = "0.3.0"\n'
     cases = [
-        ("a third .crate file", extra, f"stavro-application-{version}.crate is not in the SDK"),
+        ("a fourth .crate file", extra, f"stavro-application-{version}.crate is not in the SDK"),
         ("a dependency in a packaged manifest", line("Cargo.toml", dependency), "names stavro-application"),
         ("the adapter in a packaged lock file", line("Cargo.lock", locked), "names stavro-graphics-host"),
         ("a file of the companion in a crate", source, "application/src/lib.rs, which is not a file"),
@@ -277,7 +279,7 @@ dist = repo / "dist/packages"
 problems = tree_problems(repo) + dist_problems(dist, version, sources)
 if problems:
     sys.exit("error: " + "\nerror: ".join(problems))
-print(f"the SDK {version} is {' and '.join(SDK)}: no other crate of this repository is in "
+print(f"the SDK {version} is {', '.join(SDK)}: no other crate of this repository is in "
       "the shipped files or the dependency tree")
 if sys.argv[1:]:
     tree_controls(files)

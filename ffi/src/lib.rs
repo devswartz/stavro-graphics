@@ -42,7 +42,7 @@ use stavro_graphics_chart::chart::{self as chart, IPAD_PORTRAIT, MAC_WINDOW};
 use stavro_graphics_chart::export;
 use stavro_graphics_chart::ink::{self, Control};
 use stavro_graphics_chart::replay;
-use stavro_graphics_skia::{fonts::bundled, skia_safe, FontBook, OffscreenPool, RasterSurface};
+use stavro_graphics_skia::{fonts::bundled, purge_caches, FontBook, OffscreenPool, RasterSurface};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -616,8 +616,8 @@ impl Inner {
             }
             stavro_application::Reply::default()
         });
-        // Skia's process-wide font, glyph and image caches.
-        skia_safe::graphics::purge_all_caches();
+        // The renderer's process-wide font, glyph and image caches.
+        purge_caches();
         self.count_offscreens();
         PurgeReport {
             released_surfaces: surfaces.saturating_sub(self.offscreen.stats().live_surfaces) as u32,

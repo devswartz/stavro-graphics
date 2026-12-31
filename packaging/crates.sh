@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Package the SDK, its two crates, into dist/packages/crates, as crates.io would
+# Package the SDK, its three crates, into dist/packages/crates, as crates.io would
 # get them, and write their checksums and identity files.
 #
 # `cargo publish --dry-run` checks the manifests and the files, builds each
@@ -13,12 +13,14 @@ cd "$(dirname "$0")/.."
 
 version="$(packaging/version.sh)"
 # In dependency order. packaging/check-sdk.py checks that nothing else gets in.
-crates=(stavro-graphics stavro-graphics-skia)
+crates=(stavro-graphics stavro-graphics-skia stavro-graphics-sdk)
 out=dist/packages/crates
 
-# The Skia crate carries its own copy of the licences.
-cmp LICENSE-MIT skia/LICENSE-MIT
-cmp LICENSE-APACHE skia/LICENSE-APACHE
+# The crates in folders carry their own copy of the licences.
+for dir in skia sdk; do
+  cmp LICENSE-MIT "$dir/LICENSE-MIT"
+  cmp LICENSE-APACHE "$dir/LICENSE-APACHE"
+done
 
 # Cargo treats a registry package as unchanged while its version is, and the
 # dry run hands it our packages through a temporary registry. Clear what an

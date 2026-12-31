@@ -147,7 +147,7 @@ impl RetainedFrame {
             for a in areas {
                 surface.clear_rect(a, backdrop);
             }
-            draw(&mut surface.painter(fonts).with_cull(Cull::to(areas)));
+            draw(&mut surface.skia_painter(fonts).with_cull(Cull::to(areas)));
         }
         let errors = surface.take_errors();
         if !errors.is_empty() {

@@ -95,6 +95,12 @@ jobs:
           tar xzf "$RUNNER_TEMP/$name" -C "$RUNNER_TEMP/semver"
           echo "$RUNNER_TEMP/semver" >> "$GITHUB_PATH"
 
+      - name: The public API names no backend type
+        run: python3 -I packaging/check-backend.py
+
+      - name: Negative control, a backend type put back is noticed
+        run: python3 -I packaging/check-backend.py --self-test
+
       - name: Compare with packaging/api-baseline
         run: packaging/check-api.sh
 
@@ -137,7 +143,7 @@ jobs:
           name: packages-crates
           path: packages
 
-      - name: Build and run a headless program that uses only the two crates
+      - name: Build and run a headless program that uses only the SDK
         shell: bash
         run: ${{ matrix.python }} -I packaging/rust-consumer.py packages "$RUNNER_TEMP/clean"
 

@@ -14,8 +14,8 @@
 //! - draws real pixels through a raster surface.
 #![forbid(unsafe_code)]
 
+use skia_safe::FontMgr;
 use stavro_graphics::{FontId, Point, TextError, TextMeasure, TextStyle};
-use stavro_graphics_skia::skia_safe::FontMgr;
 use stavro_graphics_skia::{fonts::bundled, RasterSurface};
 
 const TEXT: TextStyle<'static> = TextStyle {
@@ -36,10 +36,7 @@ fn fontmgr_path_matches_the_platform() {
         // The platform manager the fallback uses must exist and parse bytes.
         let mgr = FontMgr::default();
         let face = mgr
-            .new_from_data(
-                stavro_graphics_skia::skia_safe::Data::new_copy(bundled::BRAVURA),
-                None,
-            )
+            .new_from_data(skia_safe::Data::new_copy(bundled::BRAVURA), None)
             .expect("the platform FontMgr parses bundled Bravura bytes");
         assert_eq!(face.family_name(), "Bravura");
     }

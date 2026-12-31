@@ -4,7 +4,7 @@
 //!   [Image] backed by a Skia raster image.
 //! - [OffscreenPool] owns the bookkeeping of offscreen surfaces (how many
 //!   were made, reused and are alive). Its [OffscreenPool::raster] lends a
-//!   [SkiaOffscreen] that draws into CPU raster surfaces;
+//!   [Offscreen] that draws into CPU raster surfaces;
 //!   `GlSurface::offscreen` (feature `gl`) lends one that renders into GPU
 //!   render targets of the same context, so the cached content never leaves
 //!   GPU memory.
@@ -13,7 +13,8 @@
 //! as `recycle`, its snapshot is dropped first so Skia draws into the same
 //! pixels (no copy-on-write) and the pool allocates nothing.
 
-use crate::{FontBook, Pixels, SkiaPainter};
+use crate::painter::SkiaPainter;
+use crate::{FontBook, Pixels};
 use skia_safe::{surfaces, AlphaType, Color, ColorType, Data, ImageInfo};
 use stavro_graphics::image::pixel_size;
 use stavro_graphics::{Image, Offscreen, OffscreenError, Painter};
@@ -95,7 +96,7 @@ fn read(image: &skia_safe::Image) -> Option<Pixels> {
 }
 
 /// The Skia side of a portable [Image].
-pub struct SkiaImage {
+pub(crate) struct SkiaImage {
     image: skia_safe::Image,
     /// The offscreen surface the image is a snapshot of (kept for reuse).
     surface: Option<skia_safe::Surface>,
@@ -103,14 +104,9 @@ pub struct SkiaImage {
 }
 
 impl SkiaImage {
-    /// The Skia image, for a host that draws with Skia itself.
-    pub fn image(&self) -> &skia_safe::Image {
+    #[cfg(any(feature = "gl", windows, target_os = "linux"))]
+    pub(crate) fn image(&self) -> &skia_safe::Image {
         &self.image
-    }
-
-    /// True when the pixels live in GPU memory.
-    pub fn is_texture_backed(&self) -> bool {
-        self.image.is_texture_backed()
     }
 }
 
@@ -143,7 +139,7 @@ pub struct OffscreenStats {
     pub live_surfaces: usize,
 }
 
-/// Offscreen bookkeeping shared by every [SkiaOffscreen] a host lends.
+/// Offscreen bookkeeping shared by every [Offscreen] a host lends.
 #[derive(Debug, Default)]
 pub struct OffscreenPool {
     renders: u64,
@@ -169,8 +165,8 @@ impl OffscreenPool {
     }
 
     /// Lend an [Offscreen] that renders into CPU raster surfaces.
-    pub fn raster<'a>(&'a mut self, fonts: &'a FontBook) -> SkiaOffscreen<'a> {
-        SkiaOffscreen {
+    pub fn raster<'a>(&'a mut self, fonts: &'a FontBook) -> PoolOffscreen<'a> {
+        PoolOffscreen {
             pool: self,
             fonts,
             #[cfg(any(feature = "gl", windows, target_os = "linux"))]
@@ -181,21 +177,21 @@ impl OffscreenPool {
 
 /// An [Offscreen] lent for one refresh: CPU raster, or (feature `gl`) GPU
 /// render targets of a GL context.
-pub struct SkiaOffscreen<'a> {
+pub struct PoolOffscreen<'a> {
     pool: &'a mut OffscreenPool,
     fonts: &'a FontBook,
     #[cfg(any(feature = "gl", windows, target_os = "linux"))]
     context: Option<&'a mut skia_safe::gpu::DirectContext>,
 }
 
-impl<'a> SkiaOffscreen<'a> {
+impl<'a> PoolOffscreen<'a> {
     #[cfg(any(feature = "gl", windows, target_os = "linux"))]
     pub(crate) fn gl(
         pool: &'a mut OffscreenPool,
         fonts: &'a FontBook,
         context: &'a mut skia_safe::gpu::DirectContext,
     ) -> Self {
-        SkiaOffscreen {
+        PoolOffscreen {
             pool,
             fonts,
             context: Some(context),
@@ -235,7 +231,7 @@ impl<'a> SkiaOffscreen<'a> {
     }
 }
 
-impl Offscreen for SkiaOffscreen<'_> {
+impl Offscreen for PoolOffscreen<'_> {
     fn paint(
         &mut self,
         width: f64,

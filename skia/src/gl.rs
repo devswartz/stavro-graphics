@@ -5,20 +5,19 @@
 //! Skia's Ganesh GL backend draws straight into the context's default
 //! framebuffer (framebuffer 0). The host creates the context, makes it
 //! current, sizes the drawable to the backing store and presents it; this
-//! Surface only lends a [SkiaPainter] and flushes Skia's work to GL. Nothing
+//! Surface only lends a [Painter] and flushes Skia's work to GL. Nothing
 //! here reads pixels back except [GlSurface::pixels], which exists for tests
 //! and parity checks and must not be called on the interactive path.
 
-use crate::{
-    FontBook, OffscreenPool, OffscreenStats, PaintError, Pixels, SkiaImage, SkiaOffscreen,
-    SkiaPainter,
-};
+use crate::offscreen::SkiaImage;
+use crate::painter::SkiaPainter;
+use crate::{FontBook, OffscreenPool, OffscreenStats, PaintError, Pixels, PoolOffscreen};
 use skia_safe::gpu::{
     self, backend_render_targets, direct_contexts, gl::FramebufferInfo, gl::Interface,
     DirectContext, PurgeResourceOptions, SurfaceOrigin,
 };
 use skia_safe::{AlphaType, Color, ColorType, ImageInfo};
-use stavro_graphics::Rgba;
+use stavro_graphics::{Painter, Rgba};
 
 /// `GL_RGBA8`, the format of a WebGL 2 / GLES default framebuffer with alpha.
 const GL_RGBA8: u32 = 0x8058;
@@ -37,8 +36,8 @@ pub enum GlError {
 impl std::fmt::Display for GlError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NoInterface => write!(f, "no current GL context for Skia"),
-            Self::NoContext => write!(f, "Skia could not create a GL direct context"),
+            Self::NoInterface => write!(f, "no current GL context, or no GL support"),
+            Self::NoContext => write!(f, "the renderer does not accept this GL context"),
             Self::BadSize(w, h) => write!(f, "cannot wrap a {w} x {h} default framebuffer"),
         }
     }
@@ -85,7 +84,7 @@ impl GlSurface {
     /// Like [GlSurface::new_current], with a GL interface the host built
     /// (a desktop host loads it through its context's `get_proc_address`)
     /// and the default framebuffer's sample count (0 or 1: none).
-    pub fn with_interface(
+    fn with_interface(
         interface: Interface,
         width: u32,
         height: u32,
@@ -102,7 +101,7 @@ impl GlSurface {
     /// [DirectContext], and so share its programs, glyph atlas and resource
     /// cache. The host makes the right window current before each pass, and
     /// flushes one window's pass before making another current.
-    pub fn with_context(
+    pub(crate) fn with_context(
         mut context: DirectContext,
         width: u32,
         height: u32,
@@ -161,7 +160,7 @@ impl GlSurface {
     }
 
     /// Borrow a painter for one draw pass, in logical units.
-    pub fn painter<'a>(&'a mut self, fonts: &'a FontBook) -> SkiaPainter<'a> {
+    pub fn painter<'a>(&'a mut self, fonts: &'a FontBook) -> impl Painter + 'a {
         let scale = self.device_scale;
         SkiaPainter::new(self.surface.canvas(), fonts, &mut self.errors, scale)
     }
@@ -238,8 +237,8 @@ impl GlSurface {
     /// this context: the content stays in GPU memory and draws back through
     /// [GlSurface::painter] as a texture. Images it makes must be dropped
     /// before this surface (the host's chart goes first).
-    pub fn offscreen<'a>(&'a mut self, fonts: &'a FontBook) -> SkiaOffscreen<'a> {
-        SkiaOffscreen::gl(&mut self.pool, fonts, &mut self.context)
+    pub fn offscreen<'a>(&'a mut self, fonts: &'a FontBook) -> PoolOffscreen<'a> {
+        PoolOffscreen::gl(&mut self.pool, fonts, &mut self.context)
     }
 
     /// Counters of the surface's offscreen renders.

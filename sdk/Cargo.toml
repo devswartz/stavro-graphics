@@ -1,0 +1,25 @@
+[package]
+name = "stavro-graphics-sdk"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+license.workspace = true
+description = "Stavro Graphics in one crate: draw, measure text, keep images and write PDFs, without naming a renderer."
+documentation = "https://docs.rs/stavro-graphics-sdk"
+readme = "README.md"
+keywords = ["graphics", "canvas", "2d", "pdf", "text-layout"]
+categories = ["graphics", "rendering", "text-processing"]
+include = ["/src/**", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+
+[package.metadata.docs.rs]
+features = ["gl"]
+
+[dependencies]
+stavro-graphics.workspace = true
+stavro-graphics-skia.workspace = true
+
+[features]
+# Draw on the GPU through the current OpenGL or WebGL 2 context (`GlSurface`).
+gl = ["stavro-graphics-skia/gl"]
+# The recorder and the synthetic text measure (`recording`), for tests.
+test-support = ["stavro-graphics/test-support"]

@@ -50,8 +50,11 @@ mod diagnostic {
         self, pixel_diff, workload, Input, Loss, Memory, PerfHost, Step, Target, BACKDROP, DT,
         GESTURES, VIEW,
     };
-    use stavro_graphics_skia::skia_safe::gpu::{self, direct_contexts, gl::Interface};
-    use stavro_graphics_skia::skia_safe::{Data, ImageInfo, Paint, RuntimeEffect};
+    use stavro_graphics_skia::backend::skia_safe::gpu::{self, direct_contexts, gl::Interface};
+    use stavro_graphics_skia::backend::{
+        self,
+        skia_safe::{Data, ImageInfo, Paint, RuntimeEffect},
+    };
     use stavro_graphics_skia::{
         fonts::bundled, FontBook, GlShare, GlSurface, GlWindow, OffscreenStats, Pixels,
     };
@@ -377,10 +380,9 @@ mod diagnostic {
             context.set_resource_cache_limit(CACHE_LIMIT);
             let (samples, stencil) = (gl.info().samples, gl.info().stencil_bits);
             let old = gl.surface_ref();
-            let surface = GlSurface::with_context(
+            let surface = backend::gl_surface(
                 context.clone(),
-                old.width(),
-                old.height(),
+                (old.width(), old.height()),
                 samples.into(),
                 stencil.into(),
                 old.device_scale(),

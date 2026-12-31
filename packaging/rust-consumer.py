@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and run packaging/consumers/rust from the two SDK crates alone.
+"""Build and run packaging/consumers/rust from the SDK's .crate files alone.
 
     rust-consumer.py CRATES_DIR WORK_DIR
 
@@ -7,7 +7,9 @@ CRATES_DIR holds the .crate files with their SHA256SUMS (packaging/crates.sh).
 They are checked and unpacked into WORK_DIR, which must be outside this
 repository, next to a copy of the consumer. Until the crates are on crates.io,
 `[patch.crates-io]` stands in for the registry; the consumer itself names only
-versions.
+a version of stavro-graphics-sdk. The same source is built for the CPU and, where
+a prebuilt renderer has it, with the feature `gl`; and a program that uses the
+test support without its feature must not build.
 
 Runs on Windows, macOS and Linux with Python 3.9 or later and Cargo.
 """
@@ -43,8 +45,8 @@ for file in sorted(crates.glob("*.crate")):
         tar.extractall(packages, **safe)
     name = file.stem.rsplit("-", 1)[0]
     patch.append(f"{name} = {{ path = {json.dumps((packages / file.stem).as_posix())} }}")
-if len(patch) != 3:
-    sys.exit(f"error: expected two .crate files in {crates}, found {len(patch) - 1}")
+if len(patch) != 4:
+    sys.exit(f"error: expected three .crate files in {crates}, found {len(patch) - 1}")
 (consumer / ".cargo").mkdir()
 (consumer / ".cargo" / "config.toml").write_text("\n".join(patch) + "\n", encoding="utf-8")
 
@@ -61,6 +63,22 @@ ours = [p for p in json.loads(metadata)["packages"] if p["name"].startswith("sta
 for package in ours:
     manifest = pathlib.Path(package["manifest_path"]).resolve()
     print(f"{package['name']} {package['version']}: {manifest.relative_to(work).as_posix()}")
-if len(ours) != 3:
-    sys.exit(f"error: expected the consumer and two packages, found {len(ours)}")
+if len(ours) != 4:
+    sys.exit(f"error: expected the consumer and three packages, found {len(ours)}")
 cargo("run", "--quiet")
+if sys.platform != "darwin":  # macOS would build the renderer from source
+    cargo("run", "--quiet", "--features", "gl")
+
+# Test support stays off unless it is asked for.
+(consumer / "src" / "bin").mkdir()
+(consumer / "src" / "bin" / "recorder.rs").write_text(
+    "fn main() { let _ = stavro_graphics_sdk::recording::Surface::default(); }\n", encoding="utf-8")
+try:
+    cargo("build", "--quiet", "--bin", "recorder", stderr=subprocess.PIPE, encoding="utf-8")
+except subprocess.CalledProcessError as error:
+    if "recording" not in error.stderr or "E0433" not in error.stderr:
+        sys.exit(f"error: the recorder's program failed for another reason:\n{error.stderr}")
+else:
+    sys.exit("error: the packaged SDK has the test recorder in its default API")
+cargo("build", "--quiet", "--bin", "recorder", "--features", "stavro-graphics-sdk/test-support")
+print("the recorder needs the feature test-support")
