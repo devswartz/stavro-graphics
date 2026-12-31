@@ -168,7 +168,8 @@ Logged, not fixed in M0.
 - **Damage-region repaint covers the CPU hosts on Linux, Windows and the
   web only.** Replies say what to repaint, and the winit windows, the GTK
   area and the web canvas repaint only that on their CPU renderers
-  ([ROADMAP.md](ROADMAP.md), "Repaint less"). The GPU renderers, the macOS
+  ([ROADMAP.md](ROADMAP.md), "Repaint less"). The GPU renderers
+  (unless asked for partial frames, see `GlSurface::paint`), the macOS
   and iPad apps and the FFI still draw every frame whole. So do zooms,
   scrolls and the moving cards everywhere, because their replies ask for
   the whole view. The M10 suite draws whole frames on purpose, so its

@@ -22,4 +22,6 @@ assert_eq!(surface.pixels().get(20, 20), [32, 39, 47, 255]);
 | `gl` | `GlSurface`: the same drawing on the GPU, through the current OpenGL or WebGL 2 context. On macOS and the web this builds the renderer from source. |
 | `test-support` | `recording`: a surface that records what is drawn and a synthetic text measure, for tests. |
 
+Platforms, threads, ownership, limits and the way from older versions: [handoff](https://github.com/devswartz/stavro-graphics/blob/main/docs/sdk/HANDOFF.md).
+
 The crate is MIT OR Apache-2.0. The fonts compiled into the renderer are under the SIL Open Font License 1.1; a program that ships them must ship their notices (`stavro-graphics-skia`, `assets/fonts`).

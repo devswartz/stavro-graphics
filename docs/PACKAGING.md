@@ -1,6 +1,6 @@
 # Packages
 
-The SDK is one Rust crate to use, `stavro-graphics-sdk`, and the two it is made of: `stavro-graphics` (the portable part) and `stavro-graphics-skia` (the renderer). This page says how to use them outside this repository, how CI proves they work, and how to publish them. CI also builds two demo artifacts, for Swift and for the web, which are not part of the SDK. **Nothing is published yet**: CI builds everything up to the upload, and the upload is a command a maintainer runs ([Publishing](#publishing)).
+The SDK is one Rust crate to use, `stavro-graphics-sdk`, and the two it is made of: `stavro-graphics` (the portable part) and `stavro-graphics-skia` (the renderer). Platforms, limits and evidence are in the [handoff](sdk/HANDOFF.md). This page says how to use them outside this repository, how CI proves they work, and how to publish them. CI also builds two demo artifacts, for Swift and for the web, which are not part of the SDK. **Nothing is published yet**: CI builds everything up to the upload, and the upload is a command a maintainer runs ([Publishing](#publishing)).
 
 | What | For | Built by | Run artifact |
 | --- | --- | --- | --- |
