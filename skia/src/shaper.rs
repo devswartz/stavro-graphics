@@ -161,6 +161,20 @@ fn direction_in(run: &ShapedRun, clusters: &[Cluster]) -> Direction {
     }
 }
 
+/// Move everything in a paragraph sideways.
+fn shift(lines: &mut [ParagraphLine], clusters: &mut [Cluster], by: f64) {
+    for line in lines {
+        line.left += by;
+        for g in line.runs.iter_mut().flat_map(|r| &mut r.glyphs) {
+            g.x += by;
+        }
+    }
+    for c in clusters {
+        c.x0 += by;
+        c.x1 += by;
+    }
+}
+
 /// Positions closer than this (logical units) are one breakpoint.
 const SAME_X: f64 = 0.004;
 
@@ -430,11 +444,8 @@ impl TextMeasure for FontBook {
             Direction::Ltr => TextDirection::LTR,
             Direction::Rtl => TextDirection::RTL,
         });
-        let width = if max_width.is_finite() {
-            max_width as f32
-        } else {
-            f32::MAX
-        };
+        // Infinite, or finite and beyond `f32`.
+        let width = (max_width as f32).min(f32::MAX);
         let (mut paragraph, shown, broken) = keep_words(text, width, words, |text| {
             let mut builder = ParagraphBuilder::new(&ps, self.collection.clone());
             for span in spans {
@@ -444,6 +455,16 @@ impl TextMeasure for FontBook {
             }
             Ok(builder.build())
         })?;
+        // Right-to-left lines start at the right edge, so an unbounded one needs
+        // an edge to start from: lay out again, just wide enough for every line.
+        // `edge` is taken off all positions below, and lines start at 0.
+        let edge = (width == f32::MAX && base == Direction::Rtl).then(|| {
+            let edge = paragraph.max_intrinsic_width().ceil() + 1.;
+            let lines = paragraph.line_number();
+            paragraph.layout(edge);
+            debug_assert_eq!(paragraph.line_number(), lines);
+            f64::from(edge)
+        });
 
         // Lines tile: each starts where the previous one ends.
         let mut top = 0.;
@@ -543,12 +564,20 @@ impl TextMeasure for FontBook {
                 rtl: base == Direction::Rtl,
             });
         }
+        if let Some(edge) = edge {
+            shift(&mut lines, &mut clusters, -edge);
+        }
         snap_to_font_units(&mut lines, &mut clusters, base, |id| {
             self.face(id)
                 .and_then(|f| f.typeface.units_per_em())
                 .filter(|u| *u > 0)
                 .map(f64::from)
         });
+        if edge.is_some() {
+            // The paragraph is as wide as its widest line.
+            let widest = lines.iter().map(|l| l.width).fold(0., f64::max);
+            shift(&mut lines, &mut clusters, widest);
+        }
         let colors = spans.iter().map(|s| (s.range.clone(), s.color)).collect();
         Ok(Paragraph::new(text, base, lines, clusters, colors))
     }

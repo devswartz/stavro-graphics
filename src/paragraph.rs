@@ -396,18 +396,22 @@ impl Paragraph {
                     g.x1 = x;
                 }
             }
-            v.sort_by(|&a, &b| {
-                let (ga, gb) = (&graphemes[a], &graphemes[b]);
-                (ga.x0 + ga.x1).total_cmp(&(gb.x0 + gb.x1)).then_with(|| {
-                    // Zero-width neighbours keep their logical order in
-                    // their direction.
-                    if ga.rtl {
-                        b.cmp(&a)
-                    } else {
-                        a.cmp(&b)
-                    }
-                })
-            });
+            let center = |i: usize| graphemes[i].x0 + graphemes[i].x1;
+            // The sort is stable, so graphemes at one place keep the order of
+            // the base direction. Neighbours that run the other way are turned
+            // round: a comparison by their own direction would not be an order.
+            if base == Direction::Rtl {
+                v.reverse();
+            }
+            v.sort_by(|&a, &b| center(a).total_cmp(&center(b)));
+            let alike = |a: &usize, b: &usize| {
+                center(*a).total_cmp(&center(*b)).is_eq() && graphemes[*a].rtl == graphemes[*b].rtl
+            };
+            for run in v.chunk_by_mut(alike) {
+                if graphemes[run[0]].rtl != (base == Direction::Rtl) {
+                    run.reverse();
+                }
+            }
             let l = &lines[li];
             let mut s = Vec::with_capacity(v.len() + 1);
             match v.first() {
@@ -824,6 +828,40 @@ mod tests {
     use crate::FontId;
 
     const W: f64 = 10.;
+
+    /// Clusters of both directions at one place have an order, whatever their
+    /// number: each stretch of one direction runs its own way.
+    #[test]
+    fn clusters_without_width_have_an_order() {
+        let text = "a".repeat(60);
+        let rtl = |i: usize| (i / 3) % 2 == 1;
+        for base in [Direction::Ltr, Direction::Rtl] {
+            let clusters = (0..text.len()).map(|i| Cluster {
+                range: i..i + 1,
+                line: 0,
+                x0: 5.,
+                x1: 5.,
+                rtl: rtl(i),
+            });
+            let line = ParagraphLine {
+                left: 5.,
+                ..ParagraphLine::default()
+            };
+            let colors = vec![(0..text.len(), [0, 0, 0, 255])];
+            let p = Paragraph::new(&text, base, vec![line], clusters.collect(), colors);
+            let mut expected: Vec<usize> = Vec::new();
+            for k in 0..20 {
+                let k = if base == Direction::Rtl { 19 - k } else { k };
+                let run = 3 * k..3 * k + 3;
+                if rtl(run.start) {
+                    expected.extend(run.rev());
+                } else {
+                    expected.extend(run);
+                }
+            }
+            assert_eq!(p.visual[0], expected, "{base:?}");
+        }
+    }
 
     /// A paragraph from a script: each `char` one 10-unit cluster.
     /// Uppercase letters and `#` are right-to-left. Lines are given as

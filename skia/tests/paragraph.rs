@@ -139,3 +139,64 @@ fn layout_is_deterministic_and_reports_missing_glyphs() {
         })
     );
 }
+
+/// Without a width to align to, right-to-left lines end at the widest line's
+/// width, and are otherwise those of a finite width.
+#[test]
+fn an_unbounded_right_to_left_paragraph_has_finite_positions() {
+    use stavro_graphics::WordBreak;
+    let b = bundled::book().unwrap();
+    let texts = [
+        "반갑습니다 \u{200f}e\u{301}لاשלום ( שלום(لا\r\n",
+        "שלום עולם\nא\nשלום abc 12 שלום  ",
+        TEXT,
+    ];
+    const WIDE: f64 = 4096.;
+    let empty = b.paragraph("", &[], Direction::Rtl, f64::INFINITY).unwrap();
+    assert_eq!((empty.lines[0].left, empty.width), (0., 0.));
+    for text in texts {
+        let spans = [TextSpan {
+            range: 0..text.len(),
+            style: TextStyle {
+                fonts: &bundled::ALL_SCRIPTS,
+                size: 18.,
+            },
+            color: [0, 0, 0, 255],
+        }];
+        for words in [WordBreak::Normal, WordBreak::KeepAll] {
+            let at = |width| {
+                b.paragraph_with(text, &spans, Direction::Rtl, width, words)
+                    .unwrap()
+            };
+            let wide = at(WIDE);
+            for width in [f64::INFINITY, f64::MAX, f64::from(f32::MAX)] {
+                let p = at(width);
+                // Up to the rounding of sums from another edge.
+                let same = |a: f64, b: f64| (a - b).abs() < 1e-9;
+                assert!(same(p.width, wide.width), "{text:?}");
+                assert_eq!(p.lines.len(), wide.lines.len());
+                // Both shift by whole advances from their own right edge.
+                let by = WIDE - p.width;
+                let near = |a: f64, b: f64| (a - (b - by)).abs() < 0.02;
+                for (l, w) in p.lines.iter().zip(&wide.lines) {
+                    assert_eq!(l.range, w.range);
+                    assert!(same(l.width, w.width));
+                    assert!(near(l.left, w.left), "{} {}", l.left, w.left);
+                    assert!((l.left + l.width - p.width).abs() < 0.02);
+                    let xs = |l: &stavro_graphics::ParagraphLine| -> Vec<f64> {
+                        let glyphs = l.runs.iter().flat_map(|r| &r.glyphs);
+                        glyphs.map(|g| g.x).collect()
+                    };
+                    let (a, b) = (xs(l), xs(w));
+                    assert_eq!(a.len(), b.len());
+                    assert!(a.iter().zip(&b).all(|(a, b)| near(*a, *b)), "{a:?} {b:?}");
+                }
+                assert_eq!(p.carets(), wide.carets());
+                for c in p.carets() {
+                    let (a, b) = (p.caret_rect(c).unwrap(), wide.caret_rect(c).unwrap());
+                    assert!(near(a.x, b.x), "{text:?} {c:?}: {} {}", a.x, b.x);
+                }
+            }
+        }
+    }
+}

@@ -53,7 +53,8 @@ pub trait TextMeasure {
     /// Shape, bidi-reorder and break a rich paragraph: `spans` style
     /// consecutive ranges of `text` (see [validate_spans](crate::validate_spans)), lines are no
     /// wider than `max_width` (`f64::INFINITY`: break only at hard line
-    /// breaks) and align to the start edge of `base`. The result carries the
+    /// breaks) and align to the start edge of `base`; at `f64::INFINITY` the
+    /// right edge is the paragraph's own width. The result carries the
     /// glyph runs and the cluster boxes that caret positions, hit testing
     /// and selection use, so drawing and selecting share one measurement.
     fn paragraph(
