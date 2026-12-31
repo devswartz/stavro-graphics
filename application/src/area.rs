@@ -35,7 +35,7 @@ use crate::access::{AccessAction, AccessId, AccessTree};
 use crate::pointers::PointerRouter;
 use crate::session::{Session, Stats};
 use crate::{Event, Reply, TextEdit, TextTarget, View};
-use stavro_graphics::{Damage, Offscreen, OffscreenError, Painter, Rect, Rgba};
+use stavro_graphics::{Damage, Offscreen, OffscreenError, Painter, Rect, Rgba, WorkMeter};
 use stavro_graphics_skia::{FontBook, OffscreenPool, OffscreenStats, PixelRect, RetainedFrame};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -178,6 +178,8 @@ pub struct DrawingArea<V: View> {
     frame: RetainedFrame,
     pool: OffscreenPool,
     held: Held,
+    /// The host draws the frames: it took the damage last.
+    host_draws: bool,
 }
 
 fn logical((w, h): (f64, f64)) -> (f64, f64) {
@@ -216,6 +218,7 @@ impl<V: View> DrawingArea<V> {
             frame: RetainedFrame::default(),
             pool: OffscreenPool::new(),
             held: Held::default(),
+            host_draws: false,
         }
     }
 
@@ -433,6 +436,31 @@ impl<V: View> DrawingArea<V> {
         self.view().render(painter);
     }
 
+    /// Count the frames of [DrawingArea::render_rgba] in `meter`.
+    pub fn set_meter(&mut self, meter: Option<WorkMeter>) {
+        self.frame.set_meter(meter);
+    }
+
+    /// Count what [DrawingArea::render_rgba] draws into the view's caches.
+    pub fn set_offscreen_meter(&mut self, meter: Option<WorkMeter>) {
+        self.pool.set_meter(meter);
+    }
+
+    /// What to repaint, in the area's units, for a host that draws with
+    /// [DrawingArea::render] into a surface that keeps its last frame: all
+    /// that changed since the last call, or [Damage::All] when nothing did,
+    /// when [DrawingArea::render_rgba] drew in between, and the first time.
+    /// Call it after [DrawingArea::refresh_caches], and repaint everything if
+    /// that drew an image. The damage is gone once taken: after a frame that
+    /// failed, repaint everything.
+    pub fn take_damage(&mut self) -> Damage {
+        let damage = self.session_mut().take_damage();
+        match std::mem::replace(&mut self.host_draws, true) {
+            true => damage,
+            false => Damage::All,
+        }
+    }
+
     /// Draw a frame on the CPU into the area's kept raster surface and
     /// buffer, at [DrawingArea::pixel_size]. Only the damage of the replies
     /// since the last render is repainted ([Frame::painted]), to the same
@@ -450,7 +478,9 @@ impl<V: View> DrawingArea<V> {
             self.scale,
         );
         let mut damage = session.take_damage();
-        if refreshed.is_err() || self.pool.stats().renders != cached {
+        // The host's frames took damage this one never saw.
+        let missed = std::mem::take(&mut self.host_draws);
+        if missed || refreshed.is_err() || self.pool.stats().renders != cached {
             damage = Damage::All;
         }
         if let Err(e) = refreshed {

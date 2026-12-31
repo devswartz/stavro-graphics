@@ -15,13 +15,14 @@ use serde_json::{json, Value};
 use stavro_application::access::{AccessAction, AccessRole};
 use stavro_application::{Modifiers, PointerId, PointerKind, PointerPhase, PointerSample, View};
 use stavro_graphics::recording::{self, Op};
-use stavro_graphics::{Point, Rect};
+use stavro_graphics::{Damage, Point, Rect};
 use stavro_graphics_demo::area::{self, ChartArea, LiveCounts};
 use stavro_graphics_demo::commands::{Command, Kind, ALTERNATE_SHORTCUTS, CATALOG};
 use stavro_graphics_demo::create_steps::{adds_up, Create};
 use stavro_graphics_demo::host::Session;
 use stavro_graphics_demo::ink::{Tool, PALETTE};
 use stavro_graphics_demo::launch::process_start;
+use stavro_graphics_demo::perf_check::work_json;
 #[cfg(any(windows, target_os = "linux"))]
 use stavro_graphics_skia::{OffscreenPool, Pixels, RetainedFrame};
 use std::path::PathBuf;
@@ -314,6 +315,8 @@ fn finish(app: &mut App) {
                "budget_ms": [LATENCY_FIRST_MS, LATENCY_STEADY_MS]}),
     );
     put(app, "memory_mb", json!(rss_mb()));
+    let work = [app.work.0.work(), app.work.1.work()].map(|w| work_json(&w));
+    put(app, "work", json!({"frames": work[0], "caches": work[1]}));
     launch(app);
     let s = app.smoke.take().expect("smoke");
     let pass = s.checks.iter().all(|c| c["pass"] == true);
@@ -849,13 +852,35 @@ fn capture(app: &mut App, i: usize) -> Result<Pixels, String> {
     let (scale, top, strip) = (pane.scale(), pane.top(), pane.strip);
     let size = pane.window.inner_size();
     let area = pane.area.as_mut().expect("live pane");
+    let look = &mut pane.look;
     match &mut pane.target {
         Target::Gpu(gl) => {
             let size = (size.width, size.height);
-            super::draw_gpu(gl, book, toolbar, area, strip, top, size, scale)?;
-            gl.surface()
-                .pixels()
-                .ok_or_else(|| "cannot read the frame back".into())
+            let surface = gl.surface();
+            surface.set_meter(None);
+            surface.set_offscreen_meter(None);
+            // What the window kept of its last frame must be a whole one.
+            let mut frame = |damage| {
+                super::draw_gpu(
+                    gl,
+                    book,
+                    toolbar,
+                    area,
+                    strip,
+                    top,
+                    size,
+                    scale,
+                    look,
+                    Some(damage),
+                )?;
+                let pixels = gl.surface().pixels();
+                pixels.ok_or_else(|| String::from("cannot read the frame back"))
+            };
+            let (part, whole) = (frame(Damage::NONE)?, frame(Damage::All)?);
+            match part.data == whole.data {
+                true => Ok(whole),
+                false => Err("a frame drawn in part differs from a whole one".into()),
+            }
         }
         Target::Cpu(cpu) => {
             let mut data = cpu.strip.data().to_vec();
@@ -876,7 +901,6 @@ fn capture(app: &mut App, i: usize) -> Result<Pixels, String> {
 /// pool used for nothing else, so nothing of it can reach a later frame.
 #[cfg(any(windows, target_os = "linux"))]
 fn cpu_reference(app: &mut App, i: usize) -> Result<Vec<u8>, String> {
-    use stavro_graphics::Damage;
     let pane = &mut app.panes[i];
     let scale = pane.scale();
     let area = pane.area.as_mut().expect("live pane");
@@ -930,6 +954,8 @@ fn context_loss_steps(app: &mut App, el: &ActiveEventLoop) -> Result<(), String>
     use stavro_graphics_demo::commands::Card;
     use stavro_graphics_demo::window::{compare_frames, EDGE_OFF_MAX_BOARD};
     let before = app.share.contexts_made();
+    // The steps before left changes that no frame has shown yet.
+    app.paint(0)?;
     let alone = capture(app, 0)?;
     // The second window zooms and gets ink, the third opens the document.
     let zoomed = app.open_window(el)?;

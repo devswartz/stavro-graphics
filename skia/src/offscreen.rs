@@ -17,7 +17,7 @@ use crate::painter::SkiaPainter;
 use crate::{FontBook, Pixels};
 use skia_safe::{surfaces, AlphaType, Color, ColorType, Data, ImageInfo};
 use stavro_graphics::image::pixel_size;
-use stavro_graphics::{Image, Offscreen, OffscreenError, Painter};
+use stavro_graphics::{Image, Offscreen, OffscreenError, Painter, WorkMeter};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -145,6 +145,7 @@ pub struct OffscreenPool {
     created: u64,
     reused: u64,
     live: Rc<Cell<usize>>,
+    meter: Option<WorkMeter>,
 }
 
 impl OffscreenPool {
@@ -161,6 +162,12 @@ impl OffscreenPool {
             surfaces_reused: self.reused,
             live_surfaces: self.live.get(),
         }
+    }
+
+    /// Count the work of later passes in `meter`, or stop with `None` (the
+    /// default). Every image drawn is a replay of its content.
+    pub fn set_meter(&mut self, meter: Option<WorkMeter>) {
+        self.meter = meter;
     }
 
     /// Lend an [Offscreen] that renders into CPU raster surfaces.
@@ -268,7 +275,10 @@ impl Offscreen for PoolOffscreen<'_> {
         surface.canvas().clear(Color::TRANSPARENT);
         let mut errors = Vec::new();
         {
-            let mut painter = SkiaPainter::new(surface.canvas(), self.fonts, &mut errors, scale);
+            let meter = self.pool.meter.clone();
+            crate::raster::whole_pass(meter.as_ref(), w, h);
+            let mut painter = SkiaPainter::new(surface.canvas(), self.fonts, &mut errors, scale)
+                .with_meter(meter);
             draw(&mut painter);
         }
         self.pool.renders += 1;

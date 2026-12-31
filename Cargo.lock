@@ -2797,6 +2797,7 @@ dependencies = [
  "stavro-application",
  "stavro-graphics",
  "stavro-graphics-chart",
+ "stavro-graphics-sdk",
  "stavro-graphics-skia",
  "stavro-win-menu",
  "winit",

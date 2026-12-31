@@ -10,14 +10,17 @@
 //! and parity checks and must not be called on the interactive path.
 
 use crate::offscreen::SkiaImage;
-use crate::painter::SkiaPainter;
-use crate::{FontBook, OffscreenPool, OffscreenStats, PaintError, Pixels, PoolOffscreen};
+use crate::painter::{Cull, SkiaPainter};
+use crate::retained::{count_pass, repaint_areas};
+use crate::{
+    FontBook, OffscreenPool, OffscreenStats, PaintError, PixelRect, Pixels, PoolOffscreen,
+};
 use skia_safe::gpu::{
     self, backend_render_targets, direct_contexts, gl::FramebufferInfo, gl::Interface,
     DirectContext, PurgeResourceOptions, SurfaceOrigin,
 };
-use skia_safe::{AlphaType, Color, ColorType, ImageInfo};
-use stavro_graphics::{Painter, Rgba};
+use skia_safe::{AlphaType, BlendMode, ClipOp, Color, ColorType, IRect, ImageInfo, Paint};
+use stavro_graphics::{Damage, Painter, Rgba, WorkMeter};
 use std::ffi::{c_void, CStr};
 
 /// `GL_RGBA8`, the format of a WebGL 2 / GLES default framebuffer with alpha.
@@ -53,12 +56,16 @@ impl std::error::Error for GlError {}
 pub struct GlSurface {
     // Field order: the surface must drop before the context that owns it.
     surface: skia_safe::Surface,
+    /// The last frame [GlSurface::paint] kept, and its backdrop. Present
+    /// only while it holds that frame at this size and scale.
+    kept: Option<(skia_safe::Surface, Rgba)>,
     context: DirectContext,
     samples: usize,
     stencil_bits: usize,
     device_scale: f64,
     errors: Vec<PaintError>,
     pool: OffscreenPool,
+    meter: Option<WorkMeter>,
     /// GPU-to-CPU copies made through this surface ([GlSurface::pixels],
     /// [GlSurface::image_pixels]). Must stay 0 on the interactive path.
     readbacks: u64,
@@ -139,12 +146,14 @@ impl GlSurface {
         let surface = wrap(&mut context, width, height, samples, stencil_bits)?;
         Ok(Self {
             surface,
+            kept: None,
             context,
             samples,
             stencil_bits,
             device_scale: checked_scale(device_scale)?,
             errors: Vec::new(),
             pool: OffscreenPool::new(),
+            meter: None,
             readbacks: 0,
             last_finish: Default::default(),
         })
@@ -153,8 +162,13 @@ impl GlSurface {
     /// Re-wrap the default framebuffer after the host resized the drawable,
     /// keeping the GL context and Skia's caches (glyph atlas, programs).
     pub fn resize(&mut self, width: u32, height: u32, device_scale: f64) -> Result<(), GlError> {
-        self.device_scale = checked_scale(device_scale)?;
-        if width != self.width() || height != self.height() {
+        let device_scale = checked_scale(device_scale)?;
+        let resized = width != self.width() || height != self.height();
+        if resized || device_scale != self.device_scale {
+            self.kept = None;
+        }
+        self.device_scale = device_scale;
+        if resized {
             self.surface = wrap(
                 &mut self.context,
                 width,
@@ -183,13 +197,165 @@ impl GlSurface {
 
     /// Fill every pixel, ignoring transforms and clips.
     pub fn clear(&mut self, [r, g, b, a]: Rgba) {
+        self.kept = None;
         self.surface.canvas().clear(Color::from_argb(a, r, g, b));
+    }
+
+    /// Count the work of later passes in `meter`, or stop with `None` (the
+    /// default). Every painter lent is a replay of the whole
+    /// surface; [GlSurface::offscreen] is counted apart.
+    pub fn set_meter(&mut self, meter: Option<WorkMeter>) {
+        self.meter = meter;
+    }
+
+    /// Like [GlSurface::set_meter], for the images [GlSurface::offscreen]
+    /// draws.
+    pub fn set_offscreen_meter(&mut self, meter: Option<WorkMeter>) {
+        self.pool.set_meter(meter);
+    }
+
+    /// Bring the framebuffer up to date, on `backdrop` and in logical units:
+    /// `draw` draws the whole view, of which `damage` changed since the last
+    /// frame. Returns the pixels repainted (up to two areas, perhaps none).
+    ///
+    /// A presented framebuffer may hold anything, so this relies on nothing
+    /// in it. It keeps a copy of the frame in GPU memory instead: a partial
+    /// repaint draws only what can touch the damage, copies the damaged
+    /// pixels to the kept frame and puts that back whole. The pixels are
+    /// those of a full frame.
+    ///
+    /// The whole view is drawn for [Damage::All], which keeps no copy, so an
+    /// animation that repaints everything costs what it did. It is also drawn
+    /// whole for the first partial damage after that, after
+    /// [GlSurface::painter] or [GlSurface::clear], at a new size, scale or
+    /// backdrop, and if the copy does not fit the resource cache's limit.
+    ///
+    /// `draw` may be called twice, if the GPU refuses a copy. After an error
+    /// the framebuffer is not a whole frame and the next one is drawn whole.
+    pub fn paint(
+        &mut self,
+        backdrop: Rgba,
+        fonts: &FontBook,
+        damage: Damage,
+        mut draw: impl FnMut(&mut dyn Painter),
+    ) -> Result<[PixelRect; 2], Vec<PaintError>> {
+        let size = (self.width(), self.height());
+        let scale = self.device_scale;
+        let full = PixelRect::full(size.0, size.1);
+        // Not kept while drawing, so an error or a panic leaves no frame.
+        let kept = self.kept.take().filter(|k| k.1 == backdrop);
+        let areas = repaint_areas(damage, kept.is_some(), scale, size);
+        if let Some((mut frame, _)) = kept.filter(|_| areas[0] != full) {
+            if areas.iter().any(|a| !a.is_empty()) {
+                count_pass(self.meter.as_ref(), damage, areas, scale, size);
+                for a in areas.into_iter().filter(|a| !a.is_empty()) {
+                    fill(&mut self.surface, a, backdrop);
+                }
+                let canvas = self.surface.canvas();
+                let painter = SkiaPainter::new(canvas, fonts, &mut self.errors, scale)
+                    .with_meter(self.meter.clone());
+                draw(&mut painter.with_cull(Cull::to(areas)));
+                self.check()?;
+            }
+            if self.keep(&mut frame, areas) {
+                self.put_back(&mut frame);
+                self.kept = Some((frame, backdrop));
+                return Ok(areas);
+            }
+        }
+        let areas = [full, PixelRect::default()];
+        count_pass(self.meter.as_ref(), damage, areas, scale, size);
+        fill(&mut self.surface, full, backdrop);
+        draw(
+            &mut SkiaPainter::new(self.surface.canvas(), fonts, &mut self.errors, scale)
+                .with_meter(self.meter.clone()),
+        );
+        self.check()?;
+        if damage != Damage::All {
+            if let Some(mut frame) = self.new_kept(size) {
+                if self.keep(&mut frame, areas) {
+                    self.kept = Some((frame, backdrop));
+                }
+            }
+        }
+        Ok(areas)
+    }
+
+    fn check(&mut self) -> Result<(), Vec<PaintError>> {
+        match self.take_errors() {
+            e if e.is_empty() => Ok(()),
+            e => Err(e),
+        }
+    }
+
+    /// A texture for a frame, if it fits the resource cache beside what is
+    /// in use there.
+    fn new_kept(&mut self, (w, h): (u32, u32)) -> Option<skia_safe::Surface> {
+        let used = self.gpu_resource_bytes();
+        let used = used.saturating_sub(self.context.resource_cache_purgeable_bytes());
+        let bytes = w as usize * h as usize * 4;
+        if used + bytes > self.context.resource_cache_limit() {
+            return None;
+        }
+        let info = ImageInfo::new(
+            (w as i32, h as i32),
+            ColorType::RGBA8888,
+            AlphaType::Premul,
+            None,
+        );
+        gpu::surfaces::render_target(
+            &mut self.context,
+            gpu::Budgeted::Yes,
+            &info,
+            None,
+            SurfaceOrigin::BottomLeft,
+            None,
+            false,
+            false,
+        )
+    }
+
+    /// Copy `areas` of the framebuffer into `frame`, in bands so that the
+    /// textures in between stay small.
+    fn keep(&mut self, frame: &mut skia_safe::Surface, areas: [PixelRect; 2]) -> bool {
+        const BAND: u32 = 256;
+        for a in areas.into_iter().filter(|a| !a.is_empty()) {
+            for y in (a.y..a.y + a.h).step_by(BAND as usize) {
+                let h = BAND.min(a.y + a.h - y);
+                let (x, y, w, h) = (a.x as i32, y as i32, a.w as i32, h as i32);
+                let band = IRect::from_xywh(x, y, w, h);
+                let Some(image) = self.surface.image_snapshot_with_bounds(band) else {
+                    return false;
+                };
+                frame.canvas().draw_image(image, (x, y), Some(&copy()));
+            }
+            self.count_copy(a);
+        }
+        true
+    }
+
+    /// Fill the framebuffer from `frame`.
+    fn put_back(&mut self, frame: &mut skia_safe::Surface) {
+        let image = frame.image_snapshot();
+        self.surface
+            .canvas()
+            .draw_image(image, (0, 0), Some(&copy()));
+        self.count_copy(PixelRect::full(self.width(), self.height()));
+    }
+
+    fn count_copy(&self, r: PixelRect) {
+        if let Some(m) = &self.meter {
+            m.record(|w| w.copied_pixels += r.area());
+        }
     }
 
     /// Borrow a painter for one draw pass, in logical units.
     pub fn painter<'a>(&'a mut self, fonts: &'a FontBook) -> impl Painter + 'a {
         let scale = self.device_scale;
+        self.kept = None;
+        crate::raster::whole_pass(self.meter.as_ref(), self.width(), self.height());
         SkiaPainter::new(self.surface.canvas(), fonts, &mut self.errors, scale)
+            .with_meter(self.meter.clone())
     }
 
     /// Errors collected since the last check. Call after each pass.
@@ -201,7 +367,11 @@ impl GlSurface {
     /// afterwards (a browser composites the canvas when the frame callback
     /// returns). Returns false if Skia reported a failed flush or submit.
     pub fn flush(&mut self) -> bool {
-        self.context.flush_and_submit().is_ok()
+        let ok = self.context.flush_and_submit().is_ok();
+        if !ok {
+            self.kept = None;
+        }
+        ok
     }
 
     /// Flush, submit and wait until the GPU has finished the pass (M10
@@ -217,6 +387,7 @@ impl GlSurface {
     pub fn finish(&mut self) -> bool {
         let t0 = std::time::Instant::now();
         if self.context.flush_submit_and_sync_cpu().is_err() {
+            self.kept = None;
             return false;
         }
         let t1 = std::time::Instant::now();
@@ -236,6 +407,7 @@ impl GlSurface {
     /// The context was lost: drop GPU resources without touching GL.
     pub fn abandon(&mut self) {
         self.context.abandon();
+        self.kept = None;
     }
 
     /// Cap the bytes Skia keeps in its GPU resource cache (default about
@@ -326,6 +498,23 @@ impl GlSurface {
                 data,
             })
     }
+}
+
+/// Fill the pixels of `r` only.
+fn fill(surface: &mut skia_safe::Surface, r: PixelRect, [cr, g, b, a]: Rgba) {
+    let canvas = surface.canvas();
+    let r = skia_safe::Rect::from_xywh(r.x as f32, r.y as f32, r.w as f32, r.h as f32);
+    canvas.save();
+    canvas.clip_rect(r, ClipOp::Intersect, false);
+    canvas.clear(Color::from_argb(a, cr, g, b));
+    canvas.restore();
+}
+
+/// Replace pixels one for one.
+fn copy() -> Paint {
+    let mut p = Paint::default();
+    p.set_blend_mode(BlendMode::Src);
+    p
 }
 
 fn checked_scale(device_scale: f64) -> Result<f64, GlError> {

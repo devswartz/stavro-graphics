@@ -8,7 +8,8 @@
 //! sizes in points, margins, pixels at a dpi) for print and export surfaces,
 //! and [cache] holds a byte-budget LRU cache with hit, miss and eviction
 //! counters for rebuildable resources (rendered pages, layouts), and
-//! [text_input] converts between UTF-8 and UTF-16 text offsets.
+//! [text_input] converts between UTF-8 and UTF-16 text offsets, and [work]
+//! counts what a frame cost.
 //!
 //! Every text position is a byte offset into the UTF-8 text. The places where
 //! text can be inserted are the carets of [Paragraph::carets], never inside a
@@ -44,6 +45,7 @@ pub mod recording;
 mod text;
 pub mod text_input;
 pub mod viewport;
+pub mod work;
 
 pub use damage::Damage;
 pub use font_data::{FontSetId, GlyphMetrics, MetricsError, StaleFonts, Substitution};
@@ -64,6 +66,7 @@ pub use text::{
     GlyphText, LaidOutLine, PlacedRun, ShapedGlyph, ShapedRun, TextError, TextLayout, TextMeasure,
     TextStyle, WordBreak,
 };
+pub use work::{Work, WorkMeter};
 
 /// A position or displacement, `(x, y)` in logical units (logical px), x right
 /// and y down.

@@ -7,7 +7,7 @@ use stavro_application::{
 };
 use stavro_application::{DrawingArea, Hooks, Session};
 use stavro_graphics::{recording, Damage, Painter, Point, Rect};
-use stavro_graphics_skia::{fonts::bundled, PixelRect};
+use stavro_graphics_skia::{fonts::bundled, PixelRect, RetainedFrame};
 use std::time::Duration;
 
 #[derive(Default)]
@@ -261,6 +261,56 @@ fn a_render_repaints_the_damage_and_falls_back_to_everything() {
     click(&mut a);
     a.resize(40., 30.);
     assert_eq!(painted(&mut a), (40 * 30, 7), "a new size");
+}
+
+/// A host that draws the area itself, in part, gives the pixels of a whole
+/// frame; one that ignores what changed does not.
+#[test]
+fn a_host_paints_only_the_damage_it_takes() {
+    let _g = exclusive();
+    let book = bundled::book().unwrap();
+    let mut a = DrawingArea::new(Square::default(), (50., 30.), 2., book.clone());
+    let click = |a: &mut DrawingArea<Square>| {
+        a.input(Event::Click(Point(1., 1.)), Duration::ZERO);
+    };
+    let paint = |frame: &mut RetainedFrame, a: &DrawingArea<Square>, damage| {
+        let done = frame.paint((100, 60), 2., [255; 4], &book, damage, |p| a.render(p));
+        done.unwrap().map(PixelRect::area).iter().sum::<u64>()
+    };
+    let whole = |a: &DrawingArea<Square>| {
+        let mut frame = RetainedFrame::default();
+        paint(&mut frame, a, Damage::All);
+        frame.data().to_vec()
+    };
+    let mut kept = RetainedFrame::default();
+    click(&mut a);
+    assert_eq!(a.take_damage(), Damage::All, "the first frame");
+    paint(&mut kept, &a, Damage::All);
+    for _ in 0..3 {
+        click(&mut a);
+        let damage = a.take_damage();
+        assert_eq!(paint(&mut kept, &a, damage), 14 * 14);
+        assert_eq!(kept.data(), whole(&a));
+    }
+    // The control: this frame does not know where the square was.
+    click(&mut a);
+    let damage = Damage::rect(a.view().drawn(), 0.);
+    paint(&mut kept, &a, damage);
+    assert_ne!(kept.data(), whole(&a));
+    // The two ways to draw do not lose what the other took.
+    let area_frame = |a: &mut DrawingArea<Square>| {
+        let f = a.render_rgba().unwrap();
+        f.painted.map(PixelRect::area).iter().sum::<u64>()
+    };
+    assert_eq!(area_frame(&mut a), 100 * 60);
+    click(&mut a);
+    assert_eq!(area_frame(&mut a), 14 * 14);
+    click(&mut a);
+    assert_eq!(a.take_damage(), Damage::All);
+    click(&mut a);
+    assert_ne!(a.take_damage(), Damage::All);
+    click(&mut a);
+    assert_eq!(area_frame(&mut a), 100 * 60);
 }
 
 #[test]
