@@ -16,7 +16,7 @@ use std::time::Duration;
 pub const PAGE: (f64, f64) = (320., 200.);
 /// The view in logical units: larger than the page, so that it has a border.
 pub const VIEW: (f64, f64) = (344., 224.);
-const DESK: Rgba = [214, 218, 224, 255];
+pub const DESK: Rgba = [214, 218, 224, 255];
 const PAPER: Rgba = [255, 253, 247, 255];
 const INK: Rgba = [32, 39, 47, 255];
 const SELECTION: Rgba = [150, 190, 240, 255];
@@ -271,6 +271,16 @@ impl<S: Stage> Scene<S> {
         self.damage(self.caret_rect(), 0.)
     }
 
+    /// The page's place now, as damage in the view.
+    pub fn page_damage(&self) -> Damage {
+        self.damage(Rect(0., 0., PAGE.0, PAGE.1), 0.)
+    }
+
+    /// Drop the page's image, as for another scale or a lost GPU context.
+    pub fn forget(&mut self) {
+        self.cache.clear();
+    }
+
     pub fn mark_damage(&self, mark: Mark) -> Damage {
         self.damage(mark, MARK_MARGIN)
     }
@@ -363,7 +373,14 @@ impl<S: Stage> Scene<S> {
 
     /// Fail unless the screen is what a new scene in the same state draws in
     /// one whole frame.
-    fn matches(&self, stage: S, retain: bool, text: &str, what: &str) -> S {
+    pub fn matches(&self, stage: S, retain: bool, text: &str, what: &str) -> S {
+        let (wrong, stage) = self.unlike(stage, retain, text);
+        assert_eq!(wrong, 0, "{what}: pixels unlike a full redraw");
+        stage
+    }
+
+    /// How many pixels differ from that whole frame.
+    pub fn unlike(&self, stage: S, retain: bool, text: &str) -> (usize, S) {
         let mut whole = Scene::new(stage, self.place, retain);
         whole.edit(text);
         whole.caret = self.caret;
@@ -371,11 +388,9 @@ impl<S: Stage> Scene<S> {
         whole.marks = self.marks.clone();
         whole.show(Damage::All);
         let (a, b) = (self.stage.screen(), whole.stage.screen());
-        assert_eq!(a.len(), b.len(), "{what}");
+        assert_eq!(a.len(), b.len(), "the screens' sizes");
         let wrong = a.chunks(4).zip(b.chunks(4)).filter(|(a, b)| a != b);
-        let wrong = wrong.count();
-        assert_eq!(wrong, 0, "{what}: pixels unlike a full redraw");
-        whole.stage
+        (wrong.count(), whole.stage)
     }
 }
 

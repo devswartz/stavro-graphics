@@ -2,6 +2,7 @@
 //! checks run on GL in the demo's example `caret_gpu`.
 #![forbid(unsafe_code)]
 
+#[allow(dead_code)] // the sliding page needs more of it
 mod fixture;
 
 use fixture::{Cpu, TOGGLES};
@@ -9,7 +10,7 @@ use fixture::{Cpu, TOGGLES};
 /// The numbers of a warm blink, and those of the control without the image.
 #[test]
 fn b01_a_warm_blink_leaves_the_document_alone() {
-    for (scale, repainted, page) in [(1., 72, 64_000), (1.25, 120, 100_000), (2., 184, 256_000)] {
+    for (scale, repainted) in [(1., 72), (1.25, 120), (2., 184)] {
         let [warm, control] = fixture::b01(|| Cpu::new(scale));
         println!("scale {scale}\nwarm {warm:#?}\ncontrol {control:#?}");
         let f = warm.frame;
@@ -18,8 +19,8 @@ fn b01_a_warm_blink_leaves_the_document_alone() {
         assert_eq!(f.repainted_pixels, repainted * TOGGLES);
         assert_eq!(f.presented_pixels, f.repainted_pixels);
         assert!(f.damage_pixels < f.repainted_pixels);
-        // The page's image is drawn whole each time.
-        assert_eq!(f.composited_pixels, page * TOGGLES);
+        // The page's image is drawn only where the frame is repainted.
+        assert_eq!(f.composited_pixels, f.repainted_pixels);
         assert_eq!(warm.document, Default::default());
         let c = warm.cache;
         assert_eq!((c.hits, c.misses, c.evictions), (TOGGLES + 2, 1, 0));
