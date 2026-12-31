@@ -112,3 +112,32 @@ fn a_long_word_breaks_and_other_text_is_untouched() {
         plain(&b, "", 90., WordBreak::Normal)
     );
 }
+
+#[test]
+fn runs_keep_their_direction_around_broken_spaces() {
+    let b = bundled::book().unwrap();
+    let text = "שלום 안녕하세요 반갑습니다 עולם مرحبا abc 노래합니다 찬양합니다 שלום def مرحبا";
+    let mut broken = 0;
+    for base in [Direction::Rtl, Direction::Ltr] {
+        for step in 0..60 {
+            let width = 100. + f64::from(step) * 5.;
+            let para = rich(&b, text, base, width, WordBreak::KeepAll);
+            broken += usize::from(para != rich(&b, text, base, width, WordBreak::Normal));
+            let mut seen = [0, 0];
+            for run in para.lines.iter().flat_map(|l| &l.runs) {
+                let at = run.glyphs[0].cluster;
+                let first = text[at..].chars().next().unwrap();
+                // A space takes its direction from what is around it.
+                if first == ' ' {
+                    continue;
+                }
+                let rtl = matches!(first, '\u{590}'..='\u{6ff}');
+                seen[usize::from(rtl)] += 1;
+                let what = format!("{base:?} at {width}, {first} at byte {at}");
+                assert_eq!(run.direction == Direction::Rtl, rtl, "{what}");
+            }
+            assert!(seen[0] > 2 && seen[1] > 2, "both directions: {seen:?}");
+        }
+    }
+    assert!(broken > 20, "spaces were broken at: {broken}");
+}

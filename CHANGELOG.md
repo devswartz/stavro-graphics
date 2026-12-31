@@ -27,6 +27,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Documentation
 
 - `GlSurface::new_current` does not work on Linux, where the renderer cannot find the GL functions itself; its documentation now says to use `GlSurface::with_loader` there. A complete example is [packaging/consumers/window](packaging/consumers/window/src/lib.rs).
+- On the RTX A2000 PC cold launches are over the judged 192 MB again (medians 192.20 and 192.11 for `485057f` and `f273c7b1`), so code between those commits is not the cause. At the first start of a new program file something outside the process makes 16 MiB of it resident ([FIRST-LAUNCH-MEMORY.md](docs/FIRST-LAUNCH-MEMORY.md#cold-launches-again-2026-12-31)).
 - [HANDOFF.md](docs/sdk/HANDOFF.md): platforms, safe use, old names to new ones, and the evidence for each SDK requirement.
 - Why a first launch on a graphics card uses more memory, and ways to lower it ([FIRST-LAUNCH-MEMORY.md](docs/FIRST-LAUNCH-MEMORY.md)). Measured on an RTX A2000: drawing early or replacing the GL context does not lower the peak of a cold launch (medians 190.48 and 189.50 MB against 189.86), so neither is used. The comparison is the demo's example `first_launch`, run by `scripts/first-launch.py`; what the demo and the libraries do is unchanged.
 - GPU cache limits of 96, 64, 48, 32 and 0 MiB compared on an RTX A2000: none changes the process's memory or the peaks, so the limit stays at 96 MiB ([DEVICE-RESULTS.md](docs/DEVICE-RESULTS.md#gpu-cache-size-on-this-pc)). The heavier scenario is the demo's example `gpu_cache`.
@@ -79,6 +80,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- `FontBook::paragraph` no longer asks the renderer for the direction of every run again. This extra step, new in 0.3.0, had raised the 95th percentile of the demo's frame time from 4.51 to 5.42 ms on an RTX A2000; it is 4.62 ms now.
 - On the GPU a shape's pixels no longer depend on what else the frame draws. A slanted line or a skewed rectangle or image anywhere took the faint edge column from bars under a pixel wide and changed the corners of rectangles between pixels, so a partial frame could differ slightly from a whole one.
 - The large document frees the page images it is about to lose before it makes a new one, and those at an old scale once a zoom or resize is at rest. The web's WebGL page therefore no longer grows its memory now and then on a resize, and holds less of it on the graphics card. Pages are rendered again if their old scale comes back ([KNOWN-GAPS.md](docs/KNOWN-GAPS.md)).
 - The large document draws the spread view from page images at once when it is opened during a pinch, an eased zoom or scroll, or a fling. It painted both pages in full on every frame until that motion came to rest.

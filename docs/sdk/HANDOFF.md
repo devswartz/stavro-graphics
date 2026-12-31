@@ -2,7 +2,7 @@
 
 What the Stavro Graphics SDK 0.3.0 offers, where it works, and how each requirement was checked. How each step was done is in the [requirements map](REQUIREMENTS-MAP.md).
 
-**Not finished.** Open: the SDK fixtures in a browser, a frame in the two-library example, a GPU route on Apple systems, every check on Apple hardware, and every screen reader. Two measurements are [being looked into](#measurements-being-looked-into).
+**Not finished.** Open: the SDK fixtures in a browser, a frame in the two-library example, a GPU route on Apple systems, every check on Apple hardware, and every screen reader. On one PC a cold launch of the demo is [over its memory limit](#two-measurements).
 
 ## What was tested
 
@@ -123,11 +123,11 @@ Status words: **available**, **needs exposure**, **needs implementation**, **blo
 | D01 | All | This table | Available | This page | Fill in the pending checks |
 | D02 | All | This page, [PACKAGING.md](../PACKAGING.md) | Available | API reference in the packages run | Pending platform checks are in the table above |
 
-## Measurements being looked into
+## Two measurements
 
-These block a claim about speed or memory, not correct drawing. Both are from the demo on the RTX A2000 PC.
+They bear on speed and memory, not on correct drawing. Both are from the demo's M10 suite on a Windows PC with an RTX A2000.
 
-- **Cold launch is over its memory limit.** With an empty driver shader cache the M10 suite's worst peak was 192.76 MiB; the limit is 192. This is so with `f273c7b1`, before partial GPU frames, and with `3522fc5`, after them. The code from `485057f` to `f273c7b1` did not raise it: measured in turn, with the same profile and method and four cold and warm pairs each, their cold peaks have medians of 192.21 and 192.11 MB. Earlier runs, on 28 December, were lower; why is not known yet.
-- **Frame time rose.** The suite's 95th percentile went from about 4.5 to 5.3 ms between those two commits. The cause is still being looked into.
+- **Open: a cold launch is over its memory limit.** With an empty driver shader cache the worst peak was 192.76 MiB; the limit is 192, and neither it nor the method has changed. The code from `485057f` to `f273c7b1` is not the cause: measured on the same day their medians are 192.20 and 192.11. The cause is probably outside the process, but that is not proven ([what was found](../FIRST-LAUNCH-MEMORY.md#cold-launches-again-2026-12-31)).
+- **Fixed: frame time had risen.** Since `ff788c8` each page layout asked for the text direction once more for every run. Medians of the 95th percentile over 6 warm launches each: 4.51 ms at `f273c7b1`, 5.42 at `ea7f3e6`, 4.62 with the fix (`c85eb97`).
 
 Not measured: integrated graphics, a browser on a real GPU since partial frames were added, and all Apple hardware ([what to run](../DEVICE-RESULTS.md#to-measure)).
